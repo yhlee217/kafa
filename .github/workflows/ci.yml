@@ -16,11 +16,19 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Windows: 아버님 PC(Windows · 파이썬 3.12)에서 처음 터지는 일을 막는다(docs/install_windows.md).
+    name: test (${{ matrix.os }}, py${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python-version: ["3.11", "3.12"]
+        include:
+          - os: windows-latest
+            python-version: "3.12"
+    env:
+      PYTHONUTF8: "1"          # 한글 출력·파일 인코딩(아버님 PC 의 .bat 과 같은 설정)
     steps:
       - uses: actions/checkout@v5
       - name: Set up Python ${{ matrix.python-version }}
