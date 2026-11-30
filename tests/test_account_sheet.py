@@ -1,6 +1,7 @@
 """계정과목(참고용) 시트 파서 — 구조(헤더) 기반. 합성 시트만 사용."""
 import openpyxl
 import pytest
+import yaml
 
 from kafa.config_loader import load_account_codes
 from kafa.io_wehago.account_sheet import build_mapping, parse_account_sheet
@@ -81,8 +82,9 @@ def _config_dir(tmp_path, sheet_path):
     d.mkdir()
     (d / "account_codes.yaml").write_text(
         "account_name_to_code:\n  미지급비용: 262\n", encoding="utf-8")
+    # yaml.safe_dump 로 쓴다 — Windows 경로(C:\...)를 큰따옴표에 그대로 넣으면 \ 가 YAML 이스케이프로 깨진다
     (d / "rules.yaml").write_text(
-        f'account_sheet_path: "{sheet_path}"\n', encoding="utf-8")
+        yaml.safe_dump({"account_sheet_path": str(sheet_path)}, allow_unicode=True), encoding="utf-8")
     return str(d)
 
 
