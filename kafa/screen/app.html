@@ -364,7 +364,7 @@ async function doPrepare(btn) {
       if (r.ai_filled) items.push(`클로드 답으로 채운 건 ${r.ai_filled}건`);
       if (r.kept) items.push(`이미 고치신 칸 ${r.kept}건은 그대로 두었습니다`);
       for (const n of r.claude_notes || []) items.push("클로드 답 반영: " + n);
-      if (r.questions) items.push(`클로드에게 물을 것 ${r.questions}가지 — 메뉴의 '클로드 질문 · 답'에서 보내고 답을 넣으면 답지에 채워집니다 (건너뛰어도 됩니다)`);
+      if (r.questions) items.push(`클로드에게 물을 것 ${r.questions}가지 — 메뉴의 '클로드 질문'에서 보내고 답을 넣으면 답지에 채워집니다 (건너뛰어도 됩니다)`);
       for (const f of r.failures || []) items.push(`읽지 못함: ${f.file} — ${f.why}`);
       await go("dapji");
       banner(r.failures && r.failures.length ? "bad" : "info", `받은 자료 ${r.files}개를 처리했습니다.`, items);
