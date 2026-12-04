@@ -1,4 +1,7 @@
-"""답지 화면 — 아버님 PC 에서 브라우저로 여는 로컬 프로그램(파이썬 표준 http.server 만 쓴다).
+"""kafa 프로그램 화면 — 아버님 PC 에서 여는 로컬 프로그램(파이썬 표준 http.server 만 쓴다).
+
+화면 안에서 자료 넣기 · 처리하기 · 클로드 질문·답 · 답지 · 업로드본 만들기 · 조사표 가져오기를 모두 한다
+(배치 파일 없음). 창을 띄우고 닫히면 끄는 일은 kafa/app.py 가 맡는다.
 
 저장소는 지금의 답지 엑셀(3_답지/답지.xlsx) 그대로다. 화면에서 고친 칸은 그 파일의 같은 칸에 쓰므로
 엑셀로 열어 고쳐도, 화면으로 고쳐도 '업로드본 만들기'는 똑같이 동작한다(kafa/desk.py).
@@ -6,20 +9,24 @@
 보안: 127.0.0.1 에만 열고, 다른 사이트가 이 화면에 요청을 보내지 못하게 Host 와 전용 머리글을
 확인한다. 화면에는 거래처 이름이 나오지만 이 PC 밖으로 나가지 않는다(클로드에게 올리지 않는다).
 
-    kafa-desk screen [--base 폴더] [--port 0] [--no-browser]
+    kafa-app [--base 폴더]                      (바탕화면 아이콘이 부르는 것 — 콘솔 창 없음)
+    kafa-desk screen [--base 폴더] [--port 0] [--no-browser]   (개발용)
 """
 from __future__ import annotations
 
 import json
 import threading
+import time
 from collections import Counter
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 GUARD_HEADER = "X-Kafa"          # 화면이 보내는 머리글 — 다른 사이트의 요청은 이것을 못 붙인다
-MAX_BODY = 5 * 1024 * 1024
+MAX_BODY = 60 * 1024 * 1024        # 위하고 파일·조사표를 화면에서 넣는다(base64)
+APP_NAME = "kafa"
 
 
 class ScreenError(Exception):
@@ -31,9 +38,13 @@ class Ctx:
     base: Path
     config_dir: str | None = None
     lock: threading.Lock = None
+    opener: object = None              # 폴더 열기(테스트에서 바꿔 끼운다)
+    last_ping: float = 0.0             # 화면이 마지막으로 살아 있다고 알린 때(창을 닫으면 끊긴다)
+    started: float = 0.0
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()
+        self.started = self.started or time.time()
 
 
 # ── 답지 읽기·쓰기 ──
@@ -214,7 +225,33 @@ def run_finish(ctx: Ctx) -> dict:
 # ── HTTP ──
 
 def _page() -> bytes:
-    return resources.files("kafa.screen").joinpath("dapji.html").read_bytes()
+    return resources.files("kafa.screen").joinpath("app.html").read_bytes()
+
+
+def _get_routes(ctx: Ctx, query: dict):
+    from kafa.screen import actions as a
+    q = {k: v[0] for k, v in query.items()}
+    return {"/api/state": lambda: sheet_state(ctx),
+            "/api/overview": lambda: a.overview(ctx),
+            "/api/clients": lambda: {"clients": a.clients_overview(ctx)},
+            "/api/files": lambda: {"files": a.waiting_files(ctx, q.get("client", ""))},
+            "/api/claude": lambda: a.claude_state(ctx),
+            "/api/uploads": lambda: {"uploads": a.list_uploads(ctx)}}
+
+
+def _post_routes(ctx: Ctx, body: dict):
+    from kafa.screen import actions as a
+    heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
+             "/api/prepare": lambda: run_prepare(ctx),
+             "/api/finish": lambda: run_finish(ctx),
+             "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", ""))}
+    light = {"/api/folder": lambda: a.add_client_folder(ctx, body.get("client", "")),
+             "/api/upload": lambda: a.save_upload(ctx, body.get("client", ""), body.get("filename", ""),
+                                                  body.get("data", "")),
+             "/api/remove-file": lambda: a.remove_waiting(ctx, body.get("client", ""), body.get("filename", "")),
+             "/api/open": lambda: a.open_folder(ctx, body.get("what", ""), body.get("client", "")),
+             "/api/claude-answer": lambda: a.save_claude_answer(ctx, body.get("text", ""))}
+    return heavy, light
 
 
 def make_handler(ctx: Ctx):
@@ -247,14 +284,19 @@ def make_handler(ctx: Ctx):
         def do_GET(self):
             if not self._host_ok():
                 return self._json(403, {"error": "이 PC 에서만 열 수 있습니다."})
-            if self.path in ("/", "/index.html"):
+            url = urlsplit(self.path)
+            if url.path in ("/", "/index.html"):
                 return self._send(200, _page(), "text/html; charset=utf-8")
-            if self.path == "/api/state":
-                try:
-                    return self._json(200, sheet_state(ctx))
-                except Exception as e:  # noqa: BLE001 — 화면에 그대로 보여 준다
-                    return self._json(500, {"error": _say(e)})
-            return self._json(404, {"error": "없는 주소입니다."})
+            if url.path == "/api/ping":            # 화면이 살아 있다는 신호 + 이미 떠 있는 프로그램 찾기
+                ctx.last_ping = time.time()
+                return self._json(200, {"app": APP_NAME, "base": str(ctx.base)})
+            route = _get_routes(ctx, parse_qs(url.query)).get(url.path)
+            if route is None:
+                return self._json(404, {"error": "없는 주소입니다."})
+            try:
+                return self._json(200, route())
+            except Exception as e:  # noqa: BLE001 — 화면에 그대로 보여 준다
+                return self._json(400 if _known(e) else 500, {"error": _say(e)})
 
         def do_POST(self):
             if not self._host_ok() or self.headers.get(GUARD_HEADER) != "1":
@@ -269,9 +311,13 @@ def make_handler(ctx: Ctx):
                 body = json.loads(self.rfile.read(n) or b"{}") if n else {}
             except json.JSONDecodeError:
                 return self._json(400, {"error": "보낸 내용을 읽지 못했습니다."})
-            route = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
-                     "/api/prepare": lambda: run_prepare(ctx),
-                     "/api/finish": lambda: run_finish(ctx)}.get(self.path)
+            heavy, light = _post_routes(ctx, body)
+            if self.path in light:
+                try:
+                    return self._json(200, light[self.path]())
+                except Exception as e:  # noqa: BLE001
+                    return self._json(400, {"ok": False, "error": _say(e)})
+            route = heavy.get(self.path)
             if route is None:
                 return self._json(404, {"error": "없는 주소입니다."})
             if not ctx.lock.acquire(blocking=False):
@@ -288,18 +334,27 @@ def make_handler(ctx: Ctx):
     return Handler
 
 
-def _say(e: Exception) -> str:
+def _known(e: Exception) -> bool:
     from kafa.desk import DeskError
-    if isinstance(e, (ScreenError, DeskError)):
+    from kafa.screen.actions import ActionError
+    return isinstance(e, (ScreenError, DeskError, ActionError))
+
+
+def _say(e: Exception) -> str:
+    if _known(e):
         return str(e)
+    import logging
+    logging.getLogger("kafa.screen").error("예기치 못한 오류", exc_info=e)   # 이 PC 의 로그 파일에만
     return f"처리 중 문제가 생겼습니다({type(e).__name__}). 화면을 사진으로 찍어 아드님께 보내 주세요."
 
 
-def make_server(base, *, port: int = 0, config_dir: str | None = None) -> ThreadingHTTPServer:
+def make_server(base, *, port: int = 0, config_dir: str | None = None,
+                opener=None) -> ThreadingHTTPServer:
     from kafa.desk import base_dir
-    ctx = Ctx(base=base_dir(base), config_dir=config_dir)
+    ctx = Ctx(base=base_dir(base), config_dir=config_dir, opener=opener)
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(ctx))
     srv.daemon_threads = True
+    srv.kafa_ctx = ctx
     return srv
 
 

@@ -1,0 +1,262 @@
+"""프로그램 화면의 일 — 배치 파일 없이 화면 안에서 하는 것들.
+
+자료 넣기(수임처 폴더에 위하고 파일 넣기) · 폴더 열기 · 클로드 질문·답 · 업로드본 목록 · 조사표 가져오기.
+모두 아버님 kafa 폴더(kafa/desk.py 의 Paths) 안에서만 읽고 쓴다. 거래처·수임처 이름은 이 PC 밖으로
+나가지 않는다(화면은 127.0.0.1 전용).
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+DATA_EXT = (".xlsx", ".xls")
+MAX_FILE = 40 * 1024 * 1024          # 위하고 신용카드 파일 한 개 상한
+
+
+class ActionError(Exception):
+    """화면에 그대로 보여 줄 말."""
+
+
+def _paths(ctx):
+    from kafa.desk import Paths
+    return Paths(ctx.base).ensure()
+
+
+def _client_dir_name(name: str) -> str:
+    from kafa.fetch.plan import safe_name
+    name = (name or "").strip()
+    if not name:
+        raise ActionError("수임처 이름이 비어 있습니다.")
+    safe = safe_name(name)
+    if not safe or safe in (".", ".."):
+        raise ActionError("쓸 수 없는 수임처 이름입니다.")
+    return safe
+
+
+def _waiting(folder: Path) -> list[Path]:
+    if not folder.is_dir():
+        return []
+    return sorted(p for p in folder.iterdir()
+                  if p.is_file() and p.suffix.lower() in DATA_EXT and not p.name.startswith("~$"))
+
+
+# ── 홈 · 수임처 ──
+
+def clients_overview(ctx) -> list[dict]:
+    """수임처 목록 — 조사표에 있는 곳과 받은자료 폴더가 있는 곳을 합친다."""
+    from kafa.config_loader import client_profile, load_clients
+    paths = _paths(ctx)
+    load_clients.cache_clear()
+    registered = set(load_clients(ctx.config_dir).get("clients") or {})
+    folders = {p.name for p in paths.inbox.iterdir() if p.is_dir()}
+    out = []
+    for name in sorted(registered | folders):
+        prof = client_profile(name, ctx.config_dir)
+        kind = "법인" if prof.get("client_type") == "corporate" else "개인"
+        emp = "직원 있음" if prof.get("has_employees", True) else "직원 없음"
+        out.append({"name": name, "registered": name in registered, "profile": f"{kind} · {emp}",
+                    "waiting": len(_waiting(paths.inbox / name))})
+    return out
+
+
+def overview(ctx) -> dict:
+    """홈 화면 — 이번 달 어디까지 왔는지."""
+    from kafa.desk import QUESTION_FILE, find_sheet, read_sheet
+    paths = _paths(ctx)
+    clients = clients_overview(ctx)
+    sheet = find_sheet(paths)
+    sheet_rows = sheet_left = 0
+    if sheet is not None:
+        try:
+            rows = read_sheet(sheet)
+            sheet_rows = len(rows)
+            sheet_left = sum(1 for r in rows if not r["chosen"] and not str(r["exclude"]).strip())
+        except Exception:  # noqa: BLE001 — 답지가 깨져도 홈은 그린다
+            sheet_rows = -1
+    q = paths.claude / QUESTION_FILE
+    return {
+        "base": str(paths.base),
+        "clients": len(clients), "registered": sum(1 for c in clients if c["registered"]),
+        "waiting_files": sum(c["waiting"] for c in clients),
+        "waiting_clients": sum(1 for c in clients if c["waiting"]),
+        "sheet": sheet is not None, "sheet_rows": sheet_rows, "sheet_left": sheet_left,
+        "questions": _question_count(q),
+        "uploads": len(list_uploads(ctx)),
+    }
+
+
+# ── 자료 넣기 ──
+
+def add_client_folder(ctx, name: str) -> dict:
+    paths = _paths(ctx)
+    folder = paths.inbox / _client_dir_name(name)
+    folder.mkdir(parents=True, exist_ok=True)
+    return {"ok": True, "client": folder.name}
+
+
+def save_upload(ctx, client: str, filename: str, data_b64: str) -> dict:
+    """위하고에서 받은 신용카드 파일을 1_받은자료/<수임처>/ 에 넣는다. 같은 이름이 있으면 번호를 붙인다."""
+    paths = _paths(ctx)
+    folder = paths.inbox / _client_dir_name(client)
+    name = Path(str(filename or "").replace("\\", "/")).name
+    if not name or Path(name).suffix.lower() not in DATA_EXT:
+        raise ActionError("위하고에서 받은 엑셀 파일(.xlsx · .xls)만 넣을 수 있습니다.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    if not raw:
+        raise ActionError("빈 파일입니다.")
+    if len(raw) > MAX_FILE:
+        raise ActionError("파일이 너무 큽니다(40MB 넘음).")
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / name
+    n = 2
+    while dest.exists():
+        dest = folder / f"{Path(name).stem} ({n}){Path(name).suffix}"
+        n += 1
+    dest.write_bytes(raw)
+    return {"ok": True, "client": folder.name, "file": dest.name}
+
+
+def remove_waiting(ctx, client: str, filename: str) -> dict:
+    """잘못 넣은 파일 빼기 — 아직 처리하지 않은(받은자료에 있는) 파일만."""
+    paths = _paths(ctx)
+    folder = paths.inbox / _client_dir_name(client)
+    target = folder / Path(str(filename or "")).name
+    if target.parent != folder or not target.is_file() or target.suffix.lower() not in DATA_EXT:
+        raise ActionError("그 파일을 찾지 못했습니다.")
+    target.unlink()
+    return {"ok": True}
+
+
+def waiting_files(ctx, client: str) -> list[dict]:
+    paths = _paths(ctx)
+    return [{"name": p.name, "size": p.stat().st_size,
+             "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M")}
+            for p in _waiting(paths.inbox / _client_dir_name(client))]
+
+
+# ── 폴더 열기 ──
+
+def default_opener(path: Path) -> None:
+    if sys.platform.startswith("win"):
+        os.startfile(str(path))
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+
+
+def open_folder(ctx, what: str, client: str = "") -> dict:
+    paths = _paths(ctx)
+    folders = {"base": paths.base, "inbox": paths.inbox, "claude": paths.claude,
+               "sheets": paths.sheets, "uploads": paths.uploads}
+    if what == "client":
+        target = paths.inbox / _client_dir_name(client)
+        target.mkdir(parents=True, exist_ok=True)
+    elif what in folders:
+        target = folders[what]
+    else:
+        raise ActionError("열 수 없는 폴더입니다.")
+    (ctx.opener or default_opener)(target)
+    return {"ok": True}
+
+
+# ── 클로드 질문 · 답 ──
+
+def _question_count(path: Path) -> int:
+    if not path.exists():
+        return 0
+    try:
+        return len(json.loads(path.read_text(encoding="utf-8")).get("questions") or [])
+    except (ValueError, OSError):
+        return 0
+
+
+def claude_state(ctx) -> dict:
+    """클로드에게 보낼 것 — 질문 파일은 비-PII(업태·종목·품명·유형과 건수뿐)."""
+    from kafa.desk import DONE, PROMPT_FILE, QUESTION_FILE
+    paths = _paths(ctx)
+    prompt = paths.claude / PROMPT_FILE
+    pending = [p.name for p in paths.claude.iterdir()
+               if p.is_file() and p.name not in (QUESTION_FILE, PROMPT_FILE)
+               and p.suffix.lower() in (".json", ".txt")]
+    done = paths.claude / DONE
+    return {"questions": _question_count(paths.claude / QUESTION_FILE),
+            "question_file": QUESTION_FILE,
+            "prompt": prompt.read_text(encoding="utf-8") if prompt.exists() else "",
+            "answers_waiting": len(pending),
+            "answers_done": len(list(done.iterdir())) if done.is_dir() else 0}
+
+
+def save_claude_answer(ctx, text: str) -> dict:
+    """클로드가 준 답(대화창에서 복사한 글 그대로)을 2_클로드 에 넣는다. '처리하기'가 반영한다."""
+    from kafa.desk import extract_answers
+    data = extract_answers(text or "")
+    if data is None or not data.get("answers"):
+        raise ActionError("답을 찾지 못했습니다. 클로드가 준 답 전체({\"answers\": …} 가 들어 있는 부분)를 "
+                          "복사해 붙여넣어 주세요.")
+    paths = _paths(ctx)
+    name = f"클로드_답_{datetime.now().strftime('%Y%m%d-%H%M%S')}.txt"
+    (paths.claude / name).write_text(text, encoding="utf-8")
+    return {"ok": True, "answers": len(data["answers"]), "file": name}
+
+
+# ── 업로드본 ──
+
+def list_uploads(ctx) -> list[dict]:
+    paths = _paths(ctx)
+    out = []
+    for p in sorted(paths.uploads.rglob("*.xls")):
+        rel = p.relative_to(paths.uploads).parts
+        out.append({"client": rel[0] if len(rel) > 2 else "", "period": rel[1] if len(rel) > 2 else "",
+                    "name": p.name,
+                    "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M")})
+    out.sort(key=lambda u: u["mtime"], reverse=True)
+    return out
+
+
+# ── 조사표 가져오기 ──
+
+def import_survey(ctx, filename: str, data_b64: str) -> dict:
+    """아버님이 채운 수임처 조사표(엑셀) → 수임처 속성(~/.kafa/clients.yaml). 받은자료 폴더도 만든다."""
+    from kafa.clients import merge_profiles, parse_template
+    from kafa.clients_cli import _existing, _out_path, _save
+    suffix = Path(str(filename or "")).suffix.lower()
+    if suffix not in DATA_EXT:
+        raise ActionError("조사표 엑셀 파일(.xlsx · .xls)을 골라 주세요.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise ActionError("파일을 읽지 못했습니다.") from e
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / f"조사표{suffix}"
+        src.write_bytes(raw)
+        issues: list = []
+        try:
+            profiles = parse_template(src, issues=issues)
+        except Exception as e:
+            raise ActionError("조사표를 읽지 못했습니다. 보내 드린 조사표 양식인지 확인해 주세요.") from e
+    if not profiles:
+        raise ActionError("조사표에서 읽은 수임처가 없습니다(이름 칸이 비어 있는지 확인).")
+    dest = _out_path(None)
+    defaults, existing = _existing(dest)
+    _save(dest, merge_profiles(existing, profiles), defaults)
+    paths = _paths(ctx)
+    for name in profiles:
+        (paths.inbox / name).mkdir(parents=True, exist_ok=True)
+
+    def n(key, val):
+        return sum(1 for p in profiles.values() if p.get(key) == val)
+
+    return {"ok": True, "clients": len(profiles),
+            "individual": n("client_type", "individual"), "corporate": n("client_type", "corporate"),
+            "employees": n("has_employees", True), "no_employees": n("has_employees", False),
+            "issues": len(issues)}

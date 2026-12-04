@@ -35,6 +35,9 @@ kafa-lookup = "kafa.lookup.cli:main"
 kafa-ask = "kafa.ask_cli:main"
 kafa-desk = "kafa.desk_cli:main"
 
+[project.gui-scripts]
+kafa-app = "kafa.app:main"        # Windows: 콘솔 창 없이 뜨는 kafa-app.exe — 바탕화면 'kafa 세무' 아이콘이 부른다
+
 [tool.setuptools.packages.find]
 include = ["kafa*"]
 
