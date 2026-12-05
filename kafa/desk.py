@@ -586,19 +586,11 @@ def finish(base=None, *, config_dir: str | None = None) -> FinishReport:
 
 # ── 처음 한 번: 폴더·실행 아이콘 ──
 
-_BAT = """@echo off
-chcp 65001 > nul
-set PYTHONUTF8=1
-cd /d "%~dp0"
-"{python}" -m kafa.desk_cli {cmd} --base "%~dp0."
-echo.
-pause
-"""
 
 
 def setup(base=None, *, import_db=None, import_clients=None, python: str | None = None,
           force: bool = False) -> list[str]:
-    """폴더를 만들고, 아드님 PC 의 처리 이력·수임처 속성을 옮기고, 더블클릭 아이콘(.bat)을 만든다."""
+    """폴더를 만들고, 아드님 PC 의 처리 이력·수임처 속성을 옮긴다(실행은 kafa-app — 배치 파일 없음)."""
     from kafa.config_loader import load_clients, local_clients_path
     from kafa.store.db import VoucherStore
 
@@ -635,11 +627,7 @@ def setup(base=None, *, import_db=None, import_clients=None, python: str | None 
         for cid in clients:
             (paths.inbox / cid).mkdir(exist_ok=True)
         notes.append(f"받은자료 폴더: 수임처 {len(clients)}곳")
-    py = python or sys.executable
-    for name, cmd in (("처리하기.bat", "prepare"), ("업로드본_만들기.bat", "finish"),
-                      ("답지_화면.bat", "screen")):
-        (paths.base / name).write_text(_BAT.format(python=py, cmd=cmd), encoding="utf-8",
-                                       newline="\r\n")
-    notes.append("실행 아이콘: 답지_화면.bat(처리하기·답지·업로드본을 한 화면에서) · "
-                 "처리하기.bat · 업로드본_만들기.bat")
+    # 배치 파일은 만들지 않는다 — 모든 일은 프로그램(kafa-app) 화면 안에서 한다(decisions 2026-12-04).
+    notes.append("실행: 바탕화면 'kafa 세무' 아이콘(만들기: kafa-app --make-shortcut). "
+                 "자료 넣기 · 처리하기 · 답지 · 업로드본을 모두 그 화면에서 합니다")
     return notes

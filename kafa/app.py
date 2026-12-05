@@ -1,0 +1,166 @@
+"""kafa 프로그램 실행기 — 바탕화면 아이콘이 부르는 것(콘솔 창·배치 파일 없음).
+
+    kafa-app [--base 폴더] [--port 8765] [--no-window]
+    kafa-app --make-shortcut          바탕화면에 'kafa 세무' 아이콘을 만든다(Windows)
+
+- 이미 떠 있으면(같은 포트에 kafa 가 있으면) 새로 띄우지 않고 창만 다시 연다.
+- 창은 Edge(없으면 Chrome)의 앱 창 모드로 연다 — 주소창 없는 프로그램 창. 둘 다 없으면 기본 브라우저.
+- 창을 닫으면 화면의 신호(/api/ping)가 끊기고, 잠시 뒤 프로그램이 스스로 꺼진다.
+- 콘솔이 없으니 문제는 kafa 폴더의 _내부/kafa-app.log 에 남긴다(거래처 이름은 쓰지 않는다).
+
+[project.gui-scripts] 의 kafa-app 은 Windows 에서 콘솔 없이 뜨는 kafa-app.exe 가 된다.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+DEFAULT_PORT = 8765
+IDLE_SECONDS = 90          # 창을 닫은 뒤 이만큼 신호가 없으면 끈다
+FIRST_SECONDS = 600        # 창이 끝내 안 열려 신호가 한 번도 없으면 이만큼 뒤에 끈다
+SHORTCUT_NAME = "kafa 세무"
+
+log = logging.getLogger("kafa.app")
+
+
+def find_running(port: int, timeout: float = 1.0) -> dict | None:
+    """그 포트에 이미 kafa 프로그램이 떠 있으면 그 정보를, 아니면 None."""
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/ping")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.loads(r.read() or b"{}")
+        return data if data.get("app") == "kafa" else None
+    except (OSError, ValueError):
+        return None
+
+
+def should_stop(now: float, started: float, last_ping: float, *,
+                idle: float = IDLE_SECONDS, first: float = FIRST_SECONDS) -> bool:
+    """끌 때인가 — 신호가 있다가 끊겼거나, 처음부터 한 번도 없었거나."""
+    if last_ping:
+        return now - last_ping > idle
+    return now - started > first
+
+
+def _app_browsers() -> list[Path]:
+    env = os.environ
+    roots = [env.get("ProgramFiles(x86)"), env.get("ProgramFiles"), env.get("LOCALAPPDATA")]
+    rel = [r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"]
+    return [Path(root) / r for r in rel for root in roots if root]
+
+
+def open_window(url: str) -> str:
+    """프로그램 창을 연다. 어떻게 열었는지 돌려준다(기록용)."""
+    if sys.platform.startswith("win"):
+        for exe in _app_browsers():
+            if exe.exists():
+                subprocess.Popen([str(exe), f"--app={url}", "--start-maximized"])
+                return exe.stem
+    webbrowser.open(url)
+    return "browser"
+
+
+def _setup_log(base: Path) -> None:
+    """콘솔이 없으니 kafa 폴더의 _내부/kafa-app.log 에 남긴다(화면 서버의 예기치 못한 오류 포함)."""
+    target = base / "_내부" / "kafa-app.log"
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        handler = logging.FileHandler(target, encoding="utf-8")
+    except OSError:
+        return
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    for name in ("kafa.app", "kafa.screen"):
+        lg = logging.getLogger(name)
+        lg.setLevel(logging.INFO)
+        if not any(getattr(h, "baseFilename", None) == handler.baseFilename for h in lg.handlers):
+            lg.addHandler(handler)
+
+
+def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open_window,
+        idle: float = IDLE_SECONDS, first: float = FIRST_SECONDS, ready=None) -> int:
+    """프로그램을 띄우고 창이 닫혀 끝날 때까지 돈다."""
+    from kafa.desk import base_dir
+    from kafa.screen.server import make_server
+
+    base = base_dir(base)
+    _setup_log(base)
+    running = find_running(port)
+    if running is not None:
+        log.info("이미 떠 있음 — 창만 다시 연다")
+        if window:
+            opener(f"http://127.0.0.1:{port}/")
+        return 0
+    try:
+        srv = make_server(base, port=port)
+    except OSError:                       # 다른 프로그램이 그 포트를 쓰고 있다 — 빈 포트로
+        srv = make_server(base, port=0)
+    ctx = srv.kafa_ctx
+    url = f"http://127.0.0.1:{srv.server_address[1]}/"
+    log.info("시작 %s", url)
+
+    def watchdog():
+        while True:
+            time.sleep(min(5.0, idle / 3))
+            if should_stop(time.time(), ctx.started, ctx.last_ping, idle=idle, first=first):
+                log.info("창이 닫혀 끝냄")
+                srv.shutdown()
+                return
+
+    threading.Thread(target=watchdog, daemon=True).start()
+    if window:
+        threading.Timer(0.3, lambda: log.info("창: %s", opener(url))).start()
+    if ready is not None:
+        ready(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
+
+
+def make_shortcut(base=None) -> Path:
+    """바탕화면에 'kafa 세무' 아이콘(콘솔 없는 kafa-app.exe)을 만든다. Windows 전용."""
+    if not sys.platform.startswith("win"):
+        raise SystemExit("바탕화면 아이콘은 Windows 에서만 만듭니다.")
+    scripts = Path(sys.executable).parent
+    target = scripts / "kafa-app.exe"
+    if not target.exists():
+        raise SystemExit(f"kafa-app.exe 가 없습니다: {target} — pip install -e . 를 다시 해 주세요.")
+    args = f'--base "{Path(base).expanduser()}"' if base else ""
+    ps = (
+        "$d=[Environment]::GetFolderPath('Desktop');"
+        f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d '{SHORTCUT_NAME}.lnk'));"
+        f"$s.TargetPath='{target}';$s.Arguments='{args}';$s.WorkingDirectory='{Path.home()}';"
+        "$s.Description='kafa 세무 업무';$s.Save();Write-Output (Join-Path $d '" + SHORTCUT_NAME + ".lnk')"
+    )
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                         capture_output=True, text=True, check=True)
+    return Path(out.stdout.strip())
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="kafa-app", description="kafa 세무 업무 프로그램")
+    ap.add_argument("--base", default=None, help="kafa 폴더(기본: 홈 폴더의 kafa)")
+    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
+    ap.add_argument("--no-window", action="store_true", help="창을 열지 않는다(시험용)")
+    ap.add_argument("--make-shortcut", action="store_true", help="바탕화면 아이콘 만들기(Windows)")
+    args = ap.parse_args(argv)
+    if args.make_shortcut:
+        print(f"바탕화면 아이콘: {make_shortcut(args.base)}")
+        return 0
+    return run(args.base, port=args.port, window=not args.no_window)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

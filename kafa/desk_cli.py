@@ -1,9 +1,9 @@
-"""kafa-desk — 아버님 PC 에서 더블클릭으로 쓰는 명령(처리하기.bat / 업로드본_만들기.bat 가 부른다).
+"""kafa-desk — 아버님 PC 흐름의 명령판(개발·점검용). 아버님은 프로그램 창(kafa-app)만 쓴다 — 배치 파일 없음.
 
-    kafa-desk setup   [--base 폴더] [--import-db kafa.db] [--import-clients clients.yaml]
+    kafa-desk setup   [--base 폴더] [--import-db kafa.db] [--import-clients clients.yaml]   폴더 만들기·이력 옮기기
     kafa-desk prepare [--base 폴더]   처리하기 — 답지·클로드 질문 파일 만들기(클로드 답이 있으면 먼저 반영)
     kafa-desk finish  [--base 폴더]   업로드본 만들기 — 답지의 계정으로 업로드본, 답은 이력에 쌓기
-    kafa-desk screen  [--base 폴더]   답지 화면 — 브라우저로 답지를 보고 고친다(엑셀 대신)
+    kafa-desk screen  [--base 폴더]   프로그램 화면을 콘솔에서 띄우기(주소가 보인다)
 
 쓰는 법: docs/desk.md
 """
@@ -65,7 +65,7 @@ def _setup(args) -> int:
     for line in setup(args.base, import_db=args.import_db, import_clients=args.import_clients,
                       force=args.force):
         print(line)
-    print("\n이제 '1_받은자료/<수임처>' 폴더에 위하고 신용카드 파일을 넣고 '처리하기.bat'을 누르세요.")
+    print("\n이제 바탕화면 'kafa 세무'(kafa-app)를 열어 '자료 넣기'에서 위하고 신용카드 파일을 넣으세요.")
     return 0
 
 

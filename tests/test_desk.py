@@ -172,7 +172,7 @@ def test_finish_without_sheet_says_what_to_do(tmp_path):
 
 # ── 처음 한 번 ──
 
-def test_setup_makes_folders_launchers_and_imports(tmp_path):
+def test_setup_makes_folders_and_imports_without_batch_files(tmp_path):
     from kafa.store.db import VoucherStore
     src_db = tmp_path / "kafa.db"
     store = VoucherStore(src_db)
@@ -186,11 +186,7 @@ def test_setup_makes_folders_launchers_and_imports(tmp_path):
     notes = setup(b, import_db=src_db, import_clients=src_clients, python=r"C:\Python312\python.exe")
     assert (b / "_내부" / "kafa.db").exists()
     assert (b / "1_받은자료" / "고객A").is_dir() and (b / "1_받은자료" / "고객B").is_dir()
-    bat = (b / "처리하기.bat").read_bytes()
-    assert b"\r\n" in bat and br"C:\Python312\python.exe" in bat
-    assert b"kafa.desk_cli prepare" in bat and b"chcp 65001" in bat
-    assert b"kafa.desk_cli finish" in (b / "업로드본_만들기.bat").read_bytes()
-    assert b"kafa.desk_cli screen" in (b / "답지_화면.bat").read_bytes()
+    assert not list(b.glob("*.bat"))                  # 배치 파일은 만들지 않는다 — 프로그램(kafa-app)에서 한다
     from kafa.config_loader import client_profile
     assert client_profile("고객A")["client_type"] == "individual"
     assert any("수임처 2곳" in n for n in notes)

@@ -50,11 +50,11 @@ USB 나 같은 사무실 공유 폴더로 옮기고, 아래 5번에서 `setup --
 4. 테스트(합성 데이터만 쓴다): C:\kafa-app 에서
    $env:PYTHONUTF8=1; C:\kafa-app\.venv\Scripts\python -m pytest -q
    마지막 줄(몇 개 통과)만 보고한다.
-5. 아버님 폴더와 실행 아이콘:
+5. 아버님 폴더:
    $env:PYTHONUTF8=1
    C:\kafa-app\.venv\Scripts\python -m kafa.desk_cli setup
-   %USERPROFILE%\kafa 에 1_받은자료·2_클로드·3_답지·4_업로드본·_내부 폴더와
-   답지_화면.bat · 처리하기.bat · 업로드본_만들기.bat 이 생겼는지 이름만 확인한다.
+   %USERPROFILE%\kafa 에 1_받은자료·2_클로드·3_답지·4_업로드본·_내부 폴더가 생겼는지 이름만 확인한다
+   (배치 파일은 만들지 않는다 — 모든 일은 프로그램 창에서 한다).
 6. 수임처 속성 — 아버님이 채운 조사표 엑셀에서 만든다(파일은 열지 말고 경로만 넘긴다):
    C:\kafa-app\.venv\Scripts\python -m kafa.clients_cli import "<조사표 경로>"
    출력의 건수 줄(수임처 N곳, 개인/법인, 직원 있음/없음, 메모 N곳)만 보고한다.
@@ -64,19 +64,20 @@ USB 나 같은 사무실 공유 폴더로 옮기고, 아래 5번에서 `setup --
 7. 수임처별 받은자료 폴더 만들기(조사표의 수임처 이름 그대로 — 처리할 때 이 이름으로 수임처를 찾는다).
    이름은 출력하지 말고 개수만 출력하게 해서 실행한다:
    C:\kafa-app\.venv\Scripts\python -c "from pathlib import Path; from kafa.config_loader import load_clients; b=Path.home()/'kafa'/'1_받은자료'; cs=list(load_clients()['clients']); [(b/c).mkdir(parents=True, exist_ok=True) for c in cs]; print(len(cs))"
-8. 바탕화면 바로가기: [Environment]::GetFolderPath('Desktop') 에 답지_화면 · 처리하기 · 업로드본_만들기
-   세 개의 바로가기(.lnk)를 만든다. 대상은 %USERPROFILE%\kafa\<이름>.bat, 시작 위치는 %USERPROFILE%\kafa.
-9. 화면 동작 확인(아직 받은 자료가 없어서 실명이 나오지 않는다):
-   C:\kafa-app\.venv\Scripts\python -m kafa.desk_cli screen --no-browser --port 8765 를 백그라운드로 띄우고
-   Invoke-RestMethod http://127.0.0.1:8765/api/state 의 응답에서 sheet 값이 비어 있는지(null)만 확인한 뒤
-   그 프로세스를 끈다.
+8. 바탕화면 아이콘: C:\kafa-app\.venv\Scripts\kafa-app.exe --make-shortcut
+   바탕화면에 'kafa 세무' 아이콘이 생겼는지 확인한다(콘솔 창 없이 프로그램 창을 연다).
+9. 프로그램 동작 확인(아직 받은 자료가 없어서 실명이 나오지 않는다):
+   Start-Process C:\kafa-app\.venv\Scripts\kafa-app.exe -ArgumentList "--no-window","--port","8765" 로 띄우고,
+   3초 뒤 Invoke-RestMethod http://127.0.0.1:8765/api/ping 의 app 값이 "kafa" 인지,
+   Invoke-RestMethod http://127.0.0.1:8765/api/state 의 sheet 값이 비어 있는지(null)만 확인한 뒤
+   그 kafa-app 프로세스를 끈다.
 
 ## 마지막 보고 (이 형식으로, 실명 없이)
 - 파이썬 버전 / git 버전 / 설치 위치
 - 테스트: N개 통과
 - 조사표: 수임처 N곳 (개인 a / 법인 b, 직원 있음 c / 없음 d), 식대 계정 지정 결과
-- 받은자료 폴더 N개, 실행 아이콘 3개, 바탕화면 바로가기 3개
-- 화면 확인: 정상 / 문제(오류 마지막 줄)
+- 받은자료 폴더 N개, 바탕화면 'kafa 세무' 아이콘
+- 프로그램 확인: 정상 / 문제(오류 마지막 줄)
 ```
 
 ## 업데이트 프롬프트
@@ -86,7 +87,8 @@ C:\kafa-app 의 kafa 프로그램을 최신으로 올려 줘. 세무 자료 파�
 1. git -C C:\kafa-app pull
 2. C:\kafa-app\.venv\Scripts\python -m pip install -e "C:\kafa-app[dev]"
 3. $env:PYTHONUTF8=1; C:\kafa-app 에서 C:\kafa-app\.venv\Scripts\python -m pytest -q — 마지막 줄만 보고
-4. C:\kafa-app\.venv\Scripts\python -m kafa.desk_cli setup — 실행 아이콘을 새로 쓴다(아버님 폴더와 처리 이력은 그대로)
+4. C:\kafa-app\.venv\Scripts\kafa-app.exe --make-shortcut — 바탕화면 아이콘을 새로 쓴다(아버님 폴더와 처리 이력은 그대로).
+   %USERPROFILE%\kafa 에 예전 .bat 파일(처리하기·업로드본_만들기·답지_화면)이 남아 있으면 지운다 — 이제 쓰지 않는다.
 실패하면 오류 마지막 줄만 보고하고 멈춰.
 ```
 
@@ -97,6 +99,6 @@ C:\kafa-app 의 kafa 프로그램을 최신으로 올려 줘. 세무 자료 파�
 - **식당 식대**: 통화에서 들은 '식대를 접대비로 넣는 식당'은 아버님 PC 에서 한 곳씩 지정한다(아드님).
   `C:\kafa-app\.venv\Scripts\python -m kafa.clients_cli meal 접대비 --client "이름"`
   화물차·음식점 표시도 같은 방식: `… kafa.clients_cli flag 화물차 --client "이름"`
-- **첫 시험**: 한 수임처 파일로 답지_화면 → 처리하기 → 확정 몇 건까지만. **업로드본 만들기**는 실제 운영 때
+- **첫 시험**: 바탕화면 'kafa 세무' → 자료 넣기(한 수임처 파일) → 처리하기 → 답지에서 확정 몇 건까지만. **업로드본 만들기**는 실제 운영 때
   누른다(누르면 받은자료 원본이 보관함으로 옮겨지고 답이 처리 이력에 쌓인다).
 - 설치한 뒤로는 **아버님 PC 가 원본**이다. 아드님 Mac 에서 같은 달을 따로 처리하지 않는다(이력이 갈라진다).
