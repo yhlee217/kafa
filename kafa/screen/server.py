@@ -298,6 +298,9 @@ def make_handler(ctx: Ctx):
             url = urlsplit(self.path)
             if url.path in ("/", "/index.html"):
                 return self._send(200, _page(), "text/html; charset=utf-8")
+            if url.path == "/favicon.ico":         # 창 · 작업 표시줄 아이콘(바탕화면 아이콘과 같은 모양)
+                return self._send(200, resources.files("kafa.screen").joinpath("kafa.ico").read_bytes(),
+                                  "image/x-icon")
             if url.path == "/api/ping":            # 화면이 살아 있다는 신호 + 이미 떠 있는 프로그램 찾기
                 ctx.last_ping = time.time()
                 return self._json(200, {"app": APP_NAME, "base": str(ctx.base)})

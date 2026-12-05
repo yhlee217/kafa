@@ -129,24 +129,133 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
     return 0
 
 
-def make_shortcut(base=None) -> Path:
-    """바탕화면에 'kafa 세무' 아이콘(콘솔 없는 kafa-app.exe)을 만든다. Windows 전용."""
+ICON = Path(__file__).resolve().parent / "screen" / "kafa.ico"   # 화면 로고와 같은 모양(tools/make_icon.py)
+
+
+def _ps(text) -> str:
+    """PowerShell 작은따옴표 문자열 — 안의 ' 는 '' 로(이름에 ' 가 있는 사용자 폴더도 안전하게)."""
+    return "'" + str(text).replace("'", "''") + "'"
+
+
+# 바로가기(.lnk)를 유니코드로 쓰고 읽는 Windows 기본 기능(IShellLinkW) — WScript.Shell 은 시스템 코드페이지로
+# 저장해서 코드페이지 밖 글자가 '?' 로 깨진다(영문 Windows 의 한글 경로 등). PowerShell 이 그 자리에서 컴파일한다.
+_LNK_CS = r"""
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+namespace KafaLnk {
+  [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IShellLinkW {
+    void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c, IntPtr fd, uint fl);
+    void GetIDList(out IntPtr p);
+    void SetIDList(IntPtr p);
+    void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int c);
+    void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int c);
+    void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int c);
+    void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetHotkey(out short k);
+    void SetHotkey(short k);
+    void GetShowCmd(out int c);
+    void SetShowCmd(int c);
+    void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int c, out int i);
+    void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string s, int i);
+    void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string s, uint r);
+    void Resolve(IntPtr h, uint f);
+    void SetPath([MarshalAs(UnmanagedType.LPWStr)] string s);
+  }
+  [ComImport, Guid("00021401-0000-0000-C000-000000000046")] class CShellLink {}
+  public static class Lnk {
+    public static void Write(string path, string target, string args, string dir, string icon, string desc) {
+      IShellLinkW l = (IShellLinkW)new CShellLink();
+      l.SetPath(target); l.SetArguments(args); l.SetWorkingDirectory(dir);
+      l.SetIconLocation(icon, 0); l.SetDescription(desc);
+      ((IPersistFile)l).Save(path, true);
+    }
+    public static string[] Read(string path) {
+      IShellLinkW l = (IShellLinkW)new CShellLink();
+      ((IPersistFile)l).Load(path, 0);
+      StringBuilder t = new StringBuilder(1024), a = new StringBuilder(4096), i = new StringBuilder(1024);
+      int n;
+      l.GetPath(t, t.Capacity, IntPtr.Zero, 0);
+      l.GetArguments(a, a.Capacity);
+      l.GetIconLocation(i, i.Capacity, out n);
+      return new string[] { t.ToString(), a.ToString(), i.ToString() + "," + n };
+    }
+  }
+}
+"""
+
+
+def lnk_type_script() -> str:
+    """PowerShell 에 KafaLnk 형식을 들인다(here-string — 닫는 '@ 는 줄 맨 앞)."""
+    return "Add-Type -TypeDefinition @'" + _LNK_CS + "'@"
+
+
+def shortcut_script(*, target: Path, arguments: str, workdir: Path, icon: Path,
+                    desktop: Path | None = None) -> str:
+    """바로가기를 만드는 PowerShell 글(run_powershell 이 감싼다). 바탕화면을 안 주면 실제 바탕화면(OneDrive 포함)."""
+    where = _ps(desktop) if desktop else "[Environment]::GetFolderPath('Desktop')"
+    return "\n".join([
+        lnk_type_script(),
+        f"$p = Join-Path {where} {_ps(SHORTCUT_NAME + '.lnk')}",
+        f"[KafaLnk.Lnk]::Write($p, {_ps(target)}, {_ps(arguments)}, {_ps(workdir)}, {_ps(icon)}, 'kafa')",
+        "[IO.File]::WriteAllText($out, $p, $utf8)",
+    ])
+
+
+class ShortcutError(RuntimeError):
+    """PowerShell 이 바로가기를 못 만든 이유(화면 · setup 출력에 그대로)."""
+
+
+def run_powershell(body: str) -> str:
+    """PowerShell 을 돌려 $out 파일에 쓴 결과를 돌려준다.
+
+    한글 · 공백 · 따옴표가 섞여도 깨지지 않게 글은 -EncodedCommand(UTF-16) 로 넘기고, 결과와 오류는 콘솔
+    인코딩을 거치지 않도록 임시 파일(UTF-8)로 받는다. 실패하면 ShortcutError.
+    """
+    import base64
+    import tempfile
+    fd, out = tempfile.mkstemp(prefix="kafa-ps-", suffix=".txt")
+    os.close(fd)
+    script = "\n".join([
+        "$ErrorActionPreference = 'Stop'",
+        f"$out = {_ps(out)}",
+        "$utf8 = New-Object Text.UTF8Encoding $false",
+        "try {", body,
+        "} catch { [IO.File]::WriteAllText($out, 'ERR:' + $_.Exception.Message, $utf8); exit 1 }",
+    ])
+    enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    try:
+        proc = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
+                              capture_output=True, text=True, errors="replace", check=False)
+        text = Path(out).read_text(encoding="utf-8").replace("\ufeff", "").strip()
+    finally:
+        Path(out).unlink(missing_ok=True)
+    if proc.returncode or text.startswith("ERR:"):
+        why = text[4:].strip() if text.startswith("ERR:") else (proc.stderr or "").strip()[-300:]
+        raise ShortcutError(why or f"PowerShell 종료 코드 {proc.returncode}")
+    return text
+
+
+def make_shortcut(base=None, *, desktop=None, target=None) -> Path:
+    """바탕화면에 'kafa 세무' 아이콘(콘솔 없는 kafa-app.exe, kafa 아이콘)을 만든다. Windows 전용.
+
+    desktop 을 안 주면 환경변수 KAFA_DESKTOP, 그것도 없으면 실제 바탕화면(테스트는 KAFA_DESKTOP 로 막는다).
+    이미 있으면 새로 쓴다.
+    """
     if not sys.platform.startswith("win"):
         raise SystemExit("바탕화면 아이콘은 Windows 에서만 만듭니다.")
-    scripts = Path(sys.executable).parent
-    target = scripts / "kafa-app.exe"
+    target = Path(target) if target else Path(sys.executable).parent / "kafa-app.exe"
     if not target.exists():
         raise SystemExit(f"kafa-app.exe 가 없습니다: {target} — pip install -e . 를 다시 해 주세요.")
+    desktop = desktop or os.environ.get("KAFA_DESKTOP") or None
     args = f'--base "{Path(base).expanduser()}"' if base else ""
-    ps = (
-        "$d=[Environment]::GetFolderPath('Desktop');"
-        f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d '{SHORTCUT_NAME}.lnk'));"
-        f"$s.TargetPath='{target}';$s.Arguments='{args}';$s.WorkingDirectory='{Path.home()}';"
-        "$s.Description='kafa 세무 업무';$s.Save();Write-Output (Join-Path $d '" + SHORTCUT_NAME + ".lnk')"
-    )
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                         capture_output=True, text=True, check=True)
-    return Path(out.stdout.strip())
+    out = run_powershell(shortcut_script(target=target, arguments=args, workdir=Path.home(), icon=ICON,
+                                         desktop=Path(desktop) if desktop else None))
+    return Path(out)
 
 
 def main(argv: list[str] | None = None) -> int:

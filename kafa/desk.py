@@ -589,8 +589,11 @@ def finish(base=None, *, config_dir: str | None = None) -> FinishReport:
 
 
 def setup(base=None, *, import_db=None, import_clients=None, python: str | None = None,
-          force: bool = False) -> list[str]:
-    """폴더를 만들고, 아드님 PC 의 처리 이력·수임처 속성을 옮긴다(실행은 kafa-app — 배치 파일 없음)."""
+          force: bool = False, shortcut: bool | None = None) -> list[str]:
+    """폴더를 만들고, 아드님 PC 의 처리 이력·수임처 속성을 옮기고, 바탕화면 'kafa 세무' 아이콘을 만든다.
+
+    shortcut: None 이면 Windows 에서만 만든다(실행은 kafa-app — 배치 파일 없음).
+    """
     from kafa.config_loader import load_clients, local_clients_path
     from kafa.store.db import VoucherStore
 
@@ -628,6 +631,18 @@ def setup(base=None, *, import_db=None, import_clients=None, python: str | None 
             (paths.inbox / cid).mkdir(exist_ok=True)
         notes.append(f"받은자료 폴더: 수임처 {len(clients)}곳")
     # 배치 파일은 만들지 않는다 — 모든 일은 프로그램(kafa-app) 화면 안에서 한다(decisions 2026-12-04).
-    notes.append("실행: 바탕화면 'kafa 세무' 아이콘(만들기: kafa-app --make-shortcut). "
-                 "자료 넣기 · 처리하기 · 답지 · 업로드본을 모두 그 화면에서 합니다")
+    if shortcut is None:
+        shortcut = sys.platform.startswith("win")
+    if shortcut:
+        notes.append(_make_shortcut_note(base))
+    notes.append("실행: 바탕화면 'kafa 세무' 아이콘. 자료 넣기 · 처리하기 · 답지 · 업로드본을 모두 그 화면에서 합니다")
     return notes
+
+
+def _make_shortcut_note(base) -> str:
+    """바탕화면 아이콘을 만들고 한 줄로 알린다. 못 만들어도 setup 은 계속한다."""
+    from kafa.app import make_shortcut
+    try:
+        return f"바탕화면 아이콘: {make_shortcut(base)}"
+    except (SystemExit, OSError, RuntimeError) as e:        # RuntimeError: kafa.app.ShortcutError
+        return f"바탕화면 아이콘: 못 만들었습니다({e}) — kafa-app --make-shortcut 으로 다시"
