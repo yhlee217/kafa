@@ -139,30 +139,59 @@ def _ps(text) -> str:
 
 def shortcut_script(*, target: Path, arguments: str, workdir: Path, icon: Path,
                     desktop: Path | None = None) -> str:
-    """바로가기를 만드는 PowerShell 글. 바탕화면을 안 주면 그 사용자의 실제 바탕화면(OneDrive 포함)."""
+    """바로가기를 만드는 PowerShell 글(run_powershell 이 감싼다). 바탕화면을 안 주면 실제 바탕화면(OneDrive 포함).
+
+    WScript.Shell 은 시스템 코드페이지 밖 글자(예: 영문 Windows 의 '세무')가 든 이름으로 저장하지 못해서
+    임시 영문 이름으로 만든 뒤 옮긴다.
+    """
     where = _ps(desktop) if desktop else "[Environment]::GetFolderPath('Desktop')"
     return "\n".join([
-        "$ErrorActionPreference = 'Stop'",
-        "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false",
         f"$p = Join-Path {where} {_ps(SHORTCUT_NAME + '.lnk')}",
-        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($p)",
+        "$tmp = Join-Path ([IO.Path]::GetTempPath()) ('kafa-' + [guid]::NewGuid().ToString('N') + '.lnk')",
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($tmp)",
         f"$s.TargetPath = {_ps(target)}",
         f"$s.Arguments = {_ps(arguments)}",
         f"$s.WorkingDirectory = {_ps(workdir)}",
         f"$s.IconLocation = {_ps(f'{icon},0')}",
-        "$s.Description = 'kafa 세무 업무'",
+        "$s.Description = 'kafa'",
         "$s.Save()",
-        "Write-Output $p",
+        "Move-Item -LiteralPath $tmp -Destination $p -Force",
+        "[IO.File]::WriteAllText($out, $p, $utf8)",
     ])
 
 
-def run_powershell(script: str) -> str:
-    """한글·공백·따옴표가 섞여도 깨지지 않게 -EncodedCommand(UTF-16) 로 넘기고 UTF-8 로 받는다."""
+class ShortcutError(RuntimeError):
+    """PowerShell 이 바로가기를 못 만든 이유(화면 · setup 출력에 그대로)."""
+
+
+def run_powershell(body: str) -> str:
+    """PowerShell 을 돌려 $out 파일에 쓴 결과를 돌려준다.
+
+    한글 · 공백 · 따옴표가 섞여도 깨지지 않게 글은 -EncodedCommand(UTF-16) 로 넘기고, 결과와 오류는 콘솔
+    인코딩을 거치지 않도록 임시 파일(UTF-8)로 받는다. 실패하면 ShortcutError.
+    """
     import base64
+    import tempfile
+    fd, out = tempfile.mkstemp(prefix="kafa-ps-", suffix=".txt")
+    os.close(fd)
+    script = "\n".join([
+        "$ErrorActionPreference = 'Stop'",
+        f"$out = {_ps(out)}",
+        "$utf8 = New-Object Text.UTF8Encoding $false",
+        "try {", body,
+        "} catch { [IO.File]::WriteAllText($out, 'ERR:' + $_.Exception.Message, $utf8); exit 1 }",
+    ])
     enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
-                         capture_output=True, encoding="utf-8", errors="replace", check=True)
-    return out.stdout.replace("\ufeff", "").strip()
+    try:
+        proc = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
+                              capture_output=True, text=True, errors="replace")
+        text = Path(out).read_text(encoding="utf-8").replace("\ufeff", "").strip()
+    finally:
+        Path(out).unlink(missing_ok=True)
+    if proc.returncode or text.startswith("ERR:"):
+        why = text[4:].strip() if text.startswith("ERR:") else (proc.stderr or "").strip()[-300:]
+        raise ShortcutError(why or f"PowerShell 종료 코드 {proc.returncode}")
+    return text
 
 
 def make_shortcut(base=None, *, desktop=None, target=None) -> Path:
@@ -180,7 +209,7 @@ def make_shortcut(base=None, *, desktop=None, target=None) -> Path:
     args = f'--base "{Path(base).expanduser()}"' if base else ""
     out = run_powershell(shortcut_script(target=target, arguments=args, workdir=Path.home(), icon=ICON,
                                          desktop=Path(desktop) if desktop else None))
-    return Path(out.splitlines()[-1].strip()) if out else Path(desktop or "~") / f"{SHORTCUT_NAME}.lnk"
+    return Path(out)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -2,10 +2,8 @@
 
 진짜 바탕화면은 건드리지 않는다(conftest 가 KAFA_DESKTOP 을 임시 폴더로 막는다).
 """
-import base64
 import json
 import struct
-import subprocess
 import sys
 import threading
 import urllib.request
@@ -80,15 +78,15 @@ def test_not_windows_says_so():
 
 
 def _read_lnk(path: Path) -> dict:
-    script = "\n".join([
-        "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false",
-        f"$s = (New-Object -ComObject WScript.Shell).CreateShortcut({kapp._ps(path)})",
-        ("[pscustomobject]@{t=$s.TargetPath; a=$s.Arguments; i=$s.IconLocation; w=$s.WorkingDirectory}"
-         " | ConvertTo-Json -Compress")])
-    enc = base64.b64encode(script.encode("utf-16-le")).decode()
-    out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
-                         capture_output=True, encoding="utf-8", check=True).stdout.replace("\ufeff", "")
-    return json.loads(out)
+    """만든 바로가기를 다시 읽는다(한글 이름은 영문 임시 이름으로 복사해서)."""
+    body = "\n".join([
+        "$tmp = Join-Path ([IO.Path]::GetTempPath()) ('kafa-' + [guid]::NewGuid().ToString('N') + '.lnk')",
+        f"Copy-Item -LiteralPath {kapp._ps(path)} -Destination $tmp",
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($tmp)",
+        "$j = [pscustomobject]@{t=$s.TargetPath; a=$s.Arguments; i=$s.IconLocation} | ConvertTo-Json -Compress",
+        "Remove-Item -LiteralPath $tmp",
+        "[IO.File]::WriteAllText($out, $j, $utf8)"])
+    return json.loads(kapp.run_powershell(body))
 
 
 @pytest.mark.skipif(not WIN, reason="Windows 에서만(CI windows-latest)")

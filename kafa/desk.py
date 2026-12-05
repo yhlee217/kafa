@@ -641,11 +641,8 @@ def setup(base=None, *, import_db=None, import_clients=None, python: str | None 
 
 def _make_shortcut_note(base) -> str:
     """바탕화면 아이콘을 만들고 한 줄로 알린다. 못 만들어도 setup 은 계속한다."""
-    import subprocess
-
     from kafa.app import make_shortcut
     try:
         return f"바탕화면 아이콘: {make_shortcut(base)}"
-    except (SystemExit, OSError, subprocess.CalledProcessError) as e:
-        why = e.stderr.strip().splitlines()[-1] if getattr(e, "stderr", None) else str(e)
-        return f"바탕화면 아이콘: 못 만들었습니다({why}) — kafa-app --make-shortcut 으로 다시"
+    except (SystemExit, OSError, RuntimeError) as e:        # RuntimeError: kafa.app.ShortcutError
+        return f"바탕화면 아이콘: 못 만들었습니다({e}) — kafa-app --make-shortcut 으로 다시"
