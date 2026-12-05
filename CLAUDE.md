@@ -70,7 +70,7 @@ kafa/
                       + CLI(kafa-lookup) — 프롬프트는 docs/cowork_lookup.md
                       pg_auto.py: 프로그램 '대행사 조회' — 카드번호+날짜+금액으로 PG 소비자 조회 화면(Playwright·Edge).
                       토스·다날 자동, 이니시스·나이스는 사람이 보안문자. 결과는 답지 메모에. cards.py: 카드번호
-                      ~/.kafa/cards.yaml(레포 밖, 가려서만 보임)
+                      ~/.kafa/cards.yaml(레포 밖, 가려서만 보임). pg_try.py: kafa-lookup try — 한 건 시험(본인 카드)
   learn/              처리 이력 → 보류 규칙 추정(infer, 자동적용 금지·근거 제시) + CLI(kafa-learn)
                       type_check.py: 유형 기준표를 담당자가 정한 행과 맞춰 보기(건수만)
   store/              베이스 데이터 SQLite 누적(VoucherStore, 멱등 upsert) — 로컬 단일 원본.

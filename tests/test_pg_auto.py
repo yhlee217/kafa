@@ -323,3 +323,44 @@ def test_screen_cards_and_lookup_flow(tmp_path, fast):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# ── 한 건 시험(kafa-lookup try) ──
+
+def _ns(**kw):
+    import argparse
+    base = {"site": "토스페이먼츠", "date": "20261201", "amount": 55000, "client": None, "show": False, "base": None,
+                "config_dir": None}
+    base.update(kw)
+    return argparse.Namespace(**base)
+
+
+def test_try_one_lookup_hides_names_unless_asked(tmp_path, fast, capsys):
+    from kafa.lookup.pg_try import main_try
+    drv = FakeDriver({CARD_A: HIT})
+    code = main_try(_ns(base=str(tmp_path)), ask_secret=lambda _: CARD_A, session_factory=FakeSession,
+                    drivers={"toss": drv}, wait=lambda _: "")
+    out = capsys.readouterr().out
+    assert code == 0 and "결과: 찾음" in out and "가게 이름: 읽음" in out
+    assert "합성상점" not in out and CARD_A not in out and "9410-****-****-1111" in out
+    assert "상점명" in out                                            # 가린 화면 구조는 보인다
+    assert list((tmp_path / "_내부" / "pg_debug").glob("toss-*.txt"))
+    assert drv.filled == [("try#0", CARD_A)]
+    code = main_try(_ns(show=True), ask_secret=lambda _: CARD_A, session_factory=FakeSession,
+                    drivers={"toss": drv}, wait=lambda _: "")
+    assert code == 0 and "가게: 합성상점" in capsys.readouterr().out
+
+
+def test_try_one_lookup_refuses_what_it_cannot_do(fast, capsys):
+    from kafa.lookup.pg_try import main_try
+    kw = {"ask_secret": lambda _: CARD_A, "session_factory": FakeSession, "drivers": {"toss": FakeDriver({})},
+              "wait": lambda _: ""}
+    assert main_try(_ns(site="가나다인쇄소"), **kw) == 2
+    assert main_try(_ns(site="NHN KCP"), **kw) == 2
+    assert main_try(_ns(date="12월"), **kw) == 2
+    assert main_try(_ns(), **{**kw, "ask_secret": lambda _: "1234"}) == 2
+    assert main_try(_ns(client="없는곳"), **kw) == 2
+    assert main_try(_ns(), **kw) == 1                                 # 없음 → 종료코드 1
+    assert "결과: 없음" in capsys.readouterr().out
+    cards.add_card("가나상사", CARD_B)
+    assert main_try(_ns(client="가나상사"), **{**kw, "drivers": {"toss": FakeDriver({CARD_B: HIT})}}) == 0
