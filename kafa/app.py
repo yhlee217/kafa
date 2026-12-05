@@ -194,13 +194,22 @@ def lnk_type_script() -> str:
     return "Add-Type -TypeDefinition @'" + _LNK_CS + "'@"
 
 
+def desktop_line(desktop: Path | None = None) -> str:
+    """$d 에 바탕화면 폴더를 넣는 PowerShell 한 줄. 안 주면 그 사용자의 실제 바탕화면(OneDrive 포함).
+
+    대입문으로 둔다 — `Join-Path [Environment]::GetFolderPath(...)` 처럼 명령 인수 자리에 식을 그대로 쓰면
+    PowerShell 이 낱말 여러 개로 읽는다(개발 PC 에서 '위치 매개 변수를 찾을 수 없습니다'로 실패, 2026-12-05).
+    """
+    return f"$d = {_ps(desktop)}" if desktop else "$d = [Environment]::GetFolderPath('Desktop')"
+
+
 def shortcut_script(*, target: Path, arguments: str, workdir: Path, icon: Path,
                     desktop: Path | None = None) -> str:
     """바로가기를 만드는 PowerShell 글(run_powershell 이 감싼다). 바탕화면을 안 주면 실제 바탕화면(OneDrive 포함)."""
-    where = _ps(desktop) if desktop else "[Environment]::GetFolderPath('Desktop')"
     return "\n".join([
         lnk_type_script(),
-        f"$p = Join-Path {where} {_ps(SHORTCUT_NAME + '.lnk')}",
+        desktop_line(desktop),
+        f"$p = Join-Path $d {_ps(SHORTCUT_NAME + '.lnk')}",
         f"[KafaLnk.Lnk]::Write($p, {_ps(target)}, {_ps(arguments)}, {_ps(workdir)}, {_ps(icon)}, 'kafa')",
         "[IO.File]::WriteAllText($out, $p, $utf8)",
     ])

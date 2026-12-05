@@ -820,3 +820,7 @@ GitHub(공개)·메일·메신저로 보내지 않는다 — 수임처 속성은
 - (같은 날, 개발 PC 에서 확인) `kafa-app.exe --make-shortcut` 은 아무것도 찍지 않고 끝났다 — 콘솔 없는 프로그램
   (gui-script)이라 출력할 곳이 없고 cmd 도 기다리지 않는다. 콘솔이 없으면 결과 · 오류를 **알림 창**(MessageBox)으로
   보여 주고, 문서 · setup 안내는 결과가 찍히는 `python -m kafa.app --make-shortcut` 을 쓴다.
+- (같은 날, 개발 PC) 실제 바탕화면에 만들 때 "'kafa 세무.lnk' 인수를 허용하는 위치 매개 변수를 찾을 수 없습니다"로 실패 —
+  `Join-Path [Environment]::GetFolderPath('Desktop') …` 를 PowerShell 이 명령 인수(낱말 여러 개)로 읽었다. 시험은 늘
+  임시 바탕화면을 넘겨서 이 길을 안 탔다. `$d = …` 대입으로 바꾸고, Windows CI 가 실제 바탕화면 위치 찾기(바로가기는
+  만들지 않음)도 돌린다.
