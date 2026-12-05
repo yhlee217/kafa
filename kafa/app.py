@@ -209,6 +209,8 @@ def shortcut_script(*, target: Path, arguments: str, workdir: Path, icon: Path,
     return "\n".join([
         lnk_type_script(),
         desktop_line(desktop),
+        "if (-not $d -or -not (Test-Path -LiteralPath $d -PathType Container)) "
+        "{ throw ('바탕화면 폴더가 없습니다: ' + $d) }",
         f"$p = Join-Path $d {_ps(SHORTCUT_NAME + '.lnk')}",
         f"[KafaLnk.Lnk]::Write($p, {_ps(target)}, {_ps(arguments)}, {_ps(workdir)}, {_ps(icon)}, 'kafa')",
         "[IO.File]::WriteAllText($out, $p, $utf8)",

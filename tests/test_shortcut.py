@@ -54,6 +54,7 @@ def test_shortcut_script_quotes_odd_paths():
     s = kapp.shortcut_script(target=Path("a.exe"), arguments="", workdir=Path("."), icon=Path("k.ico"),
                              desktop=Path(r"D:\바탕 화면"))
     assert "$d = 'D:\\바탕 화면'" in s and "GetFolderPath" not in s
+    assert "바탕화면 폴더가 없습니다" in s                                  # 없는 폴더는 알아듣게
 
 
 def test_setup_makes_the_icon_and_keeps_going_when_it_cannot(tmp_path, monkeypatch):
@@ -130,3 +131,9 @@ def test_real_desktop_is_found_without_making_anything():
                       "[IO.File]::WriteAllText($out, $p, $utf8)"])
     got = Path(kapp.run_powershell(body))
     assert got.name == "kafa 세무.lnk" and got.parent.is_dir()
+
+
+@pytest.mark.skipif(not WIN, reason="Windows 에서만(CI windows-latest)")
+def test_missing_desktop_folder_is_said_plainly(tmp_path):
+    with pytest.raises(kapp.ShortcutError, match="바탕화면 폴더가 없습니다"):
+        kapp.make_shortcut(None, desktop=tmp_path / "없는 바탕화면", target=Path(sys.executable))
