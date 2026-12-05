@@ -264,7 +264,8 @@ def test_pg_route_carries_the_gate_so_nobody_tries_to_automate_it():
     _, kcp = route_for("엔에이치엔한국사이버결제 주식회사")
     assert "보안문자" in kcp["관문"]
     _, danal = route_for("(주) 다날")
-    assert any("본인인증" in g for g in danal["관문"])
+    # 2026-12-05 재확인: 다날도 '신용카드' 조회는 본인인증 없이 카드번호 일부·금액·일자로 된다
+    assert danal["관문"] == [] and any("카드번호" in i for i in danal["입력"])
 
 
 def test_solved_rows_are_not_looked_up_again(tmp_path):
