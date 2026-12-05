@@ -102,3 +102,21 @@ def test_shortcut_is_really_made_on_windows(tmp_path):
     assert got["i"].lower() == f"{kapp.ICON},0".lower()
     lnk2 = kapp.make_shortcut(None, desktop=desk, target=target)  # 다시 만들면 새로 쓴다
     assert lnk2 == lnk and _read_lnk(lnk)["a"] == ""
+
+
+def test_make_shortcut_command_reports_on_console_or_in_a_box(monkeypatch, capsys):
+    monkeypatch.setattr(kapp, "make_shortcut", lambda base=None: Path("D:/바탕/kafa 세무.lnk"))
+    assert kapp.main(["--make-shortcut"]) == 0
+    assert "아이콘을 만들었습니다" in capsys.readouterr().out
+
+    def boom(base=None):
+        raise SystemExit("kafa-app.exe 가 없습니다")
+    monkeypatch.setattr(kapp, "make_shortcut", boom)
+    assert kapp.main(["--make-shortcut"]) == 1
+    assert "kafa-app.exe 가 없습니다" in capsys.readouterr().err
+
+    shown = []                                                 # 콘솔 없는 kafa-app.exe — 알림 창으로
+    monkeypatch.setattr(sys, "stdout", None)
+    kapp.tell("만들었습니다", box=lambda h, msg, title, flags: shown.append((msg, title, flags)))
+    kapp.tell("못 만들었습니다", error=True, box=lambda h, msg, title, flags: shown.append((msg, title, flags)))
+    assert shown == [("만들었습니다", "kafa 세무", 0x40), ("못 만들었습니다", "kafa 세무", 0x10)]

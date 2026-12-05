@@ -266,9 +266,26 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--make-shortcut", action="store_true", help="바탕화면 아이콘 만들기(Windows)")
     args = ap.parse_args(argv)
     if args.make_shortcut:
-        print(f"바탕화면 아이콘: {make_shortcut(args.base)}")
-        return 0
+        try:
+            tell(f"바탕화면에 'kafa 세무' 아이콘을 만들었습니다.\n{make_shortcut(args.base)}")
+            return 0
+        except (SystemExit, OSError, RuntimeError) as e:     # RuntimeError: ShortcutError
+            tell(f"바탕화면 아이콘을 만들지 못했습니다.\n{e}", error=True)
+            return 1
     return run(args.base, port=args.port, window=not args.no_window)
+
+
+def tell(message: str, *, error: bool = False, box=None) -> None:
+    """결과를 알린다. 콘솔이 있으면 찍고, 없으면(kafa-app.exe — 콘솔 없는 창 프로그램) 알림 창으로."""
+    if sys.stdout is not None:
+        print(message, file=sys.stderr if error else sys.stdout)
+        return
+    log.info(message)
+    if box is None and sys.platform.startswith("win"):
+        import ctypes
+        box = ctypes.windll.user32.MessageBoxW
+    if box is not None:
+        box(None, message, "kafa 세무", 0x10 if error else 0x40)   # 오류 · 알림 표시
 
 
 if __name__ == "__main__":

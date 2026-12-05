@@ -67,7 +67,8 @@ USB 나 같은 사무실 공유 폴더로 옮기고, 아래 5번에서 `setup --
    이름은 출력하지 말고 개수만 출력하게 해서 실행한다:
    C:\kafa-app\.venv\Scripts\python -c "from pathlib import Path; from kafa.config_loader import load_clients; b=Path.home()/'kafa'/'1_받은자료'; cs=list(load_clients()['clients']); [(b/c).mkdir(parents=True, exist_ok=True) for c in cs]; print(len(cs))"
 8. 바탕화면에 'kafa 세무' 아이콘(청록 바탕에 흰 K)이 있는지 확인한다(5번이 만든다. 콘솔 창 없이 프로그램 창을 연다).
-   없거나 5번 출력에 '못 만들었습니다'가 있으면: C:\kafa-app\.venv\Scripts\kafa-app.exe --make-shortcut
+   없거나 5번 출력에 '못 만들었습니다'가 있으면: C:\kafa-app\.venv\Scripts\python -m kafa.app --make-shortcut
+   (결과 줄을 보고한다. kafa-app.exe 는 콘솔 없는 프로그램이라 결과가 콘솔에 찍히지 않는다)
 9. 프로그램 동작 확인(아직 받은 자료가 없어서 실명이 나오지 않는다):
    Start-Process C:\kafa-app\.venv\Scripts\kafa-app.exe -ArgumentList "--no-window","--port","8765" 로 띄우고,
    3초 뒤 Invoke-RestMethod http://127.0.0.1:8765/api/ping 의 app 값이 "kafa" 인지,
@@ -89,7 +90,7 @@ C:\kafa-app 의 kafa 프로그램을 최신으로 올려 줘. 세무 자료 파�
 1. git -C C:\kafa-app pull
 2. C:\kafa-app\.venv\Scripts\python -m pip install -e "C:\kafa-app[dev]"
 3. $env:PYTHONUTF8=1; C:\kafa-app 에서 C:\kafa-app\.venv\Scripts\python -m pytest -q — 마지막 줄만 보고
-4. C:\kafa-app\.venv\Scripts\kafa-app.exe --make-shortcut — 바탕화면 아이콘을 새로 쓴다(kafa 아이콘으로 바뀐다.
+4. C:\kafa-app\.venv\Scripts\python -m kafa.app --make-shortcut — 바탕화면 아이콘을 새로 쓴다(kafa 아이콘으로 바뀐다.
    아버님 폴더와 처리 이력은 그대로).
    %USERPROFILE%\kafa 에 예전 .bat 파일(처리하기·업로드본_만들기·답지_화면)이 남아 있으면 지운다 — 이제 쓰지 않는다.
 실패하면 오류 마지막 줄만 보고하고 멈춰.

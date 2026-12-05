@@ -72,7 +72,8 @@ cd C:\dev\kafa
 끝까지 해 봐도 된다(가짜 자료). 창을 닫으면 잠시 뒤 프로그램이 스스로 꺼진다. 다시 하려면 `C:\dev\kafa-demo` 를
 지우고 위 두 줄을 다시 실행한다. `--base` 를 꼭 붙인다(빼면 `%USERPROFILE%\kafa` 를 쓴다).
 
-- 바탕화면 아이콘까지 보려면 `.venv\Scripts\kafa-app.exe --make-shortcut --base C:\dev\kafa-demo`
+- 바탕화면 아이콘까지 보려면 `.venv\Scripts\python -m kafa.app --make-shortcut --base C:\dev\kafa-demo`
+  (`kafa-app.exe --make-shortcut` 도 되지만 콘솔 없는 프로그램이라 결과를 알림 창으로 보여 준다)
   ('kafa 세무' 아이콘이 생긴다. 시험이 끝나면 지운다). `kafa-desk setup` 도 아이콘을 만든다 — 개발 PC 에서는
   `--base` 를 꼭 붙이고, 아버님용 아이콘과 헷갈리지 않게 시험 뒤 지운다.
 - `pytest` 는 진짜 바탕화면을 건드리지 않는다(conftest 가 `KAFA_DESKTOP` 을 임시 폴더로). Windows 에서는
