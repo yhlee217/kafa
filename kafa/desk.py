@@ -645,4 +645,4 @@ def _make_shortcut_note(base) -> str:
     try:
         return f"바탕화면 아이콘: {make_shortcut(base)}"
     except (SystemExit, OSError, RuntimeError) as e:        # RuntimeError: kafa.app.ShortcutError
-        return f"바탕화면 아이콘: 못 만들었습니다({e}) — kafa-app --make-shortcut 으로 다시"
+        return f"바탕화면 아이콘: 못 만들었습니다({e}) — python -m kafa.app --make-shortcut 으로 다시"

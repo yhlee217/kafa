@@ -817,3 +817,6 @@ GitHub(공개)·메일·메신저로 보내지 않는다 — 수임처 속성은
 - **시험은 진짜 바탕화면을 건드리지 않는다** — `KAFA_DESKTOP`(conftest 가 임시 폴더로). Windows CI 가 한글 · 공백 ·
   따옴표 섞인 폴더에 실제 .lnk 를 만들고 대상 · 인수 · 아이콘을 읽어 맞춰 본다.
 - 설치 프로그램(setup.exe)은 만들지 않는다 — 설치는 Claude Code 프롬프트(install_windows.md) 그대로.
+- (같은 날, 개발 PC 에서 확인) `kafa-app.exe --make-shortcut` 은 아무것도 찍지 않고 끝났다 — 콘솔 없는 프로그램
+  (gui-script)이라 출력할 곳이 없고 cmd 도 기다리지 않는다. 콘솔이 없으면 결과 · 오류를 **알림 창**(MessageBox)으로
+  보여 주고, 문서 · setup 안내는 결과가 찍히는 `python -m kafa.app --make-shortcut` 을 쓴다.
