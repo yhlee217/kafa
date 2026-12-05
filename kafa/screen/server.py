@@ -44,6 +44,10 @@ class Ctx:
     pg_job: object = None              # 대행사 조회(kafa/lookup/pg_auto.py LookupJob)
     pg_session: object = None          # 테스트에서 브라우저 대신 끼운다
     pg_drivers: object = None
+    pg_file: dict = None               # 대행사 조회 '파일로 한꺼번에' — 넣은 파일과 고른 건
+    pg_one_key: str = ""               # 대행사 조회 '한 건' — 지금 보이는 건
+    pg_one_n: int = 0
+    pg_kind: str = ""                  # 지금 작업을 시작한 칸(sheet · file · one)
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()
@@ -242,6 +246,9 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/uploads": lambda: {"uploads": a.list_uploads(ctx)},
             "/api/pg": lambda: a.pg_state(ctx),
             "/api/pg-results": lambda: a.pg_results(ctx),
+            "/api/pg-file": lambda: a.pg_file_state(ctx),
+            "/api/pg-sites": lambda: a.pg_sites(ctx),
+            "/api/pg-one": lambda: a.pg_one_state(ctx),
             "/api/cards": lambda: a.cards_of(ctx, q.get("client", ""))}
 
 
@@ -259,6 +266,13 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/claude-answer": lambda: a.save_claude_answer(ctx, body.get("text", "")),
              "/api/pg-start": lambda: a.pg_start(ctx, body.get("keys")),
              "/api/pg-stop": lambda: a.pg_stop(ctx),
+             "/api/pg-file-load": lambda: a.pg_file_load(ctx, body.get("filename", ""), body.get("data", ""),
+                                                          body.get("client", "")),
+             "/api/pg-file-start": lambda: a.pg_file_start(ctx, body.get("client", ""), body.get("number", "")),
+             "/api/pg-file-export": lambda: a.pg_file_export(ctx),
+             "/api/pg-one-start": lambda: a.pg_one_start(ctx, body.get("site", ""), body.get("date", ""),
+                                                        body.get("amount", 0), body.get("client", ""),
+                                                        body.get("card_index"), body.get("number", "")),
              "/api/card-add": lambda: a.card_add(ctx, body.get("client", ""), body.get("number", ""),
                                                  body.get("label", "")),
              "/api/card-remove": lambda: a.card_remove(ctx, body.get("client", ""), body.get("index", -1))}

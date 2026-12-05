@@ -364,3 +364,117 @@ def test_try_one_lookup_refuses_what_it_cannot_do(fast, capsys):
     assert "결과: 없음" in capsys.readouterr().out
     cards.add_card("가나상사", CARD_B)
     assert main_try(_ns(client="가나상사"), **{**kw, "drivers": {"toss": FakeDriver({CARD_B: HIT})}}) == 0
+
+
+# ── 파일로 한꺼번에 · 한 건(화면) ──
+
+def _wait_job(ctx):
+    for _ in range(200):
+        if not (ctx.pg_job and ctx.pg_job.running):
+            return
+        time.sleep(0.03)
+
+
+def test_file_rows_from_wehago_download_or_card_statement(tmp_path):
+    from kafa.lookup.pg_file import read_rows, targets_from_rows
+    from tests.test_app import _todo, _xlsx_bytes
+    rows = [_todo(vendor="토스페이먼츠(주)"), _todo(vendor="가나다인쇄소", day="03-16"), _todo(vendor="(주)다날", day="03-17")]
+    rows[2][9] = 9900                                               # 소액도 넣은 파일이면 조회한다
+    w = tmp_path / "위하고.xlsx"
+    w.write_bytes(_xlsx_bytes(tmp_path, rows))
+    got, kind = read_rows(w)
+    assert kind == "위하고 신용카드 파일" and [(r.row, r.date, r.amount) for r in got][:1] == [(1, "2026-03-15", 22000)]
+    ts = targets_from_rows(got, "위하고.xlsx", client="가나상사")
+    assert [(t.site, t.amount, t.key) for t in ts] == [("토스페이먼츠", 22000, "파일:위하고.xlsx#1"),
+                                                      ("다날", 9900, "파일:위하고.xlsx#3")]
+    assert ts[0].client == "가나상사"
+    c = tmp_path / "이용내역.csv"
+    c.write_text("카드 이용내역\n이용일자,이용카드,가맹점명,이용금액\n2026.11.20,본인 9410-****-****-2222,KG이니시스,132000\n"
+                 "2026.11.21,본인 9410-****-****-1111,가나식당,8000\n", encoding="utf-8")
+    got, kind = read_rows(c)
+    assert kind == "카드사 이용내역" and got[0].card_hint == "2222" and got[0].date == "2026-11-20"
+    ts = targets_from_rows(got, "이용내역.csv")
+    assert len(ts) == 1 and ts[0].driver == "inicis" and ts[0].card_hint == "2222"
+    bad = tmp_path / "메모.csv"
+    bad.write_text("아무,글\n1,2\n", encoding="utf-8")
+    from kafa.lookup.pg_file import PgFileError
+    with pytest.raises(PgFileError):
+        read_rows(bad)
+
+
+def test_card_matching_the_statement_goes_first(tmp_path, fast):
+    cards.add_card("가나상사", CARD_A)
+    cards.add_card("가나상사", CARD_B)
+    drv = FakeDriver({CARD_B: HIT})
+    t = _t()
+    t.card_hint = "2222"
+    LookupJob(base=tmp_path, targets=[t], drivers={"toss": drv}, session_factory=FakeSession).run()
+    assert [n for _, n in drv.filled] == [CARD_B]                     # 뒤 4자리가 맞는 카드부터 — 한 번에 찾음
+
+
+def test_screen_file_batch_and_single_lookup(tmp_path, fast):
+    import openpyxl
+
+    from kafa.screen.server import make_server
+    from tests.test_app import _call, _todo, _xlsx_bytes
+    base = tmp_path / "kafa"
+    srv = make_server(base, port=0, opener=lambda p: None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    ctx = srv.kafa_ctx
+    try:
+        code, sites = _call(url + "/api/pg-sites")
+        assert {s["name"] for s in sites["sites"]} == {"토스페이먼츠", "케이지이니시스", "나이스페이먼츠", "다날"}
+        assert _call(url + "/api/pg-file")[1]["file"] is None
+        code, r = _call(url + "/api/pg-file-start", {"client": "고객A"})
+        assert code == 400 and "파일을 넣어" in r["error"]
+        rows = [_todo(vendor="토스페이먼츠"), _todo(vendor="가나다인쇄소", day="03-16"), _todo(vendor="다날", day="03-17")]
+        data = base64.b64encode(_xlsx_bytes(tmp_path, rows)).decode()
+        code, st = _call(url + "/api/pg-file-load", {"filename": "C:\\받은\\11월.xlsx", "data": data})
+        assert code == 200 and st["file"] == "11월.xlsx" and st["rows"] == 3 and len(st["targets"]) == 2
+        assert (base / "5_대행사조회" / "받은파일" / "11월.xlsx").exists()
+        assert _call(url + "/api/pg-file-load", {"filename": "a.pdf", "data": data})[0] == 400
+        code, r = _call(url + "/api/pg-file-start", {})
+        assert code == 400 and "카드번호" in r["error"]
+
+        ctx.pg_session = FakeSession
+        ctx.pg_drivers = {"toss": FakeDriver({CARD_A: HIT.replace("55,000", "22,000")}), "danal": FakeDriver({}, name="danal")}
+        code, r = _call(url + "/api/pg-file-start", {"number": "9410-0000-0000-1111"})   # 바로 친 번호 — 저장 안 함
+        assert code == 200 and r["count"] == 2
+        _wait_job(ctx)
+        assert cards.load_cards() == {}                               # 바로 친 카드번호는 남지 않는다
+        code, st = _call(url + "/api/pg-file")
+        assert [t["status"] for t in st["targets"]] == [FOUND, NONE] and st["result"] == "11월_조회결과.xlsx"
+        assert st["targets"][0]["skeleton"] and "합성상점" not in st["targets"][0]["skeleton"]
+        ws = openpyxl.load_workbook(base / "5_대행사조회" / "11월_조회결과.xlsx").active
+        got = [[c.value for c in r] for r in ws.iter_rows(min_row=2)]
+        assert got[0][:8] == [1, "2026-03-15", "토스페이먼츠", "토스페이먼츠", 22000, FOUND, "합성상점", "합성상품"]
+        assert got[0][9] == "9410-****-****-1111" and got[1][5] == NONE
+        assert CARD_A not in json.dumps(got, ensure_ascii=False)
+        assert _call(url + "/api/pg-file-export", {})[0] == 200
+        assert _call(url + "/api/open", {"what": "pg"})[0] == 200
+
+        code, r = _call(url + "/api/pg-one-start", {"site": "토스페이먼츠", "date": "", "amount": "1", "number": CARD_A})
+        assert code == 400 and "결제일" in r["error"]
+        code, r = _call(url + "/api/pg-one-start", {"site": "가나다인쇄소", "date": "2026-03-15", "amount": "1", "number": CARD_A})
+        assert code == 400
+        code, r = _call(url + "/api/pg-one-start", {"site": "토스페이먼츠", "date": "2026-03-15", "amount": "22,000"})
+        assert code == 400 and "카드" in r["error"]
+        code, r = _call(url + "/api/pg-one-start", {"site": "토스페이먼츠", "date": "2026-03-15", "amount": "22,000", "number": CARD_A})
+        assert code == 200 and r["auto"]
+        _wait_job(ctx)
+        code, one = _call(url + "/api/pg-one")
+        assert (one["status"], one["merchant"], one["card"]) == (FOUND, "합성상점", "9410-****-****-1111")
+        assert not any(k.startswith("한건") for k in load_results(base))  # 한 건 조회는 기록에 남기지 않는다
+        cards.add_card("고객A", CARD_B)
+        code, r = _call(url + "/api/pg-one-start", {"site": "토스페이먼츠", "date": "2026-03-15", "amount": "22000",
+                                                     "client": "고객A", "card_index": "5"})
+        assert code == 400 and "그 카드" in r["error"]
+        code, r = _call(url + "/api/pg-one-start", {"site": "토스페이먼츠", "date": "2026-03-15", "amount": "22000",
+                                                     "client": "고객A", "card_index": "0"})
+        assert code == 200
+        _wait_job(ctx)
+        assert _call(url + "/api/pg-one")[1]["status"] == NONE
+    finally:
+        srv.shutdown()
+        srv.server_close()

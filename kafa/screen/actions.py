@@ -157,13 +157,15 @@ def default_opener(path: Path) -> None:
 
 def open_folder(ctx, what: str, client: str = "") -> dict:
     paths = _paths(ctx)
+    from kafa.lookup.pg_file import FOLDER as PG_FOLDER
     folders = {"base": paths.base, "inbox": paths.inbox, "claude": paths.claude,
-               "sheets": paths.sheets, "uploads": paths.uploads}
+               "sheets": paths.sheets, "uploads": paths.uploads, "pg": paths.base / PG_FOLDER}
     if what == "client":
         target = paths.inbox / _client_dir_name(client)
         target.mkdir(parents=True, exist_ok=True)
     elif what in folders:
         target = folders[what]
+        target.mkdir(parents=True, exist_ok=True)
     else:
         raise ActionError("열 수 없는 폴더입니다.")
     (ctx.opener or default_opener)(target)
@@ -288,7 +290,7 @@ def pg_state(ctx) -> dict:
     job = ctx.pg_job
     return {"sheet": st["sheet"] is not None, "targets": rows,
             "missing_cards": sorted({t.client for t in targets if not counts.get(t.client)}),
-            "running": bool(job and job.running), "message": job.message if job else "",
+            "running": bool(job and job.running), "message": _pg_message(ctx, "sheet"),
             "ready": importlib.util.find_spec("playwright") is not None}
 
 
@@ -339,7 +341,7 @@ def pg_start(ctx, keys: list | None = None) -> dict:
     job = LookupJob(base=_paths(ctx).base, targets=targets, drivers=ctx.pg_drivers or dict(DRIVERS),
                     session_factory=ctx.pg_session or BrowserSession, on_found=on_found,
                     config_dir=ctx.config_dir)
-    ctx.pg_job = job
+    ctx.pg_job, ctx.pg_kind = job, "sheet"
     job.start()
     return {"ok": True, "count": len(targets)}
 
@@ -370,3 +372,197 @@ def card_remove(ctx, client: str, index) -> dict:
     except (CardError, ValueError) as e:
         raise ActionError(str(e)) from e
     return {"ok": True}
+
+
+# ── 대행사 조회: 파일로 한꺼번에 · 한 건 ──
+
+PG_FILE_EXT = (".xlsx", ".xls", ".csv")
+
+
+def _pg_dir(ctx) -> Path:
+    from kafa.lookup.pg_file import FOLDER
+    d = _paths(ctx).base / FOLDER
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _one_card(number: str) -> list[dict]:
+    """화면에서 바로 친 카드번호 — 이번 조회에만 쓰고 저장하지 않는다."""
+    from kafa.lookup.cards import CardError, normalize_number
+    try:
+        return [{"number": normalize_number(number)}]
+    except CardError as e:
+        raise ActionError(str(e)) from e
+
+
+def pg_file_load(ctx, filename: str, data_b64: str, client: str = "") -> dict:
+    """위하고 신용카드 파일 · 카드사 이용내역을 받아 그 안의 대행사 건을 고른다(아직 조회하지 않는다)."""
+    from kafa.lookup.pg_file import PgFileError, read_rows, targets_from_rows
+    name = Path(str(filename or "").replace("\\", "/")).name
+    if not name or Path(name).suffix.lower() not in PG_FILE_EXT:
+        raise ActionError("엑셀(.xlsx · .xls) 이나 .csv 파일을 넣어 주세요.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    if not raw or len(raw) > MAX_FILE:
+        raise ActionError("빈 파일이거나 너무 큽니다(40MB 넘음).")
+    dest = _pg_dir(ctx) / "받은파일" / name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(raw)
+    try:
+        rows, kind = read_rows(dest, config_dir=ctx.config_dir)
+    except PgFileError as e:
+        raise ActionError(str(e)) from e
+    ctx.pg_file = {"name": name, "kind": kind, "rows": len(rows), "client": str(client or ""),
+                   "targets": targets_from_rows(rows, name, client=str(client or ""), config_dir=ctx.config_dir)}
+    return pg_file_state(ctx)
+
+
+def pg_file_state(ctx) -> dict:
+    import importlib.util
+
+    from kafa.lookup.pg_auto import load_results, target_dicts
+    from kafa.lookup.pg_file import result_path
+    job, f = ctx.pg_job, ctx.pg_file
+    base = {"running": bool(job and job.running), "message": _pg_message(ctx, "file"),
+            "ready": importlib.util.find_spec("playwright") is not None}
+    if not f:
+        return {"file": None, "targets": [], **base}
+    rows = target_dicts(f["targets"], load_results(_paths(ctx).base), job, _card_counts())
+    out = result_path(_paths(ctx).base, f["name"])
+    return {"file": f["name"], "kind": f["kind"], "rows": f["rows"], "client": f["client"], "targets": rows,
+            "result": out.name if out.exists() else "", **base}
+
+
+def pg_file_start(ctx, client: str = "", number: str = "") -> dict:
+    from kafa.lookup.pg_auto import (
+        DRIVERS,
+        FOUND,
+        BrowserSession,
+        LookupJob,
+        load_results,
+    )
+    from kafa.lookup.pg_file import write_results
+    f = ctx.pg_file
+    if not f:
+        raise ActionError("먼저 파일을 넣어 주세요.")
+    if ctx.pg_job and ctx.pg_job.running:
+        raise ActionError("이미 조회하고 있습니다.")
+    client = str(client or "").strip()
+    cards = _one_card(number) if str(number or "").strip() else None
+    if cards is None and not client:
+        raise ActionError("카드번호를 꺼낼 수임처를 고르거나, 카드번호를 넣어 주세요.")
+    base = _paths(ctx).base
+    done = load_results(base)
+    for t in f["targets"]:
+        t.client = client
+    f["client"] = client
+    todo = [t for t in f["targets"] if (done.get(t.key) or {}).get("status") != FOUND
+            or (done.get(t.key) or {}).get("date") != t.date]
+    if not todo:
+        raise ActionError("조회할 건이 없습니다(모두 찾았습니다).")
+
+    def finished(job):
+        write_results(base, f["name"], f["targets"], load_results(base), job.snapshot())
+
+    job = LookupJob(base=base, targets=todo, drivers=ctx.pg_drivers or dict(DRIVERS),
+                    session_factory=ctx.pg_session or BrowserSession, config_dir=ctx.config_dir,
+                    cards=cards, on_done=finished)
+    ctx.pg_job, ctx.pg_kind = job, "file"
+    job.start()
+    return {"ok": True, "count": len(todo)}
+
+
+def pg_file_export(ctx) -> dict:
+    from kafa.lookup.pg_auto import load_results
+    from kafa.lookup.pg_file import PgFileError, write_results
+    f = ctx.pg_file
+    if not f:
+        raise ActionError("먼저 파일을 넣어 주세요.")
+    try:
+        out = write_results(_paths(ctx).base, f["name"], f["targets"], load_results(_paths(ctx).base),
+                            ctx.pg_job.snapshot() if ctx.pg_job else None)
+    except PgFileError as e:
+        raise ActionError(str(e)) from e
+    return {"ok": True, "result": out.name}
+
+
+def pg_sites(ctx) -> dict:
+    """한 건 조회 화면의 고를 것 — 조회기가 있는 대행사와, 카드번호를 넣어 둔 수임처."""
+    from kafa.config_loader import load_pg_sites
+    from kafa.lookup.cards import load_cards, masked_list
+    from kafa.lookup.stage2 import PG_PAGE
+    spec = load_pg_sites(ctx.config_dir) or {}
+    sites = [{"name": name, "auto": bool(site.get("자동"))}
+             for name, site in ((spec.get("routes") or {}).get(PG_PAGE, {}).get("sites") or {}).items()
+             if site.get("driver")]
+    return {"sites": sites, "clients": [{"name": c, "cards": masked_list(c)} for c in sorted(load_cards())]}
+
+
+def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index=None,
+                 number: str = "") -> dict:
+    """한 건 조회 — 대행사 · 결제일 · 금액 · 카드. 결과는 화면에만(답지 · 기록에 남기지 않는다)."""
+    from kafa.lookup.cards import candidates
+    from kafa.lookup.pg_auto import (
+        DRIVERS,
+        BrowserSession,
+        LookupJob,
+        Target,
+        _norm_date,
+    )
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    if ctx.pg_job and ctx.pg_job.running:
+        raise ActionError("이미 조회하고 있습니다.")
+    route, info = route_for(str(site or ""), config_dir=ctx.config_dir)
+    if route != PG_PAGE or not info.get("driver"):
+        raise ActionError("조회할 수 있는 대행사를 고르세요.")
+    day = _norm_date(date)
+    try:
+        amt = int(str(amount).replace(",", "").strip())
+    except ValueError:
+        amt = 0
+    if len(day) != 10 or amt <= 0:
+        raise ActionError("결제일과 금액(원)을 넣어 주세요.")
+    client = str(client or "").strip()
+    if str(number or "").strip():
+        cards = _one_card(number)
+    elif client and card_index not in (None, ""):
+        mine = candidates(client)
+        try:
+            cards = [mine[int(card_index)]]
+        except (ValueError, IndexError) as e:
+            raise ActionError("그 카드를 찾지 못했습니다.") from e
+    elif client:
+        cards = None
+    else:
+        raise ActionError("수임처의 카드를 고르거나 카드번호를 넣어 주세요.")
+    ctx.pg_one_n = getattr(ctx, "pg_one_n", 0) + 1
+    t = Target(key=f"한건#{ctx.pg_one_n}", file="", row=0, client=client, date=day, amount=amt,
+               vendor=str(site), site=info["창구"], driver=str(info["driver"]), auto=bool(info.get("자동")))
+    job = LookupJob(base=_paths(ctx).base, targets=[t], drivers=ctx.pg_drivers or dict(DRIVERS),
+                    session_factory=ctx.pg_session or BrowserSession, config_dir=ctx.config_dir,
+                    cards=cards, save=False)
+    ctx.pg_job, ctx.pg_one_key, ctx.pg_kind = job, t.key, "one"
+    job.start()
+    return {"ok": True, "key": t.key, "auto": t.auto}
+
+
+def pg_one_state(ctx) -> dict:
+    import importlib.util
+    job, key = ctx.pg_job, getattr(ctx, "pg_one_key", "")
+    ready = importlib.util.find_spec("playwright") is not None
+    if not key or not job or key not in job.state:
+        return {"key": "", "running": bool(job and job.running), "ready": ready}
+    return {"key": key, "running": job.running, "message": _pg_message(ctx, "one"), "ready": ready,
+            **job.snapshot()[key]}
+
+
+def _pg_message(ctx, kind: str) -> str:
+    """조회 작업의 알림 — 그 칸(이번 답지 · 파일 · 한 건)에서 시작한 작업일 때만. 다른 칸 작업이 돌고 있으면 그렇다고."""
+    job = ctx.pg_job
+    if not job:
+        return ""
+    if getattr(ctx, "pg_kind", "") == kind:
+        return job.message
+    return "다른 조회가 진행 중입니다 — 끝난 뒤 시작할 수 있습니다." if job.running else ""
