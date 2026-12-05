@@ -49,10 +49,12 @@ def test_shortcut_script_quotes_odd_paths():
     assert "'--base \"C:\\내 폴더\"'" in s
     assert r"'C:\kafa-app\kafa\screen\kafa.ico'" in s and "[KafaLnk.Lnk]::Write(" in s
     assert "\n'@\n" in s                                                  # here-string 끝은 줄 맨 앞
-    assert "GetFolderPath('Desktop')" in s and "'kafa 세무.lnk'" in s
+    assert "$d = [Environment]::GetFolderPath('Desktop')" in s                # 명령 인수 자리가 아니라 대입으로
+    assert "Join-Path $d 'kafa 세무.lnk'" in s and "Join-Path [" not in s
     s = kapp.shortcut_script(target=Path("a.exe"), arguments="", workdir=Path("."), icon=Path("k.ico"),
                              desktop=Path(r"D:\바탕 화면"))
-    assert "Join-Path 'D:\\바탕 화면' 'kafa 세무.lnk'" in s and "GetFolderPath" not in s
+    assert "$d = 'D:\\바탕 화면'" in s and "GetFolderPath" not in s
+    assert "바탕화면 폴더가 없습니다" in s                                  # 없는 폴더는 알아듣게
 
 
 def test_setup_makes_the_icon_and_keeps_going_when_it_cannot(tmp_path, monkeypatch):
@@ -120,3 +122,18 @@ def test_make_shortcut_command_reports_on_console_or_in_a_box(monkeypatch, capsy
     kapp.tell("만들었습니다", box=lambda h, msg, title, flags: shown.append((msg, title, flags)))
     kapp.tell("못 만들었습니다", error=True, box=lambda h, msg, title, flags: shown.append((msg, title, flags)))
     assert shown == [("만들었습니다", "kafa 세무", 0x40), ("못 만들었습니다", "kafa 세무", 0x10)]
+
+
+@pytest.mark.skipif(not WIN, reason="Windows 에서만(CI windows-latest)")
+def test_real_desktop_is_found_without_making_anything():
+    """바탕화면을 안 줬을 때(아버님 PC 그대로)의 위치 찾기 — 바로가기는 만들지 않고 경로만 본다."""
+    body = "\n".join([kapp.desktop_line(None), f"$p = Join-Path $d {kapp._ps(kapp.SHORTCUT_NAME + '.lnk')}",
+                      "[IO.File]::WriteAllText($out, $p, $utf8)"])
+    got = Path(kapp.run_powershell(body))
+    assert got.name == "kafa 세무.lnk" and got.parent.is_dir()
+
+
+@pytest.mark.skipif(not WIN, reason="Windows 에서만(CI windows-latest)")
+def test_missing_desktop_folder_is_said_plainly(tmp_path):
+    with pytest.raises(kapp.ShortcutError, match="바탕화면 폴더가 없습니다"):
+        kapp.make_shortcut(None, desktop=tmp_path / "없는 바탕화면", target=Path(sys.executable))
