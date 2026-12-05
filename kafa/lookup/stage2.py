@@ -53,7 +53,8 @@ def route_for(대행사: str, *, config_dir: str | None = None) -> tuple[str, di
         return UNKNOWN, {}
 
     for name, site in (routes.get(PG_PAGE, {}).get("sites") or {}).items():
-        if normalize(name) in key:
+        names = [name] + [str(a) for a in (site.get("별칭") or [])]
+        if any(normalize(n) and normalize(n).lower() in key.lower() for n in names):
             return PG_PAGE, {"창구": name, **site}
     for route in (APP_ORDER, VAN_STATEMENT, GIRO):
         spec_route = routes.get(route) or {}

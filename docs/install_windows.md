@@ -47,6 +47,7 @@ USB 나 같은 사무실 공유 폴더로 옮기고, 아래 5번에서 `setup --
    py -3.12 -m venv C:\kafa-app\.venv   (3.12가 없으면 설치된 3.11 이상 버전으로)
    C:\kafa-app\.venv\Scripts\python -m pip install --upgrade pip
    C:\kafa-app\.venv\Scripts\python -m pip install -e "C:\kafa-app[dev]"
+   ('대행사 조회'용 playwright 도 같이 설치된다. 'playwright install' 은 하지 마 — 이 PC 의 Edge 를 쓴다.)
 4. 테스트(합성 데이터만 쓴다): C:\kafa-app 에서
    $env:PYTHONUTF8=1; C:\kafa-app\.venv\Scripts\python -m pytest -q
    마지막 줄(몇 개 통과)만 보고한다.

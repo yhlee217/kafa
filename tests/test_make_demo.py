@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_demo_data_goes_through_the_desk_flow(tmp_path):
     make_demo = runpy.run_path(str(ROOT / "tools" / "make_demo.py"))["make_demo"]
     base = tmp_path / "kafa-demo"
-    assert make_demo(base) == 8
+    assert make_demo(base) == 10
     rep = prepare(base)
-    assert rep.files == 2 and not rep.failures and rep.rows == 7      # 위하고가 채운 1건은 답지에 없음
+    assert rep.files == 2 and not rep.failures and rep.rows == 9      # 위하고가 채운 1건은 답지에 없음
     fin = finish(base)
     assert fin.result.ok and len(fin.result.outcomes) == 2

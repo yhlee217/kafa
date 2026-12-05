@@ -41,6 +41,9 @@ class Ctx:
     opener: object = None              # 폴더 열기(테스트에서 바꿔 끼운다)
     last_ping: float = 0.0             # 화면이 마지막으로 살아 있다고 알린 때(창을 닫으면 끊긴다)
     started: float = 0.0
+    pg_job: object = None              # 대행사 조회(kafa/lookup/pg_auto.py LookupJob)
+    pg_session: object = None          # 테스트에서 브라우저 대신 끼운다
+    pg_drivers: object = None
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()
@@ -236,7 +239,10 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/clients": lambda: {"clients": a.clients_overview(ctx)},
             "/api/files": lambda: {"files": a.waiting_files(ctx, q.get("client", ""))},
             "/api/claude": lambda: a.claude_state(ctx),
-            "/api/uploads": lambda: {"uploads": a.list_uploads(ctx)}}
+            "/api/uploads": lambda: {"uploads": a.list_uploads(ctx)},
+            "/api/pg": lambda: a.pg_state(ctx),
+            "/api/pg-results": lambda: a.pg_results(ctx),
+            "/api/cards": lambda: a.cards_of(ctx, q.get("client", ""))}
 
 
 def _post_routes(ctx: Ctx, body: dict):
@@ -250,7 +256,12 @@ def _post_routes(ctx: Ctx, body: dict):
                                                   body.get("data", "")),
              "/api/remove-file": lambda: a.remove_waiting(ctx, body.get("client", ""), body.get("filename", "")),
              "/api/open": lambda: a.open_folder(ctx, body.get("what", ""), body.get("client", "")),
-             "/api/claude-answer": lambda: a.save_claude_answer(ctx, body.get("text", ""))}
+             "/api/claude-answer": lambda: a.save_claude_answer(ctx, body.get("text", "")),
+             "/api/pg-start": lambda: a.pg_start(ctx, body.get("keys")),
+             "/api/pg-stop": lambda: a.pg_stop(ctx),
+             "/api/card-add": lambda: a.card_add(ctx, body.get("client", ""), body.get("number", ""),
+                                                 body.get("label", "")),
+             "/api/card-remove": lambda: a.card_remove(ctx, body.get("client", ""), body.get("index", -1))}
     return heavy, light
 
 

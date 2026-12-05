@@ -55,13 +55,14 @@ def clients_overview(ctx) -> list[dict]:
     load_clients.cache_clear()
     registered = set(load_clients(ctx.config_dir).get("clients") or {})
     folders = {p.name for p in paths.inbox.iterdir() if p.is_dir()}
+    cards = _card_counts()
     out = []
     for name in sorted(registered | folders):
         prof = client_profile(name, ctx.config_dir)
         kind = "법인" if prof.get("client_type") == "corporate" else "개인"
         emp = "직원 있음" if prof.get("has_employees", True) else "직원 없음"
         out.append({"name": name, "registered": name in registered, "profile": f"{kind} · {emp}",
-                    "waiting": len(_waiting(paths.inbox / name))})
+                    "waiting": len(_waiting(paths.inbox / name)), "cards": cards.get(name, 0)})
     return out
 
 
@@ -260,3 +261,112 @@ def import_survey(ctx, filename: str, data_b64: str) -> dict:
             "individual": n("client_type", "individual"), "corporate": n("client_type", "corporate"),
             "employees": n("has_employees", True), "no_employees": n("has_employees", False),
             "issues": len(issues)}
+
+
+# ── 대행사 조회 · 카드번호 ──
+
+def _card_counts() -> dict:
+    from kafa.lookup.cards import load_cards
+    return {k: len(v) for k, v in load_cards().items()}
+
+
+def _pg_targets(ctx):
+    from kafa.lookup.pg_auto import targets_from_sheet
+    from kafa.screen.server import sheet_state
+    st = sheet_state(ctx)
+    return targets_from_sheet(st["rows"], config_dir=ctx.config_dir), st
+
+
+def pg_state(ctx) -> dict:
+    """대행사 조회 화면 — 이번 답지의 결제대행사 건(금액 큰 순)과 조회 결과."""
+    import importlib.util
+
+    from kafa.lookup.pg_auto import load_results, target_dicts
+    targets, st = _pg_targets(ctx)
+    counts = _card_counts()
+    rows = target_dicts(targets, load_results(_paths(ctx).base), ctx.pg_job, counts)
+    job = ctx.pg_job
+    return {"sheet": st["sheet"] is not None, "targets": rows,
+            "missing_cards": sorted({t.client for t in targets if not counts.get(t.client)}),
+            "running": bool(job and job.running), "message": job.message if job else "",
+            "ready": importlib.util.find_spec("playwright") is not None}
+
+
+def pg_results(ctx) -> dict:
+    """답지 화면에 붙일 결과 {행 키: 결과} — 같은 날짜·금액일 때만."""
+    from kafa.lookup.pg_auto import load_results
+    return {"results": load_results(_paths(ctx).base)}
+
+
+def pg_start(ctx, keys: list | None = None) -> dict:
+    from kafa.lookup.pg_auto import (
+        DRIVERS,
+        FOUND,
+        BrowserSession,
+        LookupJob,
+        load_results,
+        memo_line,
+    )
+    if ctx.pg_job and ctx.pg_job.running:
+        raise ActionError("이미 조회하고 있습니다.")
+    targets, _ = _pg_targets(ctx)
+    done = load_results(_paths(ctx).base)
+    if keys:
+        targets = [t for t in targets if t.key in set(keys)]
+    else:                                         # 이미 찾은 건은 다시 하지 않는다
+        targets = [t for t in targets if (done.get(t.key) or {}).get("status") != FOUND
+                   or (done.get(t.key) or {}).get("date") != t.date]
+    if not targets:
+        raise ActionError("조회할 건이 없습니다.")
+
+    def on_found(t, rec):
+        line = memo_line(rec)
+        if t.memo or not line:
+            return                                # 아버님이 쓴 메모는 덮지 않는다
+        if ctx.lock.acquire(timeout=20):
+            try:
+                from kafa.screen.server import save_changes, sheet_state
+                now = next((r for r in sheet_state(ctx)["rows"]
+                            if r.get("file") == t.file and r.get("row") == t.row), None)
+                if now is None or str(now.get("memo") or "").strip():
+                    return                        # 조회하는 사이에 메모를 쓰셨으면 그대로
+                save_changes(ctx, [{"file": t.file, "row": t.row, "memo": line}])
+            except Exception:  # noqa: BLE001 — 답지가 엑셀에 열려 있으면 메모만 못 적는다
+                pass
+            finally:
+                ctx.lock.release()
+
+    job = LookupJob(base=_paths(ctx).base, targets=targets, drivers=ctx.pg_drivers or dict(DRIVERS),
+                    session_factory=ctx.pg_session or BrowserSession, on_found=on_found,
+                    config_dir=ctx.config_dir)
+    ctx.pg_job = job
+    job.start()
+    return {"ok": True, "count": len(targets)}
+
+
+def pg_stop(ctx) -> dict:
+    if ctx.pg_job:
+        ctx.pg_job.stop = True
+    return {"ok": True}
+
+
+def cards_of(ctx, client: str) -> dict:
+    from kafa.lookup.cards import masked_list
+    return {"client": client, "cards": masked_list(client)}
+
+
+def card_add(ctx, client: str, number: str, label: str = "") -> dict:
+    from kafa.lookup.cards import CardError, add_card
+    try:
+        return {"ok": True, **add_card(client, number, label)}
+    except CardError as e:
+        raise ActionError(str(e)) from e
+
+
+def card_remove(ctx, client: str, index) -> dict:
+    from kafa.lookup.cards import CardError, remove_card
+    try:
+        remove_card(client, int(index))
+    except (CardError, ValueError) as e:
+        raise ActionError(str(e)) from e
+    return {"ok": True}

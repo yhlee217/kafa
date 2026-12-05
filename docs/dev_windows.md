@@ -39,6 +39,8 @@ py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -e ".[dev]"
 ```
 
+'대행사 조회'용 playwright 가 같이 설치된다. `playwright install` 은 필요 없다 — Windows 의 Edge(`channel="msedge"`)를 쓴다.
+
 `kafa-desk`·`pytest` 를 그냥 치려면 가상환경을 켠다(처음 한 번 실행 정책을 푼다).
 
 ```powershell
