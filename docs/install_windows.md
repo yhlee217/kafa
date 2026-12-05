@@ -55,7 +55,8 @@ USB 나 같은 사무실 공유 폴더로 옮기고, 아래 5번에서 `setup --
    $env:PYTHONUTF8=1
    C:\kafa-app\.venv\Scripts\python -m kafa.desk_cli setup
    %USERPROFILE%\kafa 에 1_받은자료·2_클로드·3_답지·4_업로드본·_내부 폴더가 생겼는지 이름만 확인한다
-   (배치 파일은 만들지 않는다 — 모든 일은 프로그램 창에서 한다).
+   (배치 파일은 만들지 않는다 — 모든 일은 프로그램 창에서 한다). 바탕화면 'kafa 세무' 아이콘도 이때 생긴다
+   (출력의 '바탕화면 아이콘:' 줄).
 6. 수임처 속성 — 아버님이 채운 조사표 엑셀에서 만든다(파일은 열지 말고 경로만 넘긴다):
    C:\kafa-app\.venv\Scripts\python -m kafa.clients_cli import "<조사표 경로>"
    출력의 건수 줄(수임처 N곳, 개인/법인, 직원 있음/없음, 메모 N곳)만 보고한다.
@@ -65,8 +66,8 @@ USB 나 같은 사무실 공유 폴더로 옮기고, 아래 5번에서 `setup --
 7. 수임처별 받은자료 폴더 만들기(조사표의 수임처 이름 그대로 — 처리할 때 이 이름으로 수임처를 찾는다).
    이름은 출력하지 말고 개수만 출력하게 해서 실행한다:
    C:\kafa-app\.venv\Scripts\python -c "from pathlib import Path; from kafa.config_loader import load_clients; b=Path.home()/'kafa'/'1_받은자료'; cs=list(load_clients()['clients']); [(b/c).mkdir(parents=True, exist_ok=True) for c in cs]; print(len(cs))"
-8. 바탕화면 아이콘: C:\kafa-app\.venv\Scripts\kafa-app.exe --make-shortcut
-   바탕화면에 'kafa 세무' 아이콘이 생겼는지 확인한다(콘솔 창 없이 프로그램 창을 연다).
+8. 바탕화면에 'kafa 세무' 아이콘(청록 바탕에 흰 K)이 있는지 확인한다(5번이 만든다. 콘솔 창 없이 프로그램 창을 연다).
+   없거나 5번 출력에 '못 만들었습니다'가 있으면: C:\kafa-app\.venv\Scripts\kafa-app.exe --make-shortcut
 9. 프로그램 동작 확인(아직 받은 자료가 없어서 실명이 나오지 않는다):
    Start-Process C:\kafa-app\.venv\Scripts\kafa-app.exe -ArgumentList "--no-window","--port","8765" 로 띄우고,
    3초 뒤 Invoke-RestMethod http://127.0.0.1:8765/api/ping 의 app 값이 "kafa" 인지,
@@ -88,7 +89,8 @@ C:\kafa-app 의 kafa 프로그램을 최신으로 올려 줘. 세무 자료 파�
 1. git -C C:\kafa-app pull
 2. C:\kafa-app\.venv\Scripts\python -m pip install -e "C:\kafa-app[dev]"
 3. $env:PYTHONUTF8=1; C:\kafa-app 에서 C:\kafa-app\.venv\Scripts\python -m pytest -q — 마지막 줄만 보고
-4. C:\kafa-app\.venv\Scripts\kafa-app.exe --make-shortcut — 바탕화면 아이콘을 새로 쓴다(아버님 폴더와 처리 이력은 그대로).
+4. C:\kafa-app\.venv\Scripts\kafa-app.exe --make-shortcut — 바탕화면 아이콘을 새로 쓴다(kafa 아이콘으로 바뀐다.
+   아버님 폴더와 처리 이력은 그대로).
    %USERPROFILE%\kafa 에 예전 .bat 파일(처리하기·업로드본_만들기·답지_화면)이 남아 있으면 지운다 — 이제 쓰지 않는다.
 실패하면 오류 마지막 줄만 보고하고 멈춰.
 ```

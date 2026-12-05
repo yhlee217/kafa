@@ -43,7 +43,7 @@ kafa-app = "kafa.app:main"        # Windows: 콘솔 창 없이 뜨는 kafa-app.e
 include = ["kafa*"]
 
 [tool.setuptools.package-data]
-"kafa.screen" = ["*.html"]
+"kafa.screen" = ["*.html", "*.ico"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

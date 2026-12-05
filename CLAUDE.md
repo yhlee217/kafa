@@ -62,7 +62,8 @@ kafa/
   desk.py, desk_cli.py  아버님 PC(Windows)용 kafa-desk — 처리하기(엑셀 답지·클로드 질문 파일) /
                       업로드본 만들기(답지 → 업로드본, 답은 처리 이력으로 학습). 쓰는 법 docs/desk.md
   app.py              kafa 프로그램 실행기(kafa-app — Windows 에선 콘솔 없는 kafa-app.exe, 바탕화면 'kafa 세무').
-                      Edge 앱 창으로 열고, 이미 떠 있으면 창만 다시, 창을 닫으면 스스로 끔. 배치 파일 없음
+                      Edge 앱 창으로 열고, 이미 떠 있으면 창만 다시, 창을 닫으면 스스로 끔. 배치 파일 없음.
+                      바탕화면 아이콘은 kafa-desk setup 이 만든다(아이콘 kafa/screen/kafa.ico ← tools/make_icon.py)
   screen/             프로그램 화면(표준 http.server, 127.0.0.1 전용) — 홈·자료 넣기·클로드 질문·답지·업로드본·
                       조사표 가져오기(actions.py). 답지 저장소는 답지 엑셀 그대로
   lookup/             대행사 건 원본 결제내역 되찾기(의뢰서·이용내역 파싱·로컬 대조·수임처 자료요청서)

@@ -129,24 +129,58 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
     return 0
 
 
-def make_shortcut(base=None) -> Path:
-    """바탕화면에 'kafa 세무' 아이콘(콘솔 없는 kafa-app.exe)을 만든다. Windows 전용."""
+ICON = Path(__file__).resolve().parent / "screen" / "kafa.ico"   # 화면 로고와 같은 모양(tools/make_icon.py)
+
+
+def _ps(text) -> str:
+    """PowerShell 작은따옴표 문자열 — 안의 ' 는 '' 로(이름에 ' 가 있는 사용자 폴더도 안전하게)."""
+    return "'" + str(text).replace("'", "''") + "'"
+
+
+def shortcut_script(*, target: Path, arguments: str, workdir: Path, icon: Path,
+                    desktop: Path | None = None) -> str:
+    """바로가기를 만드는 PowerShell 글. 바탕화면을 안 주면 그 사용자의 실제 바탕화면(OneDrive 포함)."""
+    where = _ps(desktop) if desktop else "[Environment]::GetFolderPath('Desktop')"
+    return "\n".join([
+        "$ErrorActionPreference = 'Stop'",
+        "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false",
+        f"$p = Join-Path {where} {_ps(SHORTCUT_NAME + '.lnk')}",
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($p)",
+        f"$s.TargetPath = {_ps(target)}",
+        f"$s.Arguments = {_ps(arguments)}",
+        f"$s.WorkingDirectory = {_ps(workdir)}",
+        f"$s.IconLocation = {_ps(f'{icon},0')}",
+        "$s.Description = 'kafa 세무 업무'",
+        "$s.Save()",
+        "Write-Output $p",
+    ])
+
+
+def run_powershell(script: str) -> str:
+    """한글·공백·따옴표가 섞여도 깨지지 않게 -EncodedCommand(UTF-16) 로 넘기고 UTF-8 로 받는다."""
+    import base64
+    enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
+                         capture_output=True, encoding="utf-8", errors="replace", check=True)
+    return out.stdout.replace("\ufeff", "").strip()
+
+
+def make_shortcut(base=None, *, desktop=None, target=None) -> Path:
+    """바탕화면에 'kafa 세무' 아이콘(콘솔 없는 kafa-app.exe, kafa 아이콘)을 만든다. Windows 전용.
+
+    desktop 을 안 주면 환경변수 KAFA_DESKTOP, 그것도 없으면 실제 바탕화면(테스트는 KAFA_DESKTOP 로 막는다).
+    이미 있으면 새로 쓴다.
+    """
     if not sys.platform.startswith("win"):
         raise SystemExit("바탕화면 아이콘은 Windows 에서만 만듭니다.")
-    scripts = Path(sys.executable).parent
-    target = scripts / "kafa-app.exe"
+    target = Path(target) if target else Path(sys.executable).parent / "kafa-app.exe"
     if not target.exists():
         raise SystemExit(f"kafa-app.exe 가 없습니다: {target} — pip install -e . 를 다시 해 주세요.")
+    desktop = desktop or os.environ.get("KAFA_DESKTOP") or None
     args = f'--base "{Path(base).expanduser()}"' if base else ""
-    ps = (
-        "$d=[Environment]::GetFolderPath('Desktop');"
-        f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d '{SHORTCUT_NAME}.lnk'));"
-        f"$s.TargetPath='{target}';$s.Arguments='{args}';$s.WorkingDirectory='{Path.home()}';"
-        "$s.Description='kafa 세무 업무';$s.Save();Write-Output (Join-Path $d '" + SHORTCUT_NAME + ".lnk')"
-    )
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                         capture_output=True, text=True, check=True)
-    return Path(out.stdout.strip())
+    out = run_powershell(shortcut_script(target=target, arguments=args, workdir=Path.home(), icon=ICON,
+                                         desktop=Path(desktop) if desktop else None))
+    return Path(out.splitlines()[-1].strip()) if out else Path(desktop or "~") / f"{SHORTCUT_NAME}.lnk"
 
 
 def main(argv: list[str] | None = None) -> int:
