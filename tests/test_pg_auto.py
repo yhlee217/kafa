@@ -1,0 +1,325 @@
+"""대행사 조회 — 카드번호 보관(가림)·대상 고르기·결과 읽기·조회 순서·화면 API. 합성 데이터만.
+
+실제 조회 화면은 열지 않는다(가짜 브라우저·가짜 조회기). 카드번호는 테스트용 가짜 번호.
+"""
+import base64
+import json
+import threading
+import time
+
+import pytest
+
+from kafa.lookup import cards, pg_auto
+from kafa.lookup.pg_auto import (
+    CHECK,
+    FAILED,
+    FOUND,
+    HUMAN,
+    NEED_CARD,
+    NONE,
+    Driver,
+    LookupJob,
+    Target,
+    load_results,
+    masked_skeleton,
+    memo_line,
+    parse_result,
+    run_one,
+    targets_from_sheet,
+)
+from kafa.lookup.stage2 import PG_PAGE, route_for
+
+CARD_A = "9410000000001111"        # 가짜 번호
+CARD_B = "9410000000002222"
+
+
+# ── 카드번호 ──
+
+def test_card_number_is_cleaned_masked_and_kept_local(tmp_path):
+    assert cards.normalize_number("9410-0000 0000-1111") == CARD_A
+    assert cards.normalize_number("941000******1111") == "941000******1111"
+    for bad in ("1234", "9410**0000001111", "941000000000****", "abcd000000001111"):
+        with pytest.raises(cards.CardError):
+            cards.normalize_number(bad)
+    assert cards.mask(CARD_A) == "9410-****-****-1111"
+    got = cards.add_card("가나상사", "9410-0000-0000-1111", "법인카드")
+    assert got == {"masked": "9410-****-****-1111", "label": "법인카드", "full": True}
+    with pytest.raises(cards.CardError):
+        cards.add_card("가나상사", CARD_A)                          # 같은 카드 두 번
+    cards.add_card("가나상사", "941000******2222")
+    listed = cards.masked_list("가나상사")
+    assert [c["masked"] for c in listed] == ["9410-****-****-1111", "9410-****-****-2222"]
+    assert listed[1]["full"] is False
+    assert CARD_A not in json.dumps(listed)                         # 화면에 가는 것엔 번호가 없다
+    path = cards.cards_path()
+    assert path.name == "cards.yaml" and "_home" in str(path)       # 레포 밖(테스트는 임시 홈)
+    cards.remove_card("가나상사", 0)
+    assert [c["number"] for c in cards.candidates("가나상사")] == ["941000******2222"]
+    with pytest.raises(cards.CardError):
+        cards.remove_card("가나상사", 5)
+    cards.remove_card("가나상사", 0)
+    assert cards.load_cards() == {}
+
+
+# ── 대상 ──
+
+def test_aliases_route_to_the_right_lookup_page():
+    assert route_for("KG이니시스")[1]["driver"] == "inicis"
+    assert route_for("(주) 다날")[1]["driver"] == "danal"
+    assert route_for("토스페이먼츠(주)")[1]["driver"] == "toss"
+    assert route_for("나이스페이먼츠 주식회사")[1]["driver"] == "nicepay"
+    route, site = route_for("NHN KCP")
+    assert route == PG_PAGE and not site.get("driver")              # KCP 는 조회기 없음
+
+
+def _row(key, vendor, total, client="가나상사", date="2026-03-15", memo=""):
+    f, r = key.split("#")
+    return {"key": key, "file": f, "row": int(r), "client": client, "date": date,
+            "vendor": vendor, "total": total, "memo": memo}
+
+
+def test_targets_are_pg_rows_with_a_lookup_page_biggest_first():
+    rows = [_row("a#1", "토스페이먼츠", "55,000"), _row("a#2", "KG이니시스", 120000),
+            _row("a#3", "NHN KCP", 90000), _row("a#4", "토스페이먼츠", 10000),
+            _row("a#5", "가나다인쇄소", 99000), _row("a#6", "(주)다날", -40000),
+            _row("a#7", "다날", 33000, date="20260316")]
+    got = targets_from_sheet(rows)
+    assert [t.key for t in got] == ["a#2", "a#1", "a#7"]             # KCP·소액·환불·일반 가게는 뺀다
+    assert got[0].auto is False and got[1].auto is True
+    assert got[2].date == "2026-03-16" and got[1].amount == 55000
+    assert [t.key for t in targets_from_sheet(rows, top_n=1)] == ["a#2"]
+
+
+# ── 결과 읽기 ──
+
+def test_result_text_is_read_by_labels_not_by_position():
+    before = "카드 결제내역 조회\n조회된 내역이 없으면 고객센터로"
+    found = before + "\n결제 내역\n상점명 합성상점\n상품명\n합성상품 1개\n결제금액 55,000원"
+    out = parse_result(found, 55000, before=before)
+    assert (out.status, out.merchant, out.product) == (FOUND, "합성상점", "합성상품 1개")
+    assert parse_result(before + "\n조회된 내역이 없습니다", 55000, before=before).status == NONE
+    assert parse_result(before, 55000, before=before).status == CHECK   # 안내문의 '없으면'은 보지 않는다
+    out = parse_result(before + "\n승인 55,000원 정상", 55000, before=before)
+    assert out.status == CHECK and "가게 이름" in out.note
+    assert memo_line({"site": "토스페이먼츠", "merchant": "합성상점", "product": ""}) == "[대행사 조회 토스페이먼츠] 합성상점"
+    assert memo_line({"site": "다날"}) == ""
+
+
+def test_debug_skeleton_hides_names_and_numbers():
+    sk = masked_skeleton("상점명 합성상점\n결제금액 55,000원\n카드번호 9410-****-****-1111")
+    assert "합성상점" not in sk and "55,000" not in sk and "1111" not in sk
+    assert "상점명" in sk and "99,999원" in sk
+
+
+# ── 조회 순서(가짜 브라우저) ──
+
+FORM = "카드 결제내역 조회\n카드번호 금액 결제일\n조회된 내역이 없으면 고객센터로"
+
+
+class FakePage:
+    def __init__(self, sess):
+        self.sess, self.text, self.closed, self.number = sess, "", False, ""
+        self.context = self
+
+    @property
+    def pages(self):
+        return [self]
+
+    def goto(self, url, **kw):
+        self.text = FORM
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def inner_text(self, sel):
+        return self.text
+
+    def close(self):
+        self.closed = True
+
+
+class FakeSession:
+    def __init__(self):
+        self.pages = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def new_page(self):
+        p = FakePage(self)
+        self.pages.append(p)
+        return p
+
+
+class FakeDriver(Driver):
+    """카드번호별로 정해 둔 결과를 보여 주는 조회기."""
+    url = "about:blank"
+
+    def __init__(self, answers, name="toss", auto=True, boom=False):
+        self.answers, self.name, self.auto, self.boom = answers, name, auto, boom
+        self.filled = []
+
+    def fill(self, page, t, number):
+        if self.boom:
+            raise TimeoutError("칸이 없다")
+        self.filled.append((t.key, number))
+        page.number = number
+
+    def submit(self, page):
+        page.text = FORM + "\n" + self.answers.get(page.number, "조회된 내역이 없습니다")
+
+    def after_human(self, page):                 # 사람이 보안문자를 풀고 나면 조회를 누른다
+        self.submit(page)
+        return True
+
+
+@pytest.fixture
+def fast(monkeypatch):
+    real = pg_auto._cfg
+    monkeypatch.setattr(pg_auto, "_cfg", lambda cd=None: {**real(cd), "wait_auto_seconds": 0.3,
+                                                          "wait_human_seconds": 0.3})
+
+
+def _t(key="a.xlsx#3", client="가나상사", driver="toss", amount=55000, memo=""):
+    f, r = key.split("#")
+    return Target(key=key, file=f, row=int(r), client=client, date="2026-03-15", amount=amount,
+                  vendor="토스페이먼츠", site="토스페이먼츠", driver=driver, auto=True, memo=memo)
+
+
+HIT = "상점명 합성상점\n상품명 합성상품\n결제금액 55,000원"
+
+
+def test_tries_each_card_until_found_and_writes_the_memo_once(tmp_path, fast):
+    cards.add_card("가나상사", CARD_A)
+    cards.add_card("가나상사", CARD_B)
+    drv = FakeDriver({CARD_B: HIT})
+    found = []
+    job = LookupJob(base=tmp_path, targets=[_t()], drivers={"toss": drv}, session_factory=FakeSession,
+                    on_found=lambda t, rec: found.append(memo_line(rec)))
+    job.run()
+    assert [n for _, n in drv.filled] == [CARD_A, CARD_B]             # 첫 카드는 없음 → 다음 카드
+    snap = job.snapshot()["a.xlsx#3"]
+    assert (snap["status"], snap["merchant"], snap["product"]) == (FOUND, "합성상점", "합성상품")
+    rec = load_results(tmp_path)["a.xlsx#3"]
+    assert rec["card"] == "9410-****-****-2222" and rec["date"] == "2026-03-15"
+    assert CARD_B not in json.dumps(load_results(tmp_path))          # 기록엔 가린 번호만
+    assert found == ["[대행사 조회 토스페이먼츠] 합성상점 · 합성상품"]
+    assert job.message == "다 했습니다" and not job.running
+
+
+def test_no_card_none_and_partial_cards(tmp_path, fast):
+    cards.add_card("가나상사", "941000******1111")                     # 앞 6·뒤 4자리만
+    toss, danal = FakeDriver({}), FakeDriver({}, name="danal")
+    danal.can_use = pg_auto.DanalDriver().can_use
+    job = LookupJob(base=tmp_path, targets=[_t("a#1"), _t("a#2", driver="danal"), _t("a#3", client="없는곳")],
+                    drivers={"toss": toss, "danal": danal}, session_factory=FakeSession)
+    job.run()
+    snap = job.snapshot()
+    assert snap["a#1"]["status"] == NEED_CARD                        # 토스는 전체 번호가 있어야
+    assert snap["a#2"]["status"] == NONE and danal.filled == [("a#2", "941000******1111")]
+    assert snap["a#3"]["status"] == NEED_CARD
+    assert load_results(tmp_path)["a#2"]["status"] == NONE
+
+
+def test_broken_page_is_recorded_masked_and_stop_works(tmp_path, fast):
+    cards.add_card("가나상사", CARD_A)
+    job = LookupJob(base=tmp_path, targets=[_t()], drivers={"toss": FakeDriver({}, boom=True)},
+                    session_factory=FakeSession)
+    job.run()
+    assert job.snapshot()["a.xlsx#3"]["status"] == FAILED
+    dbg = list((tmp_path / "_내부" / "pg_debug").glob("toss-*.txt"))
+    assert dbg and CARD_A not in dbg[0].read_text(encoding="utf-8")
+    job = LookupJob(base=tmp_path, targets=[_t()], drivers={"toss": FakeDriver({CARD_A: HIT})},
+                    session_factory=FakeSession)
+    job.stop = True
+    job.run()
+    assert job.message == "멈췄습니다" and job.snapshot()["a.xlsx#3"]["status"] == "대기"
+
+
+def test_captcha_sites_wait_for_the_person(tmp_path, fast):
+    drv = FakeDriver({CARD_A: HIT}, name="inicis", auto=False)
+    page, seen = FakePage(None), []
+    out = run_one(drv, page, _t(driver="inicis"), CARD_A, on_human=lambda: seen.append(HUMAN))
+    assert seen == [HUMAN] and out.status == FOUND and out.merchant == "합성상점"
+
+
+def test_missing_browser_says_so(tmp_path, monkeypatch):
+    class NoBrowser:
+        def __enter__(self):
+            raise RuntimeError("조회 기능이 설치되지 않았습니다(pip install -e . 를 다시 해 주세요).")
+
+        def __exit__(self, *a):
+            return False
+    cards.add_card("가나상사", CARD_A)
+    job = LookupJob(base=tmp_path, targets=[_t()], session_factory=NoBrowser)
+    job.run()
+    assert "설치되지 않았습니다" in job.message and not job.running
+
+
+# ── 화면 API ──
+
+def test_screen_cards_and_lookup_flow(tmp_path, fast):
+    from kafa.screen.server import make_server
+    from tests.test_app import _call, _todo, _xlsx_bytes
+
+    base = tmp_path / "kafa"
+    srv = make_server(base, port=0, opener=lambda p: None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        rows = [_todo(vendor="토스페이먼츠"), _todo(vendor="가나다인쇄소", day="03-16"),
+                _todo(vendor="KG이니시스", day="03-17")]
+        rows[0][6], rows[0][7], rows[0][9] = 50000, 5000, 55000
+        rows[2][6], rows[2][7], rows[2][9] = 109090, 10910, 120000
+        data = base64.b64encode(_xlsx_bytes(tmp_path, rows)).decode()
+        assert _call(url + "/api/upload", {"client": "고객A", "filename": "3월.xlsx", "data": data})[0] == 200
+        assert _call(url + "/api/prepare", {})[0] == 200
+        code, st = _call(url + "/api/pg")
+        assert code == 200 and st["sheet"] and st["missing_cards"] == ["고객A"]
+        assert [(t["site"], t["amount"], t["status"], t["cards"]) for t in st["targets"]] == [
+            ("케이지이니시스", 120000, "대기", 0), ("토스페이먼츠", 55000, "대기", 0)]   # 금액 큰 순, 인쇄소는 뺀다
+
+        code, r = _call(url + "/api/card-add", {"client": "고객A", "number": "1234", "label": ""})
+        assert code == 400 and "15~16자리" in r["error"]
+        code, r = _call(url + "/api/card-add", {"client": "고객A", "number": CARD_A, "label": "법인"})
+        assert code == 200 and r["masked"] == "9410-****-****-1111" and CARD_A not in json.dumps(r)
+        code, c = _call(url + "/api/cards?client=" + "%EA%B3%A0%EA%B0%9DA")
+        assert [x["masked"] for x in c["cards"]] == ["9410-****-****-1111"] and CARD_A not in json.dumps(c)
+        code, cl = _call(url + "/api/clients")
+        assert next(x for x in cl["clients"] if x["name"] == "고객A")["cards"] == 1
+
+        ctx = srv.kafa_ctx
+        ctx.pg_session = FakeSession
+        ctx.pg_drivers = {"inicis": FakeDriver({CARD_A: HIT.replace("55,000", "120,000")}, name="inicis", auto=False),
+                          "toss": FakeDriver({})}
+        code, r = _call(url + "/api/pg-start", {})
+        assert code == 200 and r["count"] == 2
+        for _ in range(100):
+            if not (ctx.pg_job and ctx.pg_job.running):
+                break
+            time.sleep(0.05)
+        code, st = _call(url + "/api/pg")
+        t, toss = st["targets"]
+        assert (t["status"], t["merchant"], t["cards"]) == (FOUND, "합성상점", 1) and not st["missing_cards"]
+        assert toss["status"] == NONE and st["message"] == "다 했습니다"
+        code, s = _call(url + "/api/state")
+        memo = next(x["memo"] for x in s["rows"] if x["key"] == t["key"])
+        assert memo == "[대행사 조회 케이지이니시스] 합성상점 · 합성상품"   # 답지 메모에 붙었다
+        code, res = _call(url + "/api/pg-results")
+        assert res["results"][t["key"]]["status"] == FOUND
+        code, r = _call(url + "/api/pg-start", {})
+        assert code == 200 and r["count"] == 1                          # 찾은 건은 다시 안 한다(토스만)
+        for _ in range(100):
+            if not ctx.pg_job.running:
+                break
+            time.sleep(0.05)
+        code, r = _call(url + "/api/pg-start", {"keys": ["없는#1"]})
+        assert code == 400 and "조회할 건이 없습니다" in r["error"]
+        assert _call(url + "/api/card-remove", {"client": "고객A", "index": 0})[0] == 200
+        assert _call(url + "/api/card-remove", {"client": "고객A", "index": 0})[0] == 400
+    finally:
+        srv.shutdown()
+        srv.server_close()

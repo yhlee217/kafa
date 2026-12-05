@@ -1,0 +1,498 @@
+"""결제대행사 조회 — 카드번호 + 결제일 + 금액으로 PG 소비자 조회 화면에서 실제 가게·상품을 찾는다.
+
+배경(docs/domain_notes.md 'PG 조회 화면 재확인 2026-12-05'): PG 조회 API 는 가맹점용이라 쓸 수 없고,
+소비자 조회 화면은 승인번호 없이 **카드번호 + 날짜 + 금액**으로 된다(토스·다날·이니시스·나이스).
+
+- 토스·다날은 보안문자가 없어 프로그램이 끝까지 한다.
+- 이니시스(reCAPTCHA)·나이스(이미지 보안문자)는 프로그램이 칸을 채우고 **사람이 보안문자를 푼다**.
+  보안문자를 자동으로 뚫지 않는다(약관 위반이자 우리 원칙 위반).
+- AI 를 쓰지 않는다. 카드번호·결과는 이 PC 밖으로 나가지 않는다.
+- 결과 화면을 읽는 자리는 추측하지 않는다 — 화면 글에서 '상호·상품명' 같은 말 옆의 값을 읽고,
+  못 읽으면 '확인 필요'로 두고 화면 구조를 가려서 기록한다(_내부/pg_debug/, 이름·숫자 가림).
+
+칸 위치는 2026-12-05 각 화면에서 확인한 것이다(config/lookup/pg_sites.yaml).
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+import threading
+import time
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+FOUND, NONE, CHECK, FAILED = "찾음", "없음", "확인 필요", "실패"
+WAITING, RUNNING, HUMAN, NEED_CARD = "대기", "조회 중", "보안문자 기다림", "카드번호 필요"
+
+
+def _cfg(config_dir=None) -> dict:
+    from kafa.config_loader import load_pg_sites
+    return (load_pg_sites(config_dir) or {}).get("auto_lookup") or {}
+
+
+def _amount(v) -> int:
+    try:
+        return int(Decimal(str(v).replace(",", "")))
+    except (InvalidOperation, ValueError):
+        return 0
+
+
+def _norm_date(v) -> str:
+    """'2026-03-15' · '2026.03.15' · '20260315' → '2026-03-15'(못 읽으면 앞 10자 그대로)."""
+    d = re.sub(r"[^0-9]", "", str(v or ""))[:8]
+    return f"{d[:4]}-{d[4:6]}-{d[6:8]}" if len(d) == 8 else str(v or "")[:10]
+
+
+# ── 대상 ──
+
+@dataclass
+class Target:
+    key: str
+    file: str
+    row: int
+    client: str
+    date: str          # YYYY-MM-DD
+    amount: int
+    vendor: str
+    site: str          # 창구 이름(토스페이먼츠 …)
+    driver: str        # toss / danal / inicis / nicepay
+    auto: bool
+    memo: str = ""
+
+
+def targets_from_sheet(rows: list[dict], *, config_dir: str | None = None,
+                       min_amount: int | None = None, top_n: int | None = None) -> list[Target]:
+    """답지의 행 중 조회기가 있는 결제대행사 건 — 금액 큰 것부터."""
+    from kafa.config_loader import load_pg_sites
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    pr = (load_pg_sites(config_dir) or {}).get("priority") or {}
+    floor = int(pr.get("min_amount", 0) if min_amount is None else min_amount)
+    limit = int(pr.get("top_n", 0) if top_n is None else top_n)
+    out = []
+    for r in rows:
+        route, site = route_for(r.get("vendor", ""), config_dir=config_dir)
+        if route != PG_PAGE or not site.get("driver"):
+            continue
+        amt = _amount(r.get("total"))
+        if abs(amt) < floor or amt <= 0:
+            continue                      # 작은 건·환불은 조회하지 않는다
+        out.append(Target(key=r["key"], file=r["file"], row=int(r["row"]), client=r.get("client", ""),
+                          date=_norm_date(r.get("date")), amount=amt, vendor=r.get("vendor", ""),
+                          site=site["창구"], driver=str(site["driver"]), auto=bool(site.get("자동")),
+                          memo=r.get("memo", "")))
+    out.sort(key=lambda t: -t.amount)
+    return out[:limit] if limit > 0 else out
+
+
+# ── 결과 읽기 ──
+
+@dataclass
+class Outcome:
+    status: str
+    merchant: str = ""
+    product: str = ""
+    bizno: str = ""
+    note: str = ""
+    excerpt: str = ""
+
+
+def _label_value(lines: list[str], words: list[str]) -> str:
+    for w in words:
+        for i, line in enumerate(lines):
+            s = line.strip()
+            if not s.startswith(w):
+                continue
+            rest = s[len(w):].strip(" :：\t|")
+            if rest and len(rest) <= 60:
+                return rest
+            for nxt in lines[i + 1:i + 3]:
+                v = nxt.strip(" :：\t|")
+                if v and len(v) <= 60 and not any(v.startswith(x) for x in words):
+                    return v
+    return ""
+
+
+def parse_result(text: str, amount: int, *, before: str = "", config_dir: str | None = None) -> Outcome:
+    """조회 뒤 화면 글 → 결과. before(조회 전 화면 글)에 있던 줄은 빼고 본다."""
+    cfg = _cfg(config_dir)
+    seen = set(before.splitlines())
+    lines = [ln for ln in (text or "").splitlines() if ln.strip() and ln not in seen]
+    body = "\n".join(lines)
+    excerpt = body[:600]
+    if any(p in body for p in cfg.get("none_phrases") or []):
+        return Outcome(NONE, note="그 카드·날짜·금액의 결제가 없습니다", excerpt=excerpt)
+    labels = cfg.get("label_words") or {}
+    merchant = _label_value(lines, labels.get("가게") or [])
+    product = _label_value(lines, labels.get("상품") or [])
+    bizno = _label_value(lines, labels.get("사업자번호") or [])
+    if merchant or product:
+        return Outcome(FOUND, merchant=merchant, product=product, bizno=bizno, excerpt=excerpt)
+    shown = f"{amount:,}"
+    if shown in body or str(amount) in body:
+        return Outcome(CHECK, note="결제는 나왔는데 가게 이름을 읽지 못했습니다 — 창을 보고 확인", excerpt=excerpt)
+    return Outcome(CHECK, note="결과를 읽지 못했습니다 — 창을 보고 확인", excerpt=excerpt)
+
+
+_KEEP = {"결제", "내역", "결제내역", "조회", "조회결과", "금액", "결제금액", "승인금액", "거래금액", "일자", "일시",
+         "결제일", "결제일시", "거래일시", "승인일시", "승인", "승인번호", "번호", "카드", "카드번호", "카드사",
+         "영수증", "매출전표", "할부", "일시불", "상태", "거래상태", "결제상태", "취소", "정상", "상점", "상점명",
+         "상호", "상호명", "가맹점", "가맹점명", "상품", "상품명", "주문상품", "판매자", "사업자", "사업자번호",
+         "사업자등록번호", "대표자", "대표자명", "전화", "전화번호", "주소", "닫기", "인쇄", "출력", "확인", "구매",
+         "주문", "주문번호", "거래", "없습니다", "조회된", "내역이", "결과가", "원", "건"}
+
+
+def masked_skeleton(text: str) -> str:
+    """결과 화면 구조만 남긴 글 — 가게·사람 이름과 숫자를 가린다(아드님에게 보내도 되게).
+
+    정해 둔 항목 이름과 **똑같은** 낱말만 남긴다('합성상점'처럼 항목 이름이 들어간 가게 이름도 가린다).
+    """
+    out = []
+    for line in (text or "").splitlines()[:200]:
+        toks = []
+        for tok in line.split():
+            t = re.sub(r"[0-9]", "9", tok)
+            word = t.strip(":：|[]()<>·-")
+            if word in _KEEP or re.fullmatch(r"[9,.\-:/()원%*]+", t):
+                toks.append(t)
+            else:
+                toks.append("■")
+        if toks:
+            out.append(" ".join(toks))
+    return "\n".join(out)
+
+
+# ── 조회기(사이트마다) ──
+
+class Driver:
+    name = ""
+    url = ""
+    auto = True
+
+    def can_use(self, number: str) -> bool:
+        return "*" not in number
+
+    def fill(self, page, t: Target, number: str) -> None:  # pragma: no cover — 실제 화면
+        raise NotImplementedError
+
+    def submit(self, page) -> None:  # pragma: no cover
+        raise NotImplementedError
+
+    def after_human(self, page) -> bool:
+        """사람이 보안문자를 푼 뒤 프로그램이 할 일(조회 누르기). 했으면 True."""
+        return False
+
+
+def _set(page, selector: str, value: str) -> None:
+    """읽기 전용(달력) 칸에도 값을 넣는다 — 사람이 달력에서 고르는 것과 같은 값."""
+    page.eval_on_selector(selector, """(e, v) => { e.value = v;
+        e.dispatchEvent(new Event('input', {bubbles: true}));
+        e.dispatchEvent(new Event('change', {bubbles: true})); }""", value)
+
+
+def _check(page, selector: str) -> None:
+    try:
+        page.check(selector, force=True, timeout=3000)
+    except Exception:  # noqa: BLE001 — 꾸민 체크박스
+        page.eval_on_selector(selector, "e => { e.checked = true; e.dispatchEvent(new Event('change', {bubbles: true})); }")
+
+
+class TossDriver(Driver):
+    name, url, auto = "toss", "https://consumer.tosspayments.com/payment-history/card", True
+
+    def fill(self, page, t, number):
+        page.locator("input[type=radio]").first.check(force=True)        # 카드번호로 조회
+        page.fill("input[name=cardNumber]", number)
+        page.fill("input[name=amount]", str(t.amount))
+        page.fill("input[maxlength='8']", t.date.replace("-", ""))
+
+    def submit(self, page):
+        page.get_by_role("button", name=re.compile("동의 후 조회")).click()
+        page.wait_for_timeout(1200)
+        more = page.get_by_role("button", name=re.compile("^(동의|동의하고|확인)"))
+        if more.count():                                                   # 동의 창이 뜨는 경우
+            more.first.click()
+
+
+class DanalDriver(Driver):
+    name, url, auto = "danal", "https://www.danalpay.com/customer_support/views_payments_step1", True
+
+    def can_use(self, number):
+        return len(number) >= 15 and "*" not in number[:6] and "*" not in number[-4:]
+
+    def fill(self, page, t, number):
+        page.locator("input[type=radio][name=service]").nth(1).check(force=True)   # 신용카드
+        page.wait_for_timeout(500)
+        page.fill("#ID_TXT_CARD_NO1", number[:4])
+        page.fill("#ID_TXT_CARD_NO2", number[4:6])
+        page.fill("#ID_TXT_CARD_NO4", number[-4:])
+        page.fill("#ID_TXT_AMOUNT", str(t.amount))
+        _set(page, "#ID_TXT_CARD_START_DATE", t.date.replace("-", ""))
+        _check(page, "#chkAgree")
+
+    def submit(self, page):
+        page.click("#ID_BTN_SEARCH")
+
+
+class InicisDriver(Driver):
+    name, url, auto = "inicis", "https://www.inicis.com/payment-view", False
+
+    def fill(self, page, t, number):
+        page.select_option("#payTypeSel", label="신용카드")
+        page.wait_for_timeout(500)
+        _set(page, "#datetimepicker_01", t.date.replace("-", ""))
+        page.check("[id='1_card_radio']", force=True)
+        for i in range(4):
+            page.fill(f"#no_card{i + 1}", number[i * 4:(i + 1) * 4])
+        page.fill("#price_goods", str(t.amount))
+        _check(page, "#customCheckbox1")
+
+    def after_human(self, page):
+        token = page.eval_on_selector_all("textarea[name='g-recaptcha-response']",
+                                          "es => es.map(e => e.value).join('')")
+        if not token:
+            return False
+        page.locator("button", has_text="조회하기").last.click()
+        return True
+
+
+class NicepayDriver(Driver):
+    name, url, auto = "nicepay", "https://www.nicepay.co.kr/cs/transInfo/cardList.do", False
+
+    def fill(self, page, t, number):
+        page.check("#ckCardNo", force=True)
+        page.wait_for_timeout(500)
+        for i in range(4):
+            page.fill(f"#cardNo{i + 1}", number[i * 4:(i + 1) * 4])
+        page.fill("#appDt", t.date)
+        page.fill("#goodsAmt", str(t.amount))
+        _check(page, "#chkAgree1")
+        page.focus("#answer")                     # 사람이 보안문자를 입력하고 '확인'을 누른다
+
+
+DRIVERS: dict[str, Driver] = {d.name: d for d in (TossDriver(), DanalDriver(), InicisDriver(), NicepayDriver())}
+
+
+# ── 브라우저 ──
+
+class BrowserSession:
+    """아버님 PC 의 Edge 창(Windows) — 없으면 Playwright 의 Chromium. 사람이 보는 창으로 연다."""
+
+    def __enter__(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError as e:
+            raise RuntimeError("조회 기능이 설치되지 않았습니다(pip install -e . 를 다시 해 주세요).") from e
+        self._pw = sync_playwright().start()
+        kw = {"headless": False}
+        try:
+            self.browser = self._pw.chromium.launch(channel="msedge", **kw) if sys.platform.startswith("win") \
+                else self._pw.chromium.launch(**kw)
+        except Exception:  # noqa: BLE001
+            self.browser = self._pw.chromium.launch(**kw)
+        self.context = self.browser.new_context(locale="ko-KR", viewport={"width": 1280, "height": 900})
+        return self
+
+    def new_page(self):
+        return self.context.new_page()
+
+    def __exit__(self, *exc):
+        try:
+            self.browser.close()
+        finally:
+            self._pw.stop()
+
+
+def _all_text(page) -> str:
+    texts = []
+    for p in page.context.pages:              # 결과를 새 창(팝업)으로 띄우는 곳도 있다
+        try:
+            texts.append(p.inner_text("body"))
+        except Exception:  # noqa: BLE001
+            continue
+    return "\n".join(texts)
+
+
+def run_one(driver: Driver, page, t: Target, number: str, *, config_dir=None,
+            on_human=None, should_stop=lambda: False) -> Outcome:
+    """한 건·한 카드 조회. 화면을 열어 칸을 채우고, 자동이면 누르고, 아니면 사람을 기다린다."""
+    cfg = _cfg(config_dir)
+    page.goto(driver.url, wait_until="domcontentloaded", timeout=30000)
+    page.wait_for_timeout(1500)
+    driver.fill(page, t, number)
+    before = _all_text(page)
+    if driver.auto:
+        driver.submit(page)
+        limit = float(cfg.get("wait_auto_seconds", 40))
+    else:
+        if on_human:
+            on_human()
+        limit = float(cfg.get("wait_human_seconds", 300))
+    pressed = driver.auto
+    end = time.time() + limit
+    last = before
+    while time.time() < end and not should_stop():
+        page.wait_for_timeout(1000)
+        if not pressed:
+            try:
+                pressed = driver.after_human(page)
+            except Exception:  # noqa: BLE001
+                pass
+        now = _all_text(page)
+        if now != before and now == last:     # 바뀐 뒤 한 번 더 같으면 다 그려진 것으로 본다
+            out = parse_result(now, t.amount, before=before, config_dir=config_dir)
+            if out.status != CHECK or time.time() > end - limit / 2:
+                return out
+        last = now
+    if should_stop():
+        return Outcome(FAILED, note="멈춤")
+    return Outcome(CHECK, note="시간 안에 결과가 나오지 않았습니다 — 창을 보고 확인",
+                   excerpt=masked_skeleton(_all_text(page))[:600])
+
+
+# ── 기록 ──
+
+def store_path(base: Path) -> Path:
+    return Path(base) / "_내부" / "pg_lookup.json"
+
+
+def load_results(base: Path) -> dict:
+    p = store_path(base)
+    if not p.exists():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except ValueError:
+        return {}
+
+
+def save_result(base: Path, t: Target, out: Outcome, card_masked: str) -> dict:
+    data = load_results(base)
+    rec = {"status": out.status, "site": t.site, "date": t.date, "amount": t.amount,
+           "merchant": out.merchant, "product": out.product, "bizno": out.bizno,
+           "note": out.note, "card": card_masked, "excerpt": out.excerpt,
+           "at": datetime.now().strftime("%Y-%m-%d %H:%M")}
+    data[t.key] = rec
+    p = store_path(base)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    return rec
+
+
+def memo_line(rec: dict) -> str:
+    parts = [p for p in (rec.get("merchant"), rec.get("product")) if p]
+    return f"[대행사 조회 {rec.get('site', '')}] " + " · ".join(parts) if parts else ""
+
+
+def save_debug(base: Path, t: Target, text: str) -> Path:
+    d = Path(base) / "_내부" / "pg_debug"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{t.driver}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.txt"
+    p.write_text(masked_skeleton(text), encoding="utf-8")
+    return p
+
+
+# ── 차례대로 돌리기 ──
+
+@dataclass
+class LookupJob:
+    """대상들을 금액 큰 순으로 조회한다. 카드가 여러 장이면 차례로 넣어 본다."""
+    base: Path
+    targets: list
+    drivers: dict = field(default_factory=lambda: dict(DRIVERS))
+    session_factory: object = BrowserSession
+    on_found: object = None            # (target, rec) → 답지 메모 적기 등
+    config_dir: str | None = None
+    state: dict = field(default_factory=dict)
+    message: str = ""
+    running: bool = False
+    stop: bool = False
+
+    def __post_init__(self):
+        self._lock = threading.Lock()
+        for t in self.targets:
+            self.state[t.key] = {"status": WAITING}
+
+    def _set(self, key, **kw):
+        with self._lock:
+            self.state.setdefault(key, {}).update(kw)
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {k: dict(v) for k, v in self.state.items()}
+
+    def run(self) -> None:
+        from kafa.lookup.cards import candidates, mask
+        self.running = True
+        try:
+            with self.session_factory() as sess:
+                for t in self.targets:
+                    if self.stop:
+                        self.message = "멈췄습니다"
+                        break
+                    driver = self.drivers.get(t.driver)
+                    cards = [c for c in candidates(t.client) if driver and driver.can_use(c["number"])]
+                    if not cards:
+                        self._set(t.key, status=NEED_CARD, note="이 수임처의 카드번호가 없습니다('수임처'에서 넣기)")
+                        continue
+                    final = None
+                    for c in cards:
+                        self._set(t.key, status=RUNNING, card=mask(c["number"]))
+                        page = sess.new_page()
+                        try:
+                            out = run_one(driver, page, t, c["number"], config_dir=self.config_dir,
+                                          on_human=lambda k=t.key: self._set(k, status=HUMAN),
+                                          should_stop=lambda: self.stop)
+                        except Exception as e:  # noqa: BLE001 — 화면이 바뀌었거나 막혔다
+                            out = Outcome(FAILED, note=f"조회 화면에서 문제({type(e).__name__}) — 창을 보고 확인")
+                        if out.status in (CHECK, FAILED):
+                            try:
+                                save_debug(self.base, t, _all_text(page))
+                            except Exception:  # noqa: BLE001
+                                pass
+                        if out.status == NONE:
+                            final = final or out
+                            page.close()
+                            continue                  # 다른 카드로
+                        final = out
+                        rec = save_result(self.base, t, out, mask(c["number"]))
+                        if out.status == FOUND and self.on_found:
+                            self.on_found(t, rec)
+                        if out.status == FOUND:
+                            page.close()              # 찾은 건은 창을 닫는다(확인 필요는 남겨 둔다)
+                        break
+                    if final is not None and final.status == NONE:
+                        save_result(self.base, t, final, "")
+                    self._set(t.key, **({"status": final.status, "note": final.note,
+                                         "merchant": final.merchant, "product": final.product}
+                                        if final else {"status": FAILED}))
+                else:
+                    self.message = "다 했습니다"
+        except Exception as e:  # noqa: BLE001
+            self.message = str(e) if isinstance(e, RuntimeError) else f"조회를 시작하지 못했습니다({type(e).__name__})"
+        finally:
+            self.running = False
+
+    def start(self) -> threading.Thread:
+        th = threading.Thread(target=self.run, daemon=True)
+        th.start()
+        return th
+
+
+def target_dicts(targets, results: dict, job: LookupJob | None, card_counts: dict) -> list[dict]:
+    live = job.snapshot() if job else {}
+    out = []
+    for t in targets:
+        d = asdict(t)
+        saved = results.get(t.key) or {}
+        if saved and (saved.get("date") != t.date or saved.get("amount") != t.amount):
+            saved = {}                               # 같은 칸에 다른 달 자료가 들어온 경우
+        d.update({k: saved.get(k, "") for k in ("status", "merchant", "product", "note", "card", "at")})
+        if live.get(t.key):
+            d.update({k: v for k, v in live[t.key].items() if v})
+        d["status"] = d.get("status") or WAITING
+        d["cards"] = card_counts.get(t.client, 0)
+        out.append(d)
+    return out

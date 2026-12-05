@@ -110,6 +110,7 @@ td.c { text-align: center; }
 .b-ai { color: var(--ai); background: var(--ai-bg); border-color: var(--ai-line); }
 .b-hist { color: var(--accent-dk); background: var(--accent-bg); border-color: #9fcbc4; }
 .b-mute { color: var(--mute); background: var(--mute-bg); border-color: var(--mute-line); }
+.b-bad { color: var(--bad); background: var(--bad-bg); border-color: var(--bad-line); }
 .reco { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .acct { width: 100%; min-width: 170px; padding: 6px 9px; border: 1px solid var(--input); border-radius: 8px; background: var(--white); }
 .acct.empty { border: 2px dashed var(--accent); background: #f2f8f6; }
@@ -296,11 +297,12 @@ const ICON = {
   claude: "M4 5h16v11H9l-5 4z",
   dapji: "M3 4h18v16H3zM3 9h18M9 9v11",
   uploads: "M12 21V9M7 14l5-5 5 5M4 7V4h16v3",
+  pg: "M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5",
   clients: "M9 11a3 3 0 100-6 3 3 0 000 6zM3 20c0-3 3-5 6-5s6 2 6 5M16 5a3 3 0 010 6M21 20c0-2-1-4-3-5",
 };
 const ROUTES = [
   ["이번 달", [["home", "홈"]]],
-  ["카드 매입", [["intake", "자료 넣기"], ["claude", "클로드 질문"], ["dapji", "답지"], ["uploads", "업로드본"]]],
+  ["카드 매입", [["intake", "자료 넣기"], ["claude", "클로드 질문"], ["dapji", "답지"], ["pg", "대행사 조회"], ["uploads", "업로드본"]]],
   ["수임처", [["clients", "수임처 · 조사표"]]],
 ];
 function icon(name) {
@@ -332,6 +334,7 @@ async function refreshOverview() {
 }
 async function go(route) {
   if (S.route === "dapji" && route !== "dapji") await saveNow();
+  clearTimeout(S.pgTimer);
   if (location.hash.slice(1) !== route) { S.skipHash = true; location.hash = route; }   // 주소만 맞춘다
   S.route = route;
   banner();
@@ -340,7 +343,7 @@ async function go(route) {
   v.className = "view" + (route === "dapji" ? " dapji" : "");
   v.replaceChildren(el("p", { class: "note", text: "불러오는 중…" }));
   try {
-    await ({ home: viewHome, intake: viewIntake, claude: viewClaude, dapji: viewDapji, uploads: viewUploads, clients: viewClients }[route] || viewHome)();
+    await ({ home: viewHome, intake: viewIntake, claude: viewClaude, dapji: viewDapji, pg: viewPg, uploads: viewUploads, clients: viewClients }[route] || viewHome)();
   } catch (e) { banner("bad", e.message); }
   refreshOverview();
 }
@@ -506,6 +509,61 @@ async function viewClaude() {
   $("view").replaceChildren(el("div", { class: "how" }, parts));
 }
 
+// ── 대행사 조회 ──
+const PGCLS = { "찾음": "badge b-ok", "없음": "badge b-mute", "확인 필요": "badge b-warn", "실패": "badge b-bad",
+  "카드번호 필요": "badge b-warn", "조회 중": "badge b-hist", "보안문자 기다림": "badge b-ai", "대기": "badge b-mute" };
+async function viewPg() {
+  const st = await api("/api/pg");
+  const startBtn = el("button", { class: "btn btn-pri", type: "button", text: st.running ? "조회하는 중…" : "조회 시작", disabled: st.running || !st.targets.length || !st.ready,
+    onclick: async () => { try { const r = await api("/api/pg-start", {}); banner("info", `${r.count}건을 금액 큰 순으로 조회합니다. 새로 뜬 창에서 보안문자가 나오면 풀어 주세요.`); viewPg(); } catch (e) { banner("bad", e.message); } } });
+  const stopBtn = el("button", { class: "btn btn-sec", type: "button", text: "멈춤", disabled: !st.running, onclick: async () => { await api("/api/pg-stop", {}); viewPg(); } });
+  header("대행사 조회", "카드 내역에 결제대행사 이름만 찍힌 건을 그 대행사 조회 화면에서 찾아 실제 가게 · 상품을 붙입니다", stopBtn, startBtn);
+  const notes = [];
+  if (!st.ready) notes.push(el("div", { class: "banner" }, el("strong", { text: "조회 기능이 설치되지 않았습니다." }), " 아드님께 'pip install -e .' 를 다시 해 달라고 하세요."));
+  if (st.missing_cards.length) notes.push(el("div", { class: "banner" }, el("strong", { text: `카드번호가 없는 수임처 ${st.missing_cards.length}곳` }),
+    " — '수임처 · 조사표'에서 사업용 카드번호를 넣으면 조회됩니다. ", el("button", { class: "link", type: "button", text: "수임처로 가기", onclick: () => go("clients") })));
+  if (st.message) notes.push(el("p", { class: "note", text: st.message }));
+  const rows = st.targets.map((t) => el("tr", {},
+    el("td", {}, el("span", { class: PGCLS[t.status] || "badge b-mute", text: t.status })),
+    el("td", { class: "cli", text: t.client }), el("td", { class: "num", text: (t.date || "").slice(5) }),
+    el("td", { text: t.site + (t.auto ? "" : " · 보안문자") }), el("td", { class: "num r", text: won(t.amount) }),
+    el("td", { text: t.cards ? `${t.cards}장` : "없음" }),
+    el("td", {}, t.merchant || t.product ? el("strong", { text: [t.merchant, t.product].filter(Boolean).join(" · ") }) : el("span", { class: "note", text: t.note || "" })),
+    el("td", { style: "text-align:right" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "이 건만", disabled: st.running || !t.cards || !st.ready,
+      onclick: async () => { try { await api("/api/pg-start", { keys: [t.key] }); viewPg(); } catch (e) { banner("bad", e.message); } } }))));
+  $("view").replaceChildren(
+    ...notes,
+    el("div", { class: "card", style: "padding:14px 18px" }, el("p", { style: "margin:0", text: "토스페이먼츠 · 다날은 프로그램이 끝까지 조회합니다. KG이니시스 · 나이스페이는 프로그램이 칸을 채운 뒤 기다립니다 — 새로 뜬 창에서 '로봇이 아닙니다'를 누르거나 보안문자를 입력하고 조회를 눌러 주세요." }),
+      el("p", { class: "note", text: "찾은 가게 · 상품은 답지의 그 건 메모와 근거에 붙습니다. 카드번호와 결과는 이 PC 밖으로 나가지 않습니다." })),
+    el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
+      el("thead", {}, el("tr", {}, ["상태", "수임처", "날짜", "대행사", "금액", "카드", "찾은 것", ""].map((h) => el("th", { text: h })))),
+      el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 8, class: "note", style: "padding:24px;text-align:center",
+        text: st.sheet ? "이번 답지에는 조회할 결제대행사 건(토스 · 다날 · 이니시스 · 나이스, 3만원 이상)이 없습니다." : "답지가 없습니다. 먼저 '처리하기'를 하세요." })))))));
+  if (st.running) S.pgTimer = setTimeout(() => { if (S.route === "pg") viewPg(); }, 2000);
+}
+async function cardsDialog(client, after) {
+  const box = el("div", {});
+  const num = el("input", { type: "text", class: "big-in", placeholder: "카드번호 16자리 (모르는 가운데는 *)", "aria-label": "카드번호", autocomplete: "off" });
+  const lab = el("input", { type: "text", class: "big-in", placeholder: "카드 이름 (예: 신한 법인카드)", "aria-label": "카드 이름" });
+  async function draw() {
+    const { cards } = await api("/api/cards?client=" + encodeURIComponent(client));
+    box.replaceChildren(el("ul", { class: "files" }, cards.length ? cards.map((c) => el("li", {}, el("span", { class: "num", text: c.masked }), el("span", { text: c.label }),
+      c.full ? null : el("span", { class: "note", text: "(앞 6 · 뒤 4자리만 — 다날만 조회)" }),
+      el("button", { class: "link bad", type: "button", text: "빼기", onclick: async () => { await api("/api/card-remove", { client, index: c.index }); draw(); } }))) : el("li", { class: "note", text: "넣은 카드가 없습니다" })));
+  }
+  const v = veil(el("h2", { text: `${client} — 사업용 카드번호` }),
+    el("p", { class: "note", text: "위하고 · 홈택스에 등록한 사업용 카드번호를 넣으세요. 이 PC 에만 저장되고 화면에는 가려서 보입니다." }),
+    box, num, lab,
+    el("div", { class: "row" },
+      el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => { v.remove(); if (after) after(); } }),
+      el("button", { class: "btn btn-pri", type: "button", text: "카드 넣기", onclick: async () => {
+        try { await api("/api/card-add", { client, number: num.value, label: lab.value }); num.value = ""; lab.value = ""; draw(); }
+        catch (e) { banner("bad", e.message); }
+      } })));
+  await draw();
+  num.focus();
+}
+
 // ── 업로드본 ──
 async function viewUploads() {
   const { uploads } = await api("/api/uploads");
@@ -538,18 +596,21 @@ async function viewClients() {
   } });
   const pick = el("button", { class: "btn btn-pri", type: "button", text: "조사표 가져오기", onclick: () => input.click() });
   const rows = clients.map((c) => el("tr", {}, el("td", { class: "vend", text: c.name }), el("td", {}, el("span", { class: "badge b-mute", text: c.profile })),
-    el("td", { text: c.registered ? "있음" : "없음" }), el("td", { class: "num", text: c.waiting })));
+    el("td", { text: c.registered ? "있음" : "없음" }), el("td", { class: "num", text: c.waiting }),
+    el("td", {}, el("button", { class: "btn btn-sec btn-sm", type: "button", text: c.cards ? `카드 ${c.cards}장` : "카드번호 넣기",
+      onclick: () => cardsDialog(c.name, viewClients) }))));
   $("view").replaceChildren(
     el("div", { class: "toolbar" }, input, pick, el("span", { class: "note", text: "아버님이 채워 보내신 수임처 조사표 엑셀을 고르세요. 받은자료 폴더도 수임처마다 만들어집니다." })),
     el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
-      el("thead", {}, el("tr", {}, ["수임처", "구분", "조사표", "넣은 파일"].map((h) => el("th", { text: h })))),
-      el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 4, class: "note", style: "padding:24px;text-align:center", text: "아직 수임처가 없습니다. 조사표를 가져오세요." })))))),
-    el("p", { class: "note", text: "식대 계정 · 화물차 · 음식점 표시는 아드님이 설정합니다." }));
+      el("thead", {}, el("tr", {}, ["수임처", "구분", "조사표", "넣은 파일", "카드(대행사 조회용)"].map((h) => el("th", { text: h })))),
+      el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 5, class: "note", style: "padding:24px;text-align:center", text: "아직 수임처가 없습니다. 조사표를 가져오세요." })))))),
+    el("p", { class: "note", text: "카드번호는 결제대행사 건 조회에만 쓰고 이 PC 에만 저장합니다. 식대 계정 · 화물차 · 음식점 표시는 아드님이 설정합니다." }));
 }
 
 // ── 답지 ──
 async function viewDapji() {
   const d = await api("/api/state");
+  try { S.pg = (await api("/api/pg-results")).results || {}; } catch (e) { S.pg = {}; }
   Object.assign(S, { rows: d.rows, accounts: d.accounts, types: d.types, clients: d.clients, sheet: d.sheet, hasType: d.has_type, legacy: d.legacy });
   S.reviewed = new Set(store.get(reviewKey(), []));
   if (S.client && !S.clients.some((c) => c.name === S.client)) S.client = "";
@@ -683,11 +744,12 @@ function detailPane() {
   const all = same.length ? el("input", { id: "d-all", type: "checkbox", checked: true }) : null;
   const memo = el("textarea", { id: "d-memo", rows: 2 }, r.memo);
   const ex = el("input", { id: "d-ex", type: "checkbox", checked: r.exclude, onchange: (e) => { acct.disabled = e.target.checked; } });
-  box.append(
+  box.append(...[
     el("div", { style: "display:flex;flex-direction:column;gap:4px" }, el("span", { style: "align-self:flex-start" }, tag),
       el("span", { class: "v", text: r.vendor }), el("span", { class: "meta", text: `${r.date} · ${won(r.total)}원` }),
       el("span", { class: "meta", text: "업종: " + ([r["업태"], r["종목"]].filter(Boolean).join(" · ") || "없음") + (r["품명"] ? ` / 품명: ${r["품명"]}` : "") }),
       S.client ? null : el("span", { class: "meta", text: "수임처: " + r.client })),
+    pgLine(r),
     r.basis && r.basis !== "추천 없음" ? el("p", { class: "why" + (r.basis.includes("확인:") ? " warn" : ""), text: r.basis })
       : r.source === "없음" ? el("p", { class: "why warn", text: "이력도 클로드 답도 없는 건입니다. 직접 골라 주세요." }) : null,
     el("div", { class: "field" }, el("label", { for: "d-acct", text: "확정 계정" }), acct,
@@ -698,8 +760,14 @@ function detailPane() {
     el("div", { class: "field" }, el("label", { for: "d-memo", text: "메모" }), memo),
     el("button", { class: "btn btn-pri", type: "button", style: "font-size:1.05em", text: "확정하고 다음 건",
       onclick: () => confirmRow(r, { chosen: acct.value.trim(), type: ty, memo: memo.value, exclude: ex.checked, all: all && all.checked }) }),
-    keys());
+    keys()].filter(Boolean));                      // 없는 칸(null)이 'null' 글자로 찍히지 않게
   return box;
+}
+function pgLine(r) {
+  const g = (S.pg || {})[r.key];
+  if (!g || g.status !== "찾음" || g.date !== (r.date || "").slice(0, 10)) return null;
+  return el("p", { class: "why", style: "border-color:var(--ok-line);background:var(--ok-bg)" },
+    el("strong", { text: `대행사 조회(${g.site}): ` }), [g.merchant, g.product].filter(Boolean).join(" · "));
 }
 function keys() {
   return el("p", { class: "keys" },
