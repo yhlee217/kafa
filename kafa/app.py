@@ -137,25 +137,71 @@ def _ps(text) -> str:
     return "'" + str(text).replace("'", "''") + "'"
 
 
+# 바로가기(.lnk)를 유니코드로 쓰고 읽는 Windows 기본 기능(IShellLinkW) — WScript.Shell 은 시스템 코드페이지로
+# 저장해서 코드페이지 밖 글자가 '?' 로 깨진다(영문 Windows 의 한글 경로 등). PowerShell 이 그 자리에서 컴파일한다.
+_LNK_CS = r"""
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+namespace KafaLnk {
+  [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IShellLinkW {
+    void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c, IntPtr fd, uint fl);
+    void GetIDList(out IntPtr p);
+    void SetIDList(IntPtr p);
+    void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int c);
+    void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int c);
+    void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int c);
+    void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetHotkey(out short k);
+    void SetHotkey(short k);
+    void GetShowCmd(out int c);
+    void SetShowCmd(int c);
+    void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int c, out int i);
+    void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string s, int i);
+    void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string s, uint r);
+    void Resolve(IntPtr h, uint f);
+    void SetPath([MarshalAs(UnmanagedType.LPWStr)] string s);
+  }
+  [ComImport, Guid("00021401-0000-0000-C000-000000000046")] class CShellLink {}
+  public static class Lnk {
+    public static void Write(string path, string target, string args, string dir, string icon, string desc) {
+      IShellLinkW l = (IShellLinkW)new CShellLink();
+      l.SetPath(target); l.SetArguments(args); l.SetWorkingDirectory(dir);
+      l.SetIconLocation(icon, 0); l.SetDescription(desc);
+      ((IPersistFile)l).Save(path, true);
+    }
+    public static string[] Read(string path) {
+      IShellLinkW l = (IShellLinkW)new CShellLink();
+      ((IPersistFile)l).Load(path, 0);
+      StringBuilder t = new StringBuilder(1024), a = new StringBuilder(4096), i = new StringBuilder(1024);
+      int n;
+      l.GetPath(t, t.Capacity, IntPtr.Zero, 0);
+      l.GetArguments(a, a.Capacity);
+      l.GetIconLocation(i, i.Capacity, out n);
+      return new string[] { t.ToString(), a.ToString(), i.ToString() + "," + n };
+    }
+  }
+}
+"""
+
+
+def lnk_type_script() -> str:
+    """PowerShell 에 KafaLnk 형식을 들인다(here-string — 닫는 '@ 는 줄 맨 앞)."""
+    return "Add-Type -TypeDefinition @'" + _LNK_CS + "'@"
+
+
 def shortcut_script(*, target: Path, arguments: str, workdir: Path, icon: Path,
                     desktop: Path | None = None) -> str:
-    """바로가기를 만드는 PowerShell 글(run_powershell 이 감싼다). 바탕화면을 안 주면 실제 바탕화면(OneDrive 포함).
-
-    WScript.Shell 은 시스템 코드페이지 밖 글자(예: 영문 Windows 의 '세무')가 든 이름으로 저장하지 못해서
-    임시 영문 이름으로 만든 뒤 옮긴다.
-    """
+    """바로가기를 만드는 PowerShell 글(run_powershell 이 감싼다). 바탕화면을 안 주면 실제 바탕화면(OneDrive 포함)."""
     where = _ps(desktop) if desktop else "[Environment]::GetFolderPath('Desktop')"
     return "\n".join([
+        lnk_type_script(),
         f"$p = Join-Path {where} {_ps(SHORTCUT_NAME + '.lnk')}",
-        "$tmp = Join-Path ([IO.Path]::GetTempPath()) ('kafa-' + [guid]::NewGuid().ToString('N') + '.lnk')",
-        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($tmp)",
-        f"$s.TargetPath = {_ps(target)}",
-        f"$s.Arguments = {_ps(arguments)}",
-        f"$s.WorkingDirectory = {_ps(workdir)}",
-        f"$s.IconLocation = {_ps(f'{icon},0')}",
-        "$s.Description = 'kafa'",
-        "$s.Save()",
-        "Move-Item -LiteralPath $tmp -Destination $p -Force",
+        f"[KafaLnk.Lnk]::Write($p, {_ps(target)}, {_ps(arguments)}, {_ps(workdir)}, {_ps(icon)}, 'kafa')",
         "[IO.File]::WriteAllText($out, $p, $utf8)",
     ])
 
@@ -184,7 +230,7 @@ def run_powershell(body: str) -> str:
     enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     try:
         proc = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
-                              capture_output=True, text=True, errors="replace")
+                              capture_output=True, text=True, errors="replace", check=False)
         text = Path(out).read_text(encoding="utf-8").replace("\ufeff", "").strip()
     finally:
         Path(out).unlink(missing_ok=True)

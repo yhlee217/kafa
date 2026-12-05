@@ -810,8 +810,10 @@ GitHub(공개)·메일·메신저로 보내지 않는다 — 수임처 속성은
   `kafa-app --make-shortcut` 을 알린다. 업데이트 프롬프트의 `--make-shortcut` 은 그대로(새 아이콘으로 바꿔 쓴다).
 - **kafa 아이콘** `kafa/screen/kafa.ico`(16~256px) — 화면 로고와 같은 청록 둥근 네모 + 흰 K, 글꼴 없이 도형으로
   (`tools/make_icon.py`, Pillow 는 개발용으로만). 바로가기 IconLocation 과 창 아이콘(`/favicon.ico`)에 같이 쓴다.
-- **바로가기 만들기를 단단하게** — PowerShell 에 `-EncodedCommand`(UTF-16)로 넘기고 UTF-8 로 받는다. 경로의 `'` 는
-  `''` 로. 사용자 이름이 한글이거나 바탕화면이 OneDrive '바탕 화면'이어도 깨지지 않게.
+- **바로가기 만들기를 단단하게** — WScript.Shell 은 시스템 코드페이지로 저장해 코드페이지 밖 글자가 깨진다(Windows CI
+  에서 한글 이름 저장 실패 · 인수의 한글이 '??' 로 — 확인). Windows 기본 IShellLinkW 를 PowerShell `Add-Type` 으로 불러
+  유니코드로 쓴다. 글은 `-EncodedCommand`(UTF-16)로 넘기고 결과 · 오류는 UTF-8 임시 파일로 받는다(콘솔 인코딩 무관).
+  경로의 `'` 는 `''` 로. 한글 사용자 이름 · OneDrive '바탕 화면'에서도 깨지지 않게.
 - **시험은 진짜 바탕화면을 건드리지 않는다** — `KAFA_DESKTOP`(conftest 가 임시 폴더로). Windows CI 가 한글 · 공백 ·
   따옴표 섞인 폴더에 실제 .lnk 를 만들고 대상 · 인수 · 아이콘을 읽어 맞춰 본다.
 - 설치 프로그램(setup.exe)은 만들지 않는다 — 설치는 Claude Code 프롬프트(install_windows.md) 그대로.

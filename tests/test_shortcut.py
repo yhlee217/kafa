@@ -45,9 +45,10 @@ def test_window_gets_the_same_icon(tmp_path):
 def test_shortcut_script_quotes_odd_paths():
     s = kapp.shortcut_script(target=Path(r"C:\Users\O'Neil\kafa-app.exe"), arguments='--base "C:\\내 폴더"',
                              workdir=Path(r"C:\Users\O'Neil"), icon=Path(r"C:\kafa-app\kafa\screen\kafa.ico"))
-    assert r"$s.TargetPath = 'C:\Users\O''Neil\kafa-app.exe'" in s           # ' 는 '' 로
-    assert "$s.Arguments = '--base \"C:\\내 폴더\"'" in s
-    assert r"$s.IconLocation = 'C:\kafa-app\kafa\screen\kafa.ico,0'" in s
+    assert r"'C:\Users\O''Neil\kafa-app.exe'" in s                         # ' 는 '' 로
+    assert "'--base \"C:\\내 폴더\"'" in s
+    assert r"'C:\kafa-app\kafa\screen\kafa.ico'" in s and "[KafaLnk.Lnk]::Write(" in s
+    assert "\n'@\n" in s                                                  # here-string 끝은 줄 맨 앞
     assert "GetFolderPath('Desktop')" in s and "'kafa 세무.lnk'" in s
     s = kapp.shortcut_script(target=Path("a.exe"), arguments="", workdir=Path("."), icon=Path("k.ico"),
                              desktop=Path(r"D:\바탕 화면"))
@@ -78,13 +79,11 @@ def test_not_windows_says_so():
 
 
 def _read_lnk(path: Path) -> dict:
-    """만든 바로가기를 다시 읽는다(한글 이름은 영문 임시 이름으로 복사해서)."""
+    """만든 바로가기를 유니코드로 다시 읽는다."""
     body = "\n".join([
-        "$tmp = Join-Path ([IO.Path]::GetTempPath()) ('kafa-' + [guid]::NewGuid().ToString('N') + '.lnk')",
-        f"Copy-Item -LiteralPath {kapp._ps(path)} -Destination $tmp",
-        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($tmp)",
-        "$j = [pscustomobject]@{t=$s.TargetPath; a=$s.Arguments; i=$s.IconLocation} | ConvertTo-Json -Compress",
-        "Remove-Item -LiteralPath $tmp",
+        kapp.lnk_type_script(),
+        f"$r = [KafaLnk.Lnk]::Read({kapp._ps(path)})",
+        "$j = [pscustomobject]@{t=$r[0]; a=$r[1]; i=$r[2]} | ConvertTo-Json -Compress",
         "[IO.File]::WriteAllText($out, $j, $utf8)"])
     return json.loads(kapp.run_powershell(body))
 
