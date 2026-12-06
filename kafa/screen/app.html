@@ -330,7 +330,7 @@ const ICON = {
 const ROUTES = [
   ["이번 달", [["home", "홈"]]],
   ["카드 매입", [["intake", "자료 넣기"], ["claude", "클로드 질문"], ["dapji", "답지"], ["pg", "대행사 조회"], ["uploads", "업로드본"]]],
-  ["수임처", [["clients", "수임처 · 조사표"]]],
+  ["수임처", [["clients", "수임처 관리"]]],
 ];
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -452,7 +452,7 @@ async function viewIntake() {
     tbody.replaceChildren();
     const shown = clients.filter((c) => !S.iq.trim() || c.name.includes(S.iq.trim()));
     if (!shown.length) tbody.append(el("tr", {}, el("td", { colspan: 4, class: "note", style: "padding:24px;text-align:center",
-      text: clients.length ? "찾는 수임처가 없습니다." : "수임처가 없습니다. '수임처 · 조사표'에서 조사표를 가져오거나 위에서 수임처 폴더를 만드세요." })));
+      text: clients.length ? "찾는 수임처가 없습니다." : "수임처가 없습니다. '수임처 관리'에서 수임처를 추가하거나 위에서 수임처 폴더를 만드세요." })));
     for (const c of shown) tbody.append(clientRow(c));
   }
   function clientRow(c) {
@@ -587,7 +587,7 @@ async function viewPgSheet() {
   header("대행사 조회", "카드 내역에 결제대행사 이름만 찍힌 건을 그 대행사 조회 화면에서 찾아 실제 가게 · 상품을 붙입니다", stopBtn, startBtn);
   const notes = pgNotes(st);
   if (st.missing_cards.length) notes.push(el("div", { class: "banner", style: "margin:0 0 12px" }, el("strong", { text: `카드번호가 없는 수임처 ${st.missing_cards.length}곳` }),
-    " — '수임처 · 조사표'에서 사업용 카드번호를 넣으면 조회됩니다. ", el("button", { class: "link", type: "button", text: "수임처로 가기", onclick: () => go("clients") })));
+    " — '수임처 관리'에서 사업용 카드를 등록하면 조회됩니다. ", el("button", { class: "link", type: "button", text: "수임처로 가기", onclick: () => go("clients") })));
   const rows = st.targets.map((t) => el("tr", {},
     el("td", {}, el("span", { class: PGCLS[t.status] || "badge b-mute", text: t.status })),
     el("td", { class: "cli", text: t.client }), el("td", { class: "num", text: (t.date || "").slice(5) }),
@@ -709,29 +709,6 @@ async function viewPgOne() {
     result || el("div", { class: "card", style: "padding:16px 18px;flex:1 1 300px" }, el("p", { class: "note", style: "margin:0", text: PG_HOW }))));
   if (st.running) pgPoll();
 }
-async function cardsDialog(client, after) {
-  const box = el("div", {});
-  const num = el("input", { type: "text", class: "big-in", placeholder: "카드번호 16자리 (모르는 가운데는 *)", "aria-label": "카드번호", autocomplete: "off" });
-  const lab = el("input", { type: "text", class: "big-in", placeholder: "카드 이름 (예: 신한 법인카드)", "aria-label": "카드 이름" });
-  async function draw() {
-    const { cards } = await api("/api/cards?client=" + encodeURIComponent(client));
-    box.replaceChildren(el("ul", { class: "files" }, cards.length ? cards.map((c) => el("li", {}, el("span", { class: "num", text: c.masked }), el("span", { text: c.label }),
-      c.full ? null : el("span", { class: "note", text: "(앞 6 · 뒤 4자리만 — 다날만 조회)" }),
-      el("button", { class: "link bad", type: "button", text: "삭제", onclick: async () => { await api("/api/card-remove", { client, index: c.index }); draw(); } }))) : el("li", { class: "note", text: "등록된 카드가 없습니다" })));
-  }
-  const v = veil(el("h2", { text: `${client} — 사업용 카드번호` }),
-    el("p", { class: "note", text: "위하고 · 홈택스에 등록한 사업용 카드번호를 입력하세요. 이 PC 에만 저장되고 화면에는 가려서 보입니다." }),
-    box, num, lab,
-    el("div", { class: "row" },
-      el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => { v.remove(); if (after) after(); } }),
-      el("button", { class: "btn btn-pri", type: "button", text: "카드 등록", onclick: async () => {
-        try { await api("/api/card-add", { client, number: num.value, label: lab.value }); num.value = ""; lab.value = ""; draw(); }
-        catch (e) { banner("bad", e.message); }
-      } })));
-  await draw();
-  num.focus();
-}
-
 // ── 업로드본 ──
 async function viewUploads() {
   const { uploads } = await api("/api/uploads");
@@ -751,10 +728,19 @@ async function viewUploads() {
     el("p", { class: "note", text: "대사(행 수 · 금액)가 맞지 않은 파일은 업로드본을 만들지 않습니다. 이미 올린 달은 다시 올리지 마세요." }));
 }
 
-// ── 수임처 · 조사표 ──
+// ── 수임처 관리 ──
+function segPick(opts, value, onpick) {
+  const box = el("div", { class: "seg" });
+  for (const [v, label] of opts) {
+    const b = el("button", { type: "button", "aria-pressed": String(value === v), text: label,
+      onclick: () => { [...box.children].forEach((x) => x.setAttribute("aria-pressed", String(x === b))); onpick(v); } });
+    box.append(b);
+  }
+  return box;
+}
 async function viewClients() {
-  const { clients } = await api("/api/clients");
-  header("수임처 · 조사표", "카드 자료로는 알 수 없는 것(개인/법인 · 직원 유무)을 조사표로 넣어 둡니다");
+  const [{ clients }, acc] = await Promise.all([api("/api/clients"), api("/api/accounts").catch(() => ({ accounts: [] }))]);
+  $("acctlist").replaceChildren(...(acc.accounts || []).map((a) => el("option", { value: a })));
   const input = el("input", { type: "file", accept: ".xlsx,.xls", style: "display:none", onchange: async (e) => {
     const f = e.target.files[0]; if (!f) return;
     await busy(pick, "가져오는 중…", async () => {
@@ -766,22 +752,102 @@ async function viewClients() {
       } catch (err) { banner("bad", err.message); }
     });
   } });
-  const pick = el("button", { class: "btn btn-pri", type: "button", text: "조사표 가져오기", onclick: () => input.click() });
-  const rows = clients.map((c) => el("tr", {}, el("td", { class: "vend", text: c.name }), el("td", {}, el("span", { class: "badge b-mute", text: c.profile })),
-    el("td", { text: c.registered ? "있음" : "없음" }), el("td", { class: "num", text: c.waiting }),
-    el("td", {}, el("button", { class: "btn btn-sec btn-sm", type: "button", text: c.cards ? `카드 ${c.cards}장` : "카드 등록",
-      onclick: () => cardsDialog(c.name, viewClients) })),
-    el("td", { style: "text-align:right" }, el("button", { class: "link bad", type: "button", text: "수임처 삭제", onclick: async () => {
-      if (c.waiting) { banner("bad", `${c.name}: 넣은 파일 ${c.waiting}개가 있습니다. '자료 넣기'에서 먼저 삭제해 주세요.`); return; }
-      if (!await askOk("수임처 삭제", `${c.name} 을(를) 목록에서 삭제합니다 — 받은자료 폴더 · 조사표 속성${c.cards ? ` · 카드번호 ${c.cards}장` : ""}. 처리 이력은 남습니다.`)) return;
-      try { const r = await api("/api/remove-client", { client: c.name }); banner("info", `${c.name}: ${r.removed.join(" · ")}을(를) 삭제했습니다.`); refreshOverview(); viewClients(); }
-      catch (e) { banner("bad", e.message); } } }))));
-  $("view").replaceChildren(
-    el("div", { class: "toolbar" }, input, pick, el("span", { class: "note", text: "아버님이 채워 보내신 수임처 조사표 엑셀을 고르세요. 받은자료 폴더도 수임처마다 만들어집니다." })),
-    el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
-      el("thead", {}, el("tr", {}, ["수임처", "구분", "조사표", "넣은 파일", "카드(대행사 조회용)", ""].map((h) => el("th", { text: h })))),
-      el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 6, class: "note", style: "padding:24px;text-align:center", text: "아직 수임처가 없습니다. 조사표를 가져오세요." })))))),
-    el("p", { class: "note", text: "카드번호는 결제대행사 건 조회에만 쓰고 이 PC 에만 저장합니다. 식대 계정 · 화물차 · 음식점 표시는 아드님이 설정합니다." }));
+  const pick = el("button", { class: "btn btn-sec", type: "button", text: "조사표 가져오기", onclick: () => input.click() });
+  const add = el("button", { class: "btn btn-pri", type: "button", text: "새 수임처", onclick: () => newClientDialog() });
+  header("수임처 관리", "개인/법인 · 직원 유무 · 식대 계정 · 카드번호를 수임처마다 관리합니다", input, pick, add);
+  if (S.cSel && !clients.some((c) => c.name === S.cSel)) S.cSel = "";
+  if (!S.cSel && clients.length) S.cSel = clients[0].name;
+  const q = el("input", { type: "search", placeholder: "수임처 찾기", value: S.cq || "", "aria-label": "수임처 찾기", style: "padding:9px 12px;border:1px solid var(--input);border-radius:10px;background:var(--white)",
+    oninput: (e) => { S.cq = e.target.value; drawList(); } });
+  const tbody = el("tbody", {});
+  const detail = el("section", { class: "card", style: "flex:0 0 440px;padding:20px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 150px);overflow:auto" });
+  function drawList() {
+    const shown = clients.filter((c) => !(S.cq || "").trim() || c.name.includes(S.cq.trim()));
+    tbody.replaceChildren(...(shown.length ? shown.map((c) => {
+      const tr = el("tr", { class: c.name === S.cSel ? "sel" : "", style: "cursor:pointer", onclick: () => { S.cSel = c.name; drawList(); showClient(c.name); } },
+        el("td", { class: "vend", text: c.name }),
+        el("td", {}, el("span", { class: "badge b-mute", text: c.kind })), el("td", { text: c.employees }),
+        el("td", { class: "num", text: c.cards ? `${c.cards}장` : "—" }), el("td", { class: "num", text: c.waiting ? `${c.waiting}개` : "—" }),
+        el("td", { class: "note", text: c.registered ? "" : "조사표 없음" }));
+      return tr;
+    }) : [el("tr", {}, el("td", { colspan: 6, class: "note", style: "padding:24px;text-align:center",
+      text: clients.length ? "찾는 수임처가 없습니다." : "수임처가 없습니다. '새 수임처'나 '조사표 가져오기'로 넣으세요." }))]));
+  }
+  async function showClient(name) {
+    if (!name) { detail.replaceChildren(el("p", { class: "note", text: "왼쪽에서 수임처를 고르세요." })); return; }
+    let d;
+    try { d = await api("/api/client?client=" + encodeURIComponent(name)); } catch (e) { banner("bad", e.message); return; }
+    const f = { client_type: d.client_type, has_employees: d.has_employees };
+    const meal = el("input", { class: "big-in", list: "acctlist", value: d.meal_account, placeholder: "비워 두면 복리후생비 그대로", "aria-label": "식대 계정" });
+    const cargo = el("input", { type: "checkbox", checked: d.cargo_vehicle });
+    const rest = el("input", { type: "checkbox", checked: d.restaurant });
+    const note = el("textarea", { rows: 2, "aria-label": "비고", placeholder: "예: 가족만 일함, 법인전환" });
+    note.value = d.note;
+    const save = el("button", { class: "btn btn-pri", type: "button", text: "저장", onclick: async () => {
+      try {
+        await api("/api/client-save", { client: name, fields: { client_type: f.client_type, has_employees: f.has_employees, note: note.value,
+          meal_account: meal.value, cargo_vehicle: cargo.checked, restaurant: rest.checked } });
+        banner("info", `${name}: 저장했습니다.`); await viewClients();
+      } catch (e) { banner("bad", e.message); } } });
+    // 카드(대행사 조회용)
+    const num = el("input", { type: "text", class: "big-in", placeholder: "카드번호 16자리 (모르는 가운데는 *)", autocomplete: "off", "aria-label": "카드번호" });
+    const lab = el("input", { type: "text", class: "big-in", placeholder: "카드 이름 (예: 신한 법인카드)", "aria-label": "카드 이름" });
+    const cardList = el("ul", { class: "files" }, d.cards.length ? d.cards.map((c) => el("li", {}, el("span", { class: "num", text: c.masked }), el("span", { text: c.label }),
+      c.full ? null : el("span", { class: "note", text: "(앞 6 · 뒤 4자리만 — 다날만 조회)" }),
+      el("button", { class: "link bad", type: "button", text: "삭제", onclick: async () => {
+        if (!await askOk("카드 삭제", `${name} — ${c.masked} 카드를 삭제합니다.`)) return;
+        await api("/api/card-remove", { client: name, index: c.index }); await viewClients(); } }))) : el("li", { class: "note", text: "등록된 카드가 없습니다" }));
+    const sec = (title, ...kids) => el("div", { style: "display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:1px solid var(--line2)" },
+      el("strong", { text: title }), ...kids);
+    detail.replaceChildren(
+      el("div", {}, el("div", { class: "v", style: "font-size:1.3em;font-weight:700", text: d.name }),
+        el("p", { class: "note", text: (d.registered ? "조사표 있음" : "조사표 없음") + (d.waiting ? ` · 넣은 파일 ${d.waiting}개` : "") })),
+      el("div", { class: "field" }, el("span", { text: "개인 / 법인" + (d.type_by_name ? " (이름의 법인 표기로 정함 — 고르면 그대로 저장)" : "") }),
+        segPick([["individual", "개인"], ["corporate", "법인"]], f.client_type, (v) => { f.client_type = v; })),
+      el("div", { class: "field" }, el("span", { text: "직원" }),
+        segPick([[true, "있음"], [false, "없음"]], f.has_employees, (v) => { f.has_employees = v; })),
+      el("div", { class: "field" }, el("span", { text: "식대 계정 (직원 식대를 복리후생비 대신 다른 계정으로 올리는 곳만)" }), meal),
+      el("div", { class: "field" }, el("span", { text: "표시" }),
+        el("label", { style: "display:flex;align-items:center;gap:8px" }, cargo, "화물차 (주유 · 수리 공제)"),
+        el("label", { style: "display:flex;align-items:center;gap:8px" }, rest, "음식점 (면세 재료 카면)")),
+      el("div", { class: "field" }, el("span", { text: "비고" }), note),
+      el("div", {}, save),
+      sec("카드번호 (대행사 조회용 · 이 PC 에만 저장)", cardList, num, lab,
+        el("div", {}, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "카드 등록", onclick: async () => {
+          try { await api("/api/card-add", { client: name, number: num.value, label: lab.value }); banner("info", `${name}: 카드를 등록했습니다.`); await viewClients(); }
+          catch (e) { banner("bad", e.message); } } }))),
+      sec("받은자료", el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
+        el("span", { text: d.waiting ? `처리 전 파일 ${d.waiting}개` : "처리 전 파일 없음" }),
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "폴더 열기", onclick: () => openFolder("client", name) }),
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "자료 넣기로", onclick: () => go("intake") }))),
+      sec("수임처 삭제", el("p", { class: "note", text: "받은자료 폴더 · 조사표 속성을 휴지통으로 옮기고 카드번호를 삭제합니다. 처리 이력은 남습니다." }),
+        el("div", {}, el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad)", text: "수임처 삭제", onclick: async () => {
+          if (!await askOk("수임처 삭제", `${name} 을(를) 삭제합니다 — 받은자료 폴더${d.waiting ? `(처리 전 파일 ${d.waiting}개 포함)` : ""} · 조사표 속성${d.cards.length ? ` · 카드번호 ${d.cards.length}장` : ""}. 처리 이력은 남습니다.`)) return;
+          try { const r = await api("/api/remove-client", { client: name }); banner("info", `${name}: ${r.removed.join(" · ")}을(를) 삭제했습니다.`); S.cSel = ""; refreshOverview(); await viewClients(); }
+          catch (e) { banner("bad", e.message); } } }))));
+  }
+  function newClientDialog() {
+    const nm = el("input", { type: "text", class: "big-in", placeholder: "수임처 이름 (위하고에 등록된 이름 그대로)", "aria-label": "수임처 이름" });
+    const f = { client_type: "individual", has_employees: true };
+    const v = veil(el("h2", { text: "새 수임처" }),
+      el("div", { class: "field" }, el("span", { text: "이름" }), nm),
+      el("div", { class: "field" }, el("span", { text: "개인 / 법인" }), segPick([["individual", "개인"], ["corporate", "법인"]], f.client_type, (x) => { f.client_type = x; })),
+      el("div", { class: "field" }, el("span", { text: "직원" }), segPick([[true, "있음"], [false, "없음"]], f.has_employees, (x) => { f.has_employees = x; })),
+      el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
+        el("button", { class: "btn btn-pri", type: "button", text: "추가", onclick: async () => {
+          try { const r = await api("/api/client-add", { client: nm.value, fields: f }); v.remove(); S.cSel = r.name; banner("info", `${r.name}: 추가했습니다.`); refreshOverview(); await viewClients(); }
+          catch (e) { banner("bad", e.message); } } })));
+    nm.focus();
+  }
+  drawList();
+  $("view").replaceChildren(el("div", { style: "display:flex;gap:18px;align-items:flex-start" },
+    el("section", { class: "card list", style: "flex:1 1 auto;min-width:0;display:flex;flex-direction:column" },
+      el("div", { style: "padding:12px 14px;border-bottom:1px solid var(--line2);display:flex;gap:10px;align-items:center" }, q,
+        el("span", { class: "note", text: `수임처 ${clients.length}곳` })),
+      el("div", { class: "scroll", style: "max-height:calc(100vh - 220px)" }, el("table", {},
+        el("thead", {}, el("tr", {}, ["수임처", "구분", "직원", "카드", "넣은 파일", ""].map((h) => el("th", { text: h })))), tbody))),
+    detail));
+  showClient(S.cSel);
 }
 
 // ── 답지 ──

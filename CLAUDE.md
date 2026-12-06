@@ -65,7 +65,7 @@ kafa/
                       Edge 앱 창으로 열고, 이미 떠 있으면 창만 다시, 창을 닫으면 스스로 끔. 배치 파일 없음.
                       바탕화면 아이콘은 kafa-desk setup 이 만든다(아이콘 kafa/screen/kafa.ico ← tools/make_icon.py)
   screen/             프로그램 화면(표준 http.server, 127.0.0.1 전용) — 홈·자료 넣기·클로드 질문·답지·업로드본·
-                      조사표 가져오기(actions.py). 답지 저장소는 답지 엑셀 그대로. 글꼴 Pretendard(OFL)는 screen/fonts 에 함께
+                      수임처 관리(속성 · 카드 · 새 수임처 · 삭제 · 조사표 가져오기)(actions.py). 답지 저장소는 답지 엑셀 그대로. 글꼴 Pretendard(OFL)는 screen/fonts 에 함께
   lookup/             대행사 건 원본 결제내역 되찾기(의뢰서·이용내역 파싱·로컬 대조·수임처 자료요청서)
                       + CLI(kafa-lookup) — 프롬프트는 docs/cowork_lookup.md
                       pg_auto.py: 프로그램 '대행사 조회' — 카드번호+날짜+금액으로 PG 소비자 조회 화면(Playwright·Edge).
