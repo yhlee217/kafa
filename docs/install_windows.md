@@ -87,8 +87,12 @@ USB 나 같은 사무실 공유 폴더로 옮기고, 아래 5번에서 `setup --
 
 ```text
 C:\kafa-app 의 kafa 프로그램을 최신으로 올려 줘. 세무 자료 파일(*.db, *.yaml, *.xlsx, *.xls, %USERPROFILE%\kafa\ 아래)은 열지 마.
+0. kafa 프로그램이 켜져 있으면 끈다(켜진 채로 설치하면 kafa-app.exe 를 바꾸지 못해 "다른 프로세스가 파일을 사용 중" 오류):
+   taskkill /im kafa-app.exe /f   ("찾을 수 없습니다" 가 나오면 이미 꺼진 것 — 괜찮다)
 1. git -C C:\kafa-app pull
 2. C:\kafa-app\.venv\Scripts\python -m pip install -e "C:\kafa-app[dev]"
+   끝에 kafa-app.exe 를 되돌리지 못했다는 오류가 나오면 0번을 하고 2번을 다시 한다.
+   C:\kafa-app\.venv\Scripts\kafa-app.exe 가 있는지 확인한다.
 3. $env:PYTHONUTF8=1; C:\kafa-app 에서 C:\kafa-app\.venv\Scripts\python -m pytest -q — 마지막 줄만 보고
 4. C:\kafa-app\.venv\Scripts\python -m kafa.app --make-shortcut — 바탕화면 아이콘을 새로 쓴다(kafa 아이콘으로 바뀐다.
    아버님 폴더와 처리 이력은 그대로).
