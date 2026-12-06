@@ -102,6 +102,10 @@ h1 { margin: 0; font-size: 1.45em; line-height: 1.3; font-weight: 700; letter-sp
 .box.wide { max-width: 920px; }
 .acct-t th { position: sticky; top: 0; }
 .acct-t tbody tr:hover { background: #eef2f0; }
+.home-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; margin-top: 16px; max-width: 1180px; align-items: start; }
+@media (max-width: 1100px) { .home-grid { grid-template-columns: 1fr; } }
+.dl-row { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line2); font-size: .95em; }
+.dl-row:last-of-type { border-bottom: 0; }
 .bulk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--line2); background: var(--head); font-size: .93em; }
 .bulk-n { color: var(--fg2); }
 .bulk-l { color: var(--fg3); font-size: .93em; }
@@ -671,7 +675,59 @@ async function viewHome() {
     step(4, ov.uploads ? "done" : "", "업로드본 만들기 · 위하고에 올리기",
       ov.uploads ? `업로드본 ${ov.uploads}개 — 위하고 '신용카드 매입 엑셀 업로드'에서 올리고, 확인한 뒤 전송하세요` : "전표 검토 화면의 '업로드본 만들기'를 누르면 만들어집니다",
       el("button", { class: "btn btn-sec", type: "button", text: "업로드본 보기", onclick: () => go("uploads") }), ov.uploads ? wehagoBtn() : null));
-  $("view").replaceChildren(el("div", { class: "steps-list" }, parts));
+  const prog = el("div", { class: "home-grid" }, el("p", { class: "note", text: "진행표를 불러오는 중…" }));
+  $("view").replaceChildren(el("div", { class: "steps-list" }, parts), prog);
+  progressCards(prog);
+}
+// 수임처 진행표(그 달의 단계) · 다가오는 신고 — ONE AI 의 '오늘 할 일 · 마감 일정 안내'에 해당
+const STAGE_TONE = { review: "b-ai", received: "b-warn", upload: "b-hist", none: "b-mute", processed: "b-mute", done: "b-ok" };
+const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
+async function progressCards(box) {
+  let d;
+  try { d = await api("/api/progress?period=" + encodeURIComponent(S.progPeriod || "")); } catch (e) { box.replaceChildren(el("p", { class: "note", text: e.message })); return; }
+  const ym = (p) => `${p.slice(0, 4)}년 ${Number(p.slice(5))}월분`;
+  const sel = el("select", { class: "pick-sel", "aria-label": "달", onchange: (e) => { S.progPeriod = e.target.value; progressCards(box); } },
+    d.periods.map((p) => el("option", { value: p, text: ym(p) + (p === d.current ? " (이번 차례)" : ""), selected: p === d.period })));
+  const n = (k) => d.clients.filter((c) => c.stage === k).length;
+  const go2 = (c) => ({
+    review: ["전표 검토", () => { S.client = c.client; S.chip = ""; go("dapji"); }],
+    received: ["처리하기", (ev) => doPrepare(ev.currentTarget)],
+    upload: ["업로드본", () => go("uploads")],
+    none: ["자료 넣기", () => go("intake")],
+  }[c.stage]);
+  const rows = d.clients.map((c) => {
+    const act = go2(c);
+    const mark = el("input", { type: "checkbox", checked: !!c.marked, disabled: !c.marked && !c.uploads, "aria-label": `${c.client} 위하고에 올림`,
+      title: c.marked ? `표시한 때: ${c.marked}` : c.uploads ? "위하고에 올렸으면 표시하세요" : "업로드본을 만든 뒤 표시할 수 있습니다",
+      onchange: async (e) => {
+        try { await api("/api/progress-mark", { client: c.client, period: d.period, on: e.target.checked }); } catch (x) { banner("bad", x.message); }
+        progressCards(box);
+      } });
+    return el("tr", {},
+      el("td", {}, el("button", { class: "link", type: "button", style: "font-weight:600", text: c.client, onclick: () => openClient(c.client) })),
+      el("td", {}, el("span", { class: "badge " + STAGE_TONE[c.stage], text: c.label })),
+      el("td", { style: "text-align:center" }, mark),
+      el("td", { style: "text-align:right" }, act ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: act[0], onclick: act[1] }) : null));
+  });
+  const progress = el("section", { class: "card", style: "padding:16px 18px;display:flex;flex-direction:column;gap:10px;min-width:0" },
+    el("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" }, el("h3", { style: "margin:0", text: "수임처 진행표" }), sel,
+      el("span", { class: "note", text: `끝 ${n("done")} · 진행 중 ${d.clients.length - n("done") - n("none")} · 자료 없음 ${n("none")}` })),
+    el("div", { class: "scroll", style: "max-height:420px;overflow:auto" },
+      el("table", {}, el("thead", {}, el("tr", {}, ["수임처", "지금 단계", "위하고 올림", ""].map((h) => el("th", { text: h })))),
+        el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 4, class: "note", style: "padding:18px;text-align:center", text: "수임처가 없습니다." }))))),
+    el("p", { class: "note", style: "margin:0", text: "'위하고 올림'은 kafa 가 알 수 없어 직접 표시합니다 — 위하고에서 올리고 전송한 뒤 체크하세요." }));
+  const dl = el("section", { class: "card", style: "padding:16px 18px;display:flex;flex-direction:column;gap:8px" },
+    el("h3", { style: "margin:0", text: "다가오는 신고" }),
+    ...(d.deadlines.length ? d.deadlines.map((x) => {
+      const dt = new Date(x.date + "T00:00:00");
+      return el("div", { class: "dl-row" },
+        el("span", { class: "badge " + (x.days <= 3 ? "b-bad" : x.days <= 7 ? "b-warn" : "b-mute"), text: x.days === 0 ? "오늘" : `D-${x.days}` }),
+        el("span", { class: "num", style: "color:var(--fg2)", text: `${x.date.slice(5)}(${WEEK[dt.getDay()]})` }),
+        el("span", { style: "flex:1;min-width:0" }, x.name, x.moved ? el("span", { class: "note", text: " · 주말이라 미룸" }) : null,
+          x.note ? el("span", { class: "note", style: "display:block;font-size:.85em", text: x.note }) : null));
+    }) : [el("p", { class: "note", style: "margin:0", text: "가까운 기한이 없습니다." })]),
+    el("p", { class: "note", style: "margin:0;font-size:.85em", text: "일반 기한입니다. 공휴일 · 연장 · 수임처별 결산월은 반영하지 않았습니다(config/calendar.yaml 에서 고칩니다)." }));
+  box.replaceChildren(progress, dl);
 }
 
 // ── 자료 넣기 ──

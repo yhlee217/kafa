@@ -377,3 +377,16 @@ def test_typing_a_code_and_enter_fills_the_name_and_moves_down(screen):
     p.keyboard.press("Enter")
     assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == "(판)도서인쇄비"
     assert p.evaluate(f"S.reviewed.has({key!r})")
+
+
+def test_home_progress_board_and_deadlines(screen):
+    _prepare(screen)
+    _open(screen, "home")
+    p = screen.page
+    p.locator(".home-grid select").select_option("2026-11")                 # 가짜 자료의 달
+    board = p.locator(".home-grid section", has_text="수임처 진행표")
+    expect(board).to_contain_text("전표 검토 — 계정 없음")
+    expect(p.locator(".home-grid section", has_text="다가오는 신고")).to_contain_text("원천세")
+    assert board.locator("input[type=checkbox]").first.is_disabled()      # 업로드본 전에는 표시할 수 없다
+    board.get_by_role("button", name="전표 검토").first.click()
+    expect(p.locator("#vh h1")).to_have_text("전표 검토")

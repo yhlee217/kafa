@@ -434,6 +434,16 @@ class VoucherStore:
     def removed_clients(self) -> set[str]:
         return {r[0] for r in self._conn.execute("SELECT client_id FROM removed_clients")}
 
+    def period_counts(self, period: str) -> dict[str, int]:
+        """그 기간(YYYY-MM)에 처리된 전표 수 {수임처: 건수} — 진행표."""
+        return {r[0]: int(r[1]) for r in self._conn.execute(
+            "SELECT client_id, COUNT(*) FROM vouchers WHERE period=? GROUP BY client_id", (period,))}
+
+    def periods(self, limit: int = 12) -> list[str]:
+        return [r[0] for r in self._conn.execute(
+            "SELECT DISTINCT period FROM vouchers WHERE period GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]' "
+            "ORDER BY period DESC LIMIT ?", (limit,))]
+
     def client_ids(self) -> list[str]:
         """처리 이력이 있는 수임처 이름들 — 프로그램 수임처 목록(폴더를 지워도 이력이 있으면 보이게)."""
         return [r[0] for r in self._conn.execute(

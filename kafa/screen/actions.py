@@ -1045,6 +1045,72 @@ def account_chart(ctx, client: str = "") -> dict:
     return {"client": client, "has_chart": chart is not None, "rows": rows}
 
 
+# ── 이번 달 진행(홈) ──
+
+def progress(ctx, period: str = "") -> dict:
+    """수임처별 그 달의 단계(자료 → 전표 검토 → 업로드본 → 위하고 올림)와 다가오는 신고 기한. 해지한 수임처는 뺀다."""
+    from kafa import progress as pg
+    from kafa.desk import find_sheet, read_sheet
+    paths = _paths(ctx)
+    current = pg.default_period()
+    period = str(period or "").strip() or current
+    rows = []
+    sheet = find_sheet(paths)
+    if sheet is not None:
+        try:
+            rows = read_sheet(sheet)
+        except Exception:  # noqa: BLE001 — 전표 검토가 깨져도 진행표는 그린다
+            rows = []
+    sheet_by: dict[str, list] = {}
+    periods = {current, period}
+    for r in rows:
+        p = str(r.get("date") or "")[:7]
+        periods.add(p)
+        if p == period:
+            sheet_by.setdefault(str(r.get("client") or ""), []).append(r)
+    uploads: dict[str, int] = {}
+    for u in list_uploads(ctx):
+        periods.add(u["period"])
+        if u["period"] == period:
+            uploads[u["client"]] = uploads.get(u["client"], 0) + 1
+    processed: dict[str, int] = {}
+    db = paths.internal / "kafa.db"
+    if db.exists():
+        from kafa.store.db import VoucherStore
+        with VoucherStore(db) as store:
+            processed = store.period_counts(period)
+            periods.update(store.periods())
+    marks = pg.load_marks(paths.internal).get(period, {})
+    out = []
+    for c in clients_overview(ctx):
+        if c.get("engaged") == "해지":
+            continue
+        name, folder = c["name"], _client_dir_name(c["name"])
+        mine = sheet_by.get(name, [])
+        pick = sum(1 for r in mine if not r.get("chosen") and not str(r.get("exclude") or "").strip())
+        waiting = c["waiting"] if period == current else 0
+        stage, label = pg.stage_of(waiting=waiting, sheet_rows=len(mine), sheet_pick=pick,
+                                   uploads=uploads.get(folder, 0), processed=processed.get(name, 0),
+                                   marked=marks.get(name, ""))
+        out.append({"client": name, "stage": stage, "label": label, "waiting": waiting, "sheet_rows": len(mine),
+                    "sheet_pick": pick, "uploads": uploads.get(folder, 0), "processed": processed.get(name, 0),
+                    "marked": marks.get(name, "")})
+    out.sort(key=lambda x: (pg.STAGE_ORDER.index(x["stage"]), x["client"]))
+    return {"period": period, "current": current,
+            "periods": sorted((p for p in periods if len(p) == 7 and p[4] == "-"), reverse=True)[:12],
+            "clients": out, "deadlines": pg.upcoming(config_dir=ctx.config_dir)}
+
+
+def progress_mark(ctx, client: str, period: str, on: bool) -> dict:
+    """'위하고에 올림' 표시 — kafa 는 위하고에 올렸는지 알 수 없어 담당자가 표시한다."""
+    from kafa import progress as pg
+    client, period = str(client or "").strip(), str(period or "").strip()
+    if not client or len(period) != 7:
+        raise ActionError("수임처와 달을 골라 주세요.")
+    pg.set_mark(_paths(ctx).internal, period, client, bool(on))
+    return {"ok": True}
+
+
 def client_accounts_summary(ctx, name: str) -> dict | None:
     from kafa import client_accounts
     from kafa.config_loader import _base_account_codes
