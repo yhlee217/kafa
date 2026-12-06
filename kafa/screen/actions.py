@@ -1050,17 +1050,14 @@ def account_chart(ctx, client: str = "") -> dict:
 def progress(ctx, period: str = "") -> dict:
     """수임처별 그 달의 단계(자료 → 전표 검토 → 업로드본 → 위하고 올림)와 다가오는 신고 기한. 해지한 수임처는 뺀다."""
     from kafa import progress as pg
-    from kafa.desk import find_sheet, read_sheet
+    from kafa.screen.server import sheet_state
     paths = _paths(ctx)
     current = pg.default_period()
     period = str(period or "").strip() or current
-    rows = []
-    sheet = find_sheet(paths)
-    if sheet is not None:
-        try:
-            rows = read_sheet(sheet)
-        except Exception:  # noqa: BLE001 — 전표 검토가 깨져도 진행표는 그린다
-            rows = []
+    try:
+        rows = sheet_state(ctx)["rows"]                    # 고칠 곳(업로드본을 막는 값)까지 본 행
+    except Exception:  # noqa: BLE001 — 전표 검토가 깨져도 진행표는 그린다
+        rows = []
     sheet_by: dict[str, list] = {}
     periods = {current, period}
     for r in rows:
@@ -1087,14 +1084,15 @@ def progress(ctx, period: str = "") -> dict:
             continue
         name, folder = c["name"], _client_dir_name(c["name"])
         mine = sheet_by.get(name, [])
-        pick = sum(1 for r in mine if not r.get("chosen") and not str(r.get("exclude") or "").strip())
+        pick = sum(1 for r in mine if not r.get("chosen") and not r.get("exclude"))
+        problems = sum(1 for r in mine if r.get("problem"))
         waiting = c["waiting"] if period == current else 0
         stage, label = pg.stage_of(waiting=waiting, sheet_rows=len(mine), sheet_pick=pick,
                                    uploads=uploads.get(folder, 0), processed=processed.get(name, 0),
-                                   marked=marks.get(name, ""))
+                                   marked=marks.get(name, ""), problems=problems)
         out.append({"client": name, "stage": stage, "label": label, "waiting": waiting, "sheet_rows": len(mine),
-                    "sheet_pick": pick, "uploads": uploads.get(folder, 0), "processed": processed.get(name, 0),
-                    "marked": marks.get(name, "")})
+                    "sheet_pick": pick, "problems": problems, "uploads": uploads.get(folder, 0),
+                    "processed": processed.get(name, 0), "marked": marks.get(name, "")})
     out.sort(key=lambda x: (pg.STAGE_ORDER.index(x["stage"]), x["client"]))
     return {"period": period, "current": current,
             "periods": sorted((p for p in periods if len(p) == 7 and p[4] == "-"), reverse=True)[:12],

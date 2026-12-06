@@ -96,12 +96,14 @@ def set_mark(internal: Path, period: str, client: str, on: bool) -> dict:
 STAGE_ORDER = ("review", "received", "upload", "none", "processed", "done")
 
 
-def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, processed: int, marked: str) -> tuple[str, str]:
+def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, processed: int, marked: str,
+             problems: int = 0) -> tuple[str, str]:
     """(단계, 한 줄 설명). 뒤 단계가 앞 단계를 이긴다 — 위하고에 올렸다고 표시했으면 끝."""
     if marked:
         return "done", f"끝 — 위하고에 올림({marked[5:10]})"
     if sheet_rows:
-        return "review", f"전표 검토 — 계정 없음 {sheet_pick}건" if sheet_pick else "전표 검토 — 업로드본 만들기"
+        parts = ([f"계정 없음 {sheet_pick}"] if sheet_pick else []) + ([f"고칠 곳 {problems}"] if problems else [])
+        return "review", "전표 검토 — " + (" · ".join(parts) if parts else "업로드본 만들기")
     if uploads:
         return "upload", "업로드본 있음 — 위하고에 올리기"
     if waiting:
