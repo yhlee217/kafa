@@ -944,8 +944,19 @@ def app_state(ctx) -> dict:
     from dataclasses import asdict
     up = _updater(ctx)
     info = ctx.update_info
-    return {"version": up.version(), "update": asdict(info) if info is not None else None,
+    disk, running = up.version(), (ctx.code_version or {})
+    stale = bool(running.get("commit") and disk.get("commit") and running["commit"] != disk["commit"])
+    return {"version": disk, "running": running, "stale": stale,     # stale: 코드를 받았는데 다시 시작 안 함
+            "update": asdict(info) if info is not None else None,
             "last": up.last_update(_paths(ctx).base), "can_restart": ctx.restart is not None}
+
+
+def restart_app(ctx) -> dict:
+    """프로그램만 다시 시작(새로 받은 코드로) — kafa-app 으로 켰을 때만. 창은 그대로 두고 화면이 다시 붙는다."""
+    if ctx.restart is None:
+        raise ActionError("창을 닫았다가 바탕화면 아이콘으로 다시 열어 주세요.")
+    ctx.restart()
+    return {"ok": True, "restart": True}
 
 
 def update_check(ctx) -> dict:

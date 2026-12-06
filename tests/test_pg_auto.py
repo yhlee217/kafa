@@ -478,3 +478,13 @@ def test_screen_file_batch_and_single_lookup(tmp_path, fast):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_job_is_running_until_the_result_file_is_written(tmp_path, fast):
+    """끝난 것으로 보일 때는 결과(on_done)가 이미 다 쓰여 있다 — 반쯤 쓴 엑셀을 읽지 않게."""
+    seen = []
+    cards.add_card("가나상사", CARD_A)
+    job = LookupJob(base=tmp_path, targets=[_t()], drivers={"toss": FakeDriver({CARD_A: HIT})},
+                    session_factory=FakeSession, on_done=lambda j: seen.append(j.running))
+    job.run()
+    assert seen == [True] and not job.running

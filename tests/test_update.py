@@ -119,3 +119,28 @@ def test_screen_shows_version_and_restarts_after_update(tmp_path):
     th.join(timeout=10)
     assert not th.is_alive() and spawned and spawned[0][0] == tmp_path / "kafa"    # 다시 시작(새 프로그램을 띄움)
     assert up.last_update(tmp_path / "kafa")["subjects"] == ["수임처 상세 화면"]
+
+
+def test_screen_notices_code_changed_under_a_running_program(tmp_path):
+    """켜진 채로 git pull 하면 화면은 새것 · 프로그램은 옛것 — 알아채고 다시 시작하라고 한다."""
+    from kafa.screen.server import make_server
+    from tests.test_app import _call
+
+    class Disk:
+        version = staticmethod(lambda root=None: {"commit": "new1234", "date": "2026-12-06"})
+        last_update = staticmethod(up.last_update)
+    srv = make_server(tmp_path / "kafa", port=0)
+    srv.kafa_ctx.updater = Disk()
+    srv.kafa_ctx.code_version = {"commit": "old1234", "date": "2026-12-05"}
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        code, a = _call(url + "/api/app")
+        assert code == 200 and a["stale"] and a["running"]["commit"] == "old1234" and not a["can_restart"]
+        code, r = _call(url + "/api/restart", {})
+        assert code == 400 and "다시 열어" in r["error"]                   # kafa-app 으로 켠 게 아니면 사람이 다시 연다
+        srv.kafa_ctx.code_version = {"commit": "new1234", "date": "2026-12-06"}
+        assert not _call(url + "/api/app")[1]["stale"]
+    finally:
+        srv.shutdown()
+        srv.server_close()

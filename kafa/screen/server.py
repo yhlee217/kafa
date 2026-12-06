@@ -54,6 +54,7 @@ class Ctx:
     updater: object = None             # 자동 업데이트(kafa.update — 시험에서는 바꿔 끼운다)
     update_info: object = None         # 켜질 때 업데이트 결과(UpdateInfo)
     restart: object = None             # 업데이트 뒤 다시 시작(kafa-app 이 넣는다 — 없으면 창을 닫았다 다시 연다)
+    code_version: dict = None          # 이 프로그램이 켜질 때의 코드 버전 — 디스크의 코드가 바뀌면(git pull) 다시 시작하라고 알린다
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()
@@ -300,6 +301,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/claude-key-remove": lambda: a.claude_key_remove(ctx),
              "/api/claude-key-test": lambda: a.claude_key_test(ctx),
              "/api/update-check": lambda: a.update_check(ctx),
+             "/api/restart": lambda: a.restart_app(ctx),
              "/api/pg-start": lambda: a.pg_start(ctx, body.get("keys")),
              "/api/pg-stop": lambda: a.pg_stop(ctx),
              "/api/pg-file-load": lambda: a.pg_file_load(ctx, body.get("filename", ""), body.get("data", ""),
@@ -422,6 +424,8 @@ def make_server(base, *, port: int = 0, config_dir: str | None = None,
                 opener=None) -> ThreadingHTTPServer:
     from kafa.desk import base_dir
     ctx = Ctx(base=base_dir(base), config_dir=config_dir, opener=opener)
+    from kafa.update import version
+    ctx.code_version = version()
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(ctx))
     srv.daemon_threads = True
     srv.kafa_ctx = ctx
