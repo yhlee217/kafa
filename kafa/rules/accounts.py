@@ -14,6 +14,7 @@ from kafa.rules.models import RuleResult, Verdict
 
 RULE_EXACT = "ACC-001"        # 정확 매칭
 RULE_NORMALIZED = "ACC-002"   # 접두/접미 정규화 후 매칭
+RULE_CODE = "ACC-003"         # 계정 코드(숫자)로 적힌 것 — 계정표에 있는 코드
 RULE_UNRESOLVED = "ACC-099"   # 매핑 실패 → 담당자 확인
 
 # (제)/(판) 등 원가구분 마커. 접두/접미 어디 있든 추출.
@@ -64,6 +65,14 @@ def map_account_name_to_code(
                           note="계정명 비어있음(미추천 가능)")
 
     mapping = load_account_codes(config_dir)
+    # 0) 숫자로 적힌 계정(위하고가 수임처 계정을 코드로 내보낸 경우 등) — 계정표(수임처 표 포함)에 있는 코드면 그대로
+    digits = _strip_spaces(name)
+    if digits.isdigit():
+        code = int(digits)
+        if code in set(mapping.values()):
+            return RuleResult(code, Verdict.RULE_CONFIRMED, RULE_CODE)
+        return RuleResult(None, Verdict.UNRESOLVED, RULE_UNRESOLVED,
+                          note=f"계정 코드 {code} 이(가) 계정표에 없음 — 그 수임처 계정으로 등록 필요")
     # 1) 정규화 키로 사전 재구성(정확 매칭도 공백/표기 흔들림 흡수)
     norm_map = {_strip_spaces(k): v for k, v in mapping.items()}
 

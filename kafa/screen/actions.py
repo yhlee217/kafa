@@ -1006,6 +1006,45 @@ def _set_removed(ctx, name: str, on: bool) -> None:
 
 # ── 수임처 계정과목 ──
 
+def account_chart(ctx, client: str = "") -> dict:
+    """계정과목 코드도움 — 기본 계정표(수임처를 주면 그 수임처 표를 겹친 것) 전체.
+    계정마다 코드 · 이름 · 차변/대변 쪽 · 출처(기본 · 수임처 이름 · 수임처 표 · 직접 추가) · 처리 이력에서 쓴 건수."""
+    from kafa import client_accounts
+    from kafa.config_loader import _base_account_codes, load_account_codes, load_credit_side_codes, using_client
+    client = str(client or "").strip()
+    base = _base_account_codes(ctx.config_dir)
+    base_aliases: dict[int, set[str]] = {}
+    for n, c in base.items():
+        base_aliases.setdefault(c, set()).add(n.replace(" ", ""))
+    with using_client(client):
+        mapping, credit = load_account_codes(ctx.config_dir), load_credit_side_codes(ctx.config_dir)
+    names: dict[int, str] = {}
+    for n, c in mapping.items():
+        names[c] = n                                   # 뒤에 온 이름(수임처 이름)이 이긴다 — 전표 검토 목록과 같은 셈
+    chart = client_accounts.load(client) if client else None
+    custom = set((chart or {}).get("custom", {}).values())
+    imported = (chart or {}).get("accounts", {})
+    usage = {}
+    db = _paths(ctx).internal / "kafa.db"
+    if db.exists():
+        from kafa.store.db import VoucherStore
+        with VoucherStore(db) as store:
+            usage = store.account_usage(client or None)
+    rows = []
+    for code, name in sorted(names.items()):
+        if code in custom:
+            source = "직접 추가"
+        elif code in imported and code not in base_aliases:
+            source = "수임처 표"
+        elif code in imported and imported[code].replace(" ", "") not in base_aliases[code]:
+            source = "수임처 이름"
+        else:
+            source = "기본"
+        rows.append({"code": code, "name": name, "side": "대변" if code in credit else "차변",
+                     "source": source, "used": usage.get(code, 0)})
+    return {"client": client, "has_chart": chart is not None, "rows": rows}
+
+
 def client_accounts_summary(ctx, name: str) -> dict | None:
     from kafa import client_accounts
     from kafa.config_loader import _base_account_codes
@@ -1047,11 +1086,13 @@ def client_accounts_import(ctx, name: str, filename: str, data_b64: str) -> dict
 def client_accounts_add(ctx, name: str, account: str, code) -> dict:
     from kafa import client_accounts
     try:
-        client_accounts.add_custom(str(name or "").strip(), str(account or ""), int(str(code).strip()))
+        num = int(str(code).strip())
+        data = client_accounts.add_custom(str(name or "").strip(), str(account or ""), num)
     except (ValueError, TypeError) as e:
         raise ActionError(str(e) if isinstance(e, ValueError) and "invalid literal" not in str(e)
                           else "계정 코드는 세 자리 숫자입니다(예: 810)") from e
-    return {"ok": True, "accounts": client_accounts_summary(ctx, name)}
+    added = next(n for n, c in data["custom"].items() if c == num)       # 원가구분 접두가 붙은 이름
+    return {"ok": True, "name": added, "code": num, "accounts": client_accounts_summary(ctx, name)}
 
 
 def client_accounts_remove_custom(ctx, name: str, account: str) -> dict:

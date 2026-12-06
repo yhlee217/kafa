@@ -283,6 +283,8 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
     #  (업로드본 만들기가 그 계정을 차변에 넣고 다시 뒤집는다). 공제 판정도 같은 쪽을 본다(deductibility).
     code = c.대변계정코드 if c.reversal_applied else c.차변계정코드
     suggested = names.get(code, str(code)) if code else ""
+    if not code and (r.차변계정 or "").strip():
+        suggested = r.차변계정.strip()          # 위하고가 채웠는데 계정표에 없다 — 그대로 보여 주고 등록하게(화면 '고칠 곳')
     parts = [c.추천근거] if c.추천근거 else []
     if code and c.판정유형 != Verdict.RECOMMENDED:
         # 프로그램이 추정한 계정이 아니다 — 위하고가 이미 채웠거나 규칙(결제대행사 기본 계정 등)이 정했다. 확신은 없다.

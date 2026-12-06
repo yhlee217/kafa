@@ -148,3 +148,56 @@ def test_client_detail_import_add_reset_rename_remove(tmp_path):
     assert ca.load("고객가") is None
     kept = next((b / "_내부" / "휴지통" / "수임처").glob("*.yaml")).read_text(encoding="utf-8")
     assert "촬영비" in kept
+
+
+def test_account_written_as_a_code_is_read_directly(tmp_path):
+    from kafa.rules.accounts import map_account_name_to_code
+    from kafa.rules.models import Verdict
+    assert map_account_name_to_code("811").value == 811
+    r = map_account_name_to_code("810")
+    assert r.value is None and r.verdict == Verdict.UNRESOLVED and "등록" in r.note
+    ca.add_custom("고객A", "촬영비", 810)
+    with using_client("고객A"):
+        assert map_account_name_to_code("810").value == 810
+
+
+@pytest.mark.parametrize("filled, hint", [("(판)촬영비", {"name": "(판)촬영비"}), ("810", {"code": 810})])
+def test_unknown_wehago_account_is_shown_as_is_and_registered(tmp_path, filled, hint):
+    """위하고가 채웠는데 계정표에 없는 계정(이름 · 숫자) — 추측해 덮어쓰지 않고 그대로 올려 등록하게 한다."""
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    row = _done(vendor="행복스튜디오", bizno="555-55-55556")
+    row[14] = filled
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [row, _done()])        # 같은 파일에 소모품비 이력(시드)이 있어도
+    prepare(b)
+    _, _, _, rows = _sheet(b)
+    r = next(x for x in rows if x["거래처"] == "행복스튜디오")
+    assert r["추천 계정"] == filled and r["확정 계정"] == filled          # 위하고가 적은 그대로
+    st = sheet_state(Ctx(base=b))
+    p = next(x for x in st["rows"] if x["vendor"] == "행복스튜디오")["problem"]
+    assert p["register"] == hint
+    ca.add_custom("고객A", "촬영비", 810)                                 # 등록하면
+    st = sheet_state(Ctx(base=b))
+    assert not next(x for x in st["rows"] if x["vendor"] == "행복스튜디오").get("problem")
+    assert finish(b).result.ok
+
+
+def test_register_hint_skips_credit_side_and_ambiguous():
+    from kafa.screen.server import register_hint
+    assert register_hint("262", "대변 쪽 계정") is None
+    assert register_hint("810", "없는 코드") == {"code": 810}
+    assert register_hint("복리", "여러 계정이 맞습니다: …") is None
+    assert register_hint("드론비", "없습니다") == {"name": "드론비"}
+
+
+def test_account_chart_for_code_help(tmp_path):
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ca.import_file("고객A", _smarta(tmp_path / "추출.xlsx", ROWS), "추출.xlsx")
+    ca.add_custom("고객A", "드론촬영비", 959)
+    rows = {r["code"]: r for r in a.account_chart(Ctx(base=b), "고객A")["rows"]}
+    assert rows[262]["side"] == "대변" and rows[811]["source"] == "기본"
+    assert rows[845] == {"code": 845, "name": "(판)거래처접대비", "side": "차변", "source": "수임처 이름", "used": 0}
+    assert rows[810]["source"] == "수임처 표" and rows[959]["source"] == "직접 추가"
+    base = {r["code"]: r for r in a.account_chart(Ctx(base=b))["rows"]}
+    assert 810 not in base and base[845]["name"] == "(판)인적용역료"

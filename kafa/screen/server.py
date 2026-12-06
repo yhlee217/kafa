@@ -138,9 +138,11 @@ def sheet_state(ctx: Ctx) -> dict:
             if k not in seen:
                 with using_client(r["client"]):                  # 그 수임처 계정표로 본다
                     code, got = resolve_account_text(r["chosen"], ctx.config_dir)
-                seen[k] = "" if code is not None else f"'{r['chosen']}': {got}"
+                    seen[k] = None if code is not None else {
+                        "field": "chosen", "message": f"'{r['chosen']}': {got}",
+                        "register": register_hint(r["chosen"], got, ctx.config_dir)}
             if seen[k]:
-                r["problem"] = {"field": "chosen", "message": seen[k]}
+                r["problem"] = dict(seen[k])
     # 계정표를 따로 가진 수임처 — 그 수임처 건은 화면이 이 목록을 쓴다
     from kafa import client_accounts
     usage = _usage(ctx)
@@ -160,6 +162,19 @@ def sheet_state(ctx: Ctx) -> dict:
                                "profile": f"{kind} · {emp}"})
     out["accounts"] = _accounts(ctx)
     return out
+
+
+def register_hint(text: str, why: str, config_dir=None) -> dict | None:
+    """계정표에 없어 막힌 값이 그 수임처 계정으로 등록할 만한 것인가 — 숫자(코드)면 이름을, 이름이면 코드를 받는다.
+    대변 쪽 코드 · 여러 계정에 맞는 이름은 등록할 것이 아니다. 처리 중인 수임처(using_client) 안에서 부른다."""
+    from kafa.config_loader import load_credit_side_codes
+    t = str(text or "").strip()
+    if t.isdigit():
+        code = int(t)
+        return None if code in load_credit_side_codes(config_dir) or not 100 <= code <= 999 else {"code": code}
+    if not t or str(why).startswith("여러 계정"):
+        return None
+    return {"name": t}
 
 
 def _usage(ctx: Ctx) -> dict:
@@ -204,9 +219,10 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
                 parts = Path(key[0]).parts                        # '수임처/파일.xlsx' — 그 수임처 계정표로 본다
                 with using_client(parts[0] if len(parts) > 1 else ""):
                     code, got = resolve_account_text(text, ctx.config_dir)
+                    hint = register_hint(text, got, ctx.config_dir) if code is None else None
                 if code is None:
                     errors.append({"key": f"{key[0]}#{key[1]}", "field": "chosen",
-                                   "message": f"'{text}': {got}"})
+                                   "message": f"'{text}': {got}", "register": hint})
                     continue
                 text = got
             item["확정 계정"] = text
@@ -313,6 +329,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/client": lambda: a.client_detail(ctx, q.get("client", "")),
             "/api/client-info": lambda: a.client_info_form(ctx, q.get("client", "")),
             "/api/accounts": lambda: {"accounts": _accounts(ctx, q.get("client", ""))},
+            "/api/account-chart": lambda: a.account_chart(ctx, q.get("client", "")),
             "/api/pg-file": lambda: a.pg_file_state(ctx),
             "/api/pg-sites": lambda: a.pg_sites(ctx),
             "/api/pg-one": lambda: a.pg_one_state(ctx),
