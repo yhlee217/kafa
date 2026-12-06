@@ -1,0 +1,161 @@
+"""수임처 기본 정보(사업자번호 · 대표자 · 주소 · 연락처 · 세무서 · 수임 여부 등) — **이 PC 에만** 둔다.
+
+주민등록번호 · 사업자번호 · 주소 · 전화번호가 들어가는 가장 민감한 정보라:
+- 처리용 수임처 속성(~/.kafa/clients.yaml)과 **따로** ~/.kafa/client_info.yaml(본인만 읽기)에 둔다. 처리하기 · 추천 ·
+  클로드 묻기는 이 파일을 읽지 않는다(클로드에게 보내지 않는다).
+- 화면의 상세 보기에서는 주민등록번호를 가린다(수정 창에서만 전부).
+- 모두 선택 입력. 형식이 이상하면(사업자번호 검증 숫자 · 주민/법인번호 자릿수 · 날짜) 경고만 하고 저장한다.
+회사구분(법인/개인)은 처리에도 쓰여서 수임처 속성의 client_type 하나로 둔다(여기엔 없다).
+"""
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+# (키, 화면 이름, 묶음, 종류) — 화면이 이 순서 · 묶음대로 그린다
+FIELDS = [
+    ("bizno", "사업자등록번호", "사업자", "bizno"),
+    ("sub_no", "종사업장번호", "사업자", "text"),
+    ("corp_no", "법인등록번호", "사업자", "corpno"),
+    ("industry_code", "업종코드", "사업자", "text"),
+    ("biz_type", "업태", "사업자", "text"),
+    ("biz_item", "업종(종목)", "사업자", "text"),
+    ("opened", "개업 연월일", "사업자", "date"),
+    ("closed", "폐업 연월일", "사업자", "date"),
+    ("ceo", "대표자 이름", "대표자", "text"),
+    ("ceo_rrn", "대표자 주민등록번호", "대표자", "rrn"),
+    ("ceo_addr", "대표자 주소", "대표자", "text"),
+    ("tel", "전화번호", "연락처", "text"),
+    ("mobile", "휴대전화 번호", "연락처", "text"),
+    ("fax", "팩스번호", "연락처", "text"),
+    ("dong_legal", "법정동", "사업장", "text"),
+    ("dong_admin", "행정동", "사업장", "text"),
+    ("biz_addr", "사업장 주소", "사업장", "text"),
+    ("tax_office", "담당 세무서", "세무서", "text"),
+    ("tax_officer", "세무서 담당자", "세무서", "text"),
+    ("tax_officer_tel", "세무서 담당자 전화번호", "세무서", "text"),
+    ("engaged", "수임 여부", "수임", "choice"),
+    ("engaged_on", "수임 일자", "수임", "date"),
+]
+KEYS = {k for k, *_ in FIELDS}
+LABEL = {k: label for k, label, *_ in FIELDS}
+ENGAGED = ("수임", "해지")
+
+
+def info_path() -> Path:
+    from kafa.config_loader import local_clients_path
+    return local_clients_path().with_name("client_info.yaml")
+
+
+def load_all() -> dict[str, dict]:
+    import yaml
+    p = info_path()
+    if not p.exists():
+        return {}
+    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    return {str(k): dict(v or {}) for k, v in (data.get("clients") or {}).items()}
+
+
+def _save_all(data: dict[str, dict]) -> None:
+    import yaml
+    p = info_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    head = ("# 수임처 기본 정보 — 주민등록번호 · 사업자번호 · 주소 · 전화번호가 들어 있다. 이 PC 에만 둔다.\n"
+            "# git · 메일 · 클로드에 올리지 않는다. kafa 처리하기 · 클로드 묻기는 이 파일을 읽지 않는다.\n")
+    p.write_text(head + yaml.safe_dump({"clients": data}, allow_unicode=True, sort_keys=True), encoding="utf-8")
+    try:
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+
+
+def get(name: str) -> dict:
+    return dict(load_all().get(str(name or "").strip()) or {})
+
+
+def _digits(v: str) -> str:
+    return re.sub(r"\D", "", v or "")
+
+
+def _date(v: str) -> tuple[str, str]:
+    d = _digits(v)
+    if not v.strip():
+        return "", ""
+    if len(d) == 8:
+        return f"{d[:4]}-{d[4:6]}-{d[6:]}", ""
+    return v.strip(), "날짜는 2026-01-31 처럼 적어 주세요"
+
+
+def clean(fields: dict) -> tuple[dict, list[str]]:
+    """화면에서 받은 값 → (저장할 값, 경고). 빈 값은 빼고, 형식이 이상해도 저장한다(경고만)."""
+    from kafa.validate import valid_bizno
+    out, warn = {}, []
+    for k, label, _, kind in FIELDS:
+        v = " ".join(str((fields or {}).get(k) or "").split())[:200]
+        if not v:
+            continue
+        if kind == "bizno":
+            d = _digits(v)
+            if len(d) == 10:
+                v = f"{d[:3]}-{d[3:5]}-{d[5:]}"
+                if not valid_bizno(d):
+                    warn.append(f"{label}: 검증 숫자가 맞지 않습니다(한 번 더 확인)")
+            else:
+                warn.append(f"{label}: 10자리가 아닙니다")
+        elif kind in ("rrn", "corpno"):
+            d = _digits(v)
+            if len(d) == 13:
+                v = f"{d[:6]}-{d[6:]}"
+            else:
+                warn.append(f"{label}: 13자리가 아닙니다")
+        elif kind == "date":
+            v, w = _date(v)
+            if w:
+                warn.append(f"{label}: {w}")
+        elif kind == "choice" and v not in ENGAGED:
+            warn.append(f"{label}: '수임' · '해지' 중에서 고르세요")
+        out[k] = v
+    return out, warn
+
+
+def save(name: str, fields: dict) -> list[str]:
+    name = str(name or "").strip()
+    values, warn = clean(fields)
+    data = load_all()
+    if values:
+        data[name] = values
+    else:
+        data.pop(name, None)
+    _save_all(data)
+    return warn
+
+
+def masked(info: dict) -> dict:
+    """상세 보기용 — 주민등록번호는 앞 6자리와 뒤 첫 자리만."""
+    out = dict(info)
+    rrn = out.get("ceo_rrn")
+    if rrn:
+        d = _digits(rrn)
+        out["ceo_rrn"] = f"{d[:6]}-{d[6:7]}******" if len(d) >= 7 else "******"
+    return out
+
+
+def remove(name: str) -> dict | None:
+    """삭제 — 지운 것(주민등록번호 뺀 것)을 돌려준다(휴지통에 남길 수 있게)."""
+    data = load_all()
+    gone = data.pop(str(name), None)
+    if gone is None:
+        return None
+    _save_all(data)
+    gone.pop("ceo_rrn", None)
+    return gone
+
+
+def rename(old: str, new: str) -> bool:
+    data = load_all()
+    if old not in data:
+        return False
+    data[new] = data.pop(old)
+    _save_all(data)
+    return True

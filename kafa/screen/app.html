@@ -89,6 +89,9 @@ h1 { margin: 0; font-size: 1.45em; line-height: 1.3; font-weight: 700; letter-sp
 .st { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 999px; font-size: .8em; font-weight: 700; }
 .st-warn { border: 2px solid var(--warn); } .st-ai { background: var(--ai-bg); border: 2px solid var(--ai); }
 .st-ok { background: var(--ok); color: var(--white); } .st-mute { background: var(--mute-line); }
+.tip { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border-radius: 999px;
+  border: 1px solid var(--input); color: var(--fg3); font-size: .75em; font-weight: 700; cursor: help; vertical-align: middle; background: var(--white); }
+.tip:hover, .tip:focus { color: var(--accent); border-color: var(--accent); }
 .pick-sel { padding: 6px 10px; border: 1px solid var(--input); border-radius: 8px; background: var(--white); font-size: .9em; }
 
 /* 본문 세 칸 */
@@ -223,6 +226,9 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .link { border: 0; background: none; color: var(--accent); text-decoration: underline; padding: 0; font-size: .95em; }
 .link.bad { color: var(--bad); }
 .note { margin: 0; color: var(--fg3); font-size: .93em; }
+.info-group { border: 1px solid var(--line2); border-radius: 10px; padding: 10px 14px 14px; }
+.info-group legend { padding: 0 6px; }
+.info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .cl-grid { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .cl-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .c { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
@@ -552,7 +558,7 @@ async function viewIntake() {
   const { clients } = await api("/api/clients");
   header("자료 넣기", "위하고에서 받은 '신용카드' 엑셀을 수임처 줄에 끌어다 놓거나 '파일 넣기'를 누르세요",
     wehagoBtn(), el("button", { class: "btn btn-sec", type: "button", text: "받은자료 폴더 열기", onclick: () => openFolder("inbox") }), prepBtn());
-  const q = el("input", { type: "search", placeholder: "수임처 찾기", value: S.iq, "aria-label": "수임처 찾기",
+  const q = el("input", { type: "search", placeholder: "수임처 이름 · 사업자번호로 찾기", value: S.iq, "aria-label": "수임처 찾기",
     oninput: (e) => { S.iq = e.target.value; draw(); } });
   const newName = el("input", { type: "text", placeholder: "새 수임처 이름", "aria-label": "새 수임처 이름" });
   const addBtn = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "수임처 폴더 만들기", onclick: async () => {
@@ -920,21 +926,22 @@ async function viewClients() {
     oninput: (e) => { S.cq = e.target.value; drawList(); } });
   const tbody = el("tbody", {});
   function drawList() {
-    const shown = clients.filter((c) => !(S.cq || "").trim() || c.name.includes(S.cq.trim()));
-    tbody.replaceChildren(...(shown.length ? shown.map((c) => el("tr", { style: "cursor:pointer", onclick: () => openClient(c.name) },
-      el("td", { class: "vend", text: c.name }),
+    const qq = (S.cq || "").trim(), qd = qq.replace(/\D/g, "");
+    const shown = clients.filter((c) => !qq || c.name.includes(qq) || (qd.length >= 3 && (c.bizno || "").replace(/\D/g, "").includes(qd)));
+    tbody.replaceChildren(...(shown.length ? shown.map((c) => el("tr", { style: "cursor:pointer" + (c.engaged === "해지" ? ";opacity:.6" : ""), onclick: () => openClient(c.name) },
+      el("td", { class: "vend", text: c.name }), el("td", { class: "num", text: c.bizno || "—" }),
       el("td", {}, el("span", { class: "badge b-mute", text: c.kind })), el("td", { text: c.employees }),
       el("td", { class: "num", text: c.cards ? `${c.cards}장` : "—" }), el("td", { class: "num", text: c.waiting ? `${c.waiting}개` : "—" }),
-      el("td", { class: "note", text: c.registered ? "" : "조사표 없음" }),
+      el("td", {}, c.engaged ? el("span", { class: c.engaged === "해지" ? "badge b-mute" : "badge b-ok", text: c.engaged }) : el("span", { class: "note", text: c.registered ? "" : "조사표 없음" })),
       el("td", { style: "text-align:right" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "상세", onclick: (e) => { e.stopPropagation(); openClient(c.name); } }))))
-      : [el("tr", {}, el("td", { colspan: 7, class: "note", style: "padding:24px;text-align:center",
+      : [el("tr", {}, el("td", { colspan: 8, class: "note", style: "padding:24px;text-align:center",
         text: clients.length ? "찾는 수임처가 없습니다." : "수임처가 없습니다. '새 수임처'나 '조사표 가져오기'로 넣으세요." }))]));
   }
   drawList();
   $("view").replaceChildren(
     el("div", { class: "toolbar" }, q, el("span", { class: "note", text: `수임처 ${clients.length}곳` })),
     el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
-      el("thead", {}, el("tr", {}, ["수임처", "구분", "직원", "카드", "처리 전 파일", "", ""].map((h) => el("th", { text: h })))), tbody))));
+      el("thead", {}, el("tr", {}, ["수임처", "사업자등록번호", "구분", "직원", "카드", "처리 전 파일", "수임", ""].map((h) => el("th", { text: h })))), tbody))));
 }
 function newClientDialog() {
   const nm = el("input", { type: "text", class: "big-in", placeholder: "수임처 이름 (위하고에 등록된 이름 그대로)", "aria-label": "수임처 이름" });
@@ -976,9 +983,13 @@ async function viewClient() {
   const small = (text, onclick, danger) => el("button", { class: "btn btn-sec btn-sm", type: "button", style: danger ? "color:var(--bad)" : "", text, onclick });
   const refresh = () => viewClient();
 
-  const info = card("수임처 정보", el("span", { style: "display:flex;gap:6px" }, small("이름 바꾸기", () => renameDialog(d)), small("수정", () => editInfoDialog(d, refresh))),
-    kv([["개인 / 법인", (d.client_type === "corporate" ? "법인" : "개인") + (d.type_by_name ? " (이름으로 정함)" : "")],
-      ["직원", d.has_employees ? "있음" : "없음"],
+  const filled = d.info_fields.filter(([k]) => d.info[k]);
+  const basic = card("기본 정보", el("span", { style: "display:flex;gap:6px" }, small("이름 바꾸기", () => renameDialog(d)), small("수정", () => basicInfoDialog(d, refresh))),
+    kv([["회사구분", (d.client_type === "corporate" ? "법인사업자" : "개인사업자") + (d.type_by_name ? " (이름으로 정함)" : "")]]
+      .concat(filled.map(([k, label]) => [label, k === "engaged" ? el("span", { class: d.info[k] === "해지" ? "badge b-mute" : "badge b-ok", text: d.info[k] }) : d.info[k]]))),
+    filled.length ? null : el("p", { class: "note", style: "margin:0", text: "사업자등록번호 · 대표자 · 주소 · 연락처 · 세무서 · 수임 여부 같은 기본 정보는 '수정'에서 넣습니다(모두 선택)." }));
+  const info = card("처리 기준", small("수정", () => editInfoDialog(d, refresh)),
+    kv([["직원", d.has_employees ? "있음" : "없음"],
       ["식대 계정", d.meal_account || "복리후생비 그대로"],
       ["표시", (d.cargo_vehicle || d.restaurant) ? el("span", {}, d.cargo_vehicle ? pill("화물차") : null, d.restaurant ? pill("음식점") : null) : "없음"],
       ["카드", d.cards.length ? el("span", {}, ...d.cards.map((c) => el("div", { class: "num", text: `${c.masked} ${c.label || ""}` })), small("카드 관리", () => cardsDialog(d, refresh)))
@@ -1027,7 +1038,7 @@ async function viewClient() {
       el("span", { text: `${u.period} · ${u.name}` }), small("폴더 열기", () => openFolder("uploads"))))
     : [el("p", { class: "note", style: "margin:0", text: "아직 만든 업로드본이 없습니다." })]));
   $("view").replaceChildren(el("div", { class: "cl-grid" },
-    el("div", { class: "cl-col" }, info, prompt, hist),
+    el("div", { class: "cl-col" }, basic, info, prompt, hist),
     el("div", { class: "cl-col" }, todo, files, ups)));
 }
 function renameDialog(d) {
@@ -1048,6 +1059,45 @@ function renameDialog(d) {
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }), go1));
   nm.focus(); nm.select();
 }
+function basicInfoDialog(d, after) {
+  // 기본 정보 — 이 PC 에만 저장(처리 · 클로드에는 쓰지 않는다). 모두 선택 입력, 형식이 이상하면 경고만.
+  api("/api/client-info?client=" + encodeURIComponent(d.name)).then((form) => {
+    const f = { client_type: form.client_type };
+    const inputs = {};
+    const groups = [];
+    for (const fd of form.fields) {
+      let g = groups.find((x) => x.name === fd.group);
+      if (!g) { g = { name: fd.group, items: [] }; groups.push(g); }
+      let inp;
+      if (fd.kind === "choice") {
+        inp = el("select", { class: "big-in", "aria-label": fd.label },
+          el("option", { value: "", text: "—" }), form.engaged_choices.map((c) => el("option", { value: c, text: c, selected: form.values[fd.key] === c })));
+      } else {
+        const ph = { bizno: "123-45-67890", rrn: "900101-1234567", corpno: "110111-1234567", date: "2026-01-31" }[fd.kind] || "";
+        inp = el("input", { type: "text", class: "big-in", value: form.values[fd.key] || "", placeholder: ph, "aria-label": fd.label, autocomplete: "off" });
+      }
+      inputs[fd.key] = inp;
+      g.items.push(el("div", { class: "field" }, el("span", { text: fd.label }), inp));
+    }
+    const save = el("button", { class: "btn btn-pri", type: "button", text: "저장" });
+    save.addEventListener("click", () => busy(save, "저장하는 중…", async () => {
+      const fields = {};
+      for (const [k, inp] of Object.entries(inputs)) fields[k] = inp.value;
+      try {
+        const r = await api("/api/client-info-save", { client: d.name, client_type: f.client_type, fields });
+        v.remove();
+        banner(r.warnings.length ? "bad" : "info", r.warnings.length ? `${d.name}: 저장했습니다 — 확인할 것이 있습니다` : `${d.name}: 기본 정보를 저장했습니다.`, r.warnings);
+        after();
+      } catch (e) { banner("bad", e.message); }
+    }));
+    const v = veil(el("h2", { text: `기본 정보 — ${d.name}` }),
+      el("p", { class: "note", text: "모두 선택 입력입니다. 이 PC 에만 저장되고, 처리하기 · 클로드에는 쓰지 않습니다(클로드에게 보내지 않음)." }),
+      el("div", { class: "field" }, el("span", { text: "회사구분" }), segPick([["corporate", "법인사업자"], ["individual", "개인사업자"]], f.client_type, (x) => { f.client_type = x; })),
+      ...groups.map((g) => el("fieldset", { class: "info-group" }, el("legend", { text: g.name }), el("div", { class: "info-grid" }, g.items))),
+      el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }), save));
+    v.querySelector(".box").style.maxWidth = "880px";
+  }).catch((e) => banner("bad", e.message));
+}
 function editInfoDialog(d, after) {
   const f = { client_type: d.client_type, has_employees: d.has_employees };
   const meal = el("input", { class: "big-in", list: "acctlist", value: d.meal_account, placeholder: "비워 두면 복리후생비 그대로", "aria-label": "식대 계정" });
@@ -1055,8 +1105,7 @@ function editInfoDialog(d, after) {
   const rest = el("input", { type: "checkbox", checked: d.restaurant });
   const note = el("textarea", { rows: 2, "aria-label": "비고", placeholder: "예: 가족만 일함, 법인전환" });
   note.value = d.note;
-  const v = veil(el("h2", { text: `수임처 정보 수정 — ${d.name}` }),
-    el("div", { class: "field" }, el("span", { text: "개인 / 법인" }), segPick([["individual", "개인"], ["corporate", "법인"]], f.client_type, (x) => { f.client_type = x; })),
+  const v = veil(el("h2", { text: `처리 기준 수정 — ${d.name}` }),
     el("div", { class: "field" }, el("span", { text: "직원" }), segPick([[true, "있음"], [false, "없음"]], f.has_employees, (x) => { f.has_employees = x; })),
     el("div", { class: "field" }, el("span", { text: "식대 계정 (직원 식대를 복리후생비 대신 다른 계정으로 올리는 곳만)" }), meal),
     el("div", { class: "field" }, el("span", { text: "표시" }),
@@ -1066,7 +1115,7 @@ function editInfoDialog(d, after) {
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
       el("button", { class: "btn btn-pri", type: "button", text: "저장", onclick: async () => {
         try {
-          await api("/api/client-save", { client: d.name, fields: { client_type: f.client_type, has_employees: f.has_employees, note: note.value,
+          await api("/api/client-save", { client: d.name, fields: { has_employees: f.has_employees, note: note.value,
             meal_account: meal.value, cargo_vehicle: cargo.checked, restaurant: rest.checked } });
           v.remove(); banner("info", `${d.name}: 저장했습니다.`); after();
         } catch (e) { banner("bad", e.message); } } })));
@@ -1260,7 +1309,7 @@ function gridPane() {
     el("th", { scope: "col", text: "거래처" }), el("th", { scope: "col", style: "text-align:right", text: "합계" }),
     el("th", { scope: "col", class: "col-ind", text: "업종" }), el("th", { scope: "col", text: "추천" }),
     el("th", { scope: "col", text: "확신" }), el("th", { scope: "col", style: "min-width:190px", text: "확정 계정" }),
-    S.hasType ? el("th", { scope: "col", text: "확정 유형" }) : null,
+    S.hasType ? el("th", { scope: "col" }, "확정 유형 ", tip(TYPE_HELP)) : null,
     el("th", { scope: "col", style: "text-align:center", text: "업로드 제외" })));
   const tbody = el("tbody", {});
   if (!rows.length) tbody.append(el("tr", {}, el("td", { colspan: 11, style: "padding:28px;text-align:center;color:var(--fg3)", text: "이 보기에는 건이 없습니다." })));
@@ -1317,8 +1366,7 @@ function detailPane() {
       : r.source === "없음" ? el("p", { class: "why warn", text: "이력도 클로드 답도 없는 건입니다. 직접 골라 주세요." }) : null,
     el("div", { class: "field" }, el("label", { for: "d-acct", text: "확정 계정" }), acct,
       all ? el("label", { style: "display:flex;align-items:center;gap:8px;font-size:.93em;font-weight:400;color:var(--fg2)" }, all, `같은 거래처 이번 달 ${same.length + 1}건 모두 적용`) : null),
-    seg ? el("fieldset", {}, el("legend", { text: "확정 유형" }), seg,
-      el("span", { class: "hint", text: "카과 = 공제 · 일반 = 불공제 · 카면 = 면세" + (r.type_suggested ? ` · 추천 ${r.type_suggested}` : "") })) : null,
+    seg ? el("fieldset", {}, el("legend", {}, "확정 유형 ", tip(TYPE_HELP + (r.type_suggested ? ` · 추천 ${r.type_suggested}` : ""))), seg) : null,
     el("label", { style: "display:flex;align-items:center;gap:8px;font-size:.95em" }, ex, "업로드 제외 (업무무관 등)"),
     el("div", { class: "field" }, el("label", { for: "d-memo", text: "메모" }), memo),
     S.reviewed.has(r.key) ? el("p", { class: "note", style: "margin:0", text: "확정한 건입니다. 고쳐서 다시 확정하거나, 확정을 취소해 다시 확인할 건으로 돌릴 수 있습니다." }) : null,
@@ -1373,6 +1421,11 @@ function confirmRow(r, v) {
   S.sel = next ? next.key : null;
   renderDapji();
   if (next) { const a = $("d-acct"); if (a && !a.disabled) a.focus(); }
+}
+const TYPE_HELP = "카과 = 공제 · 일반 = 불공제 · 카면 = 면세";
+function tip(text) {
+  // '?' 툴팁 — 마우스를 올리면 설명(화면에 늘 띄워 두지 않는다)
+  return el("span", { class: "tip", tabindex: "0", role: "img", title: text, "aria-label": text, text: "?" });
 }
 function unconfirmRow(r) {
   // 확정 표시만 뗀다 — 고른 계정 · 유형은 그대로 두고, 다시 확인할 건(추천 검토 · 계정 없음)으로 돌린다

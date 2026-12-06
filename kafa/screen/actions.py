@@ -57,6 +57,8 @@ def clients_overview(ctx) -> list[dict]:
     registered = set(load_clients(ctx.config_dir).get("clients") or {})
     folders = {p.name for p in paths.inbox.iterdir() if p.is_dir()}
     cards = _card_counts()
+    from kafa.client_info import load_all as load_info
+    infos = load_info()
     out = []
     for name in sorted(registered | folders):
         prof = client_profile(name, ctx.config_dir)
@@ -64,6 +66,7 @@ def clients_overview(ctx) -> list[dict]:
         emp = "직원 있음" if prof.get("has_employees", True) else "직원 없음"
         out.append({"name": name, "registered": name in registered, "profile": f"{kind} · {emp}",
                     "kind": kind, "employees": emp.replace("직원 ", ""), "note": str(prof.get("note") or ""),
+                    "bizno": (infos.get(name) or {}).get("bizno", ""), "engaged": (infos.get(name) or {}).get("engaged", ""),
                     "waiting": len(_waiting(paths.inbox / name)), "cards": cards.get(name, 0)})
     return out
 
@@ -742,14 +745,16 @@ def remove_client(ctx, name: str) -> dict:
     from kafa.lookup.cards import load_cards, save_cards
     name = str(name or "").strip()
     folder = _paths(ctx).inbox / _client_dir_name(name)
+    from kafa.client_info import remove as remove_info
     out, defaults, profiles = _client_store()
     removed = []
-    if name in profiles:
+    info = remove_info(name)                                  # 주민등록번호는 휴지통에도 남기지 않는다
+    if name in profiles or info:
         keep = _trash(ctx, "수임처") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{folder.name}.yaml"
-        keep.write_text(yaml.safe_dump({"clients": {name: profiles.pop(name)}}, allow_unicode=True),
-                        encoding="utf-8")
+        keep.write_text(yaml.safe_dump({"clients": {name: profiles.pop(name, {})}, "info": {name: info or {}}},
+                                       allow_unicode=True), encoding="utf-8")
         _save(out, profiles, defaults)
-        removed.append("조사표 속성")
+        removed.append("조사표 속성" + (" · 기본 정보" if info else ""))
     cards = load_cards()
     if cards.pop(name, None) is not None:
         save_cards(cards)
@@ -847,6 +852,8 @@ def rename_client(ctx, old: str, new: str) -> dict:
     if old in cards:
         cards[new] = cards.pop(old)
         save_cards(cards)
+    from kafa.client_info import rename as rename_info
+    rename_info(old, new)
     load_clients.cache_clear()
     return {"ok": True, "name": new, "folders": len(moved), "history": history, "sheet_rows": sheet_rows}
 
@@ -871,7 +878,11 @@ def client_detail(ctx, name: str) -> dict:
     paths = _paths(ctx)
     files = [{"name": p.name, "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M")}
              for p in _waiting(folder)]
-    return {"name": name, "registered": name in registered,
+    from kafa.client_info import get as get_info
+    from kafa.client_info import masked as mask_info
+    from kafa.client_info import FIELDS as INFO_FIELDS
+    return {"name": name, "registered": name in registered, "info": mask_info(get_info(name)),
+            "info_fields": [[k, label, g] for k, label, g, _ in INFO_FIELDS],
             "prompt": str(prof.get("prompt") or ""), "prompt_summary": str(prof.get("prompt_summary") or ""),
             "files": files, "sheet": _client_sheet_stats(ctx, name),
             "uploads": [u for u in list_uploads(ctx) if u["client"] == folder.name],
@@ -1066,3 +1077,24 @@ def update_apply(ctx) -> dict:
     if restart:
         ctx.restart()
     return {**asdict(info), "restart": restart}
+
+
+# ── 수임처 기본 정보(kafa/client_info.py — 이 PC 에만, 처리 · 클로드에는 쓰지 않는다) ──
+
+def client_info_form(ctx, name: str) -> dict:
+    """기본 정보 수정 창 — 칸 목록과 지금 값(주민등록번호 포함 — 이 PC 화면에만)."""
+    from kafa.client_info import ENGAGED, FIELDS, get
+    d = client_detail(ctx, name)
+    return {"name": d["name"], "client_type": d["client_type"], "engaged_choices": list(ENGAGED),
+            "fields": [{"key": k, "label": label, "group": g, "kind": kind} for k, label, g, kind in FIELDS],
+            "values": get(d["name"])}
+
+
+def client_info_save(ctx, name: str, client_type: str | None, fields: dict) -> dict:
+    from kafa.client_info import save
+    name = str(name or "").strip()
+    client_detail(ctx, name)                                   # 없는 수임처면 여기서 멈춘다
+    if client_type:
+        client_save(ctx, name, {"client_type": client_type})
+    warnings = save(name, fields or {})
+    return {**client_detail(ctx, name), "ok": True, "warnings": warnings}
