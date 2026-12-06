@@ -434,7 +434,9 @@ def resolve_account_text(text, config_dir: str | None = None) -> tuple[int | Non
         if code in by_code:
             return code, by_code[code]
         if code in credit:
-            return None, f"{code} 는 대변 쪽 계정이라 식대 계정으로 쓸 수 없습니다"
+            name = next((n for n, c in every.items() if c == code), "")
+            return None, (f"{name + ' — ' if name else ''}대변 쪽 계정이라 비용(차변) 계정으로 쓸 수 없습니다. "
+                          "비용 계정을 골라 주세요(환불 · 취소 건도 원래 비용 계정)")
         return None, f"계정 코드표에 없는 코드입니다: {code}"
 
     def norm(x: str) -> str:

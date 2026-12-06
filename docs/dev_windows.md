@@ -68,7 +68,7 @@ cd C:\dev\kafa
 .venv\Scripts\kafa-app.exe --base C:\dev\kafa-demo
 ```
 
-프로그램 창(Edge 앱 창)이 열린다. 홈 → 자료 넣기 → **처리하기** → 답지에서 확정 → **업로드본 만들기**까지
+프로그램 창(Edge 앱 창)이 열린다. 홈 → 자료 넣기 → **처리하기** → 전표 검토에서 확정 → **업로드본 만들기**까지
 끝까지 해 봐도 된다(가짜 자료). 창을 닫으면 잠시 뒤 프로그램이 스스로 꺼진다. 다시 하려면 `C:\dev\kafa-demo` 를
 지우고 위 두 줄을 다시 실행한다. `--base` 를 꼭 붙인다(빼면 `%USERPROFILE%\kafa` 를 쓴다).
 
@@ -152,7 +152,7 @@ py -3.12 -m venv .venv            (이미 있으면 그대로 쓴다)
 - C:\dev\kafa-demo 가 있으면 지운다(가짜 자료뿐이다). 그 밖의 폴더는 지우지 않는다.
 - .venv\Scripts\python tools\make_demo.py C:\dev\kafa-demo        → "가짜 자료 8건"
 - .venv\Scripts\python -m kafa.desk_cli setup --base C:\dev\kafa-demo
-  → 폴더(1_받은자료·2_클로드·3_답지·4_업로드본·_내부)가 있고, .bat 파일은 하나도 없어야 한다.
+  → 폴더(1_받은자료·2_클로드·3_전표검토·4_업로드본·_내부)가 있고, .bat 파일은 하나도 없어야 한다.
 
 ## 6. 프로그램의 일(API) — 창에서 누르는 것과 같은 요청
 - 화면 서버를 백그라운드로 띄운다:
@@ -196,6 +196,6 @@ Remove-Item C:\dev\kafa-demo -Recurse -Force; .venv\Scripts\python tools\make_de
 .venv\Scripts\kafa-app.exe --base C:\dev\kafa-demo
 ```
 
-프로그램 창에서: 홈 → 자료 넣기(파일 하나를 수임처 줄에 끌어다 놓아 보기) → **처리하기** → 답지에서 한 건의
+프로그램 창에서: 홈 → 자료 넣기(파일 하나를 수임처 줄에 끌어다 놓아 보기) → **처리하기** → 전표 검토에서 한 건의
 계정·유형을 바꿔 **확정하고 다음 건** → **업로드본 만들기** → 업로드본 화면. 한글 깨짐, 글자 크기, 1536×864
 노트북 화면에서 표가 잘리는지, 창을 닫은 뒤 아이콘(명령)을 다시 누르면 다시 열리는지 본다.

@@ -61,26 +61,28 @@ kafa/
   fetch/              감독형 수집(RPA) — **운영에서 뺌(2026-11-26: 위하고 이메일 인증 도입, 자동 접속 안 함)**.
                       코드만 남김. 자료는 담당자가 직접 받아 넣는다(kafa-desk)
   clients.py          수임처 속성 조사표(엑셀 .xlsx/.xls) ↔ ~/.kafa/clients.yaml(레포 밖, 실명) + CLI(kafa-clients)
+  client_info.py      수임처 기본 정보(사업자번호 · 대표자 · 주민번호 · 주소 · 연락처 · 세무서 · 수임 여부) — ~/.kafa/client_info.yaml(0600).
+                      화면만 읽는다(처리 · 추천 · 클로드는 안 읽음). 주민번호는 상세에서 가림
   run_cli.py          kafa-run — 수집→속성→처리를 한 명령으로(설정은 ~/.kafa/run.json)
-  desk.py, desk_cli.py  아버님 PC(Windows)용 kafa-desk — 처리하기(엑셀 답지·클로드 질문 파일) /
-                      업로드본 만들기(답지 → 업로드본, 답은 처리 이력으로 학습). 쓰는 법 docs/desk.md
+  desk.py, desk_cli.py  아버님 PC(Windows)용 kafa-desk — 처리하기(엑셀 전표 검토·클로드 질문 파일) /
+                      업로드본 만들기(전표 검토 → 업로드본, 답은 처리 이력으로 학습). 쓰는 법 docs/desk.md
   update.py           자동 업데이트(CD) — CI 가 테스트 통과 커밋을 stable 로 올리면, 프로그램이 켜질 때 받아 적용(앞으로 감기 ·
                       바뀐 패키지만 설치). 고친 파일 · 개발 브랜치 · 오프라인이면 건드리지 않음. 설정 config/update.yaml
   app.py              kafa 프로그램 실행기(kafa-app — Windows 에선 콘솔 없는 kafa-app.exe, 바탕화면 'kafa 세무').
                       Edge 앱 창으로 열고, 이미 떠 있으면 창만 다시, 창을 닫으면 스스로 끔. 배치 파일 없음.
                       바탕화면 아이콘은 kafa-desk setup 이 만든다(아이콘 kafa/screen/kafa.ico ← tools/make_icon.py)
-  screen/             프로그램 화면(표준 http.server, 127.0.0.1 전용) — 홈·자료 넣기·클로드 질문·답지·업로드본·
-                      수임처 관리(속성 · 카드 · 새 수임처 · 삭제 · 조사표 가져오기)(actions.py). 답지 저장소는 답지 엑셀 그대로. 글꼴 Pretendard(OFL)는 screen/fonts 에 함께
+  screen/             프로그램 화면(표준 http.server, 127.0.0.1 전용) — 홈·자료 넣기·클로드 질문·전표 검토·업로드본·
+                      수임처 관리(속성 · 카드 · 새 수임처 · 삭제 · 조사표 가져오기)(actions.py). 전표 검토 저장소는 그 엑셀(3_전표검토/전표검토.xlsx) 그대로 — 옛 이름 3_답지 는 켜질 때 옮긴다. 글꼴 Pretendard(OFL)는 screen/fonts 에 함께
   lookup/             대행사 건 원본 결제내역 되찾기(의뢰서·이용내역 파싱·로컬 대조·수임처 자료요청서)
                       + CLI(kafa-lookup) — 프롬프트는 docs/cowork_lookup.md
                       pg_auto.py: 프로그램 '대행사 조회' — 카드번호+날짜+금액으로 PG 소비자 조회 화면(Playwright·Edge).
-                      토스·다날 자동, 이니시스·나이스는 사람이 보안문자. 결과는 답지 메모에. cards.py: 카드번호
+                      토스·다날 자동, 이니시스·나이스는 사람이 보안문자. 결과는 전표 검토 메모에. cards.py: 카드번호
                       ~/.kafa/cards.yaml(레포 밖, 가려서만 보임). pg_try.py: kafa-lookup try — 한 건 시험(본인 카드).
                       pg_file.py: 파일로 한꺼번에(위하고 파일 · 카드사 이용내역 → 5_대행사조회/결과 엑셀)
   learn/              처리 이력 → 보류 규칙 추정(infer, 자동적용 금지·근거 제시) + CLI(kafa-learn)
                       type_check.py: 유형 기준표를 담당자가 정한 행과 맞춰 보기(건수만)
   store/              베이스 데이터 SQLite 누적(VoucherStore, 멱등 upsert) — 로컬 단일 원본.
-                      행마다 확정출처(담당자 답지/전표확정/위하고 자동/추천) — 받은 자료는 대부분 위하고 자동 분류.
+                      행마다 확정출처(담당자 전표 검토/전표확정/위하고 자동/추천) — 받은 자료는 대부분 위하고 자동 분류.
                       backfill.py: 보관함 원본으로 기존 행의 전표상태·확정출처 되살리기
   pipeline/           inbox 일괄 처리(runner)·폴더 감시(watch)·알림(notify)·진행 보드(summary) + CLI(kafa-pipeline/kafa-watch/kafa-board)
                       ask.py: 처리 전 '물을 것' 정리(처리와 같은 준비로 분류만) → 질문지
@@ -130,11 +132,11 @@ kafa-run                              # 그다음부터는 이것만(사람은 �
 kafa-run --skip-fetch                 # 답을 받은 뒤 이어서(--no-ask 면 묻지 않고 진행)
 kafa-ask exam && kafa-ask score       # 처리 이력으로 Claude 정답률부터(정답은 로컬에만)
 kafa-ask prior                        # 사무실 전체 이력 추천 정답률(한 수임처씩 빼고) — 켤지 판단
-kafa-ask exam --father-only           # 담당자가 정한 행(답지·전표확정)만 정답으로 — 기본은 위하고 자동 분류 일치율
+kafa-ask exam --father-only           # 담당자가 정한 행(전표 검토·전표확정)만 정답으로 — 기본은 위하고 자동 분류 일치율
 python -m kafa.store.backfill         # 보관함 원본으로 처리 이력의 '전표확정' 되살리기(한 번)
 python -m kafa.learn.type_check       # 유형 기준표(꺼 둠)가 담당자 판단과 맞는 비율
 kafa-desk setup                       # 아버님 PC 에 한 번(Claude Code 프롬프트: docs/install_windows.md)
-kafa-app [--base 폴더]                # 프로그램 창 — 자료 넣기·처리하기·클로드·답지·업로드본을 모두 그 안에서 (docs/desk.md)
+kafa-app [--base 폴더]                # 프로그램 창 — 자료 넣기·처리하기·클로드·전표 검토·업로드본을 모두 그 안에서 (docs/desk.md)
 kafa-app --make-shortcut              # 바탕화면 'kafa 세무' 아이콘(Windows)
 python tools/make_demo.py <폴더>      # 개발용 가짜 자료 → kafa-app --base <폴더> (docs/dev_windows.md)
 ```

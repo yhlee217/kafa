@@ -1,21 +1,21 @@
 """아버님 PC(Windows)용 — 폴더에 파일을 넣고 더블클릭 두 번.
 
-    처리하기          받은 자료 → 답지(엑셀) + 클로드에게 보낼 파일. 클로드 답 파일이 있으면 먼저 반영한다.
-    업로드본_만들기   답지의 '확정 계정'을 넣어 업로드본(.xls)을 만들고, 그 답을 처리 이력에 쌓는다.
+    처리하기          받은 자료 → 전표 검토(엑셀) + 클로드에게 보낼 파일. 클로드 답 파일이 있으면 먼저 반영한다.
+    업로드본_만들기   전표 검토의 '확정 계정'을 넣어 업로드본(.xls)을 만들고, 그 답을 처리 이력에 쌓는다.
 
 폴더(기본 ~/kafa — Windows 면 C:\\Users\\<이름>\\kafa):
 
     1_받은자료/<수임처>/       위하고 '신용카드' 다운로드본(.xlsx)을 수임처 폴더에 넣는다
     2_클로드/                  클로드에게_보낼_질문.json · 클로드에게_붙여넣을_말.txt
                                → 클로드가 준 답(.json 또는 .txt)을 여기에 넣는다
-    3_답지/답지.xlsx           아버님이 '확정 계정' 칸을 확인·수정한다
+    3_전표검토/전표검토.xlsx   아버님이 '확정 계정' 칸을 확인·수정한다
     4_업로드본/<수임처>/<달>/  위하고에 올릴 .xls 와 검토 리포트
     _내부/                     처리 이력(kafa.db)·답 모음(_ai)·처리 끝난 원본(_archive) — 손대지 않는다
 
-답지의 답은 위하고가 채운 계정과 똑같이 다룬다(처리된 행) — 그래서 다음 달부터 같은 가맹점에
+전표 검토의 답은 위하고가 채운 계정과 똑같이 다룬다(처리된 행) — 그래서 다음 달부터 같은 가맹점에
 자동으로 쓰인다(수임처 이력). '올리지 않음'은 업로드본에서 빼고 스킵으로 집계한다(대사 그대로).
 
-보안: 답지·업로드본은 아버님 PC 안에서만 쓴다(실명). 클로드에게 가는 파일에는 업태·종목·품명·
+보안: 전표 검토·업로드본은 아버님 PC 안에서만 쓴다(실명). 클로드에게 가는 파일에는 업태·종목·품명·
 유형과 건수만 있다(kafa/recommend/host_picks.py). 쓰는 법: docs/desk.md.
 """
 from __future__ import annotations
@@ -31,29 +31,31 @@ from pathlib import Path
 
 INBOX = "1_받은자료"
 CLAUDE = "2_클로드"
-SHEETS = "3_답지"
+SHEETS = "3_전표검토"
+OLD_SHEETS = "3_답지"            # 2026-12 이름 바꿈(답지 → 전표 검토) 전 — 켜질 때 옮긴다(_move_old_sheets)
 UPLOADS = "4_업로드본"
 INTERNAL = "_내부"
 DONE = "_반영됨"
 
-SHEET_FILE = "답지.xlsx"
+SHEET_FILE = "전표검토.xlsx"
+OLD_SHEET_FILE = "답지.xlsx"
 QUESTION_FILE = "클로드에게_보낼_질문.json"
 PROMPT_FILE = "클로드에게_붙여넣을_말.txt"
 
-SHEET = "답지"
+SHEET = "전표검토"
 ACCOUNT_SHEET = "계정목록"
 HOWTO_SHEET = "작성방법"
 COLUMNS = ["수임처", "거래일자", "거래처", "합계", "업태", "종목", "품명",
            "추천 계정", "근거", "확신", "확정 계정", "추천 유형", "확정 유형", "올리지 않음", "메모",
            "파일", "행"]
 MINE = ("확정 계정", "확정 유형", "올리지 않음", "메모")   # 아버님이 고치는 칸
-TYPE_CHOICES = ("카과", "일반", "카면")                     # 답지 목록(그 밖의 유형 이름도 받는다)
+TYPE_CHOICES = ("카과", "일반", "카면")                     # 전표 검토 목록(그 밖의 유형 이름도 받는다)
 EXCLUDE_MARK = "예"
 _EXCLUDE_WORDS = {"예", "y", "yes", "o", "○", "v", "✓", "1", "true", "제외", "뺌"}
 EXCLUDED_STATUS = "담당자제외"      # config skip_status 에 같은 말이 있어야 한다
 
 _HOWTO = [
-    "답지 작성 방법",
+    "전표 검토 작성 방법",
     "",
     "1. '확정 계정' 칸에 들어 있는 계정이 그대로 업로드본에 들어갑니다.",
     "   프로그램이나 클로드가 추천한 계정이 미리 채워져 있습니다. 틀리면 목록에서 고르세요.",
@@ -70,7 +72,13 @@ _HOWTO = [
 
 
 class DeskError(Exception):
-    """아버님께 그대로 보여 줄 말(무엇이 잘못됐고 어떻게 하면 되는지)."""
+    """아버님께 그대로 보여 줄 말(무엇이 잘못됐고 어떻게 하면 되는지).
+
+    problems: 고칠 행 [{file, row, field, message}] — 화면이 그 행으로 옮겨 가 빨갛게 보여 준다."""
+
+    def __init__(self, message: str, problems: list | None = None):
+        super().__init__(message)
+        self.problems = problems or []
 
 
 @dataclass
@@ -102,9 +110,37 @@ class Paths:
         return self.sheets / SHEET_FILE
 
     def ensure(self) -> Paths:
+        _move_old_sheets(self.base)
         for d in (self.inbox, self.claude, self.sheets, self.uploads, self.internal):
             d.mkdir(parents=True, exist_ok=True)
         return self
+
+
+def _move_old_sheets(base: Path) -> None:
+    """옛 이름(3_답지/답지.xlsx) → 새 이름(3_전표검토/전표검토.xlsx). 파일 하나씩 옮기고, 못 옮긴 것(엑셀에서
+    열려 있음)은 그대로 둔다 — find_sheet 가 옛 자리도 보고, 다음에 켤 때 다시 옮긴다. 옮긴 뒤 빈 옛 폴더는 지운다."""
+    old = base / OLD_SHEETS
+    if not old.is_dir():
+        return
+    new = base / SHEETS
+    new.mkdir(parents=True, exist_ok=True)
+    for src in sorted(old.iterdir()):
+        if src.name.startswith("~$"):              # 엑셀이 열어 둔 표시 파일
+            continue
+        name = src.name
+        if src.is_file() and src.stem == Path(OLD_SHEET_FILE).stem:
+            name = Path(SHEET_FILE).stem + src.suffix
+        dst = new / name
+        if dst.exists():
+            continue
+        try:
+            shutil.move(str(src), str(dst))
+        except OSError:
+            pass
+    try:
+        old.rmdir()
+    except OSError:
+        pass
 
 
 def base_dir(arg=None) -> Path:
@@ -200,7 +236,7 @@ def write_prompt(paths: Paths) -> Path:
     return p
 
 
-# ── 답지 ──
+# ── 전표 검토 ──
 
 @dataclass
 class SheetRow:
@@ -240,7 +276,10 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
     if not (c.판정유형 in (Verdict.UNRESOLVED, Verdict.RECOMMENDED) or c.needs_review):
         return None
     r = c.source
-    suggested = names.get(c.차변계정코드, str(c.차변계정코드)) if c.차변계정코드 else ""
+    # 환불 · 취소(음수)는 차 · 대변이 뒤바뀌어 비용 계정이 대변에 있다 — 아버님이 고르는 것은 비용 계정이다
+    #  (업로드본 만들기가 그 계정을 차변에 넣고 다시 뒤집는다). 공제 판정도 같은 쪽을 본다(deductibility).
+    code = c.대변계정코드 if c.reversal_applied else c.차변계정코드
+    suggested = names.get(code, str(code)) if code else ""
     parts = [c.추천근거] if c.추천근거 else []
     if c.review_reasons:
         parts.append("확인: " + "; ".join(c.review_reasons))
@@ -263,8 +302,10 @@ def _type_labels(config_dir=None) -> dict[int, str]:
 
 
 def find_sheet(paths: Paths) -> Path | None:
-    """답지 — 엑셀에서 옛 형식(.xls)으로 저장했을 수도 있다. 더 최근 것을 쓴다."""
-    cands = [p for p in (paths.sheet, paths.sheet.with_suffix(".xls")) if p.exists()]
+    """전표 검토 — 엑셀에서 옛 형식(.xls)으로 저장했을 수도 있다. 더 최근 것을 쓴다."""
+    legacy = paths.base / OLD_SHEETS / OLD_SHEET_FILE           # 옮기지 못한 옛 이름(엑셀에서 열려 있었음)
+    cands = [p for p in (paths.sheet, paths.sheet.with_suffix(".xls"), legacy, legacy.with_suffix(".xls"))
+             if p.exists()]
     return max(cands, key=lambda p: p.stat().st_mtime) if cands else None
 
 
@@ -289,14 +330,14 @@ def _txt(v) -> str:
 
 
 def read_sheet(path: Path) -> list[dict]:
-    """답지 → 행 목록. 칸은 머리글 이름으로 찾는다(아버님이 칸을 옮겨도 된다)."""
+    """전표 검토 → 행 목록. 칸은 머리글 이름으로 찾는다(아버님이 칸을 옮겨도 된다)."""
     rows = _cells(path)
     if not rows:
         return []
     head = {_txt(h): i for i, h in enumerate(rows[0]) if _txt(h)}
     missing = [h for h in ("확정 계정", "올리지 않음", "파일", "행") if h not in head]
     if missing:
-        raise DeskError(f"답지의 칸 이름이 바뀌었습니다({', '.join(missing)}). "
+        raise DeskError(f"전표 검토의 칸 이름이 바뀌었습니다({', '.join(missing)}). "
                         "칸 이름은 그대로 두고 다시 저장해 주세요.")
 
     def get(row, name):
@@ -316,13 +357,13 @@ def read_sheet(path: Path) -> list[dict]:
                     "total": get(row, "합계"), "suggested": get(row, "추천 계정"),
                     "chosen": get(row, "확정 계정"), "exclude": get(row, "올리지 않음"),
                     "memo": get(row, "메모"),
-                    # 예전 답지에는 이 두 칸이 없다 — 비어 있으면 유형은 손대지 않는다
+                    # 예전 전표 검토에는 이 두 칸이 없다 — 비어 있으면 유형은 손대지 않는다
                     "type_suggested": get(row, "추천 유형"), "type_chosen": get(row, "확정 유형")})
     return out
 
 
 def account_list(config_dir=None, usage: dict | None = None) -> list[str]:
-    """답지 목록에 넣을 계정 — 이 사무실이 많이 쓴 순서, 그다음 나머지(코드 순)."""
+    """전표 검토 목록에 넣을 계정 — 이 사무실이 많이 쓴 순서, 그다음 나머지(코드 순)."""
     names = _names(config_dir)
     used = [c for c, _ in sorted((usage or {}).items(), key=lambda kv: (-kv[1], kv[0]))
             if c in names]
@@ -422,7 +463,7 @@ def write_sheet(path: Path, rows: list[SheetRow], accounts: list[str]) -> Path:
     try:
         wb.save(path)
     except PermissionError as e:
-        raise DeskError("답지가 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 눌러 주세요.") from e
+        raise DeskError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 눌러 주세요.") from e
     return path
 
 
@@ -480,7 +521,10 @@ def prepare(base=None, *, config_dir: str | None = None) -> PrepareReport:
         db.close()
     rep.sheet = write_sheet(paths.sheet, rows, account_list(config_dir, usage))
     if old is not None and old != paths.sheet:
-        old.unlink()                               # .xls 로 저장했던 것 — 새 답지로 대신한다
+        try:
+            old.unlink()                           # .xls · 옛 이름으로 있던 것 — 새 전표 검토로 대신한다
+        except OSError:
+            pass                                   # 엑셀에서 열려 있으면 남겨 둔다(새 파일이 더 최근이라 그것을 쓴다)
     rep.rows = len(rows)
     rep.unresolved = sum(1 for r in rows if not r.chosen and not r.exclude)
     rep.ai_filled = sum(1 for r in rows if r.basis.startswith(BASIS_PREFIX))
@@ -500,7 +544,7 @@ class FinishReport:
 
 def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
     from kafa.clients import resolve_account_text
-    answers, errors = {}, []
+    answers, errors, problems = {}, [], []
     labels = set(_type_labels(config_dir).values())
     for r in rows:
         exclude = r["exclude"].lower() in _EXCLUDE_WORDS
@@ -509,20 +553,25 @@ def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
             code, got = resolve_account_text(r["chosen"], config_dir)
             if code is None:
                 errors.append(f"{r['sheet_row']}행 확정 계정 '{r['chosen']}': {got}")
+                problems.append({"file": r["file"], "row": r["row"], "field": "chosen",
+                                 "message": f"'{r['chosen']}': {got}"})
                 continue
             name = got
         vat = (r.get("type_chosen") or "").strip()
         if vat and vat not in labels:
             errors.append(f"{r['sheet_row']}행 확정 유형 '{vat}': "
                           f"{'·'.join(TYPE_CHOICES)} 중에서 고르세요")
+            problems.append({"file": r["file"], "row": r["row"], "field": "type_chosen",
+                             "message": f"'{vat}': {'·'.join(TYPE_CHOICES)} 중에서 고르세요"})
             continue
         if exclude or name:
             answers[(r["file"], r["row"])] = {"name": name, "exclude": exclude,
                                               "total": r["total"], "type": vat}
     if errors:
-        raise DeskError("답지에서 고칠 곳이 있습니다(업로드본을 만들지 않았습니다):\n  "
+        raise DeskError("전표 검토에서 고칠 곳이 있습니다(업로드본을 만들지 않았습니다):\n  "
                         + "\n  ".join(errors[:15])
-                        + (f"\n  … 외 {len(errors) - 15}건" if len(errors) > 15 else ""))
+                        + (f"\n  … 외 {len(errors) - 15}건" if len(errors) > 15 else ""),
+                        problems=problems)
     return answers
 
 
@@ -539,7 +588,7 @@ def finish(base=None, *, config_dir: str | None = None) -> FinishReport:
     paths = Paths(base_dir(base)).ensure()
     sheet = find_sheet(paths)
     if sheet is None:
-        raise DeskError("답지가 없습니다. 먼저 '처리하기'를 눌러 답지를 만들어 주세요.")
+        raise DeskError("전표 검토가 없습니다. 먼저 '처리하기'를 눌러 만들어 주세요.")
     answers = _answers_from_sheet(read_sheet(sheet), config_dir)
     rep = FinishReport(answered=sum(1 for a in answers.values() if a["name"]),
                        excluded=sum(1 for a in answers.values() if a["exclude"]))
@@ -553,8 +602,8 @@ def finish(base=None, *, config_dir: str | None = None) -> FinishReport:
             if a is None:
                 continue
             if a["total"] and not _same_amount(a["total"], row.합계):
-                raise DeskError(f"{file_rel}: 답지와 파일 내용이 다릅니다(파일이 바뀐 것 같습니다). "
-                                "'처리하기'를 다시 눌러 답지를 새로 만들어 주세요.")
+                raise DeskError(f"{file_rel}: 전표 검토와 파일 내용이 다릅니다(파일이 바뀐 것 같습니다). "
+                                "'처리하기'를 다시 눌러 전표 검토를 새로 만들어 주세요.")
             if a["exclude"]:
                 rows[i] = replace(row, 전표상태=EXCLUDED_STATUS)
             else:
@@ -577,7 +626,7 @@ def finish(base=None, *, config_dir: str | None = None) -> FinishReport:
     if rep.result.ok:
         done = paths.sheets / DONE
         done.mkdir(exist_ok=True)
-        rep.archived = done / f"답지_{_stamp()}{sheet.suffix}"
+        rep.archived = done / f"전표검토_{_stamp()}{sheet.suffix}"
         try:
             shutil.move(str(sheet), str(rep.archived))
         except PermissionError:
@@ -636,7 +685,7 @@ def setup(base=None, *, import_db=None, import_clients=None, python: str | None 
         shortcut = sys.platform.startswith("win")
     if shortcut:
         notes.append(_make_shortcut_note(base))
-    notes.append("실행: 바탕화면 'kafa 세무' 아이콘. 자료 넣기 · 처리하기 · 답지 · 업로드본을 모두 그 화면에서 합니다")
+    notes.append("실행: 바탕화면 'kafa 세무' 아이콘. 자료 넣기 · 처리하기 · 전표 검토 · 업로드본을 모두 그 화면에서 합니다")
     return notes
 
 

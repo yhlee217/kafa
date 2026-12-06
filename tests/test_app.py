@@ -229,9 +229,9 @@ def test_removing_things_goes_to_the_trash(app, tmp_path):
     # 답지 버리기
     _call(url + "/api/upload", {"client": "고객A", "filename": "6월.xlsx", "data": data})
     assert _call(url + "/api/prepare", {})[0] == 200
-    assert (base / "3_답지" / "답지.xlsx").exists()
+    assert (base / "3_전표검토" / "전표검토.xlsx").exists()
     assert _call(url + "/api/discard-sheet", {})[0] == 200
-    assert not (base / "3_답지" / "답지.xlsx").exists() and list((trash / "답지").glob("*_답지.xlsx"))
+    assert not (base / "3_전표검토" / "전표검토.xlsx").exists() and list((trash / "전표검토").glob("*_전표검토.xlsx"))
     assert _call(url + "/api/discard-sheet", {})[0] == 400
     assert (base / "1_받은자료" / "고객A" / "6월.xlsx").exists()             # 넣은 파일은 그대로
 

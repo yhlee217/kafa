@@ -66,7 +66,7 @@ class Target:
 
 def targets_from_sheet(rows: list[dict], *, config_dir: str | None = None,
                        min_amount: int | None = None, top_n: int | None = None) -> list[Target]:
-    """답지의 행 중 조회기가 있는 결제대행사 건 — 금액 큰 것부터."""
+    """전표 검토의 행 중 조회기가 있는 결제대행사 건 — 금액 큰 것부터."""
     from kafa.config_loader import load_pg_sites
     from kafa.lookup.stage2 import PG_PAGE, route_for
     pr = (load_pg_sites(config_dir) or {}).get("priority") or {}
@@ -404,7 +404,7 @@ class LookupJob:
     targets: list
     drivers: dict = field(default_factory=lambda: dict(DRIVERS))
     session_factory: object = BrowserSession
-    on_found: object = None            # (target, rec) → 답지 메모 적기 등
+    on_found: object = None            # (target, rec) → 전표 검토 메모 적기 등
     config_dir: str | None = None
     cards: list | None = None          # 주면 모든 건에 이 카드들만(한 번 쓰고 버리는 번호 — 저장하지 않는다)
     save: bool = True                  # False 면 결과를 _내부/pg_lookup.json 에 남기지 않는다(한 건 조회)

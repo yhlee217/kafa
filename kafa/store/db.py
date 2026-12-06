@@ -13,7 +13,7 @@ INSERT OR IGNORE 로 같은 키는 재적재해도 중복되지 않고 기존 �
 
 **확정출처(누가 정했나)**: 받은 자료의 계정·유형은 대부분 위하고 자동 분류(전표상태 '확정가능')이고
 담당자가 확정한 행은 '전표확정' 뿐이었다(2026-11-26 실측, docs/domain_notes.md). 그래서 행마다
-`확정출처` 를 남긴다 — 담당자(kafa-desk 답지) / 전표확정(위하고) / 위하고(자동 분류) / 규칙 / 추천.
+`확정출처` 를 남긴다 — 담당자(kafa-desk 전표 검토) / 전표확정(위하고) / 위하고(자동 분류) / 규칙 / 추천.
 유형 추천은 담당자 쪽만 배우고, 계정 이력은 같은 가맹점에 담당자 답이 있으면 그것만 쓴다.
 
 보안 제0원칙: DB 는 로컬 전용. 금액은 Decimal 문자열로 보관(부동소수 오차 방지).
@@ -21,6 +21,7 @@ INSERT OR IGNORE 로 같은 키는 재적재해도 중복되지 않고 기존 �
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -82,7 +83,7 @@ _COLUMNS = [
 ]
 
 # 확정출처 — 담당자 판단으로 치는 것과 아닌 것
-SOURCE_DESK = "담당자"        # kafa-desk 답지에서 아버님이 정한 행
+SOURCE_DESK = "담당자"        # kafa-desk 전표 검토에서 아버님이 정한 행
 SOURCE_CONFIRMED = "전표확정"  # 위하고에서 담당자가 확정·전송한 행
 SOURCE_WEHAGO = "위하고"       # 위하고가 채워 둔 그대로(확정가능) — 자동 분류
 SOURCE_RULE = "규칙"           # kafa 규칙이 정함(예: 교통 대행사 자동 확정)
@@ -114,7 +115,7 @@ def _voucher_key(client_id: str, c: ClassifiedRow, occurrence: int = 0) -> str:
 
 
 def status_settings(config_dir: str | None = None) -> tuple[frozenset[str], str]:
-    """(담당자가 확정한 위하고 전표상태들, 답지로 정한 행에 붙이는 전표상태) — config `confirm_source`."""
+    """(담당자가 확정한 위하고 전표상태들, 전표 검토로 정한 행에 붙이는 전표상태) — config `confirm_source`."""
     from kafa.config_loader import load_rules
     cfg = load_rules(config_dir).get("confirm_source") or {}
     return (frozenset(str(x) for x in (cfg.get("confirmed_status") or ["전표확정"])),
@@ -368,7 +369,7 @@ class VoucherStore:
 
         확정출처·원유형이 생기기 전에 쌓인 행은 위하고가 확정한 것('전표확정')인지, 원본 유형 칸이
         무엇이었는지 DB 만으로는 알 수 없다(유형코드는 적재 당시 kafa 판정). 적재 때와 같은 키(같은
-        순번 규칙)로 찾아 넣고, 담당자가 확정한 상태면 확정출처를 전표확정으로 바꾼다. 담당자 답지로
+        순번 규칙)로 찾아 넣고, 담당자가 확정한 상태면 확정출처를 전표확정으로 바꾼다. 담당자 전표 검토로
         정한 행의 확정출처는 건드리지 않는다. 바꾼 행 수.
         """
         confirmed, _ = status_settings()
@@ -415,6 +416,30 @@ class VoucherStore:
         sql = ("SELECT COALESCE(확정출처,''), COUNT(*) FROM vouchers "
                "WHERE 차변계정코드 IS NOT NULL AND skipped=0 GROUP BY 1")
         return {k: int(n) for k, n in self._conn.execute(sql)}
+
+    def has_client(self, client_id: str) -> bool:
+        return self._conn.execute(
+            "SELECT 1 FROM clients WHERE client_id=? UNION SELECT 1 FROM vouchers WHERE client_id=? LIMIT 1",
+            (client_id, client_id)).fetchone() is not None
+
+    def rename_client(self, old: str, new: str) -> int:
+        """수임처 이름 바꾸기 — 그 수임처의 전표를 새 이름으로 옮기고 전표 키도 새 이름으로 다시 계산한다
+        (키에 수임처 이름이 들어가므로 — 같은 달을 다시 넣어도 중복으로 쌓이지 않게). 옮긴 전표 수."""
+        if self.has_client(new):
+            raise ValueError("이미 있는 수임처 이름입니다")
+        rows = self._conn.execute(
+            "SELECT rowid, 거래일자, 거래처, 사업자번호, 합계, 품명 FROM vouchers WHERE client_id=? ORDER BY rowid",
+            (old,)).fetchall()
+        seen: Counter = Counter()
+        with self._conn:
+            for rowid, d, v, b, t, n in rows:
+                base = "|".join([new, d or "", v or "", b or "", t or "", n or ""])
+                occ = seen[base]
+                seen[base] += 1
+                key = hash_id(base + (f"|#{occ}" if occ else ""), salt="voucher", length=20)
+                self._conn.execute("UPDATE vouchers SET voucher_key=?, client_id=? WHERE rowid=?", (key, new, rowid))
+            self._conn.execute("UPDATE clients SET client_id=? WHERE client_id=?", (new, old))
+        return len(rows)
 
     def client_summary(self, client_id: str) -> dict:
         """수임처 한 곳의 처리 이력 요약(수치 · 기간만) — 프로그램 수임처 상세 화면."""

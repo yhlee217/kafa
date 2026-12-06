@@ -84,6 +84,11 @@ class SeedIndex:
 
     def add(self, vendor: str, bizno: str, account_code: int,
             업태: str = "", 종목: str = "") -> None:
+        # 대변 쪽 계정(미지급비용 · 손익 …)은 시드에 넣지 않는다 — 환불 건은 처리 이력에 차 · 대변이 뒤바뀐 채
+        #  남아 있어(차변=미지급비용), 그대로 넣으면 그 가맹점의 다음 결제에 미지급비용을 추천한다.
+        from kafa.config_loader import load_credit_side_codes
+        if int(account_code) in load_credit_side_codes(self.config_dir):
+            return
         vk = vendor_key(vendor)
         if vk:
             self.by_vendor.setdefault(vk, Counter())[account_code] += 1

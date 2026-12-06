@@ -57,6 +57,8 @@ def clients_overview(ctx) -> list[dict]:
     registered = set(load_clients(ctx.config_dir).get("clients") or {})
     folders = {p.name for p in paths.inbox.iterdir() if p.is_dir()}
     cards = _card_counts()
+    from kafa.client_info import load_all as load_info
+    infos = load_info()
     out = []
     for name in sorted(registered | folders):
         prof = client_profile(name, ctx.config_dir)
@@ -64,6 +66,7 @@ def clients_overview(ctx) -> list[dict]:
         emp = "직원 있음" if prof.get("has_employees", True) else "직원 없음"
         out.append({"name": name, "registered": name in registered, "profile": f"{kind} · {emp}",
                     "kind": kind, "employees": emp.replace("직원 ", ""), "note": str(prof.get("note") or ""),
+                    "bizno": (infos.get(name) or {}).get("bizno", ""), "engaged": (infos.get(name) or {}).get("engaged", ""),
                     "waiting": len(_waiting(paths.inbox / name)), "cards": cards.get(name, 0)})
     return out
 
@@ -80,7 +83,7 @@ def overview(ctx) -> dict:
             rows = read_sheet(sheet)
             sheet_rows = len(rows)
             sheet_left = sum(1 for r in rows if not r["chosen"] and not str(r["exclude"]).strip())
-        except Exception:  # noqa: BLE001 — 답지가 깨져도 홈은 그린다
+        except Exception:  # noqa: BLE001 — 전표 검토가 깨져도 홈은 그린다
             sheet_rows = -1
     q = paths.claude / QUESTION_FILE
     return {
@@ -424,7 +427,7 @@ def _pg_targets(ctx):
 
 
 def pg_state(ctx) -> dict:
-    """대행사 조회 화면 — 이번 답지의 결제대행사 건(금액 큰 순)과 조회 결과."""
+    """대행사 조회 화면 — 이번 전표 검토의 결제대행사 건(금액 큰 순)과 조회 결과."""
     import importlib.util
 
     from kafa.lookup.pg_auto import load_results, target_dicts
@@ -439,7 +442,7 @@ def pg_state(ctx) -> dict:
 
 
 def pg_results(ctx) -> dict:
-    """답지 화면에 붙일 결과 {행 키: 결과} — 같은 날짜·금액일 때만."""
+    """전표 검토 화면에 붙일 결과 {행 키: 결과} — 같은 날짜·금액일 때만."""
     from kafa.lookup.pg_auto import load_results
     return {"results": load_results(_paths(ctx).base)}
 
@@ -477,7 +480,7 @@ def pg_start(ctx, keys: list | None = None) -> dict:
                 if now is None or str(now.get("memo") or "").strip():
                     return                        # 조회하는 사이에 메모를 쓰셨으면 그대로
                 save_changes(ctx, [{"file": t.file, "row": t.row, "memo": line}])
-            except Exception:  # noqa: BLE001 — 답지가 엑셀에 열려 있으면 메모만 못 적는다
+            except Exception:  # noqa: BLE001 — 전표 검토가 엑셀에 열려 있으면 메모만 못 적는다
                 pass
             finally:
                 ctx.lock.release()
@@ -646,7 +649,7 @@ def pg_sites(ctx) -> dict:
 
 def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index=None,
                  number: str = "") -> dict:
-    """한 건 조회 — 대행사 · 결제일 · 금액 · 카드. 결과는 화면에만(답지 · 기록에 남기지 않는다)."""
+    """한 건 조회 — 대행사 · 결제일 · 금액 · 카드. 결과는 화면에만(전표 검토 · 기록에 남기지 않는다)."""
     from kafa.lookup.cards import candidates
     from kafa.lookup.pg_auto import (
         DRIVERS,
@@ -703,7 +706,7 @@ def pg_one_state(ctx) -> dict:
 
 
 def _pg_message(ctx, kind: str) -> str:
-    """조회 작업의 알림 — 그 칸(이번 답지 · 파일 · 한 건)에서 시작한 작업일 때만. 다른 칸 작업이 돌고 있으면 그렇다고."""
+    """조회 작업의 알림 — 그 칸(이번 전표 검토 · 파일 · 한 건)에서 시작한 작업일 때만. 다른 칸 작업이 돌고 있으면 그렇다고."""
     job = ctx.pg_job
     if not job:
         return ""
@@ -712,15 +715,15 @@ def _pg_message(ctx, kind: str) -> str:
     return "다른 조회가 진행 중입니다 — 끝난 뒤 시작할 수 있습니다." if job.running else ""
 
 
-# ── 답지 버리기 · 수임처 지우기 · 대행사 조회 파일 지우기 ──
+# ── 전표 검토 버리기 · 수임처 지우기 · 대행사 조회 파일 지우기 ──
 
 def discard_sheet(ctx) -> dict:
-    """지금 답지를 삭제한다(휴지통으로). 넣은 파일은 그대로라 '처리하기'로 다시 만든다."""
+    """지금 전표 검토를 삭제한다(휴지통으로). 넣은 파일은 그대로라 '처리하기'로 다시 만든다."""
     from kafa.desk import find_sheet
     sheet = find_sheet(_paths(ctx))
     if sheet is None:
-        raise ActionError("버릴 답지가 없습니다.")
-    dest = _to_trash(ctx, sheet, "답지")
+        raise ActionError("삭제할 전표 검토가 없습니다.")
+    dest = _to_trash(ctx, sheet, "전표검토")
     return {"ok": True, "trash": dest.name}
 
 
@@ -742,14 +745,16 @@ def remove_client(ctx, name: str) -> dict:
     from kafa.lookup.cards import load_cards, save_cards
     name = str(name or "").strip()
     folder = _paths(ctx).inbox / _client_dir_name(name)
+    from kafa.client_info import remove as remove_info
     out, defaults, profiles = _client_store()
     removed = []
-    if name in profiles:
+    info = remove_info(name)                                  # 주민등록번호는 휴지통에도 남기지 않는다
+    if name in profiles or info:
         keep = _trash(ctx, "수임처") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{folder.name}.yaml"
-        keep.write_text(yaml.safe_dump({"clients": {name: profiles.pop(name)}}, allow_unicode=True),
-                        encoding="utf-8")
+        keep.write_text(yaml.safe_dump({"clients": {name: profiles.pop(name, {})}, "info": {name: info or {}}},
+                                       allow_unicode=True), encoding="utf-8")
         _save(out, profiles, defaults)
-        removed.append("조사표 속성")
+        removed.append("조사표 속성" + (" · 기본 정보" if info else ""))
     cards = load_cards()
     if cards.pop(name, None) is not None:
         save_cards(cards)
@@ -762,6 +767,95 @@ def remove_client(ctx, name: str) -> dict:
         raise ActionError("그 수임처를 찾지 못했습니다.")
     load_clients.cache_clear()
     return {"ok": True, "removed": removed}
+
+
+def rename_client(ctx, old: str, new: str) -> dict:
+    """수임처 이름 바꾸기 — 처리 이력 · 받은자료/내부/보관함/업로드본 폴더 · 조사표 속성 · 카드번호 · 지금 전표 검토의 그 수임처 건을
+    모두 새 이름으로 옮긴다. 폴더나 전표 검토가 다른 프로그램에서 열려 있으면 아무것도 바꾸지 않고 멈춘다."""
+    import openpyxl
+
+    from kafa.clients_cli import _save
+    from kafa.config_loader import load_clients
+    from kafa.desk import SHEET, _txt, find_sheet
+    from kafa.lookup.cards import load_cards, save_cards
+    from kafa.store.db import VoucherStore
+    old, new = str(old or "").strip(), str(new or "").strip()
+    if not new:
+        raise ActionError("새 이름을 적어 주세요.")
+    if new == old:
+        raise ActionError("지금 이름과 같습니다.")
+    old_dir, new_dir = _client_dir_name(old), _client_dir_name(new)
+    paths = _paths(ctx)
+    out, defaults, profiles = _client_store()
+    dbp = paths.internal / "kafa.db"
+
+    def in_db(n: str) -> bool:
+        if not dbp.exists():
+            return False
+        with VoucherStore(dbp) as store:
+            return store.has_client(n)
+    if not (old in profiles or (paths.inbox / old_dir).is_dir() or in_db(old_dir)):
+        raise ActionError("그 수임처를 찾지 못했습니다.")
+    if new in profiles or (paths.inbox / new_dir).exists() or in_db(new_dir):
+        raise ActionError("이미 있는 수임처 이름입니다.")
+
+    # 1) 폴더 — 열려 있으면 되돌리고 멈춘다
+    moved = []
+    try:
+        for root in (paths.inbox, paths.internal, paths.internal / "_archive", paths.uploads):
+            src, dst = root / old_dir, root / new_dir
+            if src.is_dir():
+                src.rename(dst)
+                moved.append((dst, src))
+    except OSError as e:
+        for dst, src in reversed(moved):
+            dst.rename(src)
+        raise ActionError("폴더가 다른 프로그램(탐색기 · 엑셀)에서 열려 있어 이름을 바꾸지 못했습니다. 닫고 다시 해 주세요.") from e
+
+    # 2) 지금 전표 검토의 그 수임처 건(수임처 칸 · 파일 경로) — 못 쓰면 폴더를 되돌리고 멈춘다
+    sheet = find_sheet(paths)
+    sheet_rows = 0
+    if sheet is not None:
+        try:
+            if sheet.suffix.lower() == ".xls":
+                raise ActionError("전표 검토 파일이 옛 형식(.xls)입니다. '처리하기'를 한 번 누른 뒤 다시 해 주세요.")
+            wb = openpyxl.load_workbook(sheet)
+            ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
+            head = {_txt(c.value): c.column for c in ws[1] if _txt(c.value)}
+            for r in range(2, ws.max_row + 1):
+                f = _txt(ws.cell(r, head["파일"]).value) if "파일" in head else ""
+                cl = _txt(ws.cell(r, head["수임처"]).value) if "수임처" in head else ""
+                if cl == old or f.startswith(old_dir + "/"):
+                    if "수임처" in head:
+                        ws.cell(r, head["수임처"]).value = new
+                    if f.startswith(old_dir + "/"):
+                        ws.cell(r, head["파일"]).value = new_dir + f[len(old_dir):]
+                    sheet_rows += 1
+            if sheet_rows:
+                wb.save(sheet)
+        except (OSError, ActionError) as e:
+            for dst, src in reversed(moved):
+                dst.rename(src)
+            if isinstance(e, ActionError):
+                raise
+            raise ActionError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 해 주세요.") from e
+
+    # 3) 처리 이력 · 4) 조사표 속성 · 5) 카드번호
+    history = 0
+    if dbp.exists():
+        with VoucherStore(dbp) as store:
+            history = store.rename_client(old_dir, new_dir)
+    if old in profiles:
+        profiles[new] = profiles.pop(old)
+        _save(out, profiles, defaults)
+    cards = load_cards()
+    if old in cards:
+        cards[new] = cards.pop(old)
+        save_cards(cards)
+    from kafa.client_info import rename as rename_info
+    rename_info(old, new)
+    load_clients.cache_clear()
+    return {"ok": True, "name": new, "folders": len(moved), "history": history, "sheet_rows": sheet_rows}
 
 
 def client_detail(ctx, name: str) -> dict:
@@ -784,7 +878,11 @@ def client_detail(ctx, name: str) -> dict:
     paths = _paths(ctx)
     files = [{"name": p.name, "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M")}
              for p in _waiting(folder)]
-    return {"name": name, "registered": name in registered,
+    from kafa.client_info import get as get_info
+    from kafa.client_info import masked as mask_info
+    from kafa.client_info import FIELDS as INFO_FIELDS
+    return {"name": name, "registered": name in registered, "info": mask_info(get_info(name)),
+            "info_fields": [[k, label, g] for k, label, g, _ in INFO_FIELDS],
             "prompt": str(prof.get("prompt") or ""), "prompt_summary": str(prof.get("prompt_summary") or ""),
             "files": files, "sheet": _client_sheet_stats(ctx, name),
             "uploads": [u for u in list_uploads(ctx) if u["client"] == folder.name],
@@ -798,7 +896,7 @@ def client_detail(ctx, name: str) -> dict:
 
 
 def _client_sheet_stats(ctx, name: str) -> dict:
-    """이번 답지에서 이 수임처 건 — 전체 · 골라야 함(계정 빈 칸) · 추천됨 · 올리지 않음."""
+    """이번 전표 검토에서 이 수임처 건 — 전체 · 골라야 함(계정 빈 칸) · 추천됨 · 올리지 않음."""
     from kafa.desk import find_sheet, read_sheet
     sheet = find_sheet(_paths(ctx))
     out = {"rows": 0, "pick": 0, "reco": 0, "excl": 0}
@@ -806,7 +904,7 @@ def _client_sheet_stats(ctx, name: str) -> dict:
         return out
     try:
         rows = [r for r in read_sheet(sheet) if str(r.get("client") or "") == name]
-    except Exception:  # noqa: BLE001 — 답지가 깨져도 상세 화면은 그린다
+    except Exception:  # noqa: BLE001 — 전표 검토가 깨져도 상세 화면은 그린다
         return out
     for r in rows:
         out["rows"] += 1
@@ -979,3 +1077,24 @@ def update_apply(ctx) -> dict:
     if restart:
         ctx.restart()
     return {**asdict(info), "restart": restart}
+
+
+# ── 수임처 기본 정보(kafa/client_info.py — 이 PC 에만, 처리 · 클로드에는 쓰지 않는다) ──
+
+def client_info_form(ctx, name: str) -> dict:
+    """기본 정보 수정 창 — 칸 목록과 지금 값(주민등록번호 포함 — 이 PC 화면에만)."""
+    from kafa.client_info import ENGAGED, FIELDS, get
+    d = client_detail(ctx, name)
+    return {"name": d["name"], "client_type": d["client_type"], "engaged_choices": list(ENGAGED),
+            "fields": [{"key": k, "label": label, "group": g, "kind": kind} for k, label, g, kind in FIELDS],
+            "values": get(d["name"])}
+
+
+def client_info_save(ctx, name: str, client_type: str | None, fields: dict) -> dict:
+    from kafa.client_info import save
+    name = str(name or "").strip()
+    client_detail(ctx, name)                                   # 없는 수임처면 여기서 멈춘다
+    if client_type:
+        client_save(ctx, name, {"client_type": client_type})
+    warnings = save(name, fields or {})
+    return {**client_detail(ctx, name), "ok": True, "warnings": warnings}
