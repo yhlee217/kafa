@@ -764,6 +764,93 @@ def remove_client(ctx, name: str) -> dict:
     return {"ok": True, "removed": removed}
 
 
+def rename_client(ctx, old: str, new: str) -> dict:
+    """수임처 이름 바꾸기 — 처리 이력 · 받은자료/내부/보관함/업로드본 폴더 · 조사표 속성 · 카드번호 · 지금 답지의 그 수임처 건을
+    모두 새 이름으로 옮긴다. 폴더나 답지가 다른 프로그램에서 열려 있으면 아무것도 바꾸지 않고 멈춘다."""
+    import openpyxl
+
+    from kafa.clients_cli import _save
+    from kafa.config_loader import load_clients
+    from kafa.desk import SHEET, _txt, find_sheet
+    from kafa.lookup.cards import load_cards, save_cards
+    from kafa.store.db import VoucherStore
+    old, new = str(old or "").strip(), str(new or "").strip()
+    if not new:
+        raise ActionError("새 이름을 적어 주세요.")
+    if new == old:
+        raise ActionError("지금 이름과 같습니다.")
+    old_dir, new_dir = _client_dir_name(old), _client_dir_name(new)
+    paths = _paths(ctx)
+    out, defaults, profiles = _client_store()
+    dbp = paths.internal / "kafa.db"
+
+    def in_db(n: str) -> bool:
+        if not dbp.exists():
+            return False
+        with VoucherStore(dbp) as store:
+            return store.has_client(n)
+    if not (old in profiles or (paths.inbox / old_dir).is_dir() or in_db(old_dir)):
+        raise ActionError("그 수임처를 찾지 못했습니다.")
+    if new in profiles or (paths.inbox / new_dir).exists() or in_db(new_dir):
+        raise ActionError("이미 있는 수임처 이름입니다.")
+
+    # 1) 폴더 — 열려 있으면 되돌리고 멈춘다
+    moved = []
+    try:
+        for root in (paths.inbox, paths.internal, paths.internal / "_archive", paths.uploads):
+            src, dst = root / old_dir, root / new_dir
+            if src.is_dir():
+                src.rename(dst)
+                moved.append((dst, src))
+    except OSError as e:
+        for dst, src in reversed(moved):
+            dst.rename(src)
+        raise ActionError("폴더가 다른 프로그램(탐색기 · 엑셀)에서 열려 있어 이름을 바꾸지 못했습니다. 닫고 다시 해 주세요.") from e
+
+    # 2) 지금 답지의 그 수임처 건(수임처 칸 · 파일 경로) — 못 쓰면 폴더를 되돌리고 멈춘다
+    sheet = find_sheet(paths)
+    sheet_rows = 0
+    if sheet is not None:
+        try:
+            if sheet.suffix.lower() == ".xls":
+                raise ActionError("답지가 옛 형식(.xls)입니다. '처리하기'를 한 번 누른 뒤 다시 해 주세요.")
+            wb = openpyxl.load_workbook(sheet)
+            ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
+            head = {_txt(c.value): c.column for c in ws[1] if _txt(c.value)}
+            for r in range(2, ws.max_row + 1):
+                f = _txt(ws.cell(r, head["파일"]).value) if "파일" in head else ""
+                cl = _txt(ws.cell(r, head["수임처"]).value) if "수임처" in head else ""
+                if cl == old or f.startswith(old_dir + "/"):
+                    if "수임처" in head:
+                        ws.cell(r, head["수임처"]).value = new
+                    if f.startswith(old_dir + "/"):
+                        ws.cell(r, head["파일"]).value = new_dir + f[len(old_dir):]
+                    sheet_rows += 1
+            if sheet_rows:
+                wb.save(sheet)
+        except (OSError, ActionError) as e:
+            for dst, src in reversed(moved):
+                dst.rename(src)
+            if isinstance(e, ActionError):
+                raise
+            raise ActionError("답지가 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 해 주세요.") from e
+
+    # 3) 처리 이력 · 4) 조사표 속성 · 5) 카드번호
+    history = 0
+    if dbp.exists():
+        with VoucherStore(dbp) as store:
+            history = store.rename_client(old_dir, new_dir)
+    if old in profiles:
+        profiles[new] = profiles.pop(old)
+        _save(out, profiles, defaults)
+    cards = load_cards()
+    if old in cards:
+        cards[new] = cards.pop(old)
+        save_cards(cards)
+    load_clients.cache_clear()
+    return {"ok": True, "name": new, "folders": len(moved), "history": history, "sheet_rows": sheet_rows}
+
+
 def client_detail(ctx, name: str) -> dict:
     """수임처 관리 화면의 오른쪽 — 속성 · 카드(가린 번호) · 넣은 파일 수."""
     from kafa.clients import resolve_account_text

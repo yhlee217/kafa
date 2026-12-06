@@ -976,7 +976,7 @@ async function viewClient() {
   const small = (text, onclick, danger) => el("button", { class: "btn btn-sec btn-sm", type: "button", style: danger ? "color:var(--bad)" : "", text, onclick });
   const refresh = () => viewClient();
 
-  const info = card("수임처 정보", small("수정", () => editInfoDialog(d, refresh)),
+  const info = card("수임처 정보", el("span", { style: "display:flex;gap:6px" }, small("이름 바꾸기", () => renameDialog(d)), small("수정", () => editInfoDialog(d, refresh))),
     kv([["개인 / 법인", (d.client_type === "corporate" ? "법인" : "개인") + (d.type_by_name ? " (이름으로 정함)" : "")],
       ["직원", d.has_employees ? "있음" : "없음"],
       ["식대 계정", d.meal_account || "복리후생비 그대로"],
@@ -1029,6 +1029,24 @@ async function viewClient() {
   $("view").replaceChildren(el("div", { class: "cl-grid" },
     el("div", { class: "cl-col" }, info, prompt, hist),
     el("div", { class: "cl-col" }, todo, files, ups)));
+}
+function renameDialog(d) {
+  const nm = el("input", { type: "text", class: "big-in", value: d.name, "aria-label": "새 이름" });
+  const go1 = el("button", { class: "btn btn-pri", type: "button", text: "이름 바꾸기" });
+  go1.addEventListener("click", () => busy(go1, "바꾸는 중…", async () => {
+    try {
+      const r = await api("/api/client-rename", { client: d.name, new: nm.value });
+      v.remove();
+      banner("info", `'${d.name}' → '${r.name}' 로 바꿨습니다.`, [`처리 이력 ${r.history}건 · 폴더 ${r.folders}개 · 답지 ${r.sheet_rows}건을 함께 옮겼습니다.`]);
+      refreshOverview(); openClient(r.name);
+    } catch (e) { banner("bad", e.message); }
+  }));
+  const v = veil(el("h2", { text: `수임처 이름 바꾸기 — ${d.name}` }),
+    el("p", { class: "note", text: "위하고에 등록된 이름과 같게 적어 주세요. 처리 이력 · 받은자료와 업로드본 폴더 · 조사표 속성 · 카드번호 · 지금 답지의 이 수임처 건을 모두 새 이름으로 옮깁니다." }),
+    nm,
+    el("p", { class: "note", text: "폴더나 답지가 탐색기 · 엑셀에서 열려 있으면 바꾸지 못합니다(아무것도 바뀌지 않습니다)." }),
+    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }), go1));
+  nm.focus(); nm.select();
 }
 function editInfoDialog(d, after) {
   const f = { client_type: d.client_type, has_employees: d.has_employees };

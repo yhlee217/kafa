@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
+from collections import Counter
 from pathlib import Path
 
 from kafa.rules.models import ClassifiedRow, Verdict
@@ -415,6 +416,30 @@ class VoucherStore:
         sql = ("SELECT COALESCE(확정출처,''), COUNT(*) FROM vouchers "
                "WHERE 차변계정코드 IS NOT NULL AND skipped=0 GROUP BY 1")
         return {k: int(n) for k, n in self._conn.execute(sql)}
+
+    def has_client(self, client_id: str) -> bool:
+        return self._conn.execute(
+            "SELECT 1 FROM clients WHERE client_id=? UNION SELECT 1 FROM vouchers WHERE client_id=? LIMIT 1",
+            (client_id, client_id)).fetchone() is not None
+
+    def rename_client(self, old: str, new: str) -> int:
+        """수임처 이름 바꾸기 — 그 수임처의 전표를 새 이름으로 옮기고 전표 키도 새 이름으로 다시 계산한다
+        (키에 수임처 이름이 들어가므로 — 같은 달을 다시 넣어도 중복으로 쌓이지 않게). 옮긴 전표 수."""
+        if self.has_client(new):
+            raise ValueError("이미 있는 수임처 이름입니다")
+        rows = self._conn.execute(
+            "SELECT rowid, 거래일자, 거래처, 사업자번호, 합계, 품명 FROM vouchers WHERE client_id=? ORDER BY rowid",
+            (old,)).fetchall()
+        seen: Counter = Counter()
+        with self._conn:
+            for rowid, d, v, b, t, n in rows:
+                base = "|".join([new, d or "", v or "", b or "", t or "", n or ""])
+                occ = seen[base]
+                seen[base] += 1
+                key = hash_id(base + (f"|#{occ}" if occ else ""), salt="voucher", length=20)
+                self._conn.execute("UPDATE vouchers SET voucher_key=?, client_id=? WHERE rowid=?", (key, new, rowid))
+            self._conn.execute("UPDATE clients SET client_id=? WHERE client_id=?", (new, old))
+        return len(rows)
 
     def client_summary(self, client_id: str) -> dict:
         """수임처 한 곳의 처리 이력 요약(수치 · 기간만) — 프로그램 수임처 상세 화면."""

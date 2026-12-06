@@ -280,6 +280,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/finish": lambda: run_finish(ctx),
              "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/discard-sheet": lambda: a.discard_sheet(ctx),
+             "/api/client-rename": lambda: a.rename_client(ctx, body.get("client", ""), body.get("new", "")),
              "/api/claude-auto": lambda: run_prepare(ctx, auto=True),
              "/api/update-apply": lambda: a.update_apply(ctx)}
     light = {"/api/folder": lambda: a.add_client_folder(ctx, body.get("client", "")),
