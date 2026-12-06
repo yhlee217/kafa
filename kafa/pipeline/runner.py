@@ -123,7 +123,7 @@ def file_context(f: Path, inbox: Path, out_dir: Path, db, picks: dict, *,
     client = resolve_client(inbox, f)
     rows = read_download_xlsx(f)
     if row_hook is not None:
-        # 담당자 답지(kafa-desk)의 답을 분류 전에 행에 넣는다 — 위하고가 채운 계정과 똑같이 다룬다.
+        # 담당자 전표 검토(kafa-desk)의 답을 분류 전에 행에 넣는다 — 위하고가 채운 계정과 똑같이 다룬다.
         # rows 를 제자리에서 고쳐야 파일이 밝힌 총계(대사용)가 따라간다.
         row_hook(f.relative_to(inbox).as_posix(), rows)
     dup = DupGuard(out_dir / client / "_state" / "dup.json")

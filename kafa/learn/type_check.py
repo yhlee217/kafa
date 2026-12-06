@@ -1,4 +1,4 @@
-"""유형 기준표(config type_policy)가 담당자 판단과 얼마나 맞는지 — 담당자가 정한 행(전표확정·답지)과 비교.
+"""유형 기준표(config type_policy)가 담당자 판단과 얼마나 맞는지 — 담당자가 정한 행(전표확정·전표 검토)과 비교.
 
 기준표를 켜기 전에 잰다(켜져 있지 않아도 잰다). 출력은 건수와 계정 이름뿐(수임처·거래처 이름 없음).
 
@@ -70,7 +70,7 @@ def render(r: TypeCheck) -> str:
         lines.append("기준표에 없는 계정: " + " / ".join(f"{n} {k}" for n, k in r.undecided.most_common(6)))
     if not r.rows:
         lines.append("담당자가 정한 행이 아직 없습니다 — python -m kafa.store.backfill 로 원본의 "
-                     "'전표확정'을 먼저 되살리거나, kafa-desk 답지가 쌓인 뒤에 다시 재세요.")
+                     "'전표확정'을 먼저 되살리거나, kafa-desk 전표 검토가 쌓인 뒤에 다시 재세요.")
     return "\n".join(lines)
 
 

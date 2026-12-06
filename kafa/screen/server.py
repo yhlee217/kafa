@@ -1,9 +1,9 @@
 """kafa 프로그램 화면 — 아버님 PC 에서 여는 로컬 프로그램(파이썬 표준 http.server 만 쓴다).
 
-화면 안에서 자료 넣기 · 처리하기 · 클로드 질문·답 · 답지 · 업로드본 만들기 · 조사표 가져오기를 모두 한다
+화면 안에서 자료 넣기 · 처리하기 · 클로드 질문·답 · 전표 검토 · 업로드본 만들기 · 조사표 가져오기를 모두 한다
 (배치 파일 없음). 창을 띄우고 닫히면 끄는 일은 kafa/app.py 가 맡는다.
 
-저장소는 지금의 답지 엑셀(3_답지/답지.xlsx) 그대로다. 화면에서 고친 칸은 그 파일의 같은 칸에 쓰므로
+저장소는 지금의 전표 검토 엑셀(3_전표검토/전표검토.xlsx) 그대로다. 화면에서 고친 칸은 그 파일의 같은 칸에 쓰므로
 엑셀로 열어 고쳐도, 화면으로 고쳐도 '업로드본 만들기'는 똑같이 동작한다(kafa/desk.py).
 
 보안: 127.0.0.1 에만 열고, 다른 사이트가 이 화면에 요청을 보내지 못하게 Host 와 전용 머리글을
@@ -61,7 +61,7 @@ class Ctx:
         self.started = self.started or time.time()
 
 
-# ── 답지 읽기·쓰기 ──
+# ── 전표 검토 읽기·쓰기 ──
 
 def _paths(ctx: Ctx):
     from kafa.desk import Paths
@@ -78,7 +78,7 @@ def _source_of(basis: str, suggested: str) -> str:
 
 
 def sheet_state(ctx: Ctx) -> dict:
-    """화면에 그릴 것 — 답지의 행, 계정 목록, 수임처별 남은 건수."""
+    """화면에 그릴 것 — 전표 검토의 행, 계정 목록, 수임처별 남은 건수."""
     from kafa.config_loader import client_profile
     from kafa.desk import TYPE_CHOICES, _cells, _txt, _type_labels, find_sheet
     paths = _paths(ctx)
@@ -146,7 +146,7 @@ def _accounts(ctx: Ctx) -> list[str]:
 
 
 def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
-    """고친 칸을 답지 엑셀의 같은 칸에 쓴다. 하나라도 틀리면 아무것도 쓰지 않는다."""
+    """고친 칸을 전표 검토 엑셀의 같은 칸에 쓴다. 하나라도 틀리면 아무것도 쓰지 않는다."""
     import openpyxl
 
     from kafa.clients import resolve_account_text
@@ -154,9 +154,9 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
     paths = _paths(ctx)
     sheet = find_sheet(paths)
     if sheet is None:
-        raise ScreenError("답지가 없습니다. 먼저 '처리하기'를 눌러 주세요.")
+        raise ScreenError("전표 검토가 없습니다. 먼저 '처리하기'를 눌러 주세요.")
     if sheet.suffix.lower() == ".xls":
-        raise ScreenError("답지가 옛 엑셀 형식(.xls)으로 저장되어 있습니다. '처리하기'를 한 번 누르면 "
+        raise ScreenError("전표 검토 파일이 옛 엑셀 형식(.xls)으로 저장되어 있습니다. '처리하기'를 한 번 누르면 "
                           "고치신 칸은 그대로 두고 새 형식으로 바뀝니다.")
     labels = set(_type_labels(ctx.config_dir).values())
     errors, clean = [], {}
@@ -192,7 +192,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
     ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
     head = {_txt(c.value): c.column for c in ws[1] if _txt(c.value)}
     if "파일" not in head or "행" not in head:
-        raise ScreenError("답지의 칸 이름이 바뀌었습니다. '처리하기'를 다시 눌러 주세요.")
+        raise ScreenError("전표 검토의 칸 이름이 바뀌었습니다. '처리하기'를 다시 눌러 주세요.")
     saved = 0
     for r in range(2, ws.max_row + 1):
         f = _txt(ws.cell(r, head["파일"]).value)
@@ -210,7 +210,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
     try:
         wb.save(sheet)
     except PermissionError as e:
-        raise ScreenError("답지가 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 저장해 주세요.") from e
+        raise ScreenError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 저장해 주세요.") from e
     return {"ok": True, "errors": [], "saved": saved}
 
 
@@ -224,7 +224,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None) -> dict:
         asked = a.claude_auto_ask(ctx)
         if asked.get("answered") or asked.get("unknown"):
             first = rep
-            rep = prepare(ctx.base, config_dir=ctx.config_dir)       # 답을 반영해 답지를 다시 만든다
+            rep = prepare(ctx.base, config_dir=ctx.config_dir)       # 답을 반영해 전표 검토를 다시 만든다
             rep.kept = max(rep.kept, first.kept)
     return {"ok": not rep.failures, "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
@@ -440,7 +440,7 @@ def serve(base=None, *, port: int = 0, open_browser: bool = True,
           config_dir: str | None = None) -> None:
     srv = make_server(base, port=port, config_dir=config_dir)
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
-    print(f"답지 화면: {url}")
+    print(f"전표 검토 화면: {url}")
     print("이 창을 닫으면 화면도 꺼집니다.")
     if open_browser:
         import webbrowser

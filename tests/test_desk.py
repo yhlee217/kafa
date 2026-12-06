@@ -1,4 +1,4 @@
-"""아버님 PC 용 — 처리하기 → (클로드) → 답지 → 업로드본 만들기 → 다음 달에 배운 계정. 합성 데이터만."""
+"""아버님 PC 용 — 처리하기 → (클로드) → 전표 검토 → 업로드본 만들기 → 다음 달에 배운 계정. 합성 데이터만."""
 import json
 import sqlite3
 
@@ -55,8 +55,8 @@ def base(tmp_path):
 
 
 def _sheet(base):
-    wb = openpyxl.load_workbook(base / "3_답지" / "답지.xlsx")
-    ws = wb["답지"]
+    wb = openpyxl.load_workbook(base / "3_전표검토" / "전표검토.xlsx")
+    ws = wb["전표검토"]
     head = [c.value for c in ws[1]]
     rows = [dict(zip(head, [c.value for c in r])) for r in ws.iter_rows(min_row=2)]
     return wb, ws, head, rows
@@ -68,7 +68,7 @@ def _set(base, vendor, **cells):
         if r[head.index("거래처")].value == vendor:
             for k, v in cells.items():
                 r[head.index(k)].value = v
-    wb.save(base / "3_답지" / "답지.xlsx")
+    wb.save(base / "3_전표검토" / "전표검토.xlsx")
 
 
 # ── 처리하기 ──
@@ -116,6 +116,41 @@ def test_reprepare_keeps_fathers_edits(base):
     assert r["확정 계정"] == "(판)복리후생비" and r["메모"] == "직원 약" and rep.kept == 1
 
 
+def _to_old_names(base):
+    """2026-12 이전 이름(3_답지/답지.xlsx, 시트 '답지')으로 되돌려 둔다."""
+    new = base / "3_전표검토"
+    wb = openpyxl.load_workbook(new / "전표검토.xlsx")
+    wb["전표검토"].title = "답지"
+    old = base / "3_답지"
+    new.rename(old)
+    wb.save(old / "답지.xlsx")
+    (old / "전표검토.xlsx").unlink()
+
+
+def test_old_sheet_folder_is_moved_to_new_name_and_edits_kept(base):
+    prepare(base)
+    _set(base, "라마바약국", **{"확정 계정": "(판)복리후생비"})
+    _to_old_names(base)
+    rep = prepare(base)                                               # 켜질 때(ensure) 새 이름으로 옮긴다
+    assert not (base / "3_답지").exists() and rep.sheet == base / "3_전표검토" / "전표검토.xlsx"
+    _, _, _, rows = _sheet(base)
+    assert next(r for r in rows if r["거래처"] == "라마바약국")["확정 계정"] == "(판)복리후생비" and rep.kept == 1
+
+
+def test_old_sheet_that_cannot_be_moved_is_still_found(base, monkeypatch):
+    prepare(base)
+    _set(base, "라마바약국", **{"확정 계정": "(판)복리후생비"})
+    _to_old_names(base)
+
+    def locked(src, dst):
+        raise PermissionError("엑셀에서 열려 있음")
+    monkeypatch.setattr(desk.shutil, "move", locked)
+    assert desk.find_sheet(Paths(base).ensure()) == base / "3_답지" / "답지.xlsx"   # 옛 자리도 본다
+    rep = prepare(base)
+    _, _, _, rows = _sheet(base)
+    assert next(r for r in rows if r["거래처"] == "라마바약국")["확정 계정"] == "(판)복리후생비" and rep.kept == 1
+
+
 # ── 업로드본 만들기 ──
 
 def test_finish_makes_upload_and_learns(base):
@@ -127,7 +162,7 @@ def test_finish_makes_upload_and_learns(base):
     out = base / "4_업로드본" / "고객A" / "2026-03"
     assert (out / "3월_upload.xls").exists() and (out / "3월_upload_review.txt").exists()
     assert rep.result.outcomes[0].written == 2 and rep.result.outcomes[0].skipped == 1
-    assert rep.archived and rep.archived.exists() and not (base / "3_답지" / "답지.xlsx").exists()
+    assert rep.archived and rep.archived.exists() and not (base / "3_전표검토" / "전표검토.xlsx").exists()
     assert not (base / "1_받은자료" / "고객A" / "3월.xlsx").exists()            # 보관함으로
 
     con = sqlite3.connect(base / "_내부" / "kafa.db")
@@ -152,16 +187,16 @@ def test_finish_refuses_unknown_account_and_keeps_everything(base):
         finish(base)
     assert "촬영비" in str(e.value)
     assert (base / "1_받은자료" / "고객A" / "3월.xlsx").exists()
-    assert (base / "3_답지" / "답지.xlsx").exists()
+    assert (base / "3_전표검토" / "전표검토.xlsx").exists()
 
 
 def test_changed_file_is_not_processed_with_old_answers(base):
     prepare(base)
     _set(base, "가나다인쇄소", **{"확정 계정": "(판)도서인쇄비", "합계": 99999})
     rep = finish(base)
-    assert not rep.result.ok and "답지와 파일 내용이 다릅니다" in next(iter(rep.result.failures.values()))
+    assert not rep.result.ok and "전표 검토와 파일 내용이 다릅니다" in next(iter(rep.result.failures.values()))
     assert (base / "1_받은자료" / "고객A" / "3월.xlsx").exists()
-    assert (base / "3_답지" / "답지.xlsx").exists()                            # 고쳐서 다시
+    assert (base / "3_전표검토" / "전표검토.xlsx").exists()                            # 고쳐서 다시
 
 
 def test_finish_without_sheet_says_what_to_do(tmp_path):

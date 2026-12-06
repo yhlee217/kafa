@@ -83,7 +83,7 @@ def overview(ctx) -> dict:
             rows = read_sheet(sheet)
             sheet_rows = len(rows)
             sheet_left = sum(1 for r in rows if not r["chosen"] and not str(r["exclude"]).strip())
-        except Exception:  # noqa: BLE001 — 답지가 깨져도 홈은 그린다
+        except Exception:  # noqa: BLE001 — 전표 검토가 깨져도 홈은 그린다
             sheet_rows = -1
     q = paths.claude / QUESTION_FILE
     return {
@@ -427,7 +427,7 @@ def _pg_targets(ctx):
 
 
 def pg_state(ctx) -> dict:
-    """대행사 조회 화면 — 이번 답지의 결제대행사 건(금액 큰 순)과 조회 결과."""
+    """대행사 조회 화면 — 이번 전표 검토의 결제대행사 건(금액 큰 순)과 조회 결과."""
     import importlib.util
 
     from kafa.lookup.pg_auto import load_results, target_dicts
@@ -442,7 +442,7 @@ def pg_state(ctx) -> dict:
 
 
 def pg_results(ctx) -> dict:
-    """답지 화면에 붙일 결과 {행 키: 결과} — 같은 날짜·금액일 때만."""
+    """전표 검토 화면에 붙일 결과 {행 키: 결과} — 같은 날짜·금액일 때만."""
     from kafa.lookup.pg_auto import load_results
     return {"results": load_results(_paths(ctx).base)}
 
@@ -480,7 +480,7 @@ def pg_start(ctx, keys: list | None = None) -> dict:
                 if now is None or str(now.get("memo") or "").strip():
                     return                        # 조회하는 사이에 메모를 쓰셨으면 그대로
                 save_changes(ctx, [{"file": t.file, "row": t.row, "memo": line}])
-            except Exception:  # noqa: BLE001 — 답지가 엑셀에 열려 있으면 메모만 못 적는다
+            except Exception:  # noqa: BLE001 — 전표 검토가 엑셀에 열려 있으면 메모만 못 적는다
                 pass
             finally:
                 ctx.lock.release()
@@ -649,7 +649,7 @@ def pg_sites(ctx) -> dict:
 
 def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index=None,
                  number: str = "") -> dict:
-    """한 건 조회 — 대행사 · 결제일 · 금액 · 카드. 결과는 화면에만(답지 · 기록에 남기지 않는다)."""
+    """한 건 조회 — 대행사 · 결제일 · 금액 · 카드. 결과는 화면에만(전표 검토 · 기록에 남기지 않는다)."""
     from kafa.lookup.cards import candidates
     from kafa.lookup.pg_auto import (
         DRIVERS,
@@ -706,7 +706,7 @@ def pg_one_state(ctx) -> dict:
 
 
 def _pg_message(ctx, kind: str) -> str:
-    """조회 작업의 알림 — 그 칸(이번 답지 · 파일 · 한 건)에서 시작한 작업일 때만. 다른 칸 작업이 돌고 있으면 그렇다고."""
+    """조회 작업의 알림 — 그 칸(이번 전표 검토 · 파일 · 한 건)에서 시작한 작업일 때만. 다른 칸 작업이 돌고 있으면 그렇다고."""
     job = ctx.pg_job
     if not job:
         return ""
@@ -715,15 +715,15 @@ def _pg_message(ctx, kind: str) -> str:
     return "다른 조회가 진행 중입니다 — 끝난 뒤 시작할 수 있습니다." if job.running else ""
 
 
-# ── 답지 버리기 · 수임처 지우기 · 대행사 조회 파일 지우기 ──
+# ── 전표 검토 버리기 · 수임처 지우기 · 대행사 조회 파일 지우기 ──
 
 def discard_sheet(ctx) -> dict:
-    """지금 답지를 삭제한다(휴지통으로). 넣은 파일은 그대로라 '처리하기'로 다시 만든다."""
+    """지금 전표 검토를 삭제한다(휴지통으로). 넣은 파일은 그대로라 '처리하기'로 다시 만든다."""
     from kafa.desk import find_sheet
     sheet = find_sheet(_paths(ctx))
     if sheet is None:
-        raise ActionError("버릴 답지가 없습니다.")
-    dest = _to_trash(ctx, sheet, "답지")
+        raise ActionError("삭제할 전표 검토가 없습니다.")
+    dest = _to_trash(ctx, sheet, "전표검토")
     return {"ok": True, "trash": dest.name}
 
 
@@ -770,8 +770,8 @@ def remove_client(ctx, name: str) -> dict:
 
 
 def rename_client(ctx, old: str, new: str) -> dict:
-    """수임처 이름 바꾸기 — 처리 이력 · 받은자료/내부/보관함/업로드본 폴더 · 조사표 속성 · 카드번호 · 지금 답지의 그 수임처 건을
-    모두 새 이름으로 옮긴다. 폴더나 답지가 다른 프로그램에서 열려 있으면 아무것도 바꾸지 않고 멈춘다."""
+    """수임처 이름 바꾸기 — 처리 이력 · 받은자료/내부/보관함/업로드본 폴더 · 조사표 속성 · 카드번호 · 지금 전표 검토의 그 수임처 건을
+    모두 새 이름으로 옮긴다. 폴더나 전표 검토가 다른 프로그램에서 열려 있으면 아무것도 바꾸지 않고 멈춘다."""
     import openpyxl
 
     from kafa.clients_cli import _save
@@ -812,13 +812,13 @@ def rename_client(ctx, old: str, new: str) -> dict:
             dst.rename(src)
         raise ActionError("폴더가 다른 프로그램(탐색기 · 엑셀)에서 열려 있어 이름을 바꾸지 못했습니다. 닫고 다시 해 주세요.") from e
 
-    # 2) 지금 답지의 그 수임처 건(수임처 칸 · 파일 경로) — 못 쓰면 폴더를 되돌리고 멈춘다
+    # 2) 지금 전표 검토의 그 수임처 건(수임처 칸 · 파일 경로) — 못 쓰면 폴더를 되돌리고 멈춘다
     sheet = find_sheet(paths)
     sheet_rows = 0
     if sheet is not None:
         try:
             if sheet.suffix.lower() == ".xls":
-                raise ActionError("답지가 옛 형식(.xls)입니다. '처리하기'를 한 번 누른 뒤 다시 해 주세요.")
+                raise ActionError("전표 검토 파일이 옛 형식(.xls)입니다. '처리하기'를 한 번 누른 뒤 다시 해 주세요.")
             wb = openpyxl.load_workbook(sheet)
             ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
             head = {_txt(c.value): c.column for c in ws[1] if _txt(c.value)}
@@ -838,7 +838,7 @@ def rename_client(ctx, old: str, new: str) -> dict:
                 dst.rename(src)
             if isinstance(e, ActionError):
                 raise
-            raise ActionError("답지가 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 해 주세요.") from e
+            raise ActionError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 해 주세요.") from e
 
     # 3) 처리 이력 · 4) 조사표 속성 · 5) 카드번호
     history = 0
@@ -896,7 +896,7 @@ def client_detail(ctx, name: str) -> dict:
 
 
 def _client_sheet_stats(ctx, name: str) -> dict:
-    """이번 답지에서 이 수임처 건 — 전체 · 골라야 함(계정 빈 칸) · 추천됨 · 올리지 않음."""
+    """이번 전표 검토에서 이 수임처 건 — 전체 · 골라야 함(계정 빈 칸) · 추천됨 · 올리지 않음."""
     from kafa.desk import find_sheet, read_sheet
     sheet = find_sheet(_paths(ctx))
     out = {"rows": 0, "pick": 0, "reco": 0, "excl": 0}
@@ -904,7 +904,7 @@ def _client_sheet_stats(ctx, name: str) -> dict:
         return out
     try:
         rows = [r for r in read_sheet(sheet) if str(r.get("client") or "") == name]
-    except Exception:  # noqa: BLE001 — 답지가 깨져도 상세 화면은 그린다
+    except Exception:  # noqa: BLE001 — 전표 검토가 깨져도 상세 화면은 그린다
         return out
     for r in rows:
         out["rows"] += 1

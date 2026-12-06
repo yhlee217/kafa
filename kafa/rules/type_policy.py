@@ -4,7 +4,7 @@
 카과였다(2026-11-26 실측). 기준표는 config `type_policy` 에 두고, 담당자 확인 전에는 끈다.
 근거·확인 경과: docs/domain_notes.md, docs/decisions.md.
 
-담당자가 정한 유형은 건드리지 않는다 — 위하고 '전표확정' 행, kafa-desk 답지 행, 같은 가맹점의
+담당자가 정한 유형은 건드리지 않는다 — 위하고 '전표확정' 행, kafa-desk 전표 검토 행, 같은 가맹점의
 담당자 이력으로 유형을 정한 행. 봉사료·의심 업종·자동 불공제처럼 앞단 안전장치가 정한 공제 여부도 그대로.
 """
 from __future__ import annotations

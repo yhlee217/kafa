@@ -25,7 +25,7 @@ class PrepareResult:
 
 def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
                       config_dir: str | None = None, on_file=None) -> PrepareResult:
-    """on_file(파일 상대경로, FileContext, 분류 결과) — 같은 분류로 다른 것(아버님 답지)도 만들 때."""
+    """on_file(파일 상대경로, FileContext, 분류 결과) — 같은 분류로 다른 것(아버님 전표 검토)도 만들 때."""
     from kafa.cli import classify_rows
     from kafa.pipeline.runner import file_context, list_inbox, load_office_prior
     from kafa.recommend.host_picks import (

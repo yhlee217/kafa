@@ -71,7 +71,7 @@ def test_setup_makes_the_icon_and_keeps_going_when_it_cannot(tmp_path, monkeypat
     monkeypatch.setattr(kapp, "make_shortcut", boom)
     notes = setup(tmp_path / "kafa", shortcut=True)
     assert any("못 만들었습니다(kafa-app.exe 가 없습니다)" in n for n in notes)
-    assert (tmp_path / "kafa" / "3_답지").is_dir()                       # 폴더는 그대로 만든다
+    assert (tmp_path / "kafa" / "3_전표검토").is_dir()                       # 폴더는 그대로 만든다
 
 
 @pytest.mark.skipif(WIN, reason="Windows 가 아닌 곳에서만")

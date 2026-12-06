@@ -64,7 +64,7 @@ def _call(url, body=None, *, guard=True, host=None):
 def test_page_and_empty_state(srv):
     _, url = srv
     code, page = _call(url + "/")
-    assert code == 200 and "답지" in page and "X-Kafa" in page
+    assert code == 200 and "전표 검토" in page and "X-Kafa" in page
     code, st = _call(url + "/api/state")
     assert code == 200 and st["sheet"] is None and st["rows"] == []
 
@@ -84,11 +84,11 @@ def test_prepare_edit_save_and_finish(srv):
         {"file": p["file"], "row": p["row"], "chosen": "도서인쇄비", "type_chosen": "일반"},
         {"file": ph["file"], "row": ph["row"], "exclude": True, "memo": "업무무관"}]})
     assert code == 200 and res["saved"] == 2
-    got = {r["file"] + str(r["row"]): r for r in read_sheet(base / "3_답지" / "답지.xlsx")}
+    got = {r["file"] + str(r["row"]): r for r in read_sheet(base / "3_전표검토" / "전표검토.xlsx")}
     a, b = got[p["file"] + str(p["row"])], got[ph["file"] + str(ph["row"])]
     assert a["chosen"] == "(판)도서인쇄비" and a["type_chosen"] == "일반"      # 이름 일부도 정식 이름으로
     assert b["exclude"] == "예" and b["memo"] == "업무무관"
-    ws = openpyxl.load_workbook(base / "3_답지" / "답지.xlsx")["답지"]
+    ws = openpyxl.load_workbook(base / "3_전표검토" / "전표검토.xlsx")["전표검토"]
     assert ws.data_validations.dataValidation                                    # 엑셀 목록은 그대로
 
     code, fin = _call(url + "/api/finish", {})
@@ -103,13 +103,13 @@ def test_wrong_values_are_refused_and_nothing_is_written(srv):
     _call(url + "/api/prepare", {})
     _, st = _call(url + "/api/state")
     r = st["rows"][0]
-    before = (base / "3_답지" / "답지.xlsx").read_bytes()
+    before = (base / "3_전표검토" / "전표검토.xlsx").read_bytes()
     code, res = _call(url + "/api/save", {"changes": [
         {"file": r["file"], "row": r["row"], "chosen": "촬영비"},
         {"file": r["file"], "row": r["row"], "type_chosen": "공제"}]})
     assert code == 400 and not res["ok"] and len(res["errors"]) == 2
     assert "촬영비" in res["errors"][0]["message"]
-    assert (base / "3_답지" / "답지.xlsx").read_bytes() == before
+    assert (base / "3_전표검토" / "전표검토.xlsx").read_bytes() == before
 
 
 def test_requests_from_other_sites_are_refused(srv):
