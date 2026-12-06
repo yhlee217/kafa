@@ -170,6 +170,14 @@ def load_pg_sites(config_dir: str | None = None) -> dict[str, Any]:
 
 
 @lru_cache(maxsize=None)
+def load_links(config_dir: str | None = None) -> dict[str, Any]:
+    """config/links.yaml — 프로그램 화면의 바로가기(위하고 등). 없으면 빈 것."""
+    base = Path(config_dir) if config_dir else _DEFAULT_CONFIG_DIR
+    path = base / "links.yaml"
+    return (_load_yaml(path) if path.exists() else {}).get("links") or {}
+
+
+@lru_cache(maxsize=None)
 def load_industry_buckets(config_dir: str | None = None) -> dict[str, Any]:
     """config/industry.yaml — 업태·종목 표기 통일 바구니."""
     base = Path(config_dir) if config_dir else _DEFAULT_CONFIG_DIR

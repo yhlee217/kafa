@@ -93,6 +93,7 @@ config/
   loops/example.yaml  루프 스펙 예시(비-PII 근거 문장 다듬기)
   lookup/statements.yaml  카드사 이용내역 헤더 문구 별칭(카드사마다 다름)
   lookup/pg_sites.yaml    대행사별 되찾기 경로·관문(PG API 불가 — 소비자 조회 페이지)
+  links.yaml          프로그램 화면의 바로가기(위하고 — 브라우저로 열기만, 로그인은 사람이)
   clients.yaml        수임처 속성 기본값만 — 실제 수임처별 값은 레포 밖 ~/.kafa/clients.yaml(kafa-clients)
   fetch/wehago.yaml   감독형 수집 화면 selector(실화면 보고 보정 필요 — 추측 금지)
 tests/                단위·통합 테스트(합성 데이터만) — 룰·추천·입출력·파이프라인·대사

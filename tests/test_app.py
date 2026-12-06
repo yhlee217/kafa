@@ -189,3 +189,22 @@ def test_program_serves_its_own_font(app):
             assert e.code == 404
     page = urllib.request.urlopen(url + "/", timeout=10).read().decode("utf-8")
     assert "/fonts/Pretendard-Regular.subset.woff2" in page and "fonts.googleapis" not in page
+
+
+def test_wehago_link_opens_in_the_browser(app, tmp_path):
+    """위하고 바로가기 — config/links.yaml 의 https 주소만 연다(로그인은 사람이)."""
+    _, url, opened, _ = app
+    code, ls = _call(url + "/api/links")
+    assert code == 200 and ls["links"]["wehago"]["url"].startswith("https://") and "wehago" in ls["links"]["wehago"]["url"]
+    code, r = _call(url + "/api/open-link", {"what": "wehago"})
+    assert code == 200 and r["name"] == "위하고" and opened[-1] == ls["links"]["wehago"]["url"]
+    assert _call(url + "/api/open-link", {"what": "file:///C:/Windows"})[0] == 400
+
+    from types import SimpleNamespace
+
+    from kafa.screen.actions import ActionError, open_link
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "links.yaml").write_text("links:\n  x: {이름: 엑스, 주소: 'http://example.com'}\n", encoding="utf-8")
+    with pytest.raises(ActionError):                                           # https 가 아니면 안 연다
+        open_link(SimpleNamespace(config_dir=str(cfg), opener=opened.append), "x")
