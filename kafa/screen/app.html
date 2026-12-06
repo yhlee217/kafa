@@ -1300,6 +1300,15 @@ function withCodeHelp(input, client) {
   });
   return input;
 }
+function nextAcct(input) {
+  // 다음 줄의 확정 계정 칸으로(업로드 제외로 막힌 칸은 건너뛴다) — 커서를 옮기면 그 줄이 골라진다
+  let tr = input.closest("tr");
+  while ((tr = tr && tr.nextElementSibling)) {
+    const next = tr.querySelector("input.acct");
+    if (next && !next.disabled) { next.focus(); next.select(); tr.scrollIntoView({ block: "nearest" }); return true; }
+  }
+  return false;
+}
 function fit(input) { input.style.flex = "1 1 auto"; input.style.minWidth = "0"; input.style.width = "auto"; return input; }
 function helpBtn(input, client) {
   return el("button", { class: "btn btn-sec btn-sm", type: "button", title: "계정과목 코드도움 (F2)", "aria-label": "계정과목 코드도움",
@@ -1469,7 +1478,8 @@ function promptDialog(d, after) {
 async function viewDapji() {
   const d = await api("/api/state");
   try { S.pg = (await api("/api/pg-results")).results || {}; } catch (e) { S.pg = {}; }
-  Object.assign(S, { rows: d.rows, accounts: d.accounts, types: d.types, clients: d.clients, sheet: d.sheet, hasType: d.has_type, legacy: d.legacy });
+  Object.assign(S, { rows: d.rows, accounts: d.accounts, types: d.types, clients: d.clients, sheet: d.sheet, hasType: d.has_type, legacy: d.legacy,
+    codes: d.codes || {}, clientCodes: d.client_codes || {} });
   S.reviewed = new Set(store.get(reviewKey(), []));
   S.errs = new Map([...S.errs].filter(([k]) => S.dirty.has(k)));          // 아직 못 보낸 고침의 오류만 남기고
   for (const r of S.rows) if (r.problem && !S.errs.has(r.key)) S.errs.set(r.key, Object.assign({ key: r.key }, r.problem));
@@ -1486,6 +1496,12 @@ async function viewDapji() {
 // 그 건의 수임처가 계정표를 따로 가졌으면 그 목록, 아니면 기본 목록
 function listFor(client) { const l = (S.acctLists || {})[client]; return l ? l.id : "acctlist"; }
 function namesFor(client) { const l = (S.acctLists || {})[client]; return l ? l.names : S.accounts; }
+// 확정 계정 칸에 코드(세 자리 숫자)를 치면 그 수임처 계정표의 이름으로 — 없는 코드면 null
+function nameOfCode(client, text) {
+  const t = String(text || "").trim();
+  if (!/^\d{3}$/.test(t)) return null;
+  return ((S.clientCodes || {})[client] || S.codes || {})[t] || null;
+}
 function reviewKey() { return "kafa-reviewed:" + (S.rows.length ? S.rows[0].key + "|" + S.rows.length : "none"); }
 function saveReviewed() { store.set(reviewKey(), [...S.reviewed]); }
 // 전표 검토의 건은 넷 중 하나다(겹치지 않는다): 계정 없음 · 추천 검토 · 확정 · 업로드 제외. 색도 칸마다 하나로 맞춘다.
@@ -1756,8 +1772,23 @@ function rowEl(r) {
     onclick: (e) => { if (e.target.closest("input,select")) return; select(r.key); } });
   const acct = el("input", { class: "acct" + (!r.chosen && !r.exclude ? " empty" : "") + (err && err.field === "chosen" ? " err" : ""),
     list: listFor(r.client), value: r.exclude ? "" : r.chosen, placeholder: r.exclude ? "업로드 제외" : "계정 고르기", disabled: r.exclude,
-    "aria-label": `${r.vendor} 확정 계정 (F2 코드도움)`, title: err ? err.message : "F2 코드도움",
-    onfocus: () => select(r.key, true), onchange: (e) => setField(r, "chosen", e.target.value.trim()) });
+    "aria-label": `${r.vendor} 확정 계정 (코드 + Enter · F2 코드도움)`, title: err ? err.message : "계정 이름이나 코드(예: 830)를 치고 Enter — 다음 줄로. F2 코드도움",
+    onfocus: () => select(r.key, true), onchange: (e) => {
+      const name = nameOfCode(r.client, e.target.value);
+      if (name) e.target.value = name;
+      setField(r, "chosen", e.target.value.trim());
+    },
+    onkeydown: (e) => {
+      if (e.key !== "Enter" || e.isComposing) return;
+      e.preventDefault(); e.stopPropagation();
+      const t = e.target.value.trim();
+      if (/^\d{3}$/.test(t) && !nameOfCode(r.client, t)) {        // 계정표에 없는 코드 — 그 자리에 두고 알린다
+        e.target.select();
+        return banner("bad", `코드 ${t}은(는) ${r.client} 계정표에 없습니다.`, ["F2 코드도움에서 찾거나, 이 수임처가 만든 계정이면 수임처 상세 › 계정과목에서 등록하세요."]);
+      }
+      e.target.dispatchEvent(new Event("change"));               // 이름으로 바꾸고 저장
+      nextAcct(e.target);
+    } });
   withCodeHelp(acct, r.client);
   const typeSel = S.hasType ? el("select", { class: "ty" + (r.type_chosen && r.type_chosen !== r.type_suggested ? " chg" : ""),
     "aria-label": `${r.vendor} 확정 유형`, onfocus: () => select(r.key, true), onchange: (e) => setField(r, "type_chosen", e.target.value) },
@@ -1824,6 +1855,7 @@ function keys() {
   return el("p", { class: "keys" },
     el("span", {}, el("span", { class: "kbd", text: "↑" }), " ", el("span", { class: "kbd", text: "↓" }), " 이동"),
     el("span", {}, el("span", { class: "kbd", text: "Enter" }), " 확정"),
+    el("span", {}, el("span", { class: "kbd", text: "F2" }), " 코드도움"),
     S.hasType ? el("span", {}, el("span", { class: "kbd", text: "1" }), " ", el("span", { class: "kbd", text: "2" }), " ", el("span", { class: "kbd", text: "3" }), " 유형") : null);
 }
 function select(key, keepFocus) {
@@ -1845,6 +1877,9 @@ function setField(r, field, value) {
   scheduleSave();
 }
 function confirmRow(r, v) {
+  const byCode = nameOfCode(r.client, v.chosen);
+  if (byCode) v = Object.assign({}, v, { chosen: byCode });           // 상세 칸에 코드를 치고 Enter(확정)
+
   if (badAcct(r) && !v.exclude && v.chosen === r.chosen) {
     banner("bad", "이 계정으로는 업로드본을 만들 수 없습니다 — 목록에서 비용 계정을 골라 주세요.", [S.errs.get(r.key).message]);
     const a = $("d-acct"); if (a) { a.focus(); a.select(); }
@@ -1941,7 +1976,7 @@ function bulkSet(rows, field) {
   const msg = el("p", { class: "warnbox", role: "alert", style: "display:none" });
   const what = acctMode ? "확정 계정" : "확정 유형";
   const go = () => {
-    const value = acctMode ? resolveAcct(input.value, namesFor(one)) : picked;
+    const value = acctMode ? (nameOfCode(one, input.value) || resolveAcct(input.value, namesFor(one))) : picked;
     if (!value) {
       msg.textContent = acctMode ? "목록에 있는 계정을 골라 주세요(이름 일부가 여러 계정에 맞으면 정확히 골라 주세요)." : "유형을 하나 골라 주세요.";
       msg.style.display = "";

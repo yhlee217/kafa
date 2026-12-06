@@ -147,9 +147,13 @@ def sheet_state(ctx: Ctx) -> dict:
     from kafa import client_accounts
     usage = _usage(ctx)
     out["client_accounts"] = {}
+    out["client_codes"] = {}
+    from kafa.desk import _names
+    out["codes"] = {str(c): n for c, n in _names(ctx.config_dir).items()}     # 코드 → 이름(차변 쪽) — 확정 계정 칸에 코드로 넣기
     for c in client_accounts.clients_with_charts(r["client"] for r in out["rows"]):
         with using_client(c):
             out["client_accounts"][c] = account_list(ctx.config_dir, usage)
+            out["client_codes"][c] = {str(k): n for k, n in _names(ctx.config_dir).items()}
     labels = set(_type_labels(ctx.config_dir).values())
     out["types"] = [t for t in TYPE_CHOICES if t in labels]
     counts = Counter(r["client"] for r in out["rows"])

@@ -343,3 +343,37 @@ def test_accounts_screen_lists_and_filters(screen):
     p.locator(".chips button", has_text="판관비").click()
     codes = p.eval_on_selector_all(".acct-t tbody tr", "rs => rs.map(r => r.dataset.code)")
     assert codes and all(c.startswith("8") for c in codes)
+
+
+def test_typing_a_code_and_enter_fills_the_name_and_moves_down(screen):
+    """확정 계정 칸에 코드를 치고 Enter — 그 코드의 계정 이름이 들어가고 다음 줄 확정 계정 칸으로."""
+    _prepare(screen)
+    _open(screen, "dapji")
+    p = screen.page
+    p.locator("button.chip", has_text="전체").click()
+    first, second = p.locator("tbody tr input.acct").nth(0), p.locator("tbody tr input.acct").nth(1)
+    first.click()
+    first.fill("830")
+    p.keyboard.press("Enter")
+    expect(first).to_have_value("(판)소모품비")
+    assert p.evaluate("document.activeElement === document.querySelectorAll('tbody tr input.acct')[1]")
+    keys = p.evaluate("visible().map(r => r.key)")
+    assert p.evaluate("S.sel") == keys[1]                                    # 다음 줄이 골라졌다
+    second.fill("810")                                                       # 계정표에 없는 코드(회사설정 칸) — 그 자리에
+    p.keyboard.press("Enter")
+    expect(p.locator("#banner-wrap")).to_contain_text("계정표에 없습니다")
+    assert p.evaluate("document.activeElement === document.querySelectorAll('tbody tr input.acct')[1]")
+    second.fill("811")
+    p.keyboard.press("Enter")
+    expect(second).to_have_value("(판)복리후생비")
+    expect(p.locator("#save")).to_contain_text("저장됨")
+    cells = _sheet_cells(screen, "확정 계정")
+    assert "(판)소모품비" in cells and "(판)복리후생비" in cells
+
+    # 상세 칸에 코드 + Enter(확정)
+    p.locator("tbody tr").nth(3).click()
+    p.locator("#d-acct").fill("826")
+    key = p.evaluate("S.sel")
+    p.keyboard.press("Enter")
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == "(판)도서인쇄비"
+    assert p.evaluate(f"S.reviewed.has({key!r})")
