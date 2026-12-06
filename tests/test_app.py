@@ -61,6 +61,9 @@ def _call(url, body=None):
 def test_should_stop_after_window_closes_or_never_opens():
     assert not should_stop(100, 0, 95, idle=90)            # 신호가 이어진다
     assert should_stop(200, 0, 100, idle=90)               # 창을 닫아 끊겼다
+    from kafa.app import IDLE_SECONDS, resumed_from_sleep
+    assert IDLE_SECONDS >= 600                              # 절전 · 최소화로 신호가 늦어도 바로 꺼지지 않게
+    assert resumed_from_sleep(1000, 100, 5) and not resumed_from_sleep(110, 100, 5)
     assert not should_stop(100, 0, 0, first=600)           # 아직 창이 뜨는 중
     assert should_stop(700, 0, 0, first=600)               # 창이 끝내 안 열렸다
 
