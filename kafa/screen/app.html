@@ -117,23 +117,12 @@ h1 { margin: 0; font-size: 1.45em; line-height: 1.3; font-weight: 700; letter-sp
 .big-n { font-size: 2em; font-weight: 700; letter-spacing: -.02em; }
 .mk-bar { height: 8px; border-radius: 99px; background: var(--line2); overflow: hidden; }
 .mk-bar > i { display: block; height: 100%; background: var(--ok); }
-.home-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; margin-top: 16px; max-width: 1180px; align-items: start; }
-@media (max-width: 1100px) { .home-b { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; max-width: 1240px; }
-@media (max-width: 1100px) { .home-b { grid-template-columns: 1fr; } }
-.home-side { display: flex; flex-direction: column; gap: 16px; }
-.todo-card, .todo-side { padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.todo-card h3, .todo-side h3 { margin: 0; font-size: 1.05em; }
-.todo-sec { margin: 8px 0 0; font-size: .8em; font-weight: 700; color: var(--fg3); letter-spacing: .02em; }
-.todo { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line2); }
-.todo .t { flex: 1; min-width: 0; }
-.todo .t b { font-weight: 600; }
-.todo .t small { display: block; color: var(--fg3); font-size: .86em; margin-top: 2px; }
-.todo .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-.todo-empty { display: flex; flex-direction: column; gap: 6px; padding: 18px 4px; }
-.big-n { font-size: 2em; font-weight: 700; letter-spacing: -.02em; }
-.mk-bar { height: 8px; border-radius: 99px; background: var(--line2); overflow: hidden; }
-.mk-bar > i { display: block; height: 100%; background: var(--ok); }
-.home-grid { grid-template-columns: 1fr; } }
+.mo { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 22px; padding: 0 4px; border-radius: 6px;
+  font-size: .78em; font-weight: 600; font-variant-numeric: tabular-nums; border: 1px solid var(--line); background: var(--white); color: var(--fg3); }
+.mo.done { background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok); }
+.mo.doing { background: var(--ai-bg); border-color: var(--ai-line); color: var(--ai); }
+.mo.none { background: var(--white); border-color: var(--warn-line); color: var(--warn); }
+.mo.future { border-style: dashed; color: #9aa59f; }
 .dl-row { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line2); font-size: .95em; }
 .dl-row:last-of-type { border-bottom: 0; }
 .bulk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--line2); background: var(--head); font-size: .93em; }
@@ -682,7 +671,7 @@ async function viewHome() {
     el("button", { class: "btn btn-sec", type: "button", text: "자료 넣기", onclick: () => go("intake") }), prepBtn());
   const todo = todoList(ov, d);
   const n = todo.reduce((k, sec) => k + sec[1].length, 0);
-  const work = todo.filter(([t]) => !["신고", "설정"].includes(t)).reduce((k, sec) => k + sec[1].length, 0);
+  const work = todo.filter(([t]) => !["신고", "설정", "부가세 신고 준비"].includes(t)).reduce((k, sec) => k + sec[1].length, 0);
   const sections = todo.flatMap(([title, items]) => items.length ? [el("p", { class: "todo-sec", text: title }), ...items] : []);
   let lead = null;
   if (!d.clients.length) {                               // 처음 — 수임처가 하나도 없다
@@ -730,7 +719,18 @@ function todoList(ov, d) {
   const urgent = [];
   for (const c of d.clients.filter((c) => c.problems)) urgent.push(todoItem("고칠 곳", "b-bad", `${c.client} — 업로드본을 막는 값 ${c.problems}건`,
     "계정표에 없거나 대변 쪽인 계정 — 그 건으로 옮겨 갑니다", smallBtn("고치기", () => openReview(c.client, true), true)));
-  for (const x of d.deadlines.filter((x) => x.days <= 7)) {
+  const vatItems = [];
+  for (const g of d.vat || []) {
+    if (!g.unfinished && !g.future) continue;
+    const dt = new Date(g.due + "T00:00:00");
+    const item = todoItem("부가세", g.days <= 14 ? "b-bad" : g.days <= 30 ? "b-warn" : "b-mute",
+      g.unfinished ? `${g.name}까지 — 덜 끝난 수임처 ${g.unfinished}곳` : `${g.name}까지 — 남은 달 자료가 나오면 마무리`,
+      `${g.due.slice(5)}(${WEEK[dt.getDay()]}) · D-${g.days} · 법인은 분기, 개인은 반기 자료가 모두 '끝'이어야 합니다`
+        + (g.future ? " · 아직 나오지 않은 달은 다음 달 15일경 나옵니다" : ""),
+      smallBtn("수임처별로 보기", () => progressDialog(d.period)));
+    (g.days <= 14 && g.unfinished ? urgent : vatItems).push(item);
+  }
+  for (const x of d.deadlines.filter((x) => x.days <= 7 && !((d.vat || []).length && x.name.startsWith("부가가치세")))) {
     const dt = new Date(x.date + "T00:00:00");
     urgent.push(todoItem("신고", x.days <= 3 ? "b-bad" : "b-warn", `${x.name} — ${x.days === 0 ? "오늘" : "D-" + x.days} (${x.date.slice(5)} ${WEEK[dt.getDay()]})`, x.note));
   }
@@ -756,7 +756,7 @@ function todoList(ov, d) {
   if (!ov.claude_auto && ov.questions) setup.push(todoItem("설정", "b-mute", `클로드 자동 묻기 켜기 — 물을 것 ${ov.questions}가지`, "API 키를 등록하면 처리하기 때 처음 보는 가맹점을 자동으로 묻습니다", smallBtn("클로드 설정", () => go("claude"))));
   const dl = urgent.filter((x) => x.querySelector(".badge").textContent === "신고");
   return [["급한 것", urgent.filter((x) => !dl.includes(x))], ["처리하기", prep], ["전표 검토", review], ["위하고에 올리기", upload],
-    ["자료 넣기", intake], ["신고", dl], ["설정", setup]];
+    ["자료 넣기", intake], ["부가세 신고 준비", vatItems], ["신고", dl], ["설정", setup]];
 }
 function deadlineRows(list) {
   if (!list.length) return [el("p", { class: "note", style: "margin:0", text: "가까운 기한이 없습니다." })];
@@ -784,6 +784,16 @@ function markDialog(period, clients) {
       } })));
 }
 const STAGE_TONE = { review: "b-ai", received: "b-warn", upload: "b-hist", none: "b-mute", processed: "b-mute", done: "b-ok" };
+function vatMonths(v) {
+  // 다음 부가세 신고에 들어가는 달마다 — 끝 ✓ · 진행 중 · 없음 · 나오기 전
+  if (!v) return "";
+  const dt = new Date(v.due + "T00:00:00");
+  return el("div", { style: "display:flex;flex-direction:column;gap:3px" },
+    el("span", { class: "note", style: "font-size:.82em", text: `${v.due.slice(5)}(${WEEK[dt.getDay()]}) ${v.name.replace("부가세 ", "")} · ${v.cycle}${v.auto ? "" : "(지정)"}` }),
+    el("span", { style: "display:flex;gap:3px;flex-wrap:wrap" }, v.months.map((m) => el("span", {
+      class: "mo " + m.state, title: `${ym(m.period)} — ${{ done: "끝(위하고 올림)", doing: "진행 중", none: "없음", future: "아직 나오지 않음" }[m.state]}`,
+      text: m.state === "done" ? "✓" : String(Number(m.period.slice(5))) }))));
+}
 async function progressDialog(period) {
   // 수임처별로 보기 — 그 달 수임처마다 단계 · 위하고 올림 표시 · 바로가기(시안 A 의 진행표)
   let d;
@@ -808,14 +818,17 @@ async function progressDialog(period) {
     return el("tr", {},
       el("td", {}, el("button", { class: "link", type: "button", style: "font-weight:600", text: c.client, onclick: () => { v.remove(); openClient(c.client); } })),
       el("td", {}, el("span", { class: "badge " + STAGE_TONE[c.stage], text: c.label })),
+      el("td", {}, vatMonths(c.vat)),
       el("td", { style: "text-align:center" }, mark),
       el("td", { style: "text-align:right" }, a ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: a[0], onclick: a[1] }) : null));
   });
   v.querySelector(".box").append(
     el("div", { class: "scroll", style: "max-height:62vh;overflow:auto" },
-      el("table", { class: "prog-t" }, el("thead", {}, el("tr", {}, ["수임처", "지금 단계", "위하고 올림", ""].map((h) => el("th", { text: h })))),
-        el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 4, class: "note", style: "padding:18px;text-align:center", text: "수임처가 없습니다." }))))),
-    el("p", { class: "note", style: "margin:0", text: "'위하고 올림'은 kafa 가 알 수 없어 직접 표시합니다 — 위하고에서 올리고 전송한 뒤 체크하세요." }),
+      el("table", { class: "prog-t" }, el("thead", {}, el("tr", {}, ["수임처", `지금 단계(${ym(d.period)})`, "다음 부가세 신고까지", "위하고 올림", ""].map((h) => el("th", { text: h })))),
+        el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 5, class: "note", style: "padding:18px;text-align:center", text: "수임처가 없습니다." }))))),
+    el("p", { class: "note", style: "margin:0" }, "'위하고 올림'은 kafa 가 알 수 없어 직접 표시합니다 — 위하고에서 올리고 전송한 뒤 체크하세요. 다음 부가세 신고 칸: ",
+      el("span", { class: "mo done", text: "✓" }), " 끝 ", el("span", { class: "mo doing", text: "11" }), " 진행 중 ", el("span", { class: "mo none", text: "11" }), " 없음 ",
+      el("span", { class: "mo future", text: "12" }), " 나오기 전(법인 분기 · 개인 반기 — 수임처 상세에서 바꿈)"),
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => { v.remove(); viewHome(); } })));
 }
 
@@ -1258,7 +1271,7 @@ async function viewClient() {
       .concat(filled.map(([k, label]) => [label, k === "engaged" ? el("span", { class: d.info[k] === "해지" ? "badge b-mute" : "badge b-ok", text: d.info[k] }) : d.info[k]]))),
     filled.length ? null : el("p", { class: "note", style: "margin:0", text: "사업자등록번호 · 대표자 · 주소 · 연락처 · 세무서 · 수임 여부 같은 기본 정보는 '수정'에서 넣습니다(모두 선택)." }));
   const info = card("처리 기준", small("수정", () => editInfoDialog(d, refresh)),
-    kv([["직원", d.has_employees ? "있음" : "없음"],
+    kv([["직원", d.has_employees ? "있음" : "없음"], ["부가세 신고", d.vat_cycle_now || "—"],
       ["식대 계정", d.meal_account || "복리후생비 그대로"],
       ["표시", (d.cargo_vehicle || d.restaurant) ? el("span", {}, d.cargo_vehicle ? pill("화물차") : null, d.restaurant ? pill("음식점") : null) : "없음"],
       ["카드", d.cards.length ? el("span", {}, ...d.cards.map((c) => el("div", { class: "num", text: `${c.masked} ${c.label || ""}` })), small("카드 관리", () => cardsDialog(d, refresh)))
@@ -1557,7 +1570,7 @@ function basicInfoDialog(d, after) {
   }).catch((e) => banner("bad", e.message));
 }
 function editInfoDialog(d, after) {
-  const f = { client_type: d.client_type, has_employees: d.has_employees };
+  const f = { client_type: d.client_type, has_employees: d.has_employees, vat_cycle: d.vat_cycle || "" };
   const meal = el("input", { class: "big-in", list: "acctlist", value: d.meal_account, placeholder: "비워 두면 복리후생비 그대로", "aria-label": "식대 계정" });
   const cargo = el("input", { type: "checkbox", checked: d.cargo_vehicle });
   const rest = el("input", { type: "checkbox", checked: d.restaurant });
@@ -1565,6 +1578,8 @@ function editInfoDialog(d, after) {
   note.value = d.note;
   const v = veil(el("h2", { text: `처리 기준 수정 — ${d.name}` }),
     el("div", { class: "field" }, el("span", { text: "직원" }), segPick([[true, "있음"], [false, "없음"]], f.has_employees, (x) => { f.has_employees = x; })),
+    el("div", { class: "field" }, el("span", { text: "부가세 신고 주기 (자동 = 법인 분기 · 개인 반기 — 소규모 법인은 반기, 간이과세자는 1년으로)" }),
+      segPick([["", "자동"], ["분기", "분기"], ["반기", "반기"], ["연", "1년(간이)"]], f.vat_cycle, (x) => { f.vat_cycle = x; })),
     el("div", { class: "field" }, el("span", { text: "식대 계정 (직원 식대를 복리후생비 대신 다른 계정으로 올리는 곳만)" }), meal),
     el("div", { class: "field" }, el("span", { text: "표시" }),
       el("label", { style: "display:flex;align-items:center;gap:8px" }, cargo, "화물차 (주유 · 수리 공제)"),
@@ -1573,7 +1588,7 @@ function editInfoDialog(d, after) {
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
       el("button", { class: "btn btn-pri", type: "button", text: "저장", onclick: async () => {
         try {
-          await api("/api/client-save", { client: d.name, fields: { has_employees: f.has_employees, note: note.value,
+          await api("/api/client-save", { client: d.name, fields: { has_employees: f.has_employees, vat_cycle: f.vat_cycle, note: note.value,
             meal_account: meal.value, cargo_vehicle: cargo.checked, restaurant: rest.checked } });
           v.remove(); banner("info", `${d.name}: 저장했습니다.`); after();
         } catch (e) { banner("bad", e.message); } } })));

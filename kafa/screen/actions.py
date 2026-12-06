@@ -966,6 +966,7 @@ def client_detail(ctx, name: str) -> dict:
             "meal_account": meal_name, "cargo_vehicle": bool(prof.get("cargo_vehicle")),
             "restaurant": bool(prof.get("restaurant")), "cards": masked_list(name),
             "waiting": len(_waiting(folder)), "folder_missing": not folder.is_dir(),
+            "vat_cycle": str(prof.get("vat_cycle") or ""), "vat_cycle_now": _vat_cycle_now(prof, ctx),
             "accounts": client_accounts_summary(ctx, name)}
 
 
@@ -1059,25 +1060,51 @@ def progress(ctx, period: str = "") -> dict:
     except Exception:  # noqa: BLE001 — 전표 검토가 깨져도 진행표는 그린다
         rows = []
     sheet_by: dict[str, list] = {}
+    sheet_months: set[tuple] = set()                      # (수임처, 달) — 전표 검토에 행이 있는 달
     periods = {current, period}
     for r in rows:
         p = str(r.get("date") or "")[:7]
         periods.add(p)
+        sheet_months.add((str(r.get("client") or ""), p))
         if p == period:
             sheet_by.setdefault(str(r.get("client") or ""), []).append(r)
     uploads: dict[str, int] = {}
+    upload_months: set[tuple] = set()                     # (수임처 폴더, 달)
     for u in list_uploads(ctx):
         periods.add(u["period"])
+        upload_months.add((u["client"], u["period"]))
         if u["period"] == period:
             uploads[u["client"]] = uploads.get(u["client"], 0) + 1
-    processed: dict[str, int] = {}
     db = paths.internal / "kafa.db"
+    counts: dict[str, dict] = {}                          # 달 → {수임처: 처리한 전표 수}
+
+    def processed_in(p: str) -> dict:
+        if p not in counts:
+            counts[p] = {}
+            if db.exists():
+                from kafa.store.db import VoucherStore
+                with VoucherStore(db) as store:
+                    counts[p] = store.period_counts(p)
+        return counts[p]
+    processed = processed_in(period)
     if db.exists():
         from kafa.store.db import VoucherStore
         with VoucherStore(db) as store:
-            processed = store.period_counts(period)
             periods.update(store.periods())
-    marks = pg.load_marks(paths.internal).get(period, {})
+    all_marks = pg.load_marks(paths.internal)
+    marks = all_marks.get(period, {})
+    from kafa.config_loader import client_profile
+
+    def month_state(name: str, folder: str, p: str, waiting: int) -> str:
+        """그 달 카드 자료가 어디까지 왔나 — 끝(위하고 올림 표시) · 진행 중 · 없음 · 나오기 전(아직 처리 차례가 아닌 앞 달)."""
+        if all_marks.get(p, {}).get(name):
+            return "done"
+        if p > current:
+            return "future"
+        if (name, p) in sheet_months or (folder, p) in upload_months or (p == current and waiting) \
+                or processed_in(p).get(name):
+            return "doing"
+        return "none"
     out = []
     for c in clients_overview(ctx):
         if c.get("engaged") == "해지":
@@ -1090,11 +1117,29 @@ def progress(ctx, period: str = "") -> dict:
         stage, label = pg.stage_of(waiting=waiting, sheet_rows=len(mine), sheet_pick=pick,
                                    uploads=uploads.get(folder, 0), processed=processed.get(name, 0),
                                    marked=marks.get(name, ""), problems=problems)
+        cycle, auto = pg.vat_cycle(client_profile(name, ctx.config_dir), ctx.config_dir)
+        vat = pg.next_vat(cycle, config_dir=ctx.config_dir)
+        if vat:
+            months = [{"period": p, "state": month_state(name, folder, p, c["waiting"])} for p in vat["months"]]
+            vat = {**vat, "cycle": cycle, "auto": auto, "months": months,
+                   "left": sum(1 for m in months if m["state"] in ("none", "doing")),
+                   "future": sum(1 for m in months if m["state"] == "future")}
         out.append({"client": name, "stage": stage, "label": label, "waiting": waiting, "sheet_rows": len(mine),
                     "sheet_pick": pick, "problems": problems, "uploads": uploads.get(folder, 0),
-                    "processed": processed.get(name, 0), "marked": marks.get(name, "")})
+                    "processed": processed.get(name, 0), "marked": marks.get(name, ""), "vat": vat})
     out.sort(key=lambda x: (pg.STAGE_ORDER.index(x["stage"]), x["client"]))
-    return {"period": period, "current": current,
+    # 다가오는 부가세 신고마다 덜 끝난 수임처 수(나오기 전 달은 빼고 센다)
+    vat_due: dict[tuple, dict] = {}
+    for c in out:
+        v = c["vat"]
+        if not v:
+            continue
+        g = vat_due.setdefault((v["due"], v["name"]), {"name": v["name"], "due": v["due"], "days": v["days"],
+                                                       "clients": 0, "unfinished": 0, "future": 0})
+        g["clients"] += 1
+        g["unfinished"] += 1 if v["left"] else 0
+        g["future"] += 1 if v["future"] else 0
+    return {"period": period, "current": current, "vat": sorted(vat_due.values(), key=lambda g: (g["due"], g["name"])),
             "periods": sorted((p for p in periods if len(p) == 7 and p[4] == "-"), reverse=True)[:12],
             "clients": out, "deadlines": pg.upcoming(config_dir=ctx.config_dir)}
 
@@ -1107,6 +1152,12 @@ def progress_mark(ctx, client: str, period: str, on: bool) -> dict:
         raise ActionError("수임처와 달을 골라 주세요.")
     pg.set_mark(_paths(ctx).internal, period, client, bool(on))
     return {"ok": True}
+
+
+def _vat_cycle_now(prof: dict, ctx) -> str:
+    from kafa.progress import vat_cycle
+    cycle, auto = vat_cycle(prof, ctx.config_dir)
+    return cycle + (" (자동 — 법인 분기 · 개인 반기)" if auto else "")
 
 
 def client_accounts_summary(ctx, name: str) -> dict | None:
@@ -1279,6 +1330,15 @@ def client_save(ctx, name: str, fields: dict, *, new: bool = False) -> dict:
         prof["client_type"] = fields["client_type"]
     if "has_employees" in fields:
         prof["has_employees"] = bool(fields["has_employees"])
+    if "vat_cycle" in fields:                             # 부가세 신고 주기 — 비우면 자동(법인 분기 · 개인 반기)
+        from kafa.progress import VAT_CYCLES
+        v = str(fields["vat_cycle"] or "").strip()
+        if v and v not in VAT_CYCLES:
+            raise ActionError("부가세 신고 주기는 분기 · 반기 · 연 중에서 고르세요.")
+        if v:
+            prof["vat_cycle"] = v
+        else:
+            prof.pop("vat_cycle", None)
     if "note" in fields:
         note = str(fields["note"] or "").strip()[:200]
         if note:

@@ -62,6 +62,43 @@ def upcoming(today: date | None = None, *, days: int | None = None, config_dir: 
     return sorted(out, key=lambda x: (x["date"], x["name"]))
 
 
+# ── 부가세 신고 주기 ──
+
+VAT_CYCLES = ("분기", "반기", "연")
+
+
+def vat_cycle(profile: dict | None, config_dir: str | None = None) -> tuple[str, bool]:
+    """(주기, 자동인가) — 수임처 속성 vat_cycle 이 있으면 그것, 없으면 법인 분기 · 개인 반기(config)."""
+    v = str((profile or {}).get("vat_cycle") or "").strip()
+    if v in VAT_CYCLES:
+        return v, False
+    default = ((_load_calendar(config_dir).get("vat") or {}).get("default") or {})
+    kind = "corporate" if (profile or {}).get("client_type") == "corporate" else "individual"
+    return str(default.get(kind) or ("분기" if kind == "corporate" else "반기")), True
+
+
+def next_vat(cycle: str, today: date | None = None, *, config_dir: str | None = None) -> dict | None:
+    """그 주기에서 오늘 이후 가장 가까운 부가세 신고 — {name, due(주말 · 공휴일이면 미룬 날), days, months[YYYY-MM]}."""
+    today = today or date.today()
+    cfg = _load_calendar(config_dir)
+    holidays = {date.fromisoformat(str(h)) for h in (cfg.get("holidays") or [])}
+    best = None
+    for item in ((cfg.get("vat") or {}).get("cycles") or {}).get(cycle) or []:
+        m1, m2 = (int(x) for x in str(item["months"]).split("-"))
+        dm, dd = (int(x) for x in str(item["due"]).split("-"))
+        for year in (today.year - 1, today.year):                    # 그 해 months 의 신고
+            due_year = year + (1 if dm <= m2 else 0)                  # 기한이 months 보다 앞 달이면 다음 해(2기 확정 → 1월)
+            due = _next_open_day(date(due_year, dm, dd), holidays)
+            if due < today:
+                continue
+            if best is None or due < best["due"]:
+                best = {"name": str(item.get("name") or ""), "due": due,
+                        "months": [f"{year}-{m:02d}" for m in range(m1, m2 + 1)]}
+    if best is None:
+        return None
+    return {**best, "due": best["due"].isoformat(), "days": (best["due"] - today).days}
+
+
 # ── 위하고 올림 표시 ──
 
 def _marks_path(internal: Path) -> Path:

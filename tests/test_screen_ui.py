@@ -389,9 +389,11 @@ def test_home_todo_list_and_progress_board(screen):
     todo = p.locator(".todo-card")
     expect(todo).to_contain_text("가나상사 — 계정 없음")
     expect(p.locator(".todo-side", has_text="다가오는 신고")).to_contain_text("원천세")
-    p.get_by_role("button", name="수임처별로 보기").click()
+    expect(todo).to_contain_text("부가세")                                       # 다음 부가세 신고 준비
+    p.get_by_role("button", name="수임처별로 보기").first.click()
     table = p.locator(".veil .prog-t")
     expect(table).to_contain_text("전표 검토 — 계정 없음")
+    assert table.locator(".mo").count() >= 3                                   # 신고에 들어가는 달 칸
     assert table.locator("input[type=checkbox]").first.is_disabled()        # 업로드본 전에는 표시할 수 없다
     table.get_by_role("button", name="전표 검토").first.click()
     expect(p.locator("#vh h1")).to_have_text("전표 검토")
