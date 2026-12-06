@@ -258,6 +258,62 @@ def claude_state(ctx) -> dict:
             "answers_done": len(list(done.iterdir())) if done.is_dir() else 0}
 
 
+def claude_key_state(ctx) -> dict:
+    from kafa.recommend.claude_auto import key_status, settings
+    st = key_status()
+    cfg = settings(ctx.config_dir)
+    return {**st, "auto": cfg["enabled"] and (st["has_key"] or ctx.claude_client is not None),
+            "model": cfg["model"]}
+
+
+def claude_key_save(ctx, key: str) -> dict:
+    from kafa.recommend.claude_auto import ClaudeKeyError, save_key
+    try:
+        masked = save_key(key)
+    except ClaudeKeyError as e:
+        raise ActionError(str(e)) from e
+    return {"ok": True, "masked": masked}
+
+
+def claude_key_remove(ctx) -> dict:
+    from kafa.recommend.claude_auto import remove_key
+    remove_key()
+    return {"ok": True}
+
+
+def claude_key_test(ctx) -> dict:
+    from kafa.recommend.claude_auto import ClaudeKeyError, test_key
+    try:
+        model = test_key(client=ctx.claude_client, config_dir=ctx.config_dir)
+    except ClaudeKeyError as e:
+        raise ActionError(str(e)) from e
+    return {"ok": True, "model": model}
+
+
+def claude_auto_ready(ctx) -> bool:
+    from kafa.recommend.claude_auto import load_key, settings
+    return settings(ctx.config_dir)["enabled"] and (ctx.claude_client is not None or bool(load_key()))
+
+
+def claude_auto_ask(ctx) -> dict:
+    """2_클로드 의 질문 파일을 클로드 API 로 묻고, 답을 2_클로드 에 넣는다('처리하기'가 반영한다)."""
+    from kafa.desk import QUESTION_FILE
+    from kafa.recommend.claude_auto import ClaudeKeyError, ask
+    paths = _paths(ctx)
+    qfile = paths.claude / QUESTION_FILE
+    if not qfile.exists():
+        return {"asked": 0, "answered": 0, "unknown": 0, "line": "물을 것이 없습니다"}
+    try:
+        res = ask(qfile, client=ctx.claude_client, config_dir=ctx.config_dir)
+    except ClaudeKeyError as e:
+        return {"error": str(e)}
+    if res.answers:
+        name = f"클로드_답_자동_{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+        (paths.claude / name).write_text(json.dumps({"answers": res.answers}, ensure_ascii=False), encoding="utf-8")
+    return {"asked": res.asked, "answered": res.answered, "unknown": res.unknown, "errors": res.errors,
+            "tokens": {"input": res.input_tokens, "output": res.output_tokens}, "line": res.line()}
+
+
 def save_claude_answer(ctx, text: str) -> dict:
     """클로드가 준 답(대화창에서 복사한 글 그대로)을 2_클로드 에 넣는다. '처리하기'가 반영한다."""
     from kafa.desk import extract_answers
