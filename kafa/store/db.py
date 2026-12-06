@@ -21,8 +21,8 @@ INSERT OR IGNORE 로 같은 키는 재적재해도 중복되지 않고 기존 �
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass, field
 from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from kafa.rules.models import ClassifiedRow, Verdict
