@@ -377,3 +377,54 @@ def test_typing_a_code_and_enter_fills_the_name_and_moves_down(screen):
     p.keyboard.press("Enter")
     assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == "(판)도서인쇄비"
     assert p.evaluate(f"S.reviewed.has({key!r})")
+
+
+def test_home_todo_list_and_progress_board(screen):
+    """홈(시안 B): 급한 것부터 할 일 목록 · 진행 요약 · 다가오는 신고, '수임처별로 보기'는 진행표(시안 A)."""
+    _prepare(screen)
+    _open(screen, "home")
+    p = screen.page
+    expect(p.locator("#vh h1")).to_have_text("오늘 할 일")
+    p.locator(".todo-side select").select_option("2026-11")                  # 가짜 자료의 달
+    todo = p.locator(".todo-card")
+    expect(todo).to_contain_text("가나상사 — 계정 없음")
+    expect(p.locator(".todo-side", has_text="다가오는 신고")).to_contain_text("원천세")
+    expect(todo).to_contain_text("부가세")                                       # 다음 부가세 신고 준비
+    p.get_by_role("button", name="수임처별로 보기").first.click()
+    table = p.locator(".veil .prog-t")
+    expect(table).to_contain_text("전표 검토 — 계정 없음")
+    assert table.locator(".mo").count() >= 3                                   # 신고에 들어가는 달 칸
+    assert table.locator("input[type=checkbox]").first.is_disabled()        # 업로드본 전에는 표시할 수 없다
+    table.get_by_role("button", name="전표 검토").first.click()
+    expect(p.locator("#vh h1")).to_have_text("전표 검토")
+
+
+def test_home_marks_uploaded_clients_done(screen):
+    from kafa.desk import finish
+    _prepare(screen)
+    finish(screen.base)                                                       # 업로드본까지
+    _open(screen, "home")
+    p = screen.page
+    p.locator(".todo-side select").select_option("2026-11")
+    p.get_by_role("button", name="올렸음 표시").click()
+    p.locator(".veil .btn-pri").click()
+    expect(p.locator(".todo-card")).to_contain_text("일을 모두 마쳤습니다")          # 신고 · 설정 안내는 남아도
+    expect(p.locator(".todo-card")).not_to_contain_text("위하고에 올리기")
+    expect(p.locator(".todo-side .big-n")).to_have_text("2")
+
+
+def test_home_first_run_without_clients(tmp_path, browser):
+    """처음 — 수임처가 하나도 없으면 '모두 마쳤습니다'가 아니라 처음 시작 안내."""
+    import threading
+    from kafa.screen.server import make_server
+    srv = make_server(tmp_path / "kafa", port=0, opener=lambda p: None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    page = browser.new_page(viewport={"width": 1440, "height": 860})
+    try:
+        page.goto(f"http://127.0.0.1:{srv.server_address[1]}/#home")
+        expect(page.locator(".todo-card")).to_contain_text("처음 시작하시면")
+        expect(page.locator(".todo-card")).not_to_contain_text("모두 마쳤습니다")
+    finally:
+        page.close()
+        srv.shutdown()
+        srv.server_close()

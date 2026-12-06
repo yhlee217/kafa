@@ -362,7 +362,7 @@ def read_sheet(path: Path) -> list[dict]:
             ri = int(float(r))
         except ValueError:
             continue
-        out.append({"sheet_row": n, "file": f, "row": ri, "client": get(row, "수임처"),
+        out.append({"sheet_row": n, "file": f, "row": ri, "client": get(row, "수임처"), "date": get(row, "거래일자"),
                     "total": get(row, "합계"), "suggested": get(row, "추천 계정"),
                     "chosen": get(row, "확정 계정"), "exclude": get(row, "올리지 않음"),
                     "memo": get(row, "메모"),
