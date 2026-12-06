@@ -157,12 +157,36 @@ def test_source_tells_wehago_filled_rows_from_recommendations(tmp_path):
     assert all(isinstance(r["sheet_row"], int) and r["sheet_row"] >= 2 for r in st["rows"])
 
 
+def test_source_tells_confirmed_from_automatic_wehago_rows(tmp_path):
+    """위하고가 채운 계정이라도 전표상태가 '전표확정'이면 담당자가 확정한 값 — '확정'으로 따로, '확정가능'은 '위하고'(자동)."""
+    from kafa.desk import Paths, prepare
+    from kafa.screen.server import sheet_state, Ctx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    xlsx = b / "1_받은자료" / "고객A" / "3월.xlsx"
+    xlsx.parent.mkdir(parents=True)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["연도", "일자", "Code", "거래처", "구분", "품명", "공급가액", "세액", "비과세", "합계", "국세청", "업태",
+               "종목", "유형", "차변계정", "대변계정", "관리", "전표상태", "사업자등록번호"])
+    ws.append(["2026", "03-01", "A", "토스페이먼츠(주)", "법인", "", 10000, 1000, 0, 11000, "공제", "서비스", "전자결제",
+               "카과", "(판)소모품비", "", "", "전표확정", "111-11-11119"])
+    ws.append(["2026", "03-02", "A", "(주)케이지이니시스", "법인", "", 20000, 2000, 0, 22000, "공제", "서비스", "전자결제",
+               "카과", "(판)도서인쇄비", "", "", "확정가능", "222-22-22227"])
+    wb.save(xlsx)
+    prepare(b)
+    rows = {r["vendor"]: r for r in sheet_state(Ctx(base=b))["rows"]}
+    assert rows["토스페이먼츠(주)"]["source"] == "확정" and rows["토스페이먼츠(주)"]["basis"].startswith("위하고에서 전표확정한 계정")
+    assert rows["(주)케이지이니시스"]["source"] == "위하고"
+
+
 def test_old_sheet_without_marker_is_read_as_wehago_when_there_is_no_confidence():
     from kafa.screen.server import _source_of
     assert _source_of("확인: 결제대행사", "(판)소모품비", "") == "위하고"
     assert _source_of("거래처 이력 3건", "(판)소모품비", "80%") == "이력"
     assert _source_of("AI(Claude) 추정: 인쇄 업종", "(판)도서인쇄비", "70%") == "클로드"
     assert _source_of("규칙으로 정한 계정: 교통", "(판)여비교통비", "") == "규칙"
+    assert _source_of("위하고에서 전표확정한 계정 / 확인: 결제대행사", "(판)소모품비", "") == "확정"
     assert _source_of("추천 없음", "", "") == "없음"
 
 

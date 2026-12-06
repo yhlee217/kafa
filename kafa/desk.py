@@ -53,7 +53,8 @@ TYPE_CHOICES = ("카과", "일반", "카면")                     # 전표 검�
 EXCLUDE_MARK = "예"
 _EXCLUDE_WORDS = {"예", "y", "yes", "o", "○", "v", "✓", "1", "true", "제외", "뺌"}
 # 추천이 아닌데 전표 검토에 올라온 건(확인 표시 때문)의 근거 머리 — 화면이 출처를 '위하고' · '규칙'으로 나눈다
-WEHAGO_BASIS = "위하고가 채운 계정"
+WEHAGO_BASIS = "위하고가 채운 계정"              # 위하고 자동 분류(전표상태 확정가능 등)
+CONFIRMED_BASIS = "위하고에서 전표확정한 계정"     # 담당자가 위하고에서 확정(전표상태 — config confirm_source)
 RULE_BASIS = "규칙으로 정한 계정"
 EXCLUDED_STATUS = "담당자제외"      # config skip_status 에 같은 말이 있어야 한다
 
@@ -288,7 +289,14 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
     parts = [c.추천근거] if c.추천근거 else []
     if code and c.판정유형 != Verdict.RECOMMENDED:
         # 프로그램이 추정한 계정이 아니다 — 위하고가 이미 채웠거나 규칙(결제대행사 기본 계정 등)이 정했다. 확신은 없다.
-        head = WEHAGO_BASIS if (r.차변계정 or "").strip() else RULE_BASIS
+        from kafa.store.db import status_settings
+        confirmed, desk_status = status_settings()
+        if not (r.차변계정 or "").strip():
+            head = RULE_BASIS
+        elif (r.전표상태 or "").strip() in confirmed | {desk_status}:
+            head = CONFIRMED_BASIS          # 담당자가 확정한 값 — 위하고 자동 분류와 구분해 보인다
+        else:
+            head = WEHAGO_BASIS
         parts = [head + (f": {c.추천근거}" if c.추천근거 else "")]
     if c.review_reasons:
         parts.append("확인: " + "; ".join(c.review_reasons))
