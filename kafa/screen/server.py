@@ -88,8 +88,8 @@ def _source_of(basis: str, suggested: str, conf: str = "") -> str:
 def sheet_state(ctx: Ctx) -> dict:
     """화면에 그릴 것 — 전표 검토의 행, 계정 목록, 수임처별 남은 건수."""
     from kafa.clients import resolve_account_text
-    from kafa.config_loader import client_profile
-    from kafa.desk import TYPE_CHOICES, _cells, _txt, _type_labels, find_sheet
+    from kafa.config_loader import client_profile, using_client
+    from kafa.desk import TYPE_CHOICES, _cells, _txt, _type_labels, account_list, find_sheet
     paths = _paths(ctx)
     sheet = find_sheet(paths)
     out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES),
@@ -130,14 +130,23 @@ def sheet_state(ctx: Ctx) -> dict:
             "exclude": get(row, "올리지 않음").lower() in _EXCLUDE_WORDS,
             "memo": get(row, "메모")})
     # 업로드본 만들기에서 막힐 계정(대변 쪽 · 코드표에 없음 …)은 화면을 열 때부터 빨갛게 — 미리 고치게
-    seen: dict[str, str] = {}
+    seen: dict[tuple, str] = {}
     for r in out["rows"]:
         if r["chosen"] and not r["exclude"]:
-            if r["chosen"] not in seen:
-                code, got = resolve_account_text(r["chosen"], ctx.config_dir)
-                seen[r["chosen"]] = "" if code is not None else f"'{r['chosen']}': {got}"
-            if seen[r["chosen"]]:
-                r["problem"] = {"field": "chosen", "message": seen[r["chosen"]]}
+            k = (r["client"], r["chosen"])
+            if k not in seen:
+                with using_client(r["client"]):                  # 그 수임처 계정표로 본다
+                    code, got = resolve_account_text(r["chosen"], ctx.config_dir)
+                seen[k] = "" if code is not None else f"'{r['chosen']}': {got}"
+            if seen[k]:
+                r["problem"] = {"field": "chosen", "message": seen[k]}
+    # 계정표를 따로 가진 수임처 — 그 수임처 건은 화면이 이 목록을 쓴다
+    from kafa import client_accounts
+    usage = _usage(ctx)
+    out["client_accounts"] = {}
+    for c in client_accounts.clients_with_charts(r["client"] for r in out["rows"]):
+        with using_client(c):
+            out["client_accounts"][c] = account_list(ctx.config_dir, usage)
     labels = set(_type_labels(ctx.config_dir).values())
     out["types"] = [t for t in TYPE_CHOICES if t in labels]
     counts = Counter(r["client"] for r in out["rows"])
@@ -152,15 +161,21 @@ def sheet_state(ctx: Ctx) -> dict:
     return out
 
 
-def _accounts(ctx: Ctx) -> list[str]:
-    from kafa.desk import account_list
+def _usage(ctx: Ctx) -> dict:
     from kafa.store.db import VoucherStore
     db_path = _paths(ctx).internal / "kafa.db"
-    usage = {}
-    if db_path.exists():
-        with VoucherStore(db_path) as db:
-            usage = db.account_usage()
-    return account_list(ctx.config_dir, usage)
+    if not db_path.exists():
+        return {}
+    with VoucherStore(db_path) as db:
+        return db.account_usage()
+
+
+def _accounts(ctx: Ctx, client: str = "") -> list[str]:
+    """계정 목록 — 수임처를 주면 그 수임처 계정표로."""
+    from kafa.config_loader import using_client
+    from kafa.desk import account_list
+    with using_client(client):
+        return account_list(ctx.config_dir, _usage(ctx))
 
 
 def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
@@ -168,6 +183,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
     import openpyxl
 
     from kafa.clients import resolve_account_text
+    from kafa.config_loader import using_client
     from kafa.desk import EXCLUDE_MARK, SHEET, _txt, _type_labels, find_sheet
     paths = _paths(ctx)
     sheet = find_sheet(paths)
@@ -184,7 +200,9 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         if "chosen" in ch:
             text = str(ch.get("chosen") or "").strip()
             if text:
-                code, got = resolve_account_text(text, ctx.config_dir)
+                parts = Path(key[0]).parts                        # '수임처/파일.xlsx' — 그 수임처 계정표로 본다
+                with using_client(parts[0] if len(parts) > 1 else ""):
+                    code, got = resolve_account_text(text, ctx.config_dir)
                 if code is None:
                     errors.append({"key": f"{key[0]}#{key[1]}", "field": "chosen",
                                    "message": f"'{text}': {got}"})
@@ -293,7 +311,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/app": lambda: a.app_state(ctx),
             "/api/client": lambda: a.client_detail(ctx, q.get("client", "")),
             "/api/client-info": lambda: a.client_info_form(ctx, q.get("client", "")),
-            "/api/accounts": lambda: {"accounts": _accounts(ctx)},
+            "/api/accounts": lambda: {"accounts": _accounts(ctx, q.get("client", ""))},
             "/api/pg-file": lambda: a.pg_file_state(ctx),
             "/api/pg-sites": lambda: a.pg_sites(ctx),
             "/api/pg-one": lambda: a.pg_one_state(ctx),
@@ -319,6 +337,12 @@ def _post_routes(ctx: Ctx, body: dict):
                                                           body.get("name", "")),
              "/api/remove-client": lambda: a.remove_client(ctx, body.get("client", "")),
              "/api/client-save": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}),
+             "/api/client-accounts-import": lambda: a.client_accounts_import(ctx, body.get("client", ""), body.get("filename", ""),
+                                                                            body.get("data", "")),
+             "/api/client-accounts-add": lambda: a.client_accounts_add(ctx, body.get("client", ""), body.get("name", ""),
+                                                                      body.get("code", "")),
+             "/api/client-accounts-remove": lambda: a.client_accounts_remove_custom(ctx, body.get("client", ""), body.get("name", "")),
+             "/api/client-accounts-reset": lambda: a.client_accounts_reset(ctx, body.get("client", "")),
              "/api/client-prompt": lambda: a.client_prompt_save(ctx, body.get("client", ""), body.get("prompt", "")),
              "/api/client-info-save": lambda: a.client_info_save(ctx, body.get("client", ""), body.get("client_type"),
                                                                 body.get("fields") or {}),

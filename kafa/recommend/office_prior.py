@@ -86,9 +86,14 @@ class OfficePrior:
 
 def build_office_prior(records, *, config_dir: str | None = None) -> OfficePrior:
     """records: [(client_id, 거래처, 업태, 종목, 차변코드)] — 대행사 행은 뺀다."""
+    from kafa.config_loader import _base_account_codes
     from kafa.rules.agents import agent_of
     prior = OfficePrior(config_dir=config_dir)
+    # 기본 계정표에 없는 코드(810 · 959 같은 '회사설정' 칸)는 수임처마다 뜻이 다르다 — 다른 수임처로 넘기지 않는다
+    known = set(_base_account_codes(config_dir).values())
     for client, 거래처, 업태, 종목, code in records:
+        if code is None or int(code) not in known:
+            continue
         if agent_of(거래처 or "", 업태=업태 or "", 종목=종목 or "", config_dir=config_dir):
             continue
         prior.add(client, 업태, 종목, code)

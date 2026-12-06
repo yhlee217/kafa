@@ -1,0 +1,250 @@
+"""프로그램 화면을 진짜 브라우저(Chromium)로 눌러 본다 — 합성 자료(tools/make_demo.py)만.
+
+화면 코드(app.html)는 파이썬 시험이 못 잡는다: 함수를 잘못 지워 화면이 '불러오는 중…'에 멈추거나, 서버가 주지 않는 칸을
+읽다 깨지는 일이 있었다(decisions 2026-12-06). 여기서 주요 화면 · 흐름을 눌러 보고 화면 오류(pageerror)가 없는지 본다.
+
+브라우저가 없으면 건너뛴다(Windows 시험 · 개발 PC). CI 의 'screen' 작업은 Chromium 을 받아 KAFA_SCREEN_TESTS=required 로
+돌린다 — 그때는 브라우저를 못 띄우면 실패한다.
+"""
+import os
+import runpy
+import shutil
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import openpyxl
+import pytest
+
+sync_api = pytest.importorskip("playwright.sync_api")
+expect = sync_api.expect
+
+ROOT = Path(__file__).resolve().parents[1]
+MAKE_DEMO = runpy.run_path(str(ROOT / "tools" / "make_demo.py"))["make_demo"]
+SHEET = ("3_전표검토", "전표검토.xlsx")
+BROKEN = ("화면을 그리다 문제가", "옛 버전", "Cannot read", "is not defined", "is not a function")
+
+
+@pytest.fixture(scope="module")
+def browser():
+    pw = None
+    try:
+        pw = sync_api.sync_playwright().start()
+        b = pw.chromium.launch()
+    except Exception as e:  # noqa: BLE001
+        if pw is not None:
+            pw.stop()
+        if os.environ.get("KAFA_SCREEN_TESTS") == "required":
+            raise
+        pytest.skip(f"브라우저를 띄우지 못해 화면 시험을 건너뜁니다: {e}")
+    yield b
+    b.close()
+    pw.stop()
+
+
+@pytest.fixture
+def screen(tmp_path, browser):
+    from kafa.screen.server import make_server
+    base = tmp_path / "kafa"
+    MAKE_DEMO(base)
+    srv = make_server(base, port=0, opener=lambda p: None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    page = browser.new_page(viewport={"width": 1440, "height": 860})
+    page.set_default_timeout(8000)
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    s = SimpleNamespace(base=base, url=f"http://127.0.0.1:{srv.server_address[1]}/", page=page, errors=errors)
+    yield s
+    page.close()
+    srv.shutdown()
+    srv.server_close()
+    assert not errors, f"화면 오류: {errors}"
+
+
+def _prepare(s):
+    from kafa.desk import prepare
+    prepare(s.base)
+
+
+def _open(s, route):
+    s.page.goto(s.url + "#" + route)
+    _settled(s)
+
+
+def _go(s, route, before=""):
+    s.page.evaluate(f"{before}; go('{route}')" if before else f"go('{route}')")
+    _settled(s)
+
+
+def _settled(s):
+    s.page.wait_for_function("() => !document.getElementById('view').innerText.trim().startsWith('불러오는 중')")
+    s.page.wait_for_timeout(150)
+
+
+def _banner(s) -> str:
+    return s.page.locator("#banner-wrap").inner_text()
+
+
+def _assert_not_broken(s, where):
+    text = _banner(s)
+    assert not any(w in text for w in BROKEN), f"{where}: {text}"
+    assert s.page.locator("#view").inner_text().strip(), f"{where}: 화면이 비었습니다"
+
+
+def _sheet_cells(s, column):
+    ws = openpyxl.load_workbook(s.base.joinpath(*SHEET))["전표검토"]
+    head = [c.value for c in ws[1]]
+    i = head.index(column)
+    return [r[i].value for r in ws.iter_rows(min_row=2)]
+
+
+def test_every_screen_draws_without_errors(screen):
+    _prepare(screen)
+    _open(screen, "home")
+    for route in ("home", "intake", "dapji", "pg", "uploads", "clients", "claude"):
+        _go(screen, route)
+        _assert_not_broken(screen, route)
+    _go(screen, "client", "S.cSel = '가나상사'")
+    _assert_not_broken(screen, "client")
+    expect(screen.page.locator("#vh h1")).to_have_text("가나상사")
+
+
+def test_prepare_button_opens_the_review(screen):
+    _open(screen, "home")
+    screen.page.get_by_role("button", name="처리하기").first.click()
+    expect(screen.page.locator("#banner-wrap")).to_contain_text("처리했습니다", timeout=20000)
+    assert screen.page.evaluate("S.route") == "dapji" and screen.page.locator("tbody tr").count() > 0
+
+
+def test_review_sort_search_confirm_and_bulk(screen):
+    _prepare(screen)
+    _open(screen, "dapji")
+    p = screen.page
+    p.locator("button.chip", has_text="전체").click()
+    rows = p.evaluate("S.rows.length")
+    assert p.locator("tbody tr").count() == rows
+
+    # 머리글 정렬 — 합계는 처음 누르면 큰 것부터, 한 번 더 누르면 반대
+    p.locator(".th-sort[data-k=amount]").click()
+    expect(p.locator("th[aria-sort=descending]")).to_contain_text("합계")
+    totals = p.evaluate("visible().map(r => Number(String(r.total).replace(/,/g, '')))")
+    assert totals == sorted(totals, reverse=True)
+    p.locator(".th-sort[data-k=amount]").click()
+    expect(p.locator("th[aria-sort=ascending]")).to_contain_text("합계")
+
+    # 한 건 확정(Enter)
+    p.locator("tbody tr").first.click()
+    key = p.evaluate("S.sel")
+    p.locator("#d-acct").fill("소모품비")
+    p.keyboard.press("Enter")
+    assert p.evaluate(f"S.reviewed.has({key!r})")
+
+    # 찾기 → 보이는 건만 업로드 제외 → '업로드 제외' 보기에서 풀기
+    p.locator("#gfind").fill("다온")
+    p.wait_for_function("() => visible().length > 0 && visible().every(r => r.client === '다온인쇄')")
+    n = p.evaluate("visible().filter(r => !r.exclude).length")
+    p.locator(".bulk button", has_text="업로드 제외").click()
+    p.locator(".veil .btn-pri").click()
+    assert p.evaluate("visible().every(r => r.exclude)")
+    expect(p.locator("#save")).to_contain_text("저장됨")
+    assert _sheet_cells(screen, "올리지 않음").count("예") == n
+    p.locator("button.chip", has_text="업로드 제외").click()
+    p.locator(".bulk button", has_text="풀기").click()
+    p.locator(".veil .btn-pri").click()
+    expect(p.locator("#save")).to_contain_text("저장됨")
+    assert _sheet_cells(screen, "올리지 않음").count("예") == 0
+
+    # 거름 지우기 → 일괄 확정 단추는 'N건 확정'(위하고 · 규칙 분류도 확정하므로 '추천'을 붙이지 않는다) → 계정 바꾸기(보이는 건만)
+    p.locator("button.chip", has_text="전체").click()
+    p.locator(".bulk button", has_text="거름 지우기").click()
+    label = p.locator(".bulk button.btn-pri").inner_text()
+    assert label.endswith("건 확정") and "추천" not in label
+    p.locator("#gfind").fill("가나")
+    p.wait_for_function("() => visible().length > 0 && visible().every(r => r.client === '가나상사')")
+    p.locator(".bulk button", has_text="계정 바꾸기").click()
+    p.locator("#bulk-acct").fill("(판)도서인쇄비")
+    p.locator(".veil .btn-pri").click()
+    assert p.evaluate("visible().every(r => r.chosen === '(판)도서인쇄비' && rowState(r) === 'done')")
+
+
+def test_problem_row_is_marked_and_finish_jumps_to_it(screen):
+    _prepare(screen)
+    path = screen.base.joinpath(*SHEET)
+    wb = openpyxl.load_workbook(path)
+    ws = wb["전표검토"]
+    head = [c.value for c in ws[1]]
+    ws.cell(3, head.index("확정 계정") + 1).value = "262"                  # 대변 쪽 계정을 엑셀에서 적었다
+    wb.save(path)
+    _open(screen, "dapji")
+    p = screen.page
+    expect(p.locator(".chip.fix")).to_contain_text("고칠 곳 1건")
+    p.get_by_role("button", name="업로드본 만들기").first.click()
+    expect(p.locator(".veil")).to_contain_text("먼저 고칠 곳이 1건")
+    p.get_by_role("button", name="첫 건으로 이동").click()
+    assert p.evaluate("document.activeElement.id") == "d-acct"
+    assert p.evaluate("S.rows.find(r => r.key === S.sel).chosen") == "262"
+    expect(p.locator(".detail .warnbox")).to_contain_text("대변 쪽 계정")
+
+
+def test_finish_makes_the_upload(screen):
+    _prepare(screen)
+    _open(screen, "dapji")
+    p = screen.page
+    p.get_by_role("button", name="업로드본 만들기").first.click()
+    p.locator(".veil .btn-pri").click()                                      # '그대로 만들기' 또는 '만들기'
+    expect(p.locator(".veil")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
+    assert p.evaluate("S.route") == "uploads"
+    assert list(screen.base.joinpath("4_업로드본").rglob("*.xls"))
+
+
+def test_missing_folder_and_duplicate_file(screen, tmp_path):
+    _prepare(screen)
+    p = screen.page
+    again = tmp_path / "다시" / "11월.xlsx"                                  # 넣어 둔 파일을 또 넣는다
+    again.parent.mkdir()
+    shutil.copy(next(screen.base.joinpath("1_받은자료", "다온인쇄").glob("*.xlsx")), again)
+    shutil.rmtree(screen.base / "1_받은자료" / "가나상사")                   # 탐색기에서 지웠다
+    _open(screen, "clients")
+    expect(p.locator("tbody")).to_contain_text("폴더 없음")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    _assert_not_broken(screen, "폴더 없는 수임처 상세")
+    p.get_by_role("button", name="폴더 다시 만들기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("다시 만들었습니다")
+    assert (screen.base / "1_받은자료" / "가나상사").is_dir()
+
+    _go(screen, "client", "S.cSel = '다온인쇄'")
+    p.locator("input[type=file][multiple]").set_input_files(str(again))      # '처리 전 파일'의 파일 넣기
+    expect(p.locator(".veil")).to_contain_text("이미 있는 자료와 겹칩니다")
+    p.get_by_role("button", name="넣지 않기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("넣지 않았습니다")
+    assert len(list(screen.base.joinpath("1_받은자료", "다온인쇄").glob("*.xlsx"))) == 1
+
+
+def test_old_program_is_told_in_korean(screen, monkeypatch):
+    from kafa.screen import actions
+    real = actions.client_detail
+    monkeypatch.setattr(actions, "client_detail",
+                        lambda ctx, name: {k: v for k, v in real(ctx, name).items() if k != "info_fields"})
+    _open(screen, "clients")
+    screen.page.evaluate("S.cSel = '가나상사'; go('client')")
+    expect(screen.page.locator("#banner-wrap")).to_contain_text("옛 버전")
+    assert screen.page.evaluate("S.route") == "clients"
+
+
+def test_client_account_is_added_and_offered_only_for_that_client(screen):
+    _prepare(screen)
+    p = screen.page
+    _open(screen, "clients")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p.get_by_role("button", name="계정 추가").click()
+    p.get_by_label("계정 이름").fill("촬영비")
+    p.get_by_label("계정 코드").fill("810")
+    p.locator(".veil .btn-pri").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("추가했습니다")
+    expect(p.locator("section.card", has_text="직접 추가한 계정")).to_contain_text("810 · (판)촬영비")
+    _go(screen, "dapji")
+    p.locator("button.chip", has_text="전체").click()
+    lists = p.evaluate("Object.fromEntries(S.rows.map(r => [r.client, document.querySelector(`tbody tr[data-key=\"${r.key}\"] input.acct`).getAttribute('list')]))")
+    assert lists["가나상사"] != "acctlist" and lists["다온인쇄"] == "acctlist"
+    assert p.evaluate(f"[...document.getElementById({lists['가나상사']!r}).options].some(o => o.value === '(판)촬영비')")
+    assert not p.evaluate("[...document.getElementById('acctlist').options].some(o => o.value === '(판)촬영비')")

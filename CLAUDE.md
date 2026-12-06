@@ -61,6 +61,8 @@ kafa/
   fetch/              감독형 수집(RPA) — **운영에서 뺌(2026-11-26: 위하고 이메일 인증 도입, 자동 접속 안 함)**.
                       코드만 남김. 자료는 담당자가 직접 받아 넣는다(kafa-desk)
   clients.py          수임처 속성 조사표(엑셀 .xlsx/.xls) ↔ ~/.kafa/clients.yaml(레포 밖, 실명) + CLI(kafa-clients)
+  client_accounts.py  수임처별 계정과목 — ~/.kafa/accounts/<수임처>.yaml(SmartA 추출본 · 업로드 양식 가져오기 · 직접 추가).
+                      config_loader.using_client(수임처) 안에서 load_account_codes · load_credit_side_codes 가 기본표에 겹친다
   client_info.py      수임처 기본 정보(사업자번호 · 대표자 · 주민번호 · 주소 · 연락처 · 세무서 · 수임 여부) — ~/.kafa/client_info.yaml(0600).
                       화면만 읽는다(처리 · 추천 · 클로드는 안 읽음). 주민번호는 상세에서 가림
   run_cli.py          kafa-run — 수집→속성→처리를 한 명령으로(설정은 ~/.kafa/run.json)
@@ -122,6 +124,7 @@ tests/                단위·통합 테스트(합성 데이터만) — 룰·추
 pip install -e .            # 또는 pip install pandas openpyxl xlwt xlrd PyYAML pytest
 pip install -e ".[mcp]"     # Claude Desktop(MCP) 연동까지
 python -m pytest -q         # 단위테스트
+python -m pytest -q tests/test_screen_ui.py   # 화면 시험(Chromium 이 있을 때 — CI 'screen' 작업이 돌린다)
 python -m kafa.cli <입력폴더|파일.xlsx> <출력폴더> \
     [--client-type corporate|individual] [--dup-store dup.json] [--truth 정답.csv]
 python -m kafa.mcp_server   # MCP 서버(콘솔 스크립트 kafa-mcp). 담당자 사용법: docs/usage.md
