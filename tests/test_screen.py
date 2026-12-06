@@ -130,6 +130,42 @@ def test_wrong_account_shows_on_open_and_finish_points_at_the_row(srv):
     assert path.exists()                                                          # 만들지 않았다
 
 
+def test_source_tells_wehago_filled_rows_from_recommendations(tmp_path):
+    """확인 표시로 올라온 위하고 분류 건은 '위하고'(확신 없음), 추정한 건은 '이력' · '클로드', 계정이 없으면 '없음'."""
+    from kafa.desk import Paths, prepare
+    from kafa.screen.server import sheet_state, Ctx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    xlsx = b / "1_받은자료" / "고객A" / "3월.xlsx"
+    xlsx.parent.mkdir(parents=True)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["연도", "일자", "Code", "거래처", "구분", "품명", "공급가액", "세액", "비과세", "합계", "국세청", "업태",
+               "종목", "유형", "차변계정", "대변계정", "관리", "전표상태", "사업자등록번호"])
+    ws.append(["2026", "03-01", "A", "토스페이먼츠(주)", "법인", "", 10000, 1000, 0, 11000, "공제", "서비스", "전자결제",
+               "카과", "(판)소모품비", "", "", "", "111-11-11119"])                    # 위하고가 채웠는데 결제대행사
+    ws.append(["2026", "03-02", "A", "가나다인쇄소", "법인", "", 20000, 2000, 0, 22000, "공제", "제조", "인쇄",
+               "카과", "", "", "", "미추천", "222-22-22227"])                          # 추천 없음
+    wb.save(xlsx)
+    prepare(b)
+    st = sheet_state(Ctx(base=b))
+    rows = {r["vendor"]: r for r in st["rows"]}
+    t = rows["토스페이먼츠(주)"]
+    assert t["source"] == "위하고" and t["conf"] == "" and t["suggested"] == "(판)소모품비"
+    assert t["basis"].startswith("위하고가 채운 계정") and "확인:" in t["basis"]
+    assert rows["가나다인쇄소"]["source"] == "없음"
+    assert all(isinstance(r["sheet_row"], int) and r["sheet_row"] >= 2 for r in st["rows"])
+
+
+def test_old_sheet_without_marker_is_read_as_wehago_when_there_is_no_confidence():
+    from kafa.screen.server import _source_of
+    assert _source_of("확인: 결제대행사", "(판)소모품비", "") == "위하고"
+    assert _source_of("거래처 이력 3건", "(판)소모품비", "80%") == "이력"
+    assert _source_of("AI(Claude) 추정: 인쇄 업종", "(판)도서인쇄비", "70%") == "클로드"
+    assert _source_of("규칙으로 정한 계정: 교통", "(판)여비교통비", "") == "규칙"
+    assert _source_of("추천 없음", "", "") == "없음"
+
+
 def test_requests_from_other_sites_are_refused(srv):
     _, url = srv
     code, _ = _call(url + "/api/prepare", {}, guard=False)

@@ -95,6 +95,7 @@ h1 { margin: 0; font-size: 1.45em; line-height: 1.3; font-weight: 700; letter-sp
   border: 1px solid var(--input); color: var(--fg3); font-size: .75em; font-weight: 700; cursor: help; vertical-align: middle; background: var(--white); }
 .tip:hover, .tip:focus { color: var(--accent); border-color: var(--accent); }
 .warnbox { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--warn-bg); border: 1px solid var(--warn-line); color: #5c3404; font-weight: 600; }
+.conf-na { font-size: .8em; color: var(--fg3); white-space: nowrap; border-bottom: 1px dotted var(--input); cursor: help; }
 .bulk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--line2); background: var(--head); font-size: .93em; }
 .bulk-n { color: var(--fg2); }
 .bulk-l { color: var(--fg3); font-size: .93em; }
@@ -1219,7 +1220,7 @@ const CHIPS = [
   ["done", STATE.done.name, (r) => rowState(r) === "done"],
   ["excl", STATE.excl.name, (r) => rowState(r) === "excl"],
 ];
-const SOURCES = [["", "추천 출처 전체"], ["이력", "이력 추천"], ["클로드", "클로드 추천"], ["없음", "추천 없음"]];
+const SOURCES = [["", "추천 출처 전체"], ["이력", "이력 추천"], ["클로드", "클로드 추천"], ["위하고", "위하고 분류"], ["규칙", "규칙 분류"], ["없음", "추천 없음"]];
 function flagged(r) { return r.basis.includes("확인:"); }
 function inClient(r) { return !S.client || r.client === S.client; }
 // 찾기 — 거래처 · 수임처 · 업종 · 품명 · 추천/확정 계정 · 메모에 낱말이 모두 들어 있는 건(띄어 쓰면 그리고)
@@ -1245,6 +1246,17 @@ function jumpTo(key) {
   const e = S.errs.get(key);
   const target = e && e.field === "type_chosen" ? document.querySelector(".detail .seg button") : $("d-acct");
   if (target && !target.disabled) { target.focus(); if (target.select) target.select(); }
+}
+function rowsInMessage(text) {
+  // "30행 확정 계정 '400': …" 줄마다 엑셀 행 번호 → 그 건(sheet_row). 확정 유형 줄이면 유형 칸으로
+  const out = [];
+  for (const line of String(text || "").split(/\n/)) {
+    const m = line.match(/(\d+)행\s+(.*)$/);
+    if (!m) continue;
+    const r = S.rows.find((x) => x.sheet_row === Number(m[1]));
+    if (r) out.push({ key: r.key, field: /확정 유형/.test(m[2]) ? "type_chosen" : "chosen", message: m[2].replace(/^확정 (계정|유형)\s*/, "") });
+  }
+  return out;
 }
 function nextProblem() {
   const list = problemRows();
@@ -1435,7 +1447,19 @@ function gridPane() {
   for (const r of rows) tbody.append(rowEl(r));
   return el("section", { class: "grid card", "aria-label": "전표 검토 표" }, head, bulkBar(rows), el("div", { class: "scroll" }, el("table", {}, thead, tbody)));
 }
-const SRC = { "클로드": "badge b-ai", "이력": "badge b-hist", "없음": "badge b-warn" };
+const SRC = { "클로드": "badge b-ai", "이력": "badge b-hist", "위하고": "badge b-mute", "규칙": "badge b-mute", "없음": "badge b-warn" };
+const SRC_NAME = { "클로드": "클로드 추천", "이력": "이력 추천", "위하고": "위하고 분류", "규칙": "규칙 분류", "없음": "추천 없음" };
+// 확신이 없는 건 — 추정이 아니라서 숫자가 없다(100% 가 아니다)
+const CONF_NA = {
+  "위하고": ["위하고 값", "위하고가 이미 채운 계정입니다. 프로그램이 추정한 것이 아니라 확신 숫자가 없습니다(확인 표시 때문에 올라온 건)."],
+  "규칙": ["규칙 값", "규칙(예: 교통 결제대행사 기본 계정)으로 정한 계정입니다. 추정이 아니라 확신 숫자가 없습니다."],
+  "없음": ["—", "추천이 없습니다 — 직접 골라 주세요."],
+};
+function confCell(r) {
+  if (r.conf) return el("span", { class: confNum(r.conf) < 70 ? "badge b-warn" : "badge b-mute", text: r.conf });
+  const na = CONF_NA[r.source];
+  return na ? el("span", { class: "conf-na", title: na[1], text: na[0] }) : "";
+}
 function rowEl(r) {
   const err = S.errs.get(r.key);
   const tr = el("tr", { class: (S.sel === r.key ? "sel" : "") + (err ? " bad" : ""), "data-key": r.key,
@@ -1457,7 +1481,7 @@ function rowEl(r) {
     el("td", { class: "num r", text: won(r.total) }),
     el("td", { class: "ind col-ind", text: [r["업태"], r["종목"]].filter(Boolean).join(" · ") }),
     el("td", {}, el("div", { class: "reco" }, el("span", { class: SRC[r.source] || "badge b-mute", text: r.source }), el("span", { style: "font-size:.92em", text: r.suggested || "—" }))),
-    el("td", {}, r.conf ? el("span", { class: confNum(r.conf) < 70 ? "badge b-warn" : "badge b-mute", text: r.conf }) : ""),
+    el("td", {}, confCell(r)),
     el("td", {}, acct), typeSel ? el("td", {}, typeSel) : null, el("td", { class: "c" }, ex));
   return tr;
 }
@@ -1466,7 +1490,7 @@ function detailPane() {
   const box = el("aside", { class: "detail card", "aria-label": "고른 건" });
   if (!r) { box.append(el("p", { style: "margin:0;color:var(--fg3)", text: "표에서 한 건을 누르면 여기서 자세히 보고 확정할 수 있습니다." }), keys()); return box; }
   const same = S.rows.filter((x) => x.client === r.client && x.vendor === r.vendor && x.key !== r.key);
-  const tag = r.source === "없음" ? el("span", { class: "badge b-warn", text: "추천 없음" }) : el("span", { class: SRC[r.source], text: r.source === "클로드" ? "클로드 추천" : "이력 추천" });
+  const tag = el("span", { class: SRC[r.source] || "badge b-mute", text: SRC_NAME[r.source] || r.source, title: (CONF_NA[r.source] || [])[1] || "" });
   const acct = el("input", { id: "d-acct", class: "big-in", list: "acctlist", value: r.exclude ? "" : r.chosen, placeholder: "계정 고르기", disabled: r.exclude });
   let ty = r.type_chosen;
   const seg = S.hasType ? el("div", { class: "seg", role: "group", "aria-label": "확정 유형" },
@@ -1777,7 +1801,14 @@ async function doFinish(btn) {
               return;
             }
             await go("uploads"); showFinish(r);
-          } catch (err) { banner("bad", err.message); }
+          } catch (err) {
+            const hits = rowsInMessage(err.message);
+            if (hits.length) {
+              for (const h of hits) S.errs.set(h.key, h);
+              jumpTo(problemRows()[0].key);
+            }
+            banner("bad", err.message);
+          }
         });
       } })));
   (v.querySelector(blank ? ".btn-sec:nth-of-type(2)" : ".btn-pri") || v.querySelector(".btn-pri")).focus();

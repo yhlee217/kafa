@@ -68,12 +68,20 @@ def _paths(ctx: Ctx):
     return Paths(ctx.base).ensure()
 
 
-def _source_of(basis: str, suggested: str) -> str:
+def _source_of(basis: str, suggested: str, conf: str = "") -> str:
+    """추천 칸의 출처 — 이력 · 클로드(추정, 확신 있음) / 위하고 · 규칙(이미 정해진 계정, 확신 없음) / 없음."""
+    from kafa.desk import RULE_BASIS, WEHAGO_BASIS
     from kafa.recommend.host_picks import BASIS_PREFIX
     if not suggested:
         return "없음"
     if basis.startswith(BASIS_PREFIX):
         return "클로드"
+    if basis.startswith(WEHAGO_BASIS):
+        return "위하고"
+    if basis.startswith(RULE_BASIS):
+        return "규칙"
+    if not conf:
+        return "위하고"      # 이 표시 전에 만든 전표 검토 — 추정(확신 있음)이 아니면 위하고가 채운 계정이다
     return "이력"
 
 
@@ -101,7 +109,7 @@ def sheet_state(ctx: Ctx) -> dict:
         return _txt(row[i]) if i is not None and i < len(row) else ""
 
     from kafa.desk import _EXCLUDE_WORDS
-    for row in cells[1:]:
+    for n, row in enumerate(cells[1:], start=2):           # n: 엑셀 행 번호(오류 문구의 'N행')
         f, r = get(row, "파일"), get(row, "행")
         if not f or not r:
             continue
@@ -111,11 +119,11 @@ def sheet_state(ctx: Ctx) -> dict:
             continue
         suggested, basis = get(row, "추천 계정"), get(row, "근거")
         out["rows"].append({
-            "key": f"{f}#{ri}", "file": f, "row": ri, "client": get(row, "수임처"),
+            "key": f"{f}#{ri}", "file": f, "row": ri, "sheet_row": n, "client": get(row, "수임처"),
             "date": get(row, "거래일자"), "vendor": get(row, "거래처"), "total": get(row, "합계"),
             "업태": get(row, "업태"), "종목": get(row, "종목"), "품명": get(row, "품명"),
             "suggested": suggested, "basis": basis, "conf": get(row, "확신"),
-            "source": _source_of(basis, suggested),
+            "source": _source_of(basis, suggested, get(row, "확신")),
             "chosen": get(row, "확정 계정"),
             "type_suggested": get(row, "추천 유형") or get(row, "유형"),
             "type_chosen": get(row, "확정 유형"),
