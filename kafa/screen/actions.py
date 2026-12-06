@@ -172,6 +172,29 @@ def open_folder(ctx, what: str, client: str = "") -> dict:
     return {"ok": True}
 
 
+# ── 바로가기(위하고 등) ──
+
+def links(ctx) -> dict:
+    from kafa.config_loader import load_links
+    return {"links": {k: {"name": v.get("이름", k), "url": v.get("주소", ""), "about": v.get("설명", "")}
+                      for k, v in load_links(ctx.config_dir).items()}}
+
+
+def open_link(ctx, what: str) -> dict:
+    """config/links.yaml 의 주소만 그 PC 의 기본 브라우저로 연다(로그인은 사람이)."""
+    from kafa.config_loader import load_links
+    item = load_links(ctx.config_dir).get(str(what or ""))
+    url = str((item or {}).get("주소") or "")
+    if not url.startswith("https://"):
+        raise ActionError("열 수 없는 주소입니다.")
+    if ctx.opener:
+        ctx.opener(url)
+    else:
+        import webbrowser
+        webbrowser.open(url)
+    return {"ok": True, "name": item.get("이름", what)}
+
+
 # ── 클로드 질문 · 답 ──
 
 def _question_count(path: Path) -> int:

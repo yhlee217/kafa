@@ -286,6 +286,13 @@ function header(title, sub, ...actions) {
     el("div", {}, el("h1", { text: title }), sub ? el("p", { class: "sub", text: sub }) : null),
     el("div", { class: "tools" }, ...actions));
 }
+async function openWehago() {
+  try { await api("/api/open-link", { what: "wehago" }); banner("info", "위하고를 브라우저로 엽니다 — 로그인은 직접 해 주세요."); }
+  catch (e) { banner("bad", e.message); }
+}
+function wehagoBtn(cls) {
+  return el("button", { class: "btn " + (cls || "btn-sec"), type: "button", title: "위하고를 브라우저로 엽니다", onclick: openWehago }, "위하고 열기 ↗");
+}
 async function openFolder(what, client) {
   try { await api("/api/open", { what, client: client || "" }); } catch (e) { banner("bad", e.message); }
 }
@@ -306,6 +313,7 @@ const ICON = {
   dapji: "M3 4h18v16H3zM3 9h18M9 9v11",
   uploads: "M12 21V9M7 14l5-5 5 5M4 7V4h16v3",
   pg: "M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5",
+  wehago: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5",
   clients: "M9 11a3 3 0 100-6 3 3 0 000 6zM3 20c0-3 3-5 6-5s6 2 6 5M16 5a3 3 0 010 6M21 20c0-2-1-4-3-5",
 };
 const ROUTES = [
@@ -332,6 +340,7 @@ function renderNav() {
       el("div", {}, el("strong", { text: "kafa", style: "font-size:1.1em" }), el("div", { class: "sub", text: "세무 업무" }))),
     ...groups,
     el("div", { class: "nav-foot" },
+      el("button", { class: "nav-a", type: "button", title: "위하고를 브라우저로 엽니다(로그인은 직접)", onclick: openWehago }, icon("wehago"), "위하고 열기"),
       el("button", { class: "nav-a", type: "button", onclick: () => { const on = document.documentElement.classList.toggle("big"); store.set("kafa-big", on); } }, "글자 크기 바꾸기"),
       el("button", { class: "nav-a", type: "button", onclick: () => openFolder("base") }, "kafa 폴더 열기"),
       ov.base ? el("p", { class: "path", text: ov.base }) : null));
@@ -399,7 +408,7 @@ async function viewHome() {
   parts.push(
     step(1, hasFiles ? "done" : (ov.sheet ? "done" : "now"), "자료 넣기",
       hasFiles ? `${ov.waiting_clients}곳에 파일 ${ov.waiting_files}개가 들어와 있습니다` : "위하고에서 받은 '신용카드' 엑셀을 수임처마다 넣습니다",
-      el("button", { class: "btn " + (hasFiles ? "btn-sec" : "btn-pri"), type: "button", text: "자료 넣기", onclick: () => go("intake") })),
+      wehagoBtn(), el("button", { class: "btn " + (hasFiles ? "btn-sec" : "btn-pri"), type: "button", text: "자료 넣기", onclick: () => go("intake") })),
     step(2, ov.sheet ? "done" : (hasFiles ? "now" : ""), "처리하기",
       ov.sheet ? "처리했습니다 — 파일을 더 넣었으면 한 번 더 누르세요" : "넣은 자료를 읽어 계정을 추천하고 답지를 만듭니다",
       prepBtn()),
@@ -411,7 +420,7 @@ async function viewHome() {
       el("button", { class: "btn " + (ov.sheet ? "btn-pri" : "btn-sec"), type: "button", text: "답지 열기", disabled: !ov.sheet, onclick: () => go("dapji") })),
     step(5, ov.uploads ? "done" : "", "업로드본 만들기 · 위하고에 올리기",
       ov.uploads ? `업로드본 ${ov.uploads}개 — 위하고 '신용카드 매입 엑셀 업로드'에서 올리고, 확인한 뒤 전송하세요` : "답지 화면의 '업로드본 만들기'를 누르면 만들어집니다",
-      el("button", { class: "btn btn-sec", type: "button", text: "업로드본 보기", onclick: () => go("uploads") })));
+      el("button", { class: "btn btn-sec", type: "button", text: "업로드본 보기", onclick: () => go("uploads") }), ov.uploads ? wehagoBtn() : null));
   $("view").replaceChildren(el("div", { class: "steps-list" }, parts));
 }
 
@@ -419,7 +428,7 @@ async function viewHome() {
 async function viewIntake() {
   const { clients } = await api("/api/clients");
   header("자료 넣기", "위하고에서 받은 '신용카드' 엑셀을 수임처 줄에 끌어다 놓거나 '파일 넣기'를 누르세요",
-    el("button", { class: "btn btn-sec", type: "button", text: "받은자료 폴더 열기", onclick: () => openFolder("inbox") }), prepBtn());
+    wehagoBtn(), el("button", { class: "btn btn-sec", type: "button", text: "받은자료 폴더 열기", onclick: () => openFolder("inbox") }), prepBtn());
   const q = el("input", { type: "search", placeholder: "수임처 찾기", value: S.iq, "aria-label": "수임처 찾기",
     oninput: (e) => { S.iq = e.target.value; draw(); } });
   const newName = el("input", { type: "text", placeholder: "새 수임처 이름", "aria-label": "새 수임처 이름" });
@@ -708,7 +717,7 @@ async function cardsDialog(client, after) {
 async function viewUploads() {
   const { uploads } = await api("/api/uploads");
   header("업로드본", "위하고 '신용카드 매입 엑셀 업로드'에서 올리고, 위하고 화면에서 확인한 뒤 전송하세요",
-    el("button", { class: "btn btn-pri", type: "button", text: "업로드본 폴더 열기", onclick: () => openFolder("uploads") }));
+    el("button", { class: "btn btn-sec", type: "button", text: "업로드본 폴더 열기", onclick: () => openFolder("uploads") }), wehagoBtn("btn-pri"));
   const rows = uploads.map((u) => el("tr", {}, el("td", { class: "vend", text: u.client }), el("td", { class: "num", text: u.period }),
     el("td", { text: u.name }), el("td", { class: "num", text: u.mtime }),
     el("td", { style: "text-align:right" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "폴더 열기", onclick: () => openFolder("uploads") }))));
