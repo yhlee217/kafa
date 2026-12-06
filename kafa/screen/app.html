@@ -77,6 +77,19 @@ h1 { margin: 0; font-size: 1.45em; line-height: 1.3; font-weight: 700; letter-sp
 .chip { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--mute-line);
   background: #f9faf9; font-size: .93em; color: var(--fg2); }
 .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--white); font-weight: 600; }
+.chip .dot { width: 10px; height: 10px; border-radius: 999px; display: inline-block; }
+.chip[data-tone="warn"] .dot { background: var(--warn); } .chip[data-tone="ai"] .dot { background: var(--ai); }
+.chip[data-tone="ok"] .dot { background: var(--ok); } .chip[data-tone="mute"] .dot { background: #8a958f; }
+.chip[data-tone="warn"][aria-pressed="true"] { background: var(--warn); border-color: var(--warn); }
+.chip[data-tone="ai"][aria-pressed="true"] { background: var(--ai); border-color: var(--ai); }
+.chip[data-tone="ok"][aria-pressed="true"] { background: var(--ok); border-color: var(--ok); }
+.chip[data-tone="mute"][aria-pressed="true"] { background: #6b7772; border-color: #6b7772; }
+.chip[aria-pressed="true"] .dot { background: var(--white); }
+.chip[data-tone="bad"] { color: var(--bad); border-color: var(--bad-line); background: var(--bad-bg); }
+.st { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 999px; font-size: .8em; font-weight: 700; }
+.st-warn { border: 2px solid var(--warn); } .st-ai { background: var(--ai-bg); border: 2px solid var(--ai); }
+.st-ok { background: var(--ok); color: var(--white); } .st-mute { background: var(--mute-line); }
+.pick-sel { padding: 6px 10px; border: 1px solid var(--input); border-radius: 8px; background: var(--white); font-size: .9em; }
 
 /* 본문 세 칸 */
 .main { flex: 1; display: flex; gap: 18px; align-items: flex-start; padding: 14px 28px 28px; min-height: 0; }
@@ -524,7 +537,7 @@ async function viewHome() {
         : "넣은 자료를 읽어 계정을 추천하고 답지를 만듭니다",
       prepBtn()),
     step(3, ov.sheet ? "now" : "", "답지 확인",
-      ov.sheet ? `${ov.sheet_rows}건 중 직접 골라야 할 건 ${ov.sheet_left}건 — 추천을 확인하고 틀린 것만 고르세요. 대행사 이름만 있는 건은 '대행사 조회'로 실제 가게를 찾을 수 있습니다`
+      ov.sheet ? `${ov.sheet_rows}건 중 계정이 없는 건 ${ov.sheet_left}건 — 추천을 검토하고 틀린 것만 고치세요. 대행사 이름만 있는 건은 '대행사 조회'로 실제 가게를 찾을 수 있습니다`
         : "처리하기를 먼저 누르세요",
       el("button", { class: "btn btn-sec", type: "button", text: "대행사 조회", disabled: !ov.sheet, onclick: () => go("pg") }),
       el("button", { class: "btn " + (ov.sheet ? "btn-pri" : "btn-sec"), type: "button", text: "답지 열기", disabled: !ov.sheet, onclick: () => go("dapji") })),
@@ -985,7 +998,7 @@ async function viewClient() {
 
   const stat = (n, label) => el("div", {}, el("b", { text: n }), el("span", { text: label }));
   const todo = card("이번 달 할 일", null, el("div", { class: "stat" },
-    stat(`${d.files.length}개`, "처리 전 파일"), stat(`${d.sheet.pick}건`, "골라야 함"), stat(`${d.sheet.reco}건`, "추천됨"), stat(`${d.uploads.length}개`, "업로드본")));
+    stat(`${d.files.length}개`, "처리 전 파일"), stat(`${d.sheet.pick}건`, "계정 없음"), stat(`${d.sheet.reco}건`, "추천 검토"), stat(`${d.uploads.length}개`, "업로드본")));
   const pickFile = el("input", { type: "file", accept: ".xlsx,.xls", multiple: true, style: "display:none", onchange: (e) => upload([...e.target.files]) });
   async function upload(files) {
     let ok = 0; const bad = [];
@@ -1093,33 +1106,57 @@ async function viewDapji() {
 }
 function reviewKey() { return "kafa-reviewed:" + (S.rows.length ? S.rows[0].key + "|" + S.rows.length : "none"); }
 function saveReviewed() { store.set(reviewKey(), [...S.reviewed]); }
-// 답지의 건은 넷 중 하나다(겹치지 않는다): 골라야 함 · 추천 확인 · 확정함 · 올리지 않음.
-// '확인 표시'(결제대행사 · 봉사료 등 주의)는 어느 칸에도 걸칠 수 있어 칩이 아니라 '이것만 보기'로 따로 거른다.
+// 답지의 건은 넷 중 하나다(겹치지 않는다): 계정 없음 · 추천 검토 · 확정 · 업로드 제외. 색도 칸마다 하나로 맞춘다.
+// '주의'(결제대행사 · 봉사료 같은 확인 표시)는 어느 칸에도 걸칠 수 있어 칩이 아니라 '주의 건만' 체크로 따로 거른다.
 function rowState(r) {
   if (r.exclude) return "excl";
   if (S.reviewed.has(r.key)) return "done";
   return r.chosen ? "reco" : "pick";
 }
+const STATE = {   // 칸 이름 · 설명 · 색(칩 · 표의 상태 칸 같은 색)
+  pick: { name: "계정 없음", help: "추천이 없어 계정이 비어 있는 건 — 직접 골라 주세요", tone: "warn" },
+  reco: { name: "추천 검토", help: "이력 · 클로드가 추천한 계정이 채워진 건 — 맞으면 확정만", tone: "ai" },
+  done: { name: "확정", help: "확정한 건", tone: "ok" },
+  excl: { name: "업로드 제외", help: "위하고에 올리지 않을 건(업무무관 등)", tone: "mute" },
+};
 const CHIPS = [
-  ["pick", "골라야 함", (r) => rowState(r) === "pick"],
-  ["reco", "추천 확인", (r) => rowState(r) === "reco"],
-  ["done", "확정함", (r) => rowState(r) === "done"],
-  ["excl", "올리지 않음", (r) => rowState(r) === "excl"],
   ["all", "전체", () => true],
+  ["pick", STATE.pick.name, (r) => rowState(r) === "pick"],
+  ["reco", STATE.reco.name, (r) => rowState(r) === "reco"],
+  ["done", STATE.done.name, (r) => rowState(r) === "done"],
+  ["excl", STATE.excl.name, (r) => rowState(r) === "excl"],
 ];
-const CHIP_HELP = { pick: "계정이 비어 있는 건 — 직접 골라 주세요", reco: "이력 · 클로드가 추천한 계정이 채워진 건 — 맞으면 확정만",
-  done: "확정한 건", excl: "올리지 않기로 한 건", all: "모든 건" };
+const SOURCES = [["", "추천 출처 전체"], ["이력", "이력 추천"], ["클로드", "클로드 추천"], ["없음", "추천 없음"]];
+const SORTS = [["date", "날짜순"], ["conf_desc", "확신 높은 순"], ["conf_asc", "확신 낮은 순"], ["amount", "금액 큰 순"], ["vendor", "거래처 이름순"]];
 function flagged(r) { return r.basis.includes("확인:"); }
 function inClient(r) { return !S.client || r.client === S.client; }
 function pickChip() {
-  // 처음엔 할 일이 있는 칸부터 — 골라야 함 → 추천 확인 → 전체
+  // 처음엔 할 일이 있는 칸부터 — 계정 없음 → 추천 검토 → 전체
   if (CHIPS.some((c) => c[0] === S.chip)) return;
   const mine = S.rows.filter(inClient);
   S.chip = mine.some((r) => rowState(r) === "pick") ? "pick" : mine.some((r) => rowState(r) === "reco") ? "reco" : "all";
 }
+function sortRows(rows) {
+  const by = S.sort || "date";
+  const conf = (r) => confNum(r.conf);
+  const amt = (r) => Number(String(r.total || "0").replace(/,/g, "")) || 0;
+  const cmpDate = (a, b) => (a.date || "").localeCompare(b.date || "") || a.vendor.localeCompare(b.vendor, "ko");
+  const out = rows.slice();
+  if (by === "conf_desc" || by === "conf_asc") {
+    const dir = by === "conf_desc" ? -1 : 1;
+    out.sort((a, b) => {                                   // 확신이 없는 건은 늘 뒤로
+      const x = conf(a), y = conf(b);
+      if (x === null || y === null) return (x === null) - (y === null) || cmpDate(a, b);
+      return (x - y) * dir || cmpDate(a, b);
+    });
+  } else if (by === "amount") out.sort((a, b) => amt(b) - amt(a) || cmpDate(a, b));
+  else if (by === "vendor") out.sort((a, b) => a.vendor.localeCompare(b.vendor, "ko") || cmpDate(a, b));
+  else out.sort(cmpDate);
+  return out;
+}
 function visible() {
-  const f = (CHIPS.find((c) => c[0] === S.chip) || CHIPS[CHIPS.length - 1])[2];
-  return S.rows.filter((r) => inClient(r) && f(r) && (!S.flagOnly || flagged(r)));
+  const f = (CHIPS.find((c) => c[0] === S.chip) || CHIPS[0])[2];
+  return sortRows(S.rows.filter((r) => inClient(r) && f(r) && (!S.flagOnly || flagged(r)) && (!S.src || r.source === S.src)));
 }
 function period() {
   const m = {};
@@ -1153,14 +1190,16 @@ function renderDapji() {
   const pct = shown.length ? Math.round((done / shown.length) * 1000) / 10 : 0;
   const strip = el("div", { class: "strip" },
     el("div", { class: "prog" },
-      el("div", {}, el("strong", { class: "num", text: `${done} / ${shown.length}건 확인` }), el("span", { class: "left", text: `${shown.length - done}건 남음` })),
+      el("div", {}, el("strong", { class: "num", text: `${done} / ${shown.length}건 처리` }), el("span", { class: "left", text: `${shown.length - done}건 남음` })),
       el("div", { class: "track", role: "img", "aria-label": `${shown.length}건 중 ${done}건 확인` }, el("div", { class: "fill", style: `width:${pct}%` }))),
     el("div", { class: "chips", role: "group", "aria-label": "보기" },
-      CHIPS.map(([id, name, f]) => el("button", { class: "chip", type: "button", "aria-pressed": String(S.chip === id), title: CHIP_HELP[id],
-        onclick: () => { S.chip = id; renderDapji(); } }, name, el("span", { class: "num", text: shown.filter(f).length }))),
-      el("label", { class: "chip", style: "cursor:pointer", title: "결제대행사 · 봉사료처럼 주의 표시가 붙은 건만" },
-        el("input", { type: "checkbox", checked: S.flagOnly, style: "width:16px;height:16px", onchange: (e) => { S.flagOnly = e.target.checked; renderDapji(); } }),
-        "확인 표시만", el("span", { class: "num", text: shown.filter(flagged).length }))));
+      CHIPS.map(([id, name, f]) => el("button", { class: "chip", type: "button", "data-tone": (STATE[id] || {}).tone || "all",
+        "aria-pressed": String(S.chip === id), title: (STATE[id] || { help: "모든 건" }).help,
+        onclick: () => { S.chip = id; renderDapji(); } }, STATE[id] ? el("span", { class: "dot", "aria-hidden": "true" }) : null, name,
+        el("span", { class: "num", text: shown.filter(f).length }))),
+      el("label", { class: "chip", "data-tone": "bad", style: "cursor:pointer", title: "결제대행사 · 봉사료처럼 확인 표시가 붙은 건만 보기" },
+        el("input", { type: "checkbox", checked: S.flagOnly, style: "width:16px;height:16px;accent-color:var(--bad)", onchange: (e) => { S.flagOnly = e.target.checked; renderDapji(); } }),
+        "⚠ 주의 건만", el("span", { class: "num", text: shown.filter(flagged).length }))));
   v.replaceChildren(strip, el("div", { class: "main" }, clientPane(), gridPane(), detailPane()));
   const selRow = document.querySelector("tbody tr.sel");
   if (selRow) selRow.scrollIntoView({ block: "nearest" });
@@ -1191,7 +1230,12 @@ function gridPane() {
   const head = el("div", { class: "grid-h" },
     el("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" }, sm,
       el("strong", { text: S.client || "모든 수임처" }), c ? el("span", { class: "badge b-mute", text: c.profile }) : null),
-    el("span", { style: "font-size:.9em;color:var(--fg3)", text: `${rows.length}건 보임` }));
+    el("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+      el("select", { class: "pick-sel", "aria-label": "추천 출처", onchange: (e) => { S.src = e.target.value; renderDapji(); } },
+        SOURCES.map(([v, t]) => el("option", { value: v, text: t, selected: (S.src || "") === v }))),
+      el("select", { class: "pick-sel", "aria-label": "정렬", onchange: (e) => { S.sort = e.target.value; renderDapji(); } },
+        SORTS.map(([v, t]) => el("option", { value: v, text: t, selected: (S.sort || "date") === v }))),
+      el("span", { style: "font-size:.9em;color:var(--fg3)", text: `${rows.length}건` })));
   const thead = el("thead", {}, el("tr", {},
     el("th", { scope: "col", style: "width:30px" }, el("span", { style: "position:absolute;left:-9999px", text: "상태" })),
     el("th", { scope: "col", text: "날짜" }), S.client ? null : el("th", { scope: "col", text: "수임처" }),
@@ -1199,7 +1243,7 @@ function gridPane() {
     el("th", { scope: "col", class: "col-ind", text: "업종" }), el("th", { scope: "col", text: "추천" }),
     el("th", { scope: "col", text: "확신" }), el("th", { scope: "col", style: "min-width:190px", text: "확정 계정" }),
     S.hasType ? el("th", { scope: "col", text: "확정 유형" }) : null,
-    el("th", { scope: "col", style: "text-align:center", text: "올리지 않음" })));
+    el("th", { scope: "col", style: "text-align:center", text: "업로드 제외" })));
   const tbody = el("tbody", {});
   if (!rows.length) tbody.append(el("tr", {}, el("td", { colspan: 11, style: "padding:28px;text-align:center;color:var(--fg3)", text: "이 보기에는 건이 없습니다." })));
   for (const r of rows) tbody.append(rowEl(r));
@@ -1211,16 +1255,16 @@ function rowEl(r) {
   const tr = el("tr", { class: (S.sel === r.key ? "sel" : "") + (err ? " bad" : ""), "data-key": r.key,
     onclick: (e) => { if (e.target.closest("input,select")) return; select(r.key); } });
   const acct = el("input", { class: "acct" + (!r.chosen && !r.exclude ? " empty" : "") + (err && err.field === "chosen" ? " err" : ""),
-    list: "acctlist", value: r.exclude ? "" : r.chosen, placeholder: r.exclude ? "올리지 않음" : "계정 고르기", disabled: r.exclude,
+    list: "acctlist", value: r.exclude ? "" : r.chosen, placeholder: r.exclude ? "업로드 제외" : "계정 고르기", disabled: r.exclude,
     "aria-label": `${r.vendor} 확정 계정`, title: err ? err.message : "",
     onfocus: () => select(r.key, true), onchange: (e) => setField(r, "chosen", e.target.value.trim()) });
   const typeSel = S.hasType ? el("select", { class: "ty" + (r.type_chosen && r.type_chosen !== r.type_suggested ? " chg" : ""),
     "aria-label": `${r.vendor} 확정 유형`, onfocus: () => select(r.key, true), onchange: (e) => setField(r, "type_chosen", e.target.value) },
     el("option", { value: "", text: "—" }), S.types.map((t) => el("option", { value: t, text: t, selected: r.type_chosen === t }))) : null;
-  const ex = el("input", { type: "checkbox", "aria-label": `${r.vendor} 올리지 않음`, checked: r.exclude,
+  const ex = el("input", { type: "checkbox", "aria-label": `${r.vendor} 업로드 제외`, checked: r.exclude,
     onchange: (e) => setField(r, "exclude", e.target.checked) });
   tr.append(
-    el("td", { class: "c" }, S.reviewed.has(r.key) ? el("span", { class: "state-done", title: "확인함", text: "✓" }) : el("span", { class: "state-todo", title: "남음" })),
+    el("td", { class: "c" }, el("span", { class: "st st-" + STATE[rowState(r)].tone, title: STATE[rowState(r)].name, text: rowState(r) === "done" ? "✓" : "" })),
     el("td", { class: "num", style: "color:var(--fg2)", text: (r.date || "").slice(5) }),
     S.client ? null : el("td", { class: "cli", style: "font-size:.9em;color:var(--fg2)", text: r.client }),
     el("td", { class: "vend", text: r.vendor }),
@@ -1257,11 +1301,11 @@ function detailPane() {
       all ? el("label", { style: "display:flex;align-items:center;gap:8px;font-size:.93em;font-weight:400;color:var(--fg2)" }, all, `같은 거래처 이번 달 ${same.length + 1}건 모두 적용`) : null),
     seg ? el("fieldset", {}, el("legend", { text: "확정 유형" }), seg,
       el("span", { class: "hint", text: "카과 = 공제 · 일반 = 불공제 · 카면 = 면세" + (r.type_suggested ? ` · 추천 ${r.type_suggested}` : "") })) : null,
-    el("label", { style: "display:flex;align-items:center;gap:8px;font-size:.95em" }, ex, "올리지 않음 (업무무관 등)"),
+    el("label", { style: "display:flex;align-items:center;gap:8px;font-size:.95em" }, ex, "업로드 제외 (업무무관 등)"),
     el("div", { class: "field" }, el("label", { for: "d-memo", text: "메모" }), memo),
     S.reviewed.has(r.key) ? el("p", { class: "note", style: "margin:0", text: "확정한 건입니다. 고쳐서 다시 확정하거나, 확정을 취소해 다시 확인할 건으로 돌릴 수 있습니다." }) : null,
     el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
-      el("button", { class: "btn btn-pri", type: "button", style: "font-size:1.05em;flex:1", text: S.reviewed.has(r.key) ? "다시 확정하고 다음 건" : "확정하고 다음 건",
+      el("button", { class: "btn btn-pri", type: "button", style: "font-size:1.05em;flex:1", text: S.reviewed.has(r.key) ? "다시 확정" : "확정",
         onclick: () => confirmRow(r, { chosen: acct.value.trim(), type: ty, memo: memo.value, exclude: ex.checked, all: all && all.checked }) }),
       S.reviewed.has(r.key) ? el("button", { class: "btn btn-sec", type: "button", text: "확정 취소", onclick: () => unconfirmRow(r) }) : null),
     keys()].filter(Boolean));                      // 없는 칸(null)이 'null' 글자로 찍히지 않게
@@ -1313,12 +1357,12 @@ function confirmRow(r, v) {
   if (next) { const a = $("d-acct"); if (a && !a.disabled) a.focus(); }
 }
 function unconfirmRow(r) {
-  // 확정 표시만 뗀다 — 고른 계정 · 유형은 그대로 두고, 다시 확인할 건(추천 확인 · 골라야 함)으로 돌린다
+  // 확정 표시만 뗀다 — 고른 계정 · 유형은 그대로 두고, 다시 확인할 건(추천 검토 · 계정 없음)으로 돌린다
   S.reviewed.delete(r.key);
   saveReviewed();
   S.sel = r.key;
   renderDapji();
-  banner("info", `확정을 취소했습니다 — '${rowState(r) === "pick" ? "골라야 함" : "추천 확인"}' 칸으로 돌렸습니다.`);
+  banner("info", `확정을 취소했습니다 — '${STATE[rowState(r)].name}' 칸으로 돌렸습니다.`);
 }
 function scheduleSave() { setSave("고친 곳이 있습니다…"); clearTimeout(S.saveTimer); S.saveTimer = setTimeout(saveNow, 700); }
 function setSave(text, err) { const s = $("save"); if (!s) return; s.textContent = text; s.classList.toggle("err", !!err); }
@@ -1374,7 +1418,7 @@ function showFinish(r) {
   const rows = r.outcomes.map((o) => el("tr", {}, el("td", { text: o.client }), el("td", { class: "num", text: o.period }),
     el("td", { class: "num r", text: o.written }), el("td", { class: "num r", text: o.skipped }), el("td", { text: o.integrity })));
   const v = veil(el("h2", { text: r.ok ? "업로드본을 만들었습니다" : "일부 파일을 만들지 못했습니다" }),
-    el("p", { text: `답지에서 계정 ${r.answered}건, 올리지 않음 ${r.excluded}건을 반영했습니다.` }),
+    el("p", { text: `답지에서 계정 ${r.answered}건, 업로드 제외 ${r.excluded}건을 반영했습니다.` }),
     rows.length ? el("table", {}, el("thead", {}, el("tr", {}, ["수임처", "기간", "업로드", "스킵", "대사"].map((h) => el("th", { text: h })))), el("tbody", {}, rows)) : null,
     (r.failures || []).length ? el("div", { class: "banner" }, el("strong", { text: "만들지 못한 파일" }), el("ul", {}, r.failures.map((f) => el("li", { text: `${f.file} — ${f.why}` })))) : null,
     r.uploads ? el("p", { text: `업로드본 ${r.uploads}개를 만들었습니다. 위하고 '신용카드 매입 엑셀 업로드'에서 올리고, 확인한 뒤 전송하세요.` }) : null,
