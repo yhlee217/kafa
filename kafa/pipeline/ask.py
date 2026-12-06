@@ -50,10 +50,12 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
     db = VoucherStore(out_dir / "kafa.db")
     try:
         prior = load_office_prior(db, config_dir=config_dir)
+        guards: dict = {}       # 수임처마다 하나 — 앞 파일에서 본 전표는 뒤 파일에서 '중복'(저장은 하지 않는다)
         for f in files:
             try:
                 ctx = file_context(f, inbox, out_dir, db, picks, prior=prior,
                                    client_type=client_type, config_dir=config_dir)
+                ctx.dup = guards.setdefault(ctx.client, ctx.dup)
                 classified, _ = classify_rows(
                     ctx.rows, client_type=ctx.ctype, seed=ctx.seed,
                     recommender=ctx.recommender, dup=ctx.dup, profile=ctx.profile,

@@ -487,6 +487,7 @@ class PrepareReport:
     questions: int = 0         # 클로드에게 새로 물을 것(가지)
     claude_notes: list = field(default_factory=list)
     sheet: Path | None = None
+    dup_skipped: int = 0       # 이미 업로드본을 만들었거나 다른 파일과 겹쳐서 전표 검토에서 뺀 행
 
 
 def prepare(base=None, *, config_dir: str | None = None) -> PrepareReport:
@@ -500,6 +501,8 @@ def prepare(base=None, *, config_dir: str | None = None) -> PrepareReport:
     rows: list[SheetRow] = []
 
     def on_file(file_rel, ctx, classified):
+        from kafa.dup_guard import SKIP_REASON
+        rep.dup_skipped += sum(1 for c in classified if c.skip_reason == SKIP_REASON)
         for c in classified:
             r = sheet_row(ctx.client, file_rel, c, names)
             if r is not None:
