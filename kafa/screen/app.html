@@ -1648,7 +1648,8 @@ function findBox() {
     oninput: (e) => { if (!e.isComposing) apply(e); }, oncompositionend: apply });
 }
 function bulkBar(rows) {
-  // 지금 표에 보이는 건(보기 · 찾기 · 추천 출처 · 주의 거름을 그대로)에 한꺼번에 — 거른 만큼만 바뀐다
+  // 지금 표에 보이는 건(보기 · 찾기 · 추천 출처 · 주의 거름을 그대로)에 한꺼번에 — 거른 만큼만 바뀐다.
+  // 누를 때 다시 센다(visible()) — 찾기 칸을 친 직후 표가 다시 그려지기 전에 눌러도 거른 건만 바뀌게
   const reco = rows.filter((r) => rowState(r) === "reco");
   const live = rows.filter((r) => !r.exclude);
   const excl = rows.filter((r) => r.exclude);
@@ -1660,15 +1661,16 @@ function bulkBar(rows) {
     el("span", { style: "flex:1" }),
     rows.length ? el("span", { class: "bulk-l", text: "보이는 건 일괄:" }) : null,
     reco.length ? el("button", { class: "btn btn-pri btn-sm", type: "button", style: "background:var(--ai)",
-      text: `추천 ${reco.length}건 확정`, onclick: () => bulkConfirm(rows) }) : null,
+      text: `${reco.length}건 확정`, title: "'추천 검토' 건(이력 · 클로드 추천, 위하고 · 규칙 분류)을 지금 계정 그대로 확정",
+      onclick: () => bulkConfirm(visible()) }) : null,
     live.length && !undo ? el("button", { class: "btn btn-sec btn-sm", type: "button",
-      text: "계정 바꾸기", title: `보이는 ${live.length}건의 확정 계정을 한꺼번에`, onclick: () => bulkSet(rows, "chosen") }) : null,
+      text: "계정 바꾸기", title: `보이는 ${live.length}건의 확정 계정을 한꺼번에`, onclick: () => bulkSet(visible(), "chosen") }) : null,
     live.length && !undo && S.hasType ? el("button", { class: "btn btn-sec btn-sm", type: "button",
-      text: "유형 바꾸기", title: `보이는 ${live.length}건의 확정 유형을 한꺼번에`, onclick: () => bulkSet(rows, "type_chosen") }) : null,
+      text: "유형 바꾸기", title: `보이는 ${live.length}건의 확정 유형을 한꺼번에`, onclick: () => bulkSet(visible(), "type_chosen") }) : null,
     live.length && !undo ? el("button", { class: "btn btn-sec btn-sm", type: "button",
-      text: `${live.length}건 업로드 제외`, onclick: () => bulkExclude(rows, true) }) : null,
+      text: `${live.length}건 업로드 제외`, onclick: () => bulkExclude(visible(), true) }) : null,
     undo ? el("button", { class: "btn btn-sec btn-sm", type: "button",
-      text: `${excl.length}건 업로드 제외 풀기`, onclick: () => bulkExclude(rows, false) }) : null);
+      text: `${excl.length}건 업로드 제외 풀기`, onclick: () => bulkExclude(visible(), false) }) : null);
 }
 function vendorSample(rows) {
   const names = [...new Set(rows.map((r) => r.vendor))];
@@ -1761,8 +1763,8 @@ async function bulkConfirm(rows) {
   const blank = rows.filter((r) => rowState(r) === "pick");
   const low = reco.filter((r) => { const n = confNum(r.conf); return n !== null && n < 70; });
   if (!reco.length) return;
-  const v = veil(el("h2", { text: `추천 ${reco.length}건 일괄 확정` }),
-    el("p", { text: "지금 표에 보이는 '추천 검토' 건을 채워진 추천 계정 그대로 확정합니다. 확정한 뒤에도 한 건씩 '확정 취소'로 되돌릴 수 있습니다." }),
+  const v = veil(el("h2", { text: `${reco.length}건 일괄 확정` }),
+    el("p", { text: "지금 표에 보이는 '추천 검토' 건(이력 · 클로드 추천, 위하고 · 규칙 분류)을 채워진 계정 그대로 확정합니다. 확정한 뒤에도 한 건씩 '확정 취소'로 되돌릴 수 있습니다." }),
     el("p", { class: "note", text: `거래처: ${vendorSample(reco)}` }),
     low.length ? el("p", { class: "warnbox", text: `확신이 낮은(70% 미만) 추천 ${low.length}건이 들어 있습니다. 표의 '확신' 머리글을 눌러 낮은 것부터 먼저 확인하는 것을 권합니다.` }) : null,
     blank.length ? el("p", { class: "warnbox", text: `계정이 비어 있는 ${blank.length}건은 확정하지 않습니다 — 직접 골라야 합니다('계정 없음' 보기).` }) : null,
@@ -1773,7 +1775,7 @@ async function bulkConfirm(rows) {
         for (const r of reco) S.reviewed.add(r.key);
         saveReviewed();
         renderDapji();
-        banner("info", `추천 ${reco.length}건을 확정했습니다.`, blank.length ? [`계정이 비어 있는 ${blank.length}건이 남았습니다 — 직접 골라 주세요.`] : []);
+        banner("info", `${reco.length}건을 확정했습니다.`, blank.length ? [`계정이 비어 있는 ${blank.length}건이 남았습니다 — 직접 골라 주세요.`] : []);
       } })));
   v.querySelector(".btn-pri").focus();
 }

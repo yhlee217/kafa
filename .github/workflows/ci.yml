@@ -43,11 +43,33 @@ jobs:
       - name: Run tests
         run: python -m pytest -q
 
-  # 배포(CD): main 에 들어온 커밋이 모든 테스트(우분투 · Windows)를 통과하면 stable 로 올린다.
+  # 화면 시험: 프로그램 화면(app.html)을 진짜 브라우저(Chromium)로 눌러 본다(tests/test_screen_ui.py).
+  # 파이썬 시험이 못 잡는 화면 오류(함수 누락 · 서버가 안 주는 칸 읽기 등)를 병합 전에 잡는다.
+  # 다른 작업에는 브라우저가 없어 이 시험은 건너뛴다 — 여기서는 KAFA_SCREEN_TESTS=required 라 못 띄우면 실패한다.
+  screen:
+    name: screen (chromium)
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: "1"
+      KAFA_SCREEN_TESTS: required
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install (런타임 + 테스트 의존성 + Chromium)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          python -m playwright install --with-deps chromium
+      - name: Run screen tests
+        run: python -m pytest -q tests/test_screen_ui.py
+
+  # 배포(CD): main 에 들어온 커밋이 모든 테스트(우분투 · Windows · 화면)를 통과하면 stable 로 올린다.
   # kafa 프로그램(아버님 PC)은 켜질 때 stable 을 받아 적용한다(kafa/update.py, config/update.yaml).
   promote:
     name: promote to stable
-    needs: test
+    needs: [test, screen]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

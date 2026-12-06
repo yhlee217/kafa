@@ -122,6 +122,7 @@ tests/                단위·통합 테스트(합성 데이터만) — 룰·추
 pip install -e .            # 또는 pip install pandas openpyxl xlwt xlrd PyYAML pytest
 pip install -e ".[mcp]"     # Claude Desktop(MCP) 연동까지
 python -m pytest -q         # 단위테스트
+python -m pytest -q tests/test_screen_ui.py   # 화면 시험(Chromium 이 있을 때 — CI 'screen' 작업이 돌린다)
 python -m kafa.cli <입력폴더|파일.xlsx> <출력폴더> \
     [--client-type corporate|individual] [--dup-store dup.json] [--truth 정답.csv]
 python -m kafa.mcp_server   # MCP 서버(콘솔 스크립트 kafa-mcp). 담당자 사용법: docs/usage.md
