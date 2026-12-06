@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from kafa.agent.recon import VendorBaseline
+from kafa.config_loader import load_credit_side_codes
 from kafa.dup_guard import DupGuard, make_key
 from kafa.rules.deductibility import apply_account_rule
 from kafa.recommend.host_picks import HINT_PREFIX
@@ -143,6 +144,8 @@ def classify_rows(rows: list[InputRow], *,
         # Phase 2: 미추천 해소 (호스트 Claude 추정 / 시드 — recommender 가 결정)
         if c.판정유형 == Verdict.UNRESOLVED and c.차변계정코드 is None:
             rec = recommender.recommend_for(row)
+            if rec.resolved and rec.account_code in load_credit_side_codes(config_dir):
+                rec.resolved = False                 # 대변 쪽 계정은 차변으로 추천하지 않는다(이력 · 답 어디서 왔든)
             if rec.resolved:
                 code, basis = rec.account_code, rec.basis
                 # 수임처가 식대를 따로 처리하면(담당자 지정) 추천된 복리후생비를 그 계정으로

@@ -112,6 +112,24 @@ def test_wrong_values_are_refused_and_nothing_is_written(srv):
     assert (base / "3_전표검토" / "전표검토.xlsx").read_bytes() == before
 
 
+def test_wrong_account_shows_on_open_and_finish_points_at_the_row(srv):
+    """엑셀에서 대변 쪽 계정(262)을 적어 넣었다 — 화면을 열 때부터 그 건을 짚고, 업로드본 만들기는 그 행을 돌려준다."""
+    base, url = srv
+    _call(url + "/api/prepare", {})
+    path = base / "3_전표검토" / "전표검토.xlsx"
+    wb = openpyxl.load_workbook(path)
+    ws = wb["전표검토"]
+    head = [c.value for c in ws[1]]
+    ws.cell(2, head.index("확정 계정") + 1).value = "262"
+    wb.save(path)
+    _, st = _call(url + "/api/state")
+    bad = [r for r in st["rows"] if r.get("problem")]
+    assert len(bad) == 1 and bad[0]["problem"]["field"] == "chosen" and "대변 쪽 계정" in bad[0]["problem"]["message"]
+    code, fin = _call(url + "/api/finish", {})
+    assert code == 400 and not fin["ok"] and [e["key"] for e in fin["errors"]] == [bad[0]["key"]]
+    assert path.exists()                                                          # 만들지 않았다
+
+
 def test_requests_from_other_sites_are_refused(srv):
     _, url = srv
     code, _ = _call(url + "/api/prepare", {}, guard=False)

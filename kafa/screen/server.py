@@ -79,6 +79,7 @@ def _source_of(basis: str, suggested: str) -> str:
 
 def sheet_state(ctx: Ctx) -> dict:
     """화면에 그릴 것 — 전표 검토의 행, 계정 목록, 수임처별 남은 건수."""
+    from kafa.clients import resolve_account_text
     from kafa.config_loader import client_profile
     from kafa.desk import TYPE_CHOICES, _cells, _txt, _type_labels, find_sheet
     paths = _paths(ctx)
@@ -120,6 +121,15 @@ def sheet_state(ctx: Ctx) -> dict:
             "type_chosen": get(row, "확정 유형"),
             "exclude": get(row, "올리지 않음").lower() in _EXCLUDE_WORDS,
             "memo": get(row, "메모")})
+    # 업로드본 만들기에서 막힐 계정(대변 쪽 · 코드표에 없음 …)은 화면을 열 때부터 빨갛게 — 미리 고치게
+    seen: dict[str, str] = {}
+    for r in out["rows"]:
+        if r["chosen"] and not r["exclude"]:
+            if r["chosen"] not in seen:
+                code, got = resolve_account_text(r["chosen"], ctx.config_dir)
+                seen[r["chosen"]] = "" if code is not None else f"'{r['chosen']}': {got}"
+            if seen[r["chosen"]]:
+                r["problem"] = {"field": "chosen", "message": seen[r["chosen"]]}
     labels = set(_type_labels(ctx.config_dir).values())
     out["types"] = [t for t in TYPE_CHOICES if t in labels]
     counts = Counter(r["client"] for r in out["rows"])
@@ -233,8 +243,16 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None) -> dict:
 
 
 def run_finish(ctx: Ctx) -> dict:
-    from kafa.desk import finish
-    rep = finish(ctx.base, config_dir=ctx.config_dir)
+    from kafa.desk import DeskError, finish
+    try:
+        rep = finish(ctx.base, config_dir=ctx.config_dir)
+    except DeskError as e:
+        if not e.problems:
+            raise
+        # 고칠 행이 있으면 그 행들을 알려 준다 — 화면이 첫 행으로 옮겨 가 빨갛게 보여 준다
+        return {"ok": False, "error": str(e),
+                "errors": [{"key": f"{p['file']}#{p['row']}", "field": p["field"], "message": p["message"]}
+                           for p in e.problems]}
     res = rep.result
     return {"ok": res.ok, "answered": rep.answered, "excluded": rep.excluded,
             "outcomes": [{"client": o.client, "period": o.period, "written": o.written,

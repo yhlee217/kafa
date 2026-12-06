@@ -72,7 +72,13 @@ _HOWTO = [
 
 
 class DeskError(Exception):
-    """아버님께 그대로 보여 줄 말(무엇이 잘못됐고 어떻게 하면 되는지)."""
+    """아버님께 그대로 보여 줄 말(무엇이 잘못됐고 어떻게 하면 되는지).
+
+    problems: 고칠 행 [{file, row, field, message}] — 화면이 그 행으로 옮겨 가 빨갛게 보여 준다."""
+
+    def __init__(self, message: str, problems: list | None = None):
+        super().__init__(message)
+        self.problems = problems or []
 
 
 @dataclass
@@ -270,7 +276,10 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
     if not (c.판정유형 in (Verdict.UNRESOLVED, Verdict.RECOMMENDED) or c.needs_review):
         return None
     r = c.source
-    suggested = names.get(c.차변계정코드, str(c.차변계정코드)) if c.차변계정코드 else ""
+    # 환불 · 취소(음수)는 차 · 대변이 뒤바뀌어 비용 계정이 대변에 있다 — 아버님이 고르는 것은 비용 계정이다
+    #  (업로드본 만들기가 그 계정을 차변에 넣고 다시 뒤집는다). 공제 판정도 같은 쪽을 본다(deductibility).
+    code = c.대변계정코드 if c.reversal_applied else c.차변계정코드
+    suggested = names.get(code, str(code)) if code else ""
     parts = [c.추천근거] if c.추천근거 else []
     if c.review_reasons:
         parts.append("확인: " + "; ".join(c.review_reasons))
@@ -535,7 +544,7 @@ class FinishReport:
 
 def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
     from kafa.clients import resolve_account_text
-    answers, errors = {}, []
+    answers, errors, problems = {}, [], []
     labels = set(_type_labels(config_dir).values())
     for r in rows:
         exclude = r["exclude"].lower() in _EXCLUDE_WORDS
@@ -544,12 +553,16 @@ def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
             code, got = resolve_account_text(r["chosen"], config_dir)
             if code is None:
                 errors.append(f"{r['sheet_row']}행 확정 계정 '{r['chosen']}': {got}")
+                problems.append({"file": r["file"], "row": r["row"], "field": "chosen",
+                                 "message": f"'{r['chosen']}': {got}"})
                 continue
             name = got
         vat = (r.get("type_chosen") or "").strip()
         if vat and vat not in labels:
             errors.append(f"{r['sheet_row']}행 확정 유형 '{vat}': "
                           f"{'·'.join(TYPE_CHOICES)} 중에서 고르세요")
+            problems.append({"file": r["file"], "row": r["row"], "field": "type_chosen",
+                             "message": f"'{vat}': {'·'.join(TYPE_CHOICES)} 중에서 고르세요"})
             continue
         if exclude or name:
             answers[(r["file"], r["row"])] = {"name": name, "exclude": exclude,
@@ -557,7 +570,8 @@ def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
     if errors:
         raise DeskError("전표 검토에서 고칠 곳이 있습니다(업로드본을 만들지 않았습니다):\n  "
                         + "\n  ".join(errors[:15])
-                        + (f"\n  … 외 {len(errors) - 15}건" if len(errors) > 15 else ""))
+                        + (f"\n  … 외 {len(errors) - 15}건" if len(errors) > 15 else ""),
+                        problems=problems)
     return answers
 
 

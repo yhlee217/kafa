@@ -127,6 +127,32 @@ def _to_old_names(base):
     (old / "전표검토.xlsx").unlink()
 
 
+def test_refund_row_shows_the_expense_account_not_the_card_side(tmp_path):
+    """환불(음수)은 차 · 대변이 뒤바뀐다 — 전표 검토에는 비용 계정(소모품비)을 보여야지 미지급비용(262)이 아니다.
+    그대로 업로드본을 만들면 막히지 않고, 업로드본에서 다시 뒤집힌다."""
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx",
+          [_done(), _todo(vendor="행복문구", bizno="111-11-11119", 업태="도매", 종목="문구", 일자="03-09", 합계=-11000)])
+    prepare(b)
+    _, _, _, rows = _sheet(b)
+    r = next(r for r in rows if r["거래처"] == "행복문구")
+    assert r["확정 계정"] == "(판)소모품비" and r["추천 계정"] == "(판)소모품비"
+    rep = finish(b)
+    assert rep.result.ok and rep.answered == 1
+
+
+def test_wrong_account_in_sheet_reports_rows_to_fix(base):
+    prepare(base)
+    _set(base, "가나다인쇄소", **{"확정 계정": "262"})
+    with pytest.raises(DeskError) as e:
+        finish(base)
+    assert "미지급비용" in str(e.value) and "식대" not in str(e.value)
+    (p,) = e.value.problems
+    assert p["field"] == "chosen" and p["file"] == "고객A/3월.xlsx" and isinstance(p["row"], int)
+    assert "대변 쪽 계정" in p["message"]
+
+
 def test_old_sheet_folder_is_moved_to_new_name_and_edits_kept(base):
     prepare(base)
     _set(base, "라마바약국", **{"확정 계정": "(판)복리후생비"})
