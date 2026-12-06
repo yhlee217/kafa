@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from collections import Counter
@@ -312,6 +313,12 @@ def make_handler(ctx: Ctx):
             url = urlsplit(self.path)
             if url.path in ("/", "/index.html"):
                 return self._send(200, _page(), "text/html; charset=utf-8")
+            if url.path.startswith("/fonts/"):      # 프로그램이 함께 주는 글꼴(Pretendard, OFL)만
+                name = url.path[len("/fonts/"):]
+                font = resources.files("kafa.screen").joinpath("fonts", name)
+                if re.fullmatch(r"[A-Za-z0-9.\-]+\.woff2", name) and font.is_file():
+                    return self._send(200, font.read_bytes(), "font/woff2")
+                return self._json(404, {"error": "없는 글꼴입니다."})
             if url.path == "/favicon.ico":         # 창 · 작업 표시줄 아이콘(바탕화면 아이콘과 같은 모양)
                 return self._send(200, resources.files("kafa.screen").joinpath("kafa.ico").read_bytes(),
                                   "image/x-icon")

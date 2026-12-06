@@ -174,3 +174,18 @@ def test_ping_marks_the_window_alive(app):
     assert srv.kafa_ctx.last_ping == 0
     code, r = _call(url + "/api/ping")
     assert code == 200 and r["app"] == "kafa" and srv.kafa_ctx.last_ping > 0
+
+
+def test_program_serves_its_own_font(app):
+    """글꼴은 프로그램이 함께 준다(오프라인) — 정해진 woff2 만, 폴더 밖은 안 된다."""
+    _, url, _, _ = app
+    with urllib.request.urlopen(url + "/fonts/Pretendard-Regular.subset.woff2", timeout=10) as r:
+        assert r.headers["Content-Type"] == "font/woff2" and r.read(4) == b"wOF2"
+    for bad in ("/fonts/../app.html", "/fonts/OFL.txt", "/fonts/nope.woff2", "/fonts/..%2Fapp.html"):
+        try:
+            urllib.request.urlopen(url + bad, timeout=10)
+            raise AssertionError(bad)
+        except urllib.error.HTTPError as e:
+            assert e.code == 404
+    page = urllib.request.urlopen(url + "/", timeout=10).read().decode("utf-8")
+    assert "/fonts/Pretendard-Regular.subset.woff2" in page and "fonts.googleapis" not in page
