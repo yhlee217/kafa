@@ -1,0 +1,249 @@
+"""클로드 자동 묻기 — 처리하기가 만든 질문지를 Claude API 로 바로 보내 답을 받는다(사람이 붙여넣지 않게).
+
+- 보내는 것은 수동 방식 때 Claude 앱에 올리던 질문지 그대로다: 업태 · 종목 · 품명(가맹점명 · 긴 숫자는 가림) ·
+  유형과 허용 계정 목록. 거래처 · 사업자번호 · 금액은 질문지에 처음부터 없다(host_picks.py).
+- 키는 이 PC 에만 둔다(~/.kafa/claude_api_key, 0600). 화면 · 기록에는 앞 · 뒤 몇 글자만 보인다.
+  환경변수 ANTHROPIC_API_KEY 가 있으면 그것도 쓴다(등록한 키가 먼저).
+- 답은 구조화 출력(JSON 스키마)으로 받고, 검증 · 반영은 수동 방식과 같은 길(merge_answers)로 한다 —
+  질문지에 없는 id · 허용되지 않은 계정 · 낮은 확신은 그대로 걸러진다.
+- 판단 기준은 docs/cowork_ask.md 의 '판단 기준'(담당자 확인)을 그대로 쓴다.
+설정: config/rules.yaml recommend.auto (모델 · effort · 한 번에 묻는 수).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+KEY_FILE = "claude_api_key"
+
+ANSWER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "answers": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "code": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+                    "confidence": {"type": "number"},
+                    "why": {"type": "string"},
+                },
+                "required": ["id", "code", "confidence", "why"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["answers"],
+    "additionalProperties": False,
+}
+
+
+class ClaudeKeyError(ValueError):
+    """화면에 그대로 보여 줄 말."""
+
+
+# ── 키 ──
+
+def key_path() -> Path:
+    from kafa.config_loader import local_clients_path
+    return local_clients_path().with_name(KEY_FILE)
+
+
+def load_key() -> str | None:
+    p = key_path()
+    if p.exists():
+        k = p.read_text(encoding="utf-8").strip()
+        if k:
+            return k
+    return os.environ.get("ANTHROPIC_API_KEY") or None
+
+
+def save_key(key: str) -> str:
+    k = re.sub(r"\s+", "", str(key or ""))
+    if not k.startswith("sk-ant-") or len(k) < 24:
+        raise ClaudeKeyError("API 키는 'sk-ant-' 로 시작합니다. 콘솔에서 복사한 키 전체를 붙여넣어 주세요.")
+    p = key_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(k, encoding="utf-8")
+    try:
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+    return mask_key(k)
+
+
+def remove_key() -> None:
+    key_path().unlink(missing_ok=True)
+
+
+def mask_key(k: str | None) -> str:
+    if not k:
+        return ""
+    return k[:7] + "…" + k[-4:]
+
+
+def key_status() -> dict:
+    saved = key_path().exists()
+    k = load_key()
+    return {"has_key": bool(k), "masked": mask_key(k), "from": "등록" if saved else ("환경변수" if k else "")}
+
+
+# ── 묻기 ──
+
+def settings(config_dir: str | None = None) -> dict:
+    from kafa.config_loader import load_rules
+    cfg = ((load_rules(config_dir).get("recommend") or {}).get("auto") or {})
+    return {"enabled": bool(cfg.get("enabled", True)), "model": cfg.get("model", "claude-opus-5-5"),
+            "effort": cfg.get("effort", "medium"), "chunk": int(cfg.get("chunk", 60)),
+            "max_tokens": int(cfg.get("max_tokens", 16000))}
+
+
+def judgment_rules() -> str:
+    """docs/cowork_ask.md 의 '판단 기준'(담당자 확인 내용) — 수동 방식의 붙여넣을 말과 같은 것."""
+    doc = Path(__file__).resolve().parents[2] / "docs" / "cowork_ask.md"
+    if not doc.exists():
+        return ""
+    m = re.search(r"## 판단 기준[^\n]*\n(.*?)(?:\n## |\Z)", doc.read_text(encoding="utf-8"), re.DOTALL)
+    return m.group(1).strip() if m else ""
+
+
+def system_prompt() -> str:
+    rules = judgment_rules()
+    return (
+        "당신은 한국 세무사 사무실의 신용카드 매입 전표 분류를 돕는다. 질문마다 가맹점의 업태 · 종목 · 품명 · "
+        "과세유형만 주어진다(거래처 이름 · 사업자번호 · 금액은 일부러 뺐다). 각 질문에 대해 이 카드 결제가 "
+        "회계상 어떤 비용(차변계정)인지 accounts 목록에서 하나를 골라 code 에 그 계정코드를 적는다.\n"
+        "- 판단이 서지 않으면 code 를 null(모름)로 둔다. 추측으로 채우지 않는다 — 모름은 담당자가 직접 본다.\n"
+        "- confidence 는 0~1 로 솔직하게 적는다. 0.5 미만은 적용되지 않는다.\n"
+        "- why 는 한국어 한 줄 근거(업종 · 품명 근거).\n"
+        "- 모든 질문에 하나씩, 질문의 id 를 그대로 써서 답한다.\n"
+        + (f"\n판단 기준(담당자 확인):\n{rules}\n" if rules else "")
+    )
+
+
+@dataclass
+class AutoResult:
+    asked: int = 0
+    answered: int = 0
+    unknown: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    errors: list = field(default_factory=list)
+    answers: list = field(default_factory=list)
+
+    def line(self) -> str:
+        s = f"클로드(API)에게 {self.asked}가지를 물어 {self.answered}가지 답 · 모름 {self.unknown}가지"
+        if self.errors:
+            s += f" · 문제 {len(self.errors)}건({self.errors[0]})"
+        return s
+
+
+def _client(key: str):
+    try:
+        import anthropic
+    except ImportError as e:
+        raise ClaudeKeyError("클로드 연결 기능이 설치되지 않았습니다(pip install -e . 를 다시 해 주세요).") from e
+    return anthropic.Anthropic(api_key=key)
+
+
+def _final_text(response) -> str:
+    """응답의 JSON 글 — 대체 모델로 넘어간 경우(fallback 블록) 그 뒤의 글만."""
+    text = ""
+    for block in response.content:
+        if getattr(block, "type", "") == "fallback":
+            text = ""
+        elif getattr(block, "type", "") == "text":
+            text += block.text
+    return text
+
+
+def _ask_chunk(client, cfg: dict, accounts: list, questions: list) -> tuple[list, object]:
+    payload = {"accounts": accounts,
+               "questions": [{k: q.get(k, "") for k in ("id", "업태", "종목", "품명", "유형")} for q in questions]}
+    response = client.beta.messages.create(
+        model=cfg["model"],
+        max_tokens=cfg["max_tokens"],
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",                       # 안전 분류기가 거절하면 다른 모델이 이어서 답한다
+        output_config={"effort": cfg["effort"], "format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
+        system=system_prompt(),
+        messages=[{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+    )
+    if response.stop_reason == "refusal":
+        raise RuntimeError("클로드가 답하지 않았습니다(거절)")
+    if response.stop_reason == "max_tokens":
+        raise RuntimeError("답이 너무 길어 잘렸습니다")
+    data = json.loads(_final_text(response))
+    return [a for a in data.get("answers", []) if isinstance(a, dict)], response
+
+
+def ask(question_file: Path, *, key: str | None = None, client=None, config_dir: str | None = None) -> AutoResult:
+    """질문지(kafa-questions JSON)를 묻고 답을 모은다. 문제가 생긴 묶음은 errors 에 남기고 계속한다."""
+    import anthropic
+
+    cfg = settings(config_dir)
+    data = json.loads(Path(question_file).read_text(encoding="utf-8"))
+    questions = [q for q in (data.get("questions") or []) if isinstance(q, dict) and q.get("id")]
+    accounts = data.get("accounts") or []
+    res = AutoResult(asked=len(questions))
+    if not questions:
+        return res
+    if client is None:
+        k = key or load_key()
+        if not k:
+            raise ClaudeKeyError("클로드 API 키가 등록되지 않았습니다.")
+        client = _client(k)
+    size = max(1, cfg["chunk"])
+    for i in range(0, len(questions), size):
+        try:
+            answers, response = _ask_chunk(client, cfg, accounts, questions[i:i + size])
+        except anthropic.AuthenticationError as e:
+            raise ClaudeKeyError("API 키가 맞지 않습니다. '클로드 질문' 화면에서 키를 다시 등록해 주세요.") from e
+        except anthropic.PermissionDeniedError as e:
+            raise ClaudeKeyError("이 API 키로는 쓸 수 없습니다(권한 · 결제 확인).") from e
+        except anthropic.RateLimitError:
+            res.errors.append("사용량 한도 — 잠시 뒤 다시")
+            continue
+        except anthropic.APIConnectionError:
+            res.errors.append("인터넷 연결")
+            continue
+        except anthropic.APIStatusError as e:
+            res.errors.append(f"클로드 쪽 오류 {e.status_code}")
+            continue
+        except (RuntimeError, ValueError) as e:     # 거절 · 잘림 · JSON 깨짐
+            res.errors.append(str(e) or type(e).__name__)
+            continue
+        usage = getattr(response, "usage", None)
+        res.input_tokens += int(getattr(usage, "input_tokens", 0) or 0)
+        res.output_tokens += int(getattr(usage, "output_tokens", 0) or 0)
+        res.answers.extend(answers)
+    res.answered = sum(1 for a in res.answers if a.get("code") is not None)
+    res.unknown = sum(1 for a in res.answers if a.get("code") is None)
+    return res
+
+
+def test_key(key: str | None = None, *, client=None, config_dir: str | None = None) -> str:
+    """연결 시험 — 아주 짧은 요청 하나(세무 자료는 보내지 않는다). 된 모델 이름을 돌려준다."""
+    import anthropic
+    cfg = settings(config_dir)
+    if client is None:
+        k = key or load_key()
+        if not k:
+            raise ClaudeKeyError("클로드 API 키가 등록되지 않았습니다.")
+        client = _client(k)
+    try:
+        r = client.messages.create(model=cfg["model"], max_tokens=64, output_config={"effort": "low"},
+                                   messages=[{"role": "user", "content": "연결 시험입니다. '네' 한 글자로만 답하세요."}])
+    except anthropic.AuthenticationError as e:
+        raise ClaudeKeyError("API 키가 맞지 않습니다.") from e
+    except anthropic.PermissionDeniedError as e:
+        raise ClaudeKeyError("이 API 키로는 쓸 수 없습니다(권한 · 결제 확인).") from e
+    except anthropic.APIConnectionError as e:
+        raise ClaudeKeyError("인터넷에 연결되지 않습니다.") from e
+    except anthropic.APIStatusError as e:
+        raise ClaudeKeyError(f"클로드 쪽 오류({e.status_code}) — 잠시 뒤 다시 해 주세요.") from e
+    return getattr(r, "model", cfg["model"])

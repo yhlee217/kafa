@@ -49,6 +49,8 @@ kafa/
     recommender.py    Recommender(LLM 우선/시드 폴백), build_recommender, 자가 시딩
     type_seed.py      처리 전 전표의 유형(카과/일반) 추천 — 같은 수임처·같은 가맹점 처리 이력만
     host_picks.py     운영용 Claude 추천 — 특징 서명 단위 질문지↔답지(_ai/), 이력 다음 순위, 시험·채점
+    claude_auto.py    프로그램 처리하기의 클로드 자동 묻기(API) — 질문지 그대로 보내 구조화 출력으로 답, 같은 검증(merge_answers).
+                      키는 ~/.kafa/claude_api_key(이 PC 에만), 설정 rules.yaml recommend.auto
     office_prior.py   사무실 전체 이력(다른 수임처가 같은 업종을 처리한 계정) — 기본 off, kafa-ask prior 로 측정 후 켬
     explain.py        규칙ID+맥락 → 한국어 근거 문장
   report/             Phase 4 검토 리포트(담당자 전용) + 세무대리인 서비스 확장
@@ -65,7 +67,7 @@ kafa/
                       Edge 앱 창으로 열고, 이미 떠 있으면 창만 다시, 창을 닫으면 스스로 끔. 배치 파일 없음.
                       바탕화면 아이콘은 kafa-desk setup 이 만든다(아이콘 kafa/screen/kafa.ico ← tools/make_icon.py)
   screen/             프로그램 화면(표준 http.server, 127.0.0.1 전용) — 홈·자료 넣기·클로드 질문·답지·업로드본·
-                      조사표 가져오기(actions.py). 답지 저장소는 답지 엑셀 그대로. 글꼴 Pretendard(OFL)는 screen/fonts 에 함께
+                      수임처 관리(속성 · 카드 · 새 수임처 · 삭제 · 조사표 가져오기)(actions.py). 답지 저장소는 답지 엑셀 그대로. 글꼴 Pretendard(OFL)는 screen/fonts 에 함께
   lookup/             대행사 건 원본 결제내역 되찾기(의뢰서·이용내역 파싱·로컬 대조·수임처 자료요청서)
                       + CLI(kafa-lookup) — 프롬프트는 docs/cowork_lookup.md
                       pg_auto.py: 프로그램 '대행사 조회' — 카드번호+날짜+금액으로 PG 소비자 조회 화면(Playwright·Edge).

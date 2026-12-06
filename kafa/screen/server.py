@@ -49,6 +49,7 @@ class Ctx:
     pg_one_key: str = ""               # 대행사 조회 '한 건' — 지금 보이는 건
     pg_one_n: int = 0
     pg_kind: str = ""                  # 지금 작업을 시작한 칸(sheet · file · one)
+    claude_client: object = None       # 테스트에서 클로드 API 대신 끼운다(실제는 등록한 키로 만든다)
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()
@@ -208,12 +209,21 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
     return {"ok": True, "errors": [], "saved": saved}
 
 
-def run_prepare(ctx: Ctx) -> dict:
+def run_prepare(ctx: Ctx, *, auto: bool | None = None) -> dict:
+    """처리하기. 물을 것이 생기고 클로드 API 키가 등록돼 있으면 바로 묻고, 답을 반영해 한 번 더 처리한다."""
     from kafa.desk import prepare
+    from kafa.screen import actions as a
     rep = prepare(ctx.base, config_dir=ctx.config_dir)
+    asked = None
+    if rep.questions and (a.claude_auto_ready(ctx) if auto is None else auto):
+        asked = a.claude_auto_ask(ctx)
+        if asked.get("answered") or asked.get("unknown"):
+            first = rep
+            rep = prepare(ctx.base, config_dir=ctx.config_dir)       # 답을 반영해 답지를 다시 만든다
+            rep.kept = max(rep.kept, first.kept)
     return {"ok": not rep.failures, "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
-            "questions": rep.questions, "claude_notes": rep.claude_notes,
+            "questions": rep.questions, "claude_notes": rep.claude_notes, "auto": asked,
             "failures": [{"file": k, "why": str(v)} for k, v in rep.failures.items()]}
 
 
@@ -244,10 +254,13 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/clients": lambda: {"clients": a.clients_overview(ctx)},
             "/api/files": lambda: {"files": a.waiting_files(ctx, q.get("client", ""))},
             "/api/claude": lambda: a.claude_state(ctx),
+            "/api/claude-key": lambda: a.claude_key_state(ctx),
             "/api/uploads": lambda: {"uploads": a.list_uploads(ctx)},
             "/api/pg": lambda: a.pg_state(ctx),
             "/api/pg-results": lambda: a.pg_results(ctx),
             "/api/links": lambda: a.links(ctx),
+            "/api/client": lambda: a.client_detail(ctx, q.get("client", "")),
+            "/api/accounts": lambda: {"accounts": _accounts(ctx)},
             "/api/pg-file": lambda: a.pg_file_state(ctx),
             "/api/pg-sites": lambda: a.pg_sites(ctx),
             "/api/pg-one": lambda: a.pg_one_state(ctx),
@@ -260,7 +273,8 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/prepare": lambda: run_prepare(ctx),
              "/api/finish": lambda: run_finish(ctx),
              "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", "")),
-             "/api/discard-sheet": lambda: a.discard_sheet(ctx)}
+             "/api/discard-sheet": lambda: a.discard_sheet(ctx),
+             "/api/claude-auto": lambda: run_prepare(ctx, auto=True)}
     light = {"/api/folder": lambda: a.add_client_folder(ctx, body.get("client", "")),
              "/api/upload": lambda: a.save_upload(ctx, body.get("client", ""), body.get("filename", ""),
                                                   body.get("data", "")),
@@ -269,10 +283,15 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/remove-upload": lambda: a.remove_upload(ctx, body.get("client", ""), body.get("period", ""),
                                                           body.get("name", "")),
              "/api/remove-client": lambda: a.remove_client(ctx, body.get("client", "")),
+             "/api/client-save": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}),
+             "/api/client-add": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}, new=True),
              "/api/pg-file-remove": lambda: a.pg_file_remove(ctx),
              "/api/open": lambda: a.open_folder(ctx, body.get("what", ""), body.get("client", "")),
              "/api/open-link": lambda: a.open_link(ctx, body.get("what", "")),
              "/api/claude-answer": lambda: a.save_claude_answer(ctx, body.get("text", "")),
+             "/api/claude-key-save": lambda: a.claude_key_save(ctx, body.get("key", "")),
+             "/api/claude-key-remove": lambda: a.claude_key_remove(ctx),
+             "/api/claude-key-test": lambda: a.claude_key_test(ctx),
              "/api/pg-start": lambda: a.pg_start(ctx, body.get("keys")),
              "/api/pg-stop": lambda: a.pg_stop(ctx),
              "/api/pg-file-load": lambda: a.pg_file_load(ctx, body.get("filename", ""), body.get("data", ""),

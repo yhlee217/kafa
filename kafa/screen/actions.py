@@ -63,6 +63,7 @@ def clients_overview(ctx) -> list[dict]:
         kind = "법인" if prof.get("client_type") == "corporate" else "개인"
         emp = "직원 있음" if prof.get("has_employees", True) else "직원 없음"
         out.append({"name": name, "registered": name in registered, "profile": f"{kind} · {emp}",
+                    "kind": kind, "employees": emp.replace("직원 ", ""), "note": str(prof.get("note") or ""),
                     "waiting": len(_waiting(paths.inbox / name)), "cards": cards.get(name, 0)})
     return out
 
@@ -146,7 +147,7 @@ def _to_trash(ctx, src: Path, sub: str = "") -> Path:
     try:
         shutil.move(str(src), str(dest))
     except PermissionError as e:
-        raise ActionError(f"'{src.name}' 이(가) 엑셀에서 열려 있습니다. 닫은 뒤 다시 눌러 주세요.") from e
+        raise ActionError(f"'{src.name}' 이(가) 다른 프로그램(엑셀 · 탐색기)에서 열려 있습니다. 닫은 뒤 다시 눌러 주세요.") from e
     return dest
 
 
@@ -255,6 +256,62 @@ def claude_state(ctx) -> dict:
             "prompt": prompt.read_text(encoding="utf-8") if prompt.exists() else "",
             "answers_waiting": len(pending),
             "answers_done": len(list(done.iterdir())) if done.is_dir() else 0}
+
+
+def claude_key_state(ctx) -> dict:
+    from kafa.recommend.claude_auto import key_status, settings
+    st = key_status()
+    cfg = settings(ctx.config_dir)
+    return {**st, "auto": cfg["enabled"] and (st["has_key"] or ctx.claude_client is not None),
+            "model": cfg["model"]}
+
+
+def claude_key_save(ctx, key: str) -> dict:
+    from kafa.recommend.claude_auto import ClaudeKeyError, save_key
+    try:
+        masked = save_key(key)
+    except ClaudeKeyError as e:
+        raise ActionError(str(e)) from e
+    return {"ok": True, "masked": masked}
+
+
+def claude_key_remove(ctx) -> dict:
+    from kafa.recommend.claude_auto import remove_key
+    remove_key()
+    return {"ok": True}
+
+
+def claude_key_test(ctx) -> dict:
+    from kafa.recommend.claude_auto import ClaudeKeyError, test_key
+    try:
+        model = test_key(client=ctx.claude_client, config_dir=ctx.config_dir)
+    except ClaudeKeyError as e:
+        raise ActionError(str(e)) from e
+    return {"ok": True, "model": model}
+
+
+def claude_auto_ready(ctx) -> bool:
+    from kafa.recommend.claude_auto import load_key, settings
+    return settings(ctx.config_dir)["enabled"] and (ctx.claude_client is not None or bool(load_key()))
+
+
+def claude_auto_ask(ctx) -> dict:
+    """2_클로드 의 질문 파일을 클로드 API 로 묻고, 답을 2_클로드 에 넣는다('처리하기'가 반영한다)."""
+    from kafa.desk import QUESTION_FILE
+    from kafa.recommend.claude_auto import ClaudeKeyError, ask
+    paths = _paths(ctx)
+    qfile = paths.claude / QUESTION_FILE
+    if not qfile.exists():
+        return {"asked": 0, "answered": 0, "unknown": 0, "line": "물을 것이 없습니다"}
+    try:
+        res = ask(qfile, client=ctx.claude_client, config_dir=ctx.config_dir)
+    except ClaudeKeyError as e:
+        return {"error": str(e)}
+    if res.answers:
+        name = f"클로드_답_자동_{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+        (paths.claude / name).write_text(json.dumps({"answers": res.answers}, ensure_ascii=False), encoding="utf-8")
+    return {"asked": res.asked, "answered": res.answered, "unknown": res.unknown, "errors": res.errors,
+            "tokens": {"input": res.input_tokens, "output": res.output_tokens}, "line": res.line()}
 
 
 def save_claude_answer(ctx, text: str) -> dict:
@@ -663,21 +720,25 @@ def discard_sheet(ctx) -> dict:
     return {"ok": True, "trash": dest.name}
 
 
+def _client_store():
+    """수임처 속성 저장소(~/.kafa/clients.yaml) — (파일, 기본값, {이름: 속성}). 이름은 글자로 맞춘다."""
+    from kafa.clients_cli import _existing, _out_path
+    out = _out_path(None)
+    defaults, profiles = _existing(out)
+    return out, defaults, {str(k): dict(v or {}) for k, v in (profiles or {}).items()}
+
+
 def remove_client(ctx, name: str) -> dict:
-    """수임처를 목록에서 뺀다 — 받은자료 폴더(비어 있어야 한다) · 조사표 속성 · 카드번호.
-    처리 이력(kafa.db)은 남긴다. 조사표 속성은 휴지통에 남겨 복원할 수 있게 한다."""
+    """수임처를 삭제한다 — 받은자료 폴더(넣은 파일 · 숨은 파일까지 폴더째) · 조사표 속성은 휴지통으로,
+    카드번호는 지운다(휴지통에도 남기지 않는다). 처리 이력(kafa.db)은 남긴다."""
     import yaml
 
-    from kafa.clients import load_yaml_profiles
     from kafa.clients_cli import _save
-    from kafa.config_loader import load_clients, local_clients_path
+    from kafa.config_loader import load_clients
     from kafa.lookup.cards import load_cards, save_cards
     name = str(name or "").strip()
     folder = _paths(ctx).inbox / _client_dir_name(name)
-    if folder.is_dir() and any(f.is_file() for f in folder.rglob("*")):
-        raise ActionError("받은자료 폴더에 파일이 있습니다. '자료 넣기'에서 먼저 삭제해 주세요.")
-    out = local_clients_path()
-    defaults, profiles = load_yaml_profiles(out)
+    out, defaults, profiles = _client_store()
     removed = []
     if name in profiles:
         keep = _trash(ctx, "수임처") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{folder.name}.yaml"
@@ -687,15 +748,91 @@ def remove_client(ctx, name: str) -> dict:
         removed.append("조사표 속성")
     cards = load_cards()
     if cards.pop(name, None) is not None:
-        save_cards(cards)                                # 카드번호는 휴지통에 남기지 않는다
+        save_cards(cards)
         removed.append("카드번호")
     if folder.is_dir():
-        shutil.rmtree(folder)
-        removed.append("받은자료 폴더")
+        n = len(_waiting(folder))
+        _to_trash(ctx, folder, "수임처")
+        removed.append(f"받은자료 폴더(넣은 파일 {n}개)" if n else "받은자료 폴더")
     if not removed:
         raise ActionError("그 수임처를 찾지 못했습니다.")
     load_clients.cache_clear()
     return {"ok": True, "removed": removed}
+
+
+def client_detail(ctx, name: str) -> dict:
+    """수임처 관리 화면의 오른쪽 — 속성 · 카드(가린 번호) · 넣은 파일 수."""
+    from kafa.clients import resolve_account_text
+    from kafa.config_loader import client_profile, load_clients
+    from kafa.lookup.cards import masked_list
+    name = str(name or "").strip()
+    load_clients.cache_clear()
+    registered = {str(k) for k in (load_clients(ctx.config_dir).get("clients") or {})}
+    folder = _paths(ctx).inbox / _client_dir_name(name)
+    if name not in registered and not folder.is_dir():
+        raise ActionError("그 수임처를 찾지 못했습니다.")
+    prof = client_profile(name, ctx.config_dir)
+    meal = prof.get("meal_account")
+    meal_name = ""
+    if meal:
+        code, got = resolve_account_text(str(meal), ctx.config_dir)
+        meal_name = got if code is not None else str(meal)
+    return {"name": name, "registered": name in registered,
+            "client_type": prof.get("client_type") or "corporate",
+            "type_by_name": prof.get("client_type_by") == "name",
+            "has_employees": bool(prof.get("has_employees", True)), "note": str(prof.get("note") or ""),
+            "meal_account": meal_name, "cargo_vehicle": bool(prof.get("cargo_vehicle")),
+            "restaurant": bool(prof.get("restaurant")), "cards": masked_list(name),
+            "waiting": len(_waiting(folder))}
+
+
+def client_save(ctx, name: str, fields: dict, *, new: bool = False) -> dict:
+    """수임처 속성 저장(~/.kafa/clients.yaml). new 면 새 수임처 — 받은자료 폴더도 만든다."""
+    from kafa.clients import resolve_account_text
+    from kafa.clients_cli import _save
+    from kafa.config_loader import load_clients
+    name = str(name or "").strip()
+    folder = _paths(ctx).inbox / _client_dir_name(name)
+    out, defaults, profiles = _client_store()
+    load_clients.cache_clear()
+    known = name in profiles or folder.is_dir() or name in {str(k) for k in (load_clients(ctx.config_dir).get("clients") or {})}
+    if new and known:
+        raise ActionError("이미 있는 수임처입니다.")
+    if not new and not known:
+        raise ActionError("그 수임처를 찾지 못했습니다.")
+    prof = dict(profiles.get(name) or {})
+    fields = fields or {}
+    if "client_type" in fields:
+        if fields["client_type"] not in ("corporate", "individual"):
+            raise ActionError("개인 · 법인 중에서 고르세요.")
+        prof["client_type"] = fields["client_type"]
+    if "has_employees" in fields:
+        prof["has_employees"] = bool(fields["has_employees"])
+    if "note" in fields:
+        note = str(fields["note"] or "").strip()[:200]
+        if note:
+            prof["note"] = note
+        else:
+            prof.pop("note", None)
+    if "meal_account" in fields:
+        text = str(fields["meal_account"] or "").strip()
+        if text:
+            code, got = resolve_account_text(text, ctx.config_dir)
+            if code is None:
+                raise ActionError(f"식대 계정: {got}")
+            prof["meal_account"] = code
+        else:
+            prof.pop("meal_account", None)
+    for key in ("cargo_vehicle", "restaurant"):
+        if key in fields:
+            if fields[key]:
+                prof[key] = True
+            else:
+                prof.pop(key, None)
+    profiles[name] = prof
+    _save(out, profiles, defaults)
+    folder.mkdir(parents=True, exist_ok=True)
+    return {"ok": True, **client_detail(ctx, name)}
 
 
 def pg_file_remove(ctx) -> dict:

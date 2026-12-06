@@ -220,8 +220,6 @@ def test_removing_things_goes_to_the_trash(app, tmp_path):
         _call(url + "/api/upload", {"client": "고객A", "filename": n, "data": data})
     assert _call(url + "/api/remove-file", {"client": "고객A", "filename": "3월.xlsx"})[0] == 200
     assert len(list((trash / "받은자료" / "고객A").glob("*_3월.xlsx"))) == 1
-    code, r = _call(url + "/api/remove-client", {"client": "고객A"})
-    assert code == 400 and "먼저 삭제" in r["error"]                         # 넣은 파일이 있으면 수임처를 못 지운다
     code, r = _call(url + "/api/remove-all-files", {"client": "고객A"})
     assert code == 200 and r["removed"] == 2 and not list((base / "1_받은자료" / "고객A").glob("*.xlsx"))
 
@@ -256,8 +254,12 @@ def test_removing_things_goes_to_the_trash(app, tmp_path):
     wb.save(str(p))
     _call(url + "/api/import-survey", {"filename": "조사표.xls", "data": base64.b64encode(p.read_bytes()).decode()})
     _call(url + "/api/card-add", {"client": "가나상사", "number": "9410000000001111", "label": ""})
-    code, r = _call(url + "/api/remove-client", {"client": "가나상사"})
-    assert code == 200 and r["removed"] == ["조사표 속성", "카드번호", "받은자료 폴더"]
+    _call(url + "/api/upload", {"client": "가나상사", "filename": "7월.xlsx", "data": data})
+    (base / "1_받은자료" / "가나상사" / "Thumbs.db").write_bytes(b"x")         # Windows 숨은 파일
+    code, r = _call(url + "/api/remove-client", {"client": "가나상사"})          # 넣은 파일이 있어도 폴더째 휴지통으로
+    assert code == 200 and r["removed"] == ["조사표 속성", "카드번호", "받은자료 폴더(넣은 파일 1개)"]
+    moved = list((trash / "수임처").glob("*_가나상사"))
+    assert moved and (moved[0] / "7월.xlsx").exists() and (moved[0] / "Thumbs.db").exists()
     names = [c["name"] for c in _call(url + "/api/clients")[1]["clients"]]
     assert "가나상사" not in names and "다라식당" in names
     kept = list((trash / "수임처").glob("*.yaml"))
@@ -274,3 +276,34 @@ def test_removing_things_goes_to_the_trash(app, tmp_path):
     assert not list((base / "5_대행사조회").rglob("*.xlsx")) and len(list((trash / "대행사조회").glob("*.xlsx"))) == 2
     assert _call(url + "/api/pg-file-remove", {})[0] == 400
     assert _call(url + "/api/open", {"what": "trash"})[0] == 200
+
+
+def test_client_management_screen(app):
+    """수임처 관리 — 새 수임처 · 상세 · 속성 저장(식대 계정은 코드표로) · 같은 이름은 거절."""
+    base, url, _, _ = app
+    code, r = _call(url + "/api/client-add", {"client": "마바상회", "fields": {"client_type": "individual", "has_employees": False}})
+    assert code == 200 and r["name"] == "마바상회" and r["client_type"] == "individual" and not r["has_employees"]
+    assert (base / "1_받은자료" / "마바상회").is_dir()
+    assert _call(url + "/api/client-add", {"client": "마바상회", "fields": {}})[0] == 400
+    assert _call(url + "/api/client-add", {"client": "", "fields": {}})[0] == 400
+    code, r = _call(url + "/api/client-save", {"client": "마바상회", "fields": {
+        "client_type": "corporate", "has_employees": True, "note": "가족만 일함", "meal_account": "접대비",
+        "cargo_vehicle": True, "restaurant": False}})
+    assert code == 200 and r["client_type"] == "corporate" and r["note"] == "가족만 일함"
+    assert "접대비" in r["meal_account"] and r["cargo_vehicle"] and not r["restaurant"]
+    code, r = _call(url + "/api/client-save", {"client": "마바상회", "fields": {"meal_account": "없는계정xyz"}})
+    assert code == 400 and "식대 계정" in r["error"]
+    code, r = _call(url + "/api/client-save", {"client": "마바상회", "fields": {"client_type": "foreign"}})
+    assert code == 400
+    code, d = _call(url + "/api/client?client=" + urllib.parse.quote("마바상회"))
+    assert code == 200 and d["registered"] and d["cards"] == [] and d["waiting"] == 0
+    code, r = _call(url + "/api/client-save", {"client": "마바상회", "fields": {"meal_account": "", "cargo_vehicle": False}})
+    assert r["meal_account"] == "" and not r["cargo_vehicle"]
+    from kafa.config_loader import client_profile, load_clients
+    load_clients.cache_clear()
+    prof = client_profile("마바상회")
+    assert prof["client_type"] == "corporate" and "meal_account" not in prof and "cargo_vehicle" not in prof
+    got = {c["name"]: c for c in _call(url + "/api/clients")[1]["clients"]}
+    assert got["마바상회"]["kind"] == "법인" and got["마바상회"]["employees"] == "있음"
+    assert _call(url + "/api/client?client=" + urllib.parse.quote("없는곳"))[0] == 400
+    assert _call(url + "/api/accounts")[0] == 200
