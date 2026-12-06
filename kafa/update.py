@@ -1,0 +1,157 @@
+"""kafa 프로그램 자동 업데이트 — CI 를 통과한 배포본(stable 브랜치)을 받아 적용한다.
+
+배포 흐름(CI/CD): PR 병합 → main → CI 테스트(우분투 · Windows) 통과 → CI 가 그 커밋을 stable 로 올림 →
+kafa 프로그램이 켜질 때(또는 메뉴의 '업데이트') stable 을 받아 적용.
+
+- 설치가 git clone + 편집 설치(pip install -e)라 코드는 git 으로 바꾸면 바로 반영된다.
+- 필요한 패키지(pyproject 의 dependencies)가 바뀌었으면 그 패키지만 설치한다 — kafa 자체를 다시 설치하지
+  않으므로 켜져 있는 kafa-app.exe 를 건드리지 않는다(“다른 프로세스가 사용 중” 오류가 나지 않는다).
+- 건드리지 않는 경우: git 설치가 아님 · 고친 파일이 있음 · main/stable 이 아닌 브랜치 · 앞으로만 갈 수 없음 ·
+  인터넷이 안 됨. 그때는 이유만 남기고 그대로 켠다.
+- 받은 내용(커밋 제목)은 kafa 폴더 _내부/update.json 에 남겨 화면에 '이번 업데이트'로 보인다.
+설정: config/update.yaml.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+TRACKED = ("main", "stable")
+
+
+@dataclass
+class UpdateInfo:
+    state: str = "skip"            # skip · uptodate · available · updated · failed
+    reason: str = ""
+    current: str = ""              # 지금 커밋(짧은 것)
+    latest: str = ""               # 배포본 커밋
+    behind: int = 0
+    subjects: list = field(default_factory=list)
+    deps_installed: list = field(default_factory=list)
+    at: str = ""
+
+
+def settings(config_dir: str | None = None) -> dict:
+    import yaml
+    base = Path(config_dir) if config_dir else Path(__file__).resolve().parents[1] / "config"
+    p = base / "update.yaml"
+    cfg = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}) if p.exists() else {}
+    import os
+    off = bool(os.environ.get("KAFA_NO_UPDATE"))          # 시험 · 개발 중에는 끈다(conftest)
+    return {"enabled": bool(cfg.get("enabled", True)) and not off, "remote": str(cfg.get("remote", "origin")),
+            "branch": str(cfg.get("branch", "stable")), "fetch_timeout": float(cfg.get("fetch_timeout", 20))}
+
+
+def repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def _git(root: Path, *args, timeout: float = 30) -> str:
+    out = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", timeout=timeout, check=True)
+    return out.stdout.strip()
+
+
+def _deps(text: str) -> list[str]:
+    import tomllib
+    try:
+        return list(tomllib.loads(text).get("project", {}).get("dependencies") or [])
+    except tomllib.TOMLDecodeError:
+        return []
+
+
+def version(root: Path | None = None) -> dict:
+    """화면에 보일 버전 — 커밋 앞 7자리와 날짜. git 설치가 아니면 빈 값."""
+    root = root or repo_root()
+    try:
+        sha, date = _git(root, "log", "-1", "--format=%h|%cs", timeout=10).split("|")
+        return {"commit": sha, "date": date}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {"commit": "", "date": ""}
+
+
+def check(root: Path | None = None, *, config_dir: str | None = None) -> UpdateInfo:
+    """배포본에 새 커밋이 있는지만 본다(받지 않음)."""
+    root = root or repo_root()
+    cfg = settings(config_dir)
+    info = UpdateInfo(at=datetime.now().strftime("%m-%d %H:%M"))
+    if not cfg["enabled"]:
+        info.reason = "자동 업데이트가 꺼져 있습니다"
+        return info
+    if not (root / ".git").exists():
+        info.reason = "git 으로 받은 설치가 아닙니다"
+        return info
+    try:
+        branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=10)
+        if branch not in TRACKED:
+            info.reason = f"개발 브랜치({branch})라 업데이트하지 않습니다"
+            return info
+        if _git(root, "status", "--porcelain", "--untracked-files=no", timeout=15):
+            info.reason = "고친 파일이 있어 업데이트하지 않습니다"
+            return info
+        _git(root, "fetch", "--quiet", cfg["remote"], cfg["branch"], timeout=cfg["fetch_timeout"])
+        ref = f"{cfg['remote']}/{cfg['branch']}"
+        info.current = _git(root, "rev-parse", "--short", "HEAD")
+        info.latest = _git(root, "rev-parse", "--short", ref)
+        info.behind = int(_git(root, "rev-list", "--count", f"HEAD..{ref}") or 0)
+        ahead = int(_git(root, "rev-list", "--count", f"{ref}..HEAD") or 0)
+        if info.behind == 0:
+            info.state = "uptodate"
+        elif ahead:
+            info.state, info.reason = "skip", "배포본과 갈라져 있어 업데이트하지 않습니다"
+        else:
+            info.state = "available"
+            info.subjects = [s for s in _git(root, "log", "--format=%s", f"HEAD..{ref}").splitlines() if s][:20]
+    except subprocess.TimeoutExpired:
+        info.state, info.reason = "skip", "인터넷이 느려 업데이트를 확인하지 못했습니다"
+    except (OSError, subprocess.SubprocessError) as e:
+        info.state, info.reason = "skip", f"업데이트를 확인하지 못했습니다({type(e).__name__})"
+    return info
+
+
+def apply(root: Path | None = None, *, config_dir: str | None = None, pip=None) -> UpdateInfo:
+    """새 배포본이 있으면 앞으로 감기(fast-forward)로 받고, 바뀐 패키지만 설치한다."""
+    root = root or repo_root()
+    info = check(root, config_dir=config_dir)
+    if info.state != "available":
+        return info
+    cfg = settings(config_dir)
+    ref = f"{cfg['remote']}/{cfg['branch']}"
+    try:
+        before = (root / "pyproject.toml").read_text(encoding="utf-8") if (root / "pyproject.toml").exists() else ""
+        _git(root, "merge", "--ff-only", "--quiet", ref, timeout=60)
+        after = (root / "pyproject.toml").read_text(encoding="utf-8") if (root / "pyproject.toml").exists() else ""
+        new = sorted(set(_deps(after)) - set(_deps(before)))
+        if new:
+            (pip or _pip_install)(new)
+            info.deps_installed = new
+        info.state, info.current = "updated", _git(root, "rev-parse", "--short", "HEAD")
+    except (OSError, subprocess.SubprocessError) as e:
+        info.state, info.reason = "failed", f"업데이트를 적용하지 못했습니다({type(e).__name__})"
+    return info
+
+
+def _pip_install(packages: list[str]) -> None:
+    subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", *packages],
+                   capture_output=True, text=True, timeout=600, check=True)
+
+
+def record(base: Path, info: UpdateInfo) -> None:
+    """적용한 업데이트를 _내부/update.json 에 남긴다(화면의 '이번 업데이트')."""
+    if info.state != "updated":
+        return
+    p = Path(base) / "_내부" / "update.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(asdict(info), ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def last_update(base: Path) -> dict | None:
+    p = Path(base) / "_내부" / "update.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+    except ValueError:
+        return None

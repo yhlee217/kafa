@@ -115,7 +115,7 @@ def file_context(f: Path, inbox: Path, out_dir: Path, db, picks: dict, *,
     from kafa.dup_guard import DupGuard
     from kafa.io_wehago.reader import read_download_xlsx
     from kafa.recommend import office_prior
-    from kafa.recommend.host_picks import wrap
+    from kafa.recommend.host_picks import client_scope, wrap
     from kafa.recommend.recommender import build_recommender
     from kafa.recommend.seed import build_seed_from_inputrows, build_seed_index
     from kafa.recommend.type_seed import build_type_index, build_type_index_from_inputrows
@@ -134,7 +134,9 @@ def file_context(f: Path, inbox: Path, out_dir: Path, db, picks: dict, *,
     # 수임처 이력·시드 → 사무실 전체 이력(켜져 있으면) → Claude 답(_ai/picks.json) 순서
     recommender = office_prior.wrap(build_recommender(seed, config_dir=config_dir), prior,
                                     config_dir=config_dir)
-    recommender = wrap(recommender, picks, config_dir=config_dir)
+    prompt = str(client_profile(client, config_dir).get("prompt") or "").strip()
+    recommender = wrap(recommender, picks, config_dir=config_dir,
+                       scope=client_scope(client, prompt) if prompt else None)
     # 유형 추천 재료: 이번 파일의 처리된 행 + 이 수임처의 지난 처리 이력(DB)
     type_index = build_type_index_from_inputrows(rows).merge(build_type_index(
         db.type_records(client, exclude_source=f.name, config_dir=config_dir)))

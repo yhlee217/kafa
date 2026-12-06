@@ -52,7 +52,8 @@ HOW_TO_ANSWER = (
     '{"answers": [{"id": "<질문 id>", "code": <계정코드>, "confidence": 0~1, '
     '"why": "한 줄 근거"}]} 형식으로 쓰세요. '
     "판단이 서지 않으면 code 를 null 로 두세요(모름). 추측으로 채우지 마세요 — "
-    "모름은 담당자가 직접 봅니다."
+    "모름은 담당자가 직접 봅니다. 질문에 note 가 있으면 담당자가 그 수임처에 대해 적은 지시이니 "
+    "그 질문에 한해 따르세요."
 )
 
 
@@ -105,6 +106,28 @@ def pick_signature(feats: dict, *, config_dir: str | None = None) -> str:
         "품명": " ".join((feats.get("품명") or "").split()),
         "유형": (feats.get("유형") or "").strip(),
     })
+
+
+def client_scope(client: str, prompt: str) -> str:
+    """수임처 지시(프롬프트)가 있는 수임처의 질문 · 답 범위 — 이름 대신 해시(지시가 바뀌면 범위도 바뀌어 새로 묻는다)."""
+    from kafa.security import hash_id
+    return "s" + hash_id(f"{client}|{' '.join(str(prompt or '').split())}", length=8)
+
+
+def scoped_key(sig: str, scope: str | None) -> str:
+    return f"{sig}@{scope}" if scope else sig
+
+
+_CORP = re.compile(r"\(주\)|㈜|주식회사|\(유\)|유한회사|\(사\)|사단법인")
+
+
+def clean_note(text: str, client: str = "") -> str:
+    """수임처 지시 → 클로드에게 보낼 글. 수임처 이름(법인 표기를 뗀 것도)은 '이 수임처'로, 긴 숫자는 # 으로 가린다."""
+    t = " ".join(str(text or "").split())
+    names = {client.strip(), _CORP.sub("", client or "").strip()}
+    for n in sorted((n for n in names if len(n) >= 2), key=len, reverse=True):
+        t = t.replace(n, "이 수임처")
+    return _LONG_DIGITS.sub("#", t)[:500]
 
 
 def has_info(feats: dict) -> bool:
@@ -279,8 +302,9 @@ class HostPickRecommender(Recommender):
 
     def __init__(self, picks: dict[str, dict], primary: Recommender | None = None, *,
                  min_confidence: float = 0.5, confidence_cap: float = 0.7,
-                 config_dir: str | None = None):
+                 config_dir: str | None = None, scope: str | None = None):
         self.picks = picks or {}
+        self.scope = scope           # 수임처 지시가 있으면 그 수임처 몫으로 받은 답만 쓴다
         self.primary = primary
         self.allowed = set(account_names(config_dir))
         self.min_confidence = min_confidence
@@ -293,7 +317,7 @@ class HostPickRecommender(Recommender):
                               거래처=row.거래처)
         if not has_info(feats) or _is_agent(row.거래처, row.업태, row.종목, self.config_dir):
             return None
-        return self.picks.get(pick_signature(feats, config_dir=self.config_dir))
+        return self.picks.get(scoped_key(pick_signature(feats, config_dir=self.config_dir), self.scope))
 
     def _hint(self, p: dict) -> str:
         """적용하지 않은 답을 담당자가 볼 수 있게 한 줄로(미해소 행의 근거 칸)."""
@@ -323,13 +347,14 @@ class HostPickRecommender(Recommender):
 
 
 def wrap(recommender: Recommender, picks: dict, *,
-         config_dir: str | None = None) -> Recommender:
-    """설정이 켜져 있고 답이 있으면 Claude 답을 붙인 추천기, 아니면 그대로."""
+         config_dir: str | None = None, scope: str | None = None) -> Recommender:
+    """설정이 켜져 있고 답이 있으면 Claude 답을 붙인 추천기, 아니면 그대로.
+    scope: 수임처 지시가 있는 수임처 — 그 수임처 몫으로 받은 답만(다른 수임처 답은 쓰지 않는다)."""
     s = settings(config_dir)
     if not s["enabled"] or not picks:
         return recommender
     return HostPickRecommender(picks, recommender, min_confidence=s["min_confidence"],
-                               confidence_cap=s["confidence_cap"], config_dir=config_dir)
+                               confidence_cap=s["confidence_cap"], config_dir=config_dir, scope=scope)
 
 
 # ── 질문지 ──
@@ -346,7 +371,9 @@ class QuestionSet:
     def new_rows(self) -> int:
         return sum(q["rows"] for q in self.questions.values())
 
-    def add(self, classified, picks: dict, *, config_dir: str | None = None) -> None:
+    def add(self, classified, picks: dict, *, config_dir: str | None = None,
+            scope: str | None = None, note: str = "") -> None:
+        """scope · note: 수임처 지시가 있는 수임처 — 질문을 그 수임처 몫으로 따로 만들고 지시(note)를 붙인다."""
         for c in classified:
             if c.skipped or c.source is None:
                 continue
@@ -362,13 +389,13 @@ class QuestionSet:
             if not has_info(feats):
                 self.no_info_rows += 1
                 continue
-            sig = pick_signature(feats, config_dir=config_dir)
+            sig = scoped_key(pick_signature(feats, config_dir=config_dir), scope)
             if sig in picks:
                 self.asked_rows += 1
                 continue
             q = self.questions.get(sig)
             if q is None:
-                q = self.questions[sig] = {"id": sig, **feats, "rows": 0}
+                q = self.questions[sig] = {"id": sig, **feats, "rows": 0, **({"note": note} if note else {})}
             q["rows"] += 1
 
     def lines(self) -> list[str]:

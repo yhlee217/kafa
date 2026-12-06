@@ -3,6 +3,7 @@
 - 수임처 속성(~/.kafa/clients.yaml) 대신 임시 파일
 - 바탕화면 'kafa 세무' 아이콘(kafa-desk setup · kafa-app --make-shortcut) 대신 임시 폴더
 - 클로드 API 키(~/.kafa/claude_api_key · ANTHROPIC_API_KEY) — 임시 홈이라 없고, 환경변수도 지운다
+- 자동 업데이트(kafa/update.py) — KAFA_NO_UPDATE 로 끈다(개발 PC 에서 시험이 저장소를 git merge 하지 않게)
 - kafa-run 기본 폴더(~/kafa-inbox, ~/kafa-out)와 설정(~/.kafa/run.json) 대신 임시 폴더
   (안 막으면 테스트가 실제 ~/kafa-out/_ai 의 질문지를 덮어쓰고 답지를 가져간다)
 """
@@ -18,6 +19,7 @@ def _isolated_home_files(tmp_path, monkeypatch):
     (home / "Desktop").mkdir(parents=True, exist_ok=True)      # 바탕화면 아이콘도 진짜 바탕화면 대신
     monkeypatch.setenv("KAFA_DESKTOP", str(home / "Desktop"))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)   # 시험이 진짜 클로드 API 를 부르지 않게
+    monkeypatch.setenv("KAFA_NO_UPDATE", "1")                 # 시험이 이 저장소를 업데이트(git merge)하지 않게
     monkeypatch.setattr(run_cli, "SETTINGS", home / ".kafa" / "run.json")
     monkeypatch.setattr(run_cli, "DEFAULT_INBOX", home / "kafa-inbox")
     monkeypatch.setattr(run_cli, "DEFAULT_OUT", home / "kafa-out")

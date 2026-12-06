@@ -49,6 +49,7 @@ kafa/
     recommender.py    Recommender(LLM 우선/시드 폴백), build_recommender, 자가 시딩
     type_seed.py      처리 전 전표의 유형(카과/일반) 추천 — 같은 수임처·같은 가맹점 처리 이력만
     host_picks.py     운영용 Claude 추천 — 특징 서명 단위 질문지↔답지(_ai/), 이력 다음 순위, 시험·채점
+                      수임처 지시(clients.yaml prompt)가 있으면 그 수임처 몫으로 따로 묻고(id@범위, note=가린 지시) 그 수임처에만 적용
     claude_auto.py    프로그램 처리하기의 클로드 자동 묻기(API) — 질문지 그대로 보내 구조화 출력으로 답, 같은 검증(merge_answers).
                       키는 ~/.kafa/claude_api_key(이 PC 에만), 설정 rules.yaml recommend.auto
     office_prior.py   사무실 전체 이력(다른 수임처가 같은 업종을 처리한 계정) — 기본 off, kafa-ask prior 로 측정 후 켬
@@ -63,6 +64,8 @@ kafa/
   run_cli.py          kafa-run — 수집→속성→처리를 한 명령으로(설정은 ~/.kafa/run.json)
   desk.py, desk_cli.py  아버님 PC(Windows)용 kafa-desk — 처리하기(엑셀 답지·클로드 질문 파일) /
                       업로드본 만들기(답지 → 업로드본, 답은 처리 이력으로 학습). 쓰는 법 docs/desk.md
+  update.py           자동 업데이트(CD) — CI 가 테스트 통과 커밋을 stable 로 올리면, 프로그램이 켜질 때 받아 적용(앞으로 감기 ·
+                      바뀐 패키지만 설치). 고친 파일 · 개발 브랜치 · 오프라인이면 건드리지 않음. 설정 config/update.yaml
   app.py              kafa 프로그램 실행기(kafa-app — Windows 에선 콘솔 없는 kafa-app.exe, 바탕화면 'kafa 세무').
                       Edge 앱 창으로 열고, 이미 떠 있으면 창만 다시, 창을 닫으면 스스로 끔. 배치 파일 없음.
                       바탕화면 아이콘은 kafa-desk setup 이 만든다(아이콘 kafa/screen/kafa.ico ← tools/make_icon.py)
@@ -96,6 +99,7 @@ config/
   lookup/statements.yaml  카드사 이용내역 헤더 문구 별칭(카드사마다 다름)
   lookup/pg_sites.yaml    대행사별 되찾기 경로·관문(PG API 불가 — 소비자 조회 페이지)
   links.yaml          프로그램 화면의 바로가기(위하고 — 브라우저로 열기만, 로그인은 사람이)
+  update.yaml         자동 업데이트(배포본 브랜치 stable · 켜기 전에 확인)
   clients.yaml        수임처 속성 기본값만 — 실제 수임처별 값은 레포 밖 ~/.kafa/clients.yaml(kafa-clients)
   fetch/wehago.yaml   감독형 수집 화면 selector(실화면 보고 보정 필요 — 추측 금지)
 tests/                단위·통합 테스트(합성 데이터만) — 룰·추천·입출력·파이프라인·대사

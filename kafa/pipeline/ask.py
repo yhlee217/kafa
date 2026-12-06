@@ -31,6 +31,8 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
     from kafa.recommend.host_picks import (
         QuestionSet,
         account_catalog,
+        clean_note,
+        client_scope,
         load_picks,
         merge_answers,
         write_questions,
@@ -56,7 +58,10 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
                     ctx.rows, client_type=ctx.ctype, seed=ctx.seed,
                     recommender=ctx.recommender, dup=ctx.dup, profile=ctx.profile,
                     type_index=ctx.type_index, config_dir=config_dir)
-                qs.add(classified, picks, config_dir=config_dir)
+                prompt = str((ctx.profile or {}).get("prompt") or "").strip()
+                qs.add(classified, picks, config_dir=config_dir,
+                       scope=client_scope(ctx.client, prompt) if prompt else None,
+                       note=clean_note(prompt, ctx.client) if prompt else "")
                 if on_file is not None:
                     on_file(f.relative_to(inbox).as_posix(), ctx, classified)
             except Exception as e:  # noqa: BLE001 — 파일별 격리(처리 단계에서 다시 걸린다)
