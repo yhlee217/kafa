@@ -101,7 +101,9 @@ cd C:\dev\kafa
 - **실제 세무 자료는 이 PC 에 두지 않는다.** 원본은 아버님 PC(와 지금은 아드님 맥의 처리 이력)에만 있다.
   꼭 써야 하면 **저장소 폴더(`C:\dev\kafa`) 밖**에 둔다 — `.gitignore` 가 엑셀은 막지만 `.db` 는 막지 않는다.
 - 작업은 브랜치에서 하고 PR 로 올린다. 첫 push 때 GitHub 로그인 창이 한 번 뜬다.
-- 업데이트는 `git pull`. `pyproject.toml` 이 바뀌었으면 3번의 `pip install -e ".[dev]"` 도 다시 — **kafa 프로그램을 먼저
+- 업데이트는 `git pull`. (kafa-app 은 켜질 때 `stable` 배포본을 받아 앞으로 감기를 한다 — main 이고 고친 파일이 없을 때만.
+  개발 브랜치 · 고친 파일이 있으면 건드리지 않는다. 시험(pytest)은 KAFA_NO_UPDATE 로 끈다.)
+- 패키지: `pyproject.toml` 이 바뀌었으면 3번의 `pip install -e ".[dev]"` 도 다시 — **kafa 프로그램을 먼저
   끈다**(`taskkill /im kafa-app.exe /f`). 켜진 채로 하면 `kafa-app.exe` 를 바꾸지 못해 "다른 프로세스가 파일을 사용 중"
   오류가 나고, 되돌리기까지 실패하면 `kafa-app.exe` 가 없어진다 — 끄고 다시 설치하면 돌아온다.
 - Claude Code 로 개발하려면 `C:\dev\kafa` 폴더를 연다 — `CLAUDE.md` 의 보안 원칙이 자동으로 적용된다.

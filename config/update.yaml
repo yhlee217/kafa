@@ -1,0 +1,8 @@
+# 프로그램 자동 업데이트(kafa/update.py, decisions 2026-12-06).
+# CI 가 main 의 테스트(우분투 · Windows)를 통과한 커밋을 stable 브랜치로 올린다(.github/workflows/ci.yml promote).
+# kafa 프로그램은 켜질 때 stable 에 새 커밋이 있으면 받아서 적용한 뒤 켠다. 아래 경우엔 건드리지 않는다:
+#   - git 으로 받은 설치가 아님 · 고친 파일이 있음(개발 중) · main/stable 이 아닌 브랜치 · 인터넷이 안 됨
+enabled: true
+remote: origin
+branch: stable
+fetch_timeout: 20          # 초 — 인터넷이 느리면 업데이트 없이 켠다

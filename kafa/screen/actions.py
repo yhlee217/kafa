@@ -931,3 +931,40 @@ def pg_file_remove(ctx) -> dict:
                                  ensure_ascii=False, indent=1), encoding="utf-8")
     ctx.pg_file = None
     return {"ok": True}
+
+
+# ── 버전 · 업데이트(CI 를 통과한 배포본 — kafa/update.py) ──
+
+def _updater(ctx):
+    import kafa.update as default
+    return ctx.updater or default
+
+
+def app_state(ctx) -> dict:
+    from dataclasses import asdict
+    up = _updater(ctx)
+    info = ctx.update_info
+    return {"version": up.version(), "update": asdict(info) if info is not None else None,
+            "last": up.last_update(_paths(ctx).base), "can_restart": ctx.restart is not None}
+
+
+def update_check(ctx) -> dict:
+    from dataclasses import asdict
+    info = _updater(ctx).check()
+    ctx.update_info = info
+    return asdict(info)
+
+
+def update_apply(ctx) -> dict:
+    """배포본을 받아 적용한다. kafa-app 으로 켰으면 프로그램을 다시 시작한다(창은 그대로 — 화면이 다시 붙는다)."""
+    from dataclasses import asdict
+    up = _updater(ctx)
+    info = up.apply()
+    up.record(_paths(ctx).base, info)
+    ctx.update_info = info
+    if info.state == "failed":
+        raise ActionError(info.reason)
+    restart = info.state == "updated" and ctx.restart is not None
+    if restart:
+        ctx.restart()
+    return {**asdict(info), "restart": restart}

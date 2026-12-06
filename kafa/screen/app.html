@@ -369,7 +369,46 @@ function renderNav() {
     el("div", { class: "nav-foot" },
       el("button", { class: "nav-a", type: "button", onclick: () => { const on = document.documentElement.classList.toggle("big"); store.set("kafa-big", on); } }, "글자 크기 바꾸기"),
       el("button", { class: "nav-a", type: "button", onclick: () => openFolder("base") }, "kafa 폴더 열기"),
-      ov.base ? el("p", { class: "path", text: ov.base }) : null));
+      ov.base ? el("p", { class: "path", text: ov.base }) : null,
+      versionLine()));
+}
+// ── 버전 · 업데이트(CI 를 통과한 배포본 — 켜질 때 자동, 켜져 있는 동안은 '업데이트 확인') ──
+function versionLine() {
+  const a = S.app;
+  if (!a || !a.version || !a.version.commit) return null;
+  return el("p", { class: "path", style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
+    `버전 ${a.version.commit} · ${a.version.date}`,
+    el("button", { class: "link", type: "button", style: "font-size:1em", text: "업데이트 확인", onclick: checkUpdate }));
+}
+async function loadApp() {
+  try { S.app = await api("/api/app"); } catch (e) { S.app = null; return; }
+  renderNav();
+  const u = S.app.update;
+  const seenKey = "kafa-update-seen:" + (S.app.version && S.app.version.commit);
+  let seen = false;
+  try { seen = !!sessionStorage.getItem(seenKey); } catch (e) { /* 저장소를 못 쓰면 매번 보인다 */ }
+  if (u && u.state === "updated" && !seen) {      // 켜질 때 업데이트했으면 한 번 알린다
+    try { sessionStorage.setItem(seenKey, "1"); } catch (e) { /* 그냥 다시 보인다 */ }
+    banner("info", `kafa 를 새 버전으로 업데이트했습니다 (${u.subjects.length}가지)`, u.subjects.slice(0, 8));
+  }
+}
+async function checkUpdate() {
+  let c;
+  try { c = await api("/api/update-check", {}); } catch (e) { banner("bad", e.message); return; }
+  if (c.state === "uptodate") return banner("info", "최신 버전입니다.");
+  if (c.state !== "available") return banner("bad", "업데이트를 확인하지 못했습니다", [c.reason]);
+  if (!await askOk("새 버전이 있습니다", `바뀐 것 ${c.behind}가지: ${c.subjects.slice(0, 5).join(" · ")}${c.subjects.length > 5 ? " …" : ""}`, "업데이트하고 다시 시작")) return;
+  await saveNow();
+  let r;
+  try { r = await api("/api/update-apply", {}); } catch (e) { banner("bad", e.message); return; }
+  if (!r.restart) return banner("info", r.state === "updated" ? "업데이트했습니다. 창을 닫았다 다시 열면 적용됩니다." : (r.reason || "업데이트할 것이 없습니다."));
+  veil(el("h2", { text: "다시 시작하는 중…" }), el("p", { text: "새 버전으로 프로그램을 다시 띄우고 있습니다. 잠시만 기다려 주세요." }));
+  await new Promise((ok) => setTimeout(ok, 1500));
+  for (let i = 0; i < 60; i++) {                              // 새 프로그램이 뜨면 화면을 다시 읽는다
+    try { const p = await fetch("/api/ping"); if (p.ok) { location.reload(); return; } } catch (e) { /* 아직 */ }
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+  banner("bad", "다시 시작하지 못했습니다. 창을 닫았다 바탕화면 아이콘으로 다시 열어 주세요.");
 }
 async function refreshOverview() {
   try { S.ov = await api("/api/overview"); } catch (e) { /* 메뉴 숫자만 못 그린다 */ }
@@ -390,7 +429,8 @@ async function go(route) {
   } catch (e) { banner("bad", e.message); }
   refreshOverview();
 }
-window.addEventListener("hashchange", () => { if (S.skipHash) { S.skipHash = false; return; } go(location.hash.slice(1) || "home"); });
+window.addEventListener("hashchange", () => { if (S.skipHash) { S.skipHash = false; return; } go(location.hash.slice(1) || "home");
+loadApp(); });
 
 // ── 공통 작업: 처리하기 · 업로드본 만들기 ──
 function veil(...kids) { const v = el("div", { class: "veil", role: "dialog", "aria-modal": "true" }, el("div", { class: "box" }, ...kids)); document.body.append(v); return v; }

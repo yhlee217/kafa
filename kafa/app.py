@@ -1,12 +1,14 @@
 """kafa 프로그램 실행기 — 바탕화면 아이콘이 부르는 것(콘솔 창·배치 파일 없음).
 
-    kafa-app [--base 폴더] [--port 8765] [--no-window]
+    kafa-app [--base 폴더] [--port 8765] [--no-window] [--no-update]
     kafa-app --make-shortcut          바탕화면에 'kafa 세무' 아이콘을 만든다(Windows)
 
 - 이미 떠 있으면(같은 포트에 kafa 가 있으면) 새로 띄우지 않고 창만 다시 연다.
 - 창은 Edge(없으면 Chrome)의 앱 창 모드로 연다 — 주소창 없는 프로그램 창. 둘 다 없으면 기본 브라우저.
 - 창을 닫으면 화면의 신호(/api/ping)가 끊기고, 잠시 뒤 프로그램이 스스로 꺼진다.
 - 콘솔이 없으니 문제는 kafa 폴더의 _내부/kafa-app.log 에 남긴다(거래처 이름은 쓰지 않는다).
+- 켜질 때 배포본(CI 를 통과한 stable)에 새 버전이 있으면 받아 적용한 뒤 켠다(kafa/update.py).
+  켜져 있는 동안 화면의 '업데이트'를 누르면 받아서 프로그램을 다시 시작한다(창은 그대로).
 
 [project.gui-scripts] 의 kafa-app 은 Windows 에서 콘솔 없이 뜨는 kafa-app.exe 가 된다.
 """
@@ -85,11 +87,23 @@ def _setup_log(base: Path) -> None:
             lg.addHandler(handler)
 
 
+def spawn_again(base: Path, port: int) -> None:
+    """업데이트 뒤 다시 시작 — 창은 열어 두고(화면이 다시 붙는다) 프로그램만 새로 띄운다. 콘솔 창 없이."""
+    flags = 0
+    if sys.platform.startswith("win"):
+        flags = 0x00000008 | 0x00000200 | 0x08000000   # DETACHED_PROCESS · NEW_PROCESS_GROUP · NO_WINDOW
+    subprocess.Popen([sys.executable, "-m", "kafa.app", "--base", str(base), "--port", str(port),
+                      "--no-window", "--no-update"], creationflags=flags, close_fds=True)
+
+
 def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open_window,
-        idle: float = IDLE_SECONDS, first: float = FIRST_SECONDS, ready=None) -> int:
-    """프로그램을 띄우고 창이 닫혀 끝날 때까지 돈다."""
+        idle: float = IDLE_SECONDS, first: float = FIRST_SECONDS, ready=None,
+        update: bool = True, updater=None, spawn=spawn_again) -> int:
+    """프로그램을 띄우고 창이 닫혀 끝날 때까지 돈다.
+
+    update: 켜기 전에 배포본(stable)을 받아 적용(updater 는 시험용으로 바꿔 끼운다 — 기본 kafa.update).
+    """
     from kafa.desk import base_dir
-    from kafa.screen.server import make_server
 
     base = base_dir(base)
     _setup_log(base)
@@ -99,11 +113,27 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
         if window:
             opener(f"http://127.0.0.1:{port}/")
         return 0
+    import kafa.update as default_updater
+    updater = updater or default_updater
+    started_update = None
+    if update:
+        started_update = updater.apply()
+        log.info("업데이트: %s %s", started_update.state, started_update.reason)
+        updater.record(base, started_update)
+    from kafa.screen.server import make_server        # 업데이트한 코드로 화면을 띄운다
     try:
         srv = make_server(base, port=port)
     except OSError:                       # 다른 프로그램이 그 포트를 쓰고 있다 — 빈 포트로
         srv = make_server(base, port=0)
     ctx = srv.kafa_ctx
+    ctx.updater = updater
+    ctx.update_info = started_update
+    restart = {"wanted": False}
+
+    def want_restart():
+        restart["wanted"] = True
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+    ctx.restart = want_restart
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     log.info("시작 %s", url)
 
@@ -126,6 +156,9 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
         pass
     finally:
         srv.server_close()
+    if restart["wanted"]:
+        log.info("업데이트 — 다시 시작")
+        spawn(base, srv.server_address[1])
     return 0
 
 
@@ -274,6 +307,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", default=None, help="kafa 폴더(기본: 홈 폴더의 kafa)")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--no-window", action="store_true", help="창을 열지 않는다(시험용)")
+    ap.add_argument("--no-update", action="store_true", help="켜기 전에 업데이트하지 않는다")
     ap.add_argument("--make-shortcut", action="store_true", help="바탕화면 아이콘 만들기(Windows)")
     args = ap.parse_args(argv)
     if args.make_shortcut:
@@ -283,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
         except (SystemExit, OSError, RuntimeError) as e:     # RuntimeError: ShortcutError
             tell(f"바탕화면 아이콘을 만들지 못했습니다.\n{e}", error=True)
             return 1
-    return run(args.base, port=args.port, window=not args.no_window)
+    return run(args.base, port=args.port, window=not args.no_window, update=not args.no_update)
 
 
 def tell(message: str, *, error: bool = False, box=None) -> None:

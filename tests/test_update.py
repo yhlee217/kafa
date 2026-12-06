@@ -1,0 +1,121 @@
+"""자동 업데이트 — 임시 git 저장소로: 배포본(stable)에 새 커밋 → 확인 · 적용(앞으로 감기) · 바뀐 패키지만 설치 ·
+건드리지 않는 경우(고친 파일 · 개발 브랜치 · git 아님 · 꺼짐) · 화면(버전 · 확인 · 적용 → 다시 시작)."""
+import subprocess
+import threading
+
+import pytest
+
+from kafa import update as up
+
+ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
+       "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+PYPROJECT = '[project]\nname = "x"\ndependencies = ["a>=1"]\n'
+
+
+@pytest.fixture
+def repos(tmp_path, monkeypatch):
+    monkeypatch.delenv("KAFA_NO_UPDATE", raising=False)
+    for k, v in ENV.items():
+        monkeypatch.setenv(k, v)
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], capture_output=True, check=True)
+    dev = tmp_path / "dev"                                    # 개발 쪽(병합 · CI 가 stable 로 올리는 곳)
+    subprocess.run(["git", "clone", "-q", str(origin), str(dev)], check=True)
+    (dev / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
+    (dev / "app.txt").write_text("v1", encoding="utf-8")
+    git(dev, "checkout", "-q", "-b", "main")
+    git(dev, "add", "-A")
+    git(dev, "commit", "-q", "-m", "첫 버전")
+    git(dev, "push", "-q", "origin", "main", "main:stable")
+    pc = tmp_path / "pc"                                      # 아버님 PC 설치(git clone)
+    subprocess.run(["git", "clone", "-q", str(origin), str(pc)], check=True)
+    return dev, pc
+
+
+def release(dev, msg, *, deps=None):
+    (dev / "app.txt").write_text(msg, encoding="utf-8")
+    if deps:
+        (dev / "pyproject.toml").write_text(PYPROJECT.replace('["a>=1"]', str(deps).replace("'", '"')), encoding="utf-8")
+    git(dev, "commit", "-q", "-am", msg)
+    git(dev, "push", "-q", "origin", "main", "main:stable")    # CI 통과 → stable 로 올림
+
+
+def test_check_and_apply_fast_forwards_and_installs_only_new_packages(repos):
+    dev, pc = repos
+    assert up.check(pc).state == "uptodate"
+    release(dev, "답지 칩 정리")
+    release(dev, "클로드 자동 묻기", deps=["a>=1", "b>=2"])
+    info = up.check(pc)
+    assert (info.state, info.behind) == ("available", 2) and info.subjects == ["클로드 자동 묻기", "답지 칩 정리"]
+    installed = []
+    info = up.apply(pc, pip=installed.extend)
+    assert info.state == "updated" and (pc / "app.txt").read_text(encoding="utf-8") == "클로드 자동 묻기"
+    assert installed == ["b>=2"] and info.deps_installed == ["b>=2"]      # kafa 자체는 다시 설치하지 않는다
+    assert up.check(pc).state == "uptodate" and up.version(pc)["commit"] == info.current
+
+
+def test_leaves_the_install_alone_when_it_should(repos, tmp_path, monkeypatch):
+    dev, pc = repos
+    release(dev, "새 버전")
+    (pc / "app.txt").write_text("고침", encoding="utf-8")                 # 고친 파일(개발 중)
+    assert up.apply(pc).state == "skip" and "고친 파일" in up.check(pc).reason
+    git(pc, "checkout", "-q", "--", "app.txt")
+    git(pc, "checkout", "-q", "-b", "claude/작업")
+    assert "개발 브랜치" in up.apply(pc).reason
+    git(pc, "checkout", "-q", "main")
+    assert up.check(tmp_path).reason == "git 으로 받은 설치가 아닙니다"
+    monkeypatch.setenv("KAFA_NO_UPDATE", "1")
+    assert up.check(pc).reason == "자동 업데이트가 꺼져 있습니다"
+    monkeypatch.delenv("KAFA_NO_UPDATE")
+    assert up.apply(pc).state == "updated"
+    base = tmp_path / "kafa"
+    up.record(base, up.UpdateInfo(state="updated", subjects=["새 버전"]))
+    assert up.last_update(base)["subjects"] == ["새 버전"]
+
+
+def test_screen_shows_version_and_restarts_after_update(tmp_path):
+    from kafa.app import run
+    from tests.test_app import _call
+
+    class FakeUpdater:
+        def __init__(self):
+            self.applied = 0
+
+        def version(self, root=None):
+            return {"commit": "abc1234", "date": "2026-12-06"}
+
+        def check(self, root=None, **kw):
+            return up.UpdateInfo(state="available", behind=1, subjects=["수임처 상세 화면"])
+
+        def apply(self, root=None, **kw):
+            self.applied += 1
+            return up.UpdateInfo(state="updated" if self.applied > 1 else "uptodate", subjects=["수임처 상세 화면"])
+
+        record = staticmethod(up.record)
+        last_update = staticmethod(up.last_update)
+
+    fake, spawned, urls = FakeUpdater(), [], []
+    th = threading.Thread(target=run, kwargs=dict(base=tmp_path / "kafa", port=0, window=False, ready=urls.append,
+                                                 updater=fake, spawn=lambda b, p: spawned.append((b, p))), daemon=True)
+    th.start()
+    for _ in range(100):
+        if urls:
+            break
+        threading.Event().wait(0.05)
+    url = urls[0].rstrip("/")
+    code, a = _call(url + "/api/app")
+    assert code == 200 and a["version"]["commit"] == "abc1234" and a["update"]["state"] == "uptodate" and a["can_restart"]
+    assert fake.applied == 1                                              # 켜질 때 한 번 업데이트
+    code, c = _call(url + "/api/update-check", {})
+    assert c["state"] == "available" and c["subjects"] == ["수임처 상세 화면"]
+    code, r = _call(url + "/api/update-apply", {})
+    assert code == 200 and r["state"] == "updated" and r["restart"]
+    th.join(timeout=10)
+    assert not th.is_alive() and spawned and spawned[0][0] == tmp_path / "kafa"    # 다시 시작(새 프로그램을 띄움)
+    assert up.last_update(tmp_path / "kafa")["subjects"] == ["수임처 상세 화면"]

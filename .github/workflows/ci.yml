@@ -2,6 +2,7 @@ name: CI
 
 # PR·main 푸시에서 pytest 실행. pull_request 이벤트는 PR 브랜치의 이 파일을 사용하므로
 # 브랜치에 추가하면 해당 PR부터 곧바로 검사가 돈다.
+# main 푸시에서 테스트가 모두 통과하면 promote 가 그 커밋을 stable(배포본)로 올린다 — kafa 프로그램이 자동 업데이트로 받는다.
 on:
   pull_request:
   push:
@@ -41,3 +42,24 @@ jobs:
           pip install -e ".[dev]"
       - name: Run tests
         run: python -m pytest -q
+
+  # 배포(CD): main 에 들어온 커밋이 모든 테스트(우분투 · Windows)를 통과하면 stable 로 올린다.
+  # kafa 프로그램(아버님 PC)은 켜질 때 stable 을 받아 적용한다(kafa/update.py, config/update.yaml).
+  promote:
+    name: promote to stable
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: promote-stable
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Move stable to this commit
+        run: |
+          git push origin "${GITHUB_SHA}:refs/heads/stable" --force
+          echo "stable → ${GITHUB_SHA}" >> "$GITHUB_STEP_SUMMARY"

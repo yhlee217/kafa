@@ -51,6 +51,9 @@ class Ctx:
     pg_kind: str = ""                  # 지금 작업을 시작한 칸(sheet · file · one)
     claude_client: object = None       # 테스트에서 클로드 API 대신 끼운다(실제는 등록한 키로 만든다)
     claude_last: dict = None           # 마지막 자동 묻기 결과(물은 수 · 답 · 토큰) — 화면에 보인다
+    updater: object = None             # 자동 업데이트(kafa.update — 시험에서는 바꿔 끼운다)
+    update_info: object = None         # 켜질 때 업데이트 결과(UpdateInfo)
+    restart: object = None             # 업데이트 뒤 다시 시작(kafa-app 이 넣는다 — 없으면 창을 닫았다 다시 연다)
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()
@@ -260,6 +263,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/pg": lambda: a.pg_state(ctx),
             "/api/pg-results": lambda: a.pg_results(ctx),
             "/api/links": lambda: a.links(ctx),
+            "/api/app": lambda: a.app_state(ctx),
             "/api/client": lambda: a.client_detail(ctx, q.get("client", "")),
             "/api/accounts": lambda: {"accounts": _accounts(ctx)},
             "/api/pg-file": lambda: a.pg_file_state(ctx),
@@ -275,7 +279,8 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/finish": lambda: run_finish(ctx),
              "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/discard-sheet": lambda: a.discard_sheet(ctx),
-             "/api/claude-auto": lambda: run_prepare(ctx, auto=True)}
+             "/api/claude-auto": lambda: run_prepare(ctx, auto=True),
+             "/api/update-apply": lambda: a.update_apply(ctx)}
     light = {"/api/folder": lambda: a.add_client_folder(ctx, body.get("client", "")),
              "/api/upload": lambda: a.save_upload(ctx, body.get("client", ""), body.get("filename", ""),
                                                   body.get("data", "")),
@@ -294,6 +299,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/claude-key-save": lambda: a.claude_key_save(ctx, body.get("key", "")),
              "/api/claude-key-remove": lambda: a.claude_key_remove(ctx),
              "/api/claude-key-test": lambda: a.claude_key_test(ctx),
+             "/api/update-check": lambda: a.update_check(ctx),
              "/api/pg-start": lambda: a.pg_start(ctx, body.get("keys")),
              "/api/pg-stop": lambda: a.pg_stop(ctx),
              "/api/pg-file-load": lambda: a.pg_file_load(ctx, body.get("filename", ""), body.get("data", ""),
