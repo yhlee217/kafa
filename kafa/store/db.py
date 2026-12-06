@@ -417,6 +417,11 @@ class VoucherStore:
                "WHERE 차변계정코드 IS NOT NULL AND skipped=0 GROUP BY 1")
         return {k: int(n) for k, n in self._conn.execute(sql)}
 
+    def client_ids(self) -> list[str]:
+        """처리 이력이 있는 수임처 이름들 — 프로그램 수임처 목록(폴더를 지워도 이력이 있으면 보이게)."""
+        return [r[0] for r in self._conn.execute(
+            "SELECT DISTINCT client_id FROM vouchers WHERE client_id IS NOT NULL AND client_id<>'' ORDER BY 1")]
+
     def has_client(self, client_id: str) -> bool:
         return self._conn.execute(
             "SELECT 1 FROM clients WHERE client_id=? UNION SELECT 1 FROM vouchers WHERE client_id=? LIMIT 1",

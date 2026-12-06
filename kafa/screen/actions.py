@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,7 +51,9 @@ def _waiting(folder: Path) -> list[Path]:
 # ── 홈 · 수임처 ──
 
 def clients_overview(ctx) -> list[dict]:
-    """수임처 목록 — 조사표에 있는 곳과 받은자료 폴더가 있는 곳을 합친다."""
+    """수임처 목록 — 조사표 · 기본 정보 · 받은자료 폴더 · 처리 이력 · 지금 전표 검토에 있는 곳을 합친다.
+    받은자료 폴더를 탐색기에서 지워도 다른 곳에 남아 있으면 목록에 남기고 'folder': False 로 알린다.
+    프로그램에서 '수임처 삭제'를 한 곳(휴지통에 있음)은 처리 이력 · 전표 검토만으로는 되살리지 않는다."""
     from kafa.config_loader import client_profile, load_clients
     paths = _paths(ctx)
     load_clients.cache_clear()
@@ -60,14 +63,15 @@ def clients_overview(ctx) -> list[dict]:
     from kafa.client_info import load_all as load_info
     infos = load_info()
     out = []
-    for name in sorted(registered | folders):
+    for name in sorted(registered | folders | set(infos) | (_traces(ctx) - _removed_clients(ctx))):
         prof = client_profile(name, ctx.config_dir)
         kind = "법인" if prof.get("client_type") == "corporate" else "개인"
         emp = "직원 있음" if prof.get("has_employees", True) else "직원 없음"
         out.append({"name": name, "registered": name in registered, "profile": f"{kind} · {emp}",
                     "kind": kind, "employees": emp.replace("직원 ", ""), "note": str(prof.get("note") or ""),
                     "bizno": (infos.get(name) or {}).get("bizno", ""), "engaged": (infos.get(name) or {}).get("engaged", ""),
-                    "waiting": len(_waiting(paths.inbox / name)), "cards": cards.get(name, 0)})
+                    "waiting": len(_waiting(paths.inbox / name)), "cards": cards.get(name, 0),
+                    "folder": name in folders})
     return out
 
 
@@ -867,8 +871,9 @@ def client_detail(ctx, name: str) -> dict:
     load_clients.cache_clear()
     registered = {str(k) for k in (load_clients(ctx.config_dir).get("clients") or {})}
     folder = _paths(ctx).inbox / _client_dir_name(name)
-    if name not in registered and not folder.is_dir():
-        raise ActionError("그 수임처를 찾지 못했습니다.")
+    if not name or (name not in registered and not folder.is_dir() and not _known_elsewhere(ctx, name)):
+        raise ActionError(f"'{name}' 수임처를 찾지 못했습니다 — 수임처 관리 목록에서 다시 골라 주세요."
+                          if name else "수임처를 골라 주세요.")
     prof = client_profile(name, ctx.config_dir)
     meal = prof.get("meal_account")
     meal_name = ""
@@ -892,7 +897,49 @@ def client_detail(ctx, name: str) -> dict:
             "has_employees": bool(prof.get("has_employees", True)), "note": str(prof.get("note") or ""),
             "meal_account": meal_name, "cargo_vehicle": bool(prof.get("cargo_vehicle")),
             "restaurant": bool(prof.get("restaurant")), "cards": masked_list(name),
-            "waiting": len(_waiting(folder))}
+            "waiting": len(_waiting(folder)), "folder_missing": not folder.is_dir()}
+
+
+def _traces(ctx) -> set[str]:
+    """처리 이력 · 지금 전표 검토에 이름이 남아 있는 수임처."""
+    names: set[str] = set()
+    db = _paths(ctx).internal / "kafa.db"
+    if db.exists():
+        from kafa.store.db import VoucherStore
+        with VoucherStore(db) as store:
+            names.update(store.client_ids())
+    from kafa.desk import find_sheet, read_sheet
+    sheet = find_sheet(_paths(ctx))
+    if sheet is not None:
+        try:
+            names.update(str(r.get("client") or "") for r in read_sheet(sheet))
+        except Exception:  # noqa: BLE001 — 전표 검토가 깨져도 목록은 그린다
+            pass
+    names.discard("")
+    return names
+
+
+def _removed_clients(ctx) -> set[str]:
+    """프로그램에서 삭제한 수임처 — 휴지통/수임처 의 '날짜시각_이름'(폴더) · '날짜시각_이름.yaml'."""
+    d = _paths(ctx).internal / TRASH / "수임처"
+    if not d.is_dir():
+        return set()
+    return {re.sub(r"^\d{8}-\d{6}_", "", p.name[:-5] if p.name.endswith(".yaml") else p.name) for p in d.iterdir()}
+
+
+def _known_elsewhere(ctx, name: str) -> bool:
+    """받은자료 폴더 · 조사표에는 없지만 기본 정보 · 처리 이력 · 지금 전표 검토에 남아 있는 수임처인가
+    (폴더를 탐색기에서 지운 경우) — 상세 화면은 열어 주고 '폴더 없음'을 알린다."""
+    from kafa.client_info import load_all as load_info
+    if name in load_info():
+        return True
+    db = _paths(ctx).internal / "kafa.db"
+    if db.exists():
+        from kafa.store.db import VoucherStore
+        with VoucherStore(db) as store:
+            if store.has_client(name):
+                return True
+    return _client_sheet_stats(ctx, name)["rows"] > 0
 
 
 def _client_sheet_stats(ctx, name: str) -> dict:
