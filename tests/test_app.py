@@ -211,17 +211,17 @@ def test_wehago_link_opens_in_the_browser(app, tmp_path):
 
 
 def test_removing_things_goes_to_the_trash(app, tmp_path):
-    """지우기 — 넣은 파일 · 답지 · 업로드본 · 수임처 · 대행사 조회 파일. 모두 _내부/지운것 으로 옮긴다."""
+    """삭제 — 넣은 파일 · 답지 · 업로드본 · 수임처 · 대행사 조회 파일. 모두 _내부/휴지통 으로 옮긴다."""
     import xlwt
     base, url, _, srv = app
-    trash = base / "_내부" / "지운것"
+    trash = base / "_내부" / "휴지통"
     data = base64.b64encode(_xlsx_bytes(tmp_path, [_todo()])).decode()
     for n in ("3월.xlsx", "4월.xlsx", "5월.xlsx"):
         _call(url + "/api/upload", {"client": "고객A", "filename": n, "data": data})
     assert _call(url + "/api/remove-file", {"client": "고객A", "filename": "3월.xlsx"})[0] == 200
     assert len(list((trash / "받은자료" / "고객A").glob("*_3월.xlsx"))) == 1
     code, r = _call(url + "/api/remove-client", {"client": "고객A"})
-    assert code == 400 and "먼저 빼" in r["error"]                         # 넣은 파일이 있으면 수임처를 못 지운다
+    assert code == 400 and "먼저 삭제" in r["error"]                         # 넣은 파일이 있으면 수임처를 못 지운다
     code, r = _call(url + "/api/remove-all-files", {"client": "고객A"})
     assert code == 200 and r["removed"] == 2 and not list((base / "1_받은자료" / "고객A").glob("*.xlsx"))
 
@@ -261,7 +261,7 @@ def test_removing_things_goes_to_the_trash(app, tmp_path):
     names = [c["name"] for c in _call(url + "/api/clients")[1]["clients"]]
     assert "가나상사" not in names and "다라식당" in names
     kept = list((trash / "수임처").glob("*.yaml"))
-    assert kept and "9410" not in kept[0].read_text(encoding="utf-8")         # 카드번호는 지운것에도 남기지 않는다
+    assert kept and "9410" not in kept[0].read_text(encoding="utf-8")         # 카드번호는 휴지통에도 남기지 않는다
     assert _call(url + "/api/remove-client", {"client": "없는곳"})[0] == 400
 
     # 대행사 조회 파일 지우기

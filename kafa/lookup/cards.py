@@ -25,9 +25,9 @@ def normalize_number(text: str) -> str:
     raw = re.sub(r"[\s\-]", "", str(text or ""))
     raw = raw.replace("●", "*").replace("x", "*").replace("X", "*")
     if not re.fullmatch(r"[0-9*]{15,16}", raw):
-        raise CardError("카드번호는 15~16자리로 넣어 주세요(모르는 가운데 자리는 * 로).")
+        raise CardError("카드번호는 15~16자리로 입력해 주세요(모르는 가운데 자리는 * 로).")
     if "*" in raw[:6] or "*" in raw[-4:]:
-        raise CardError("앞 6자리와 뒤 4자리는 숫자로 넣어 주세요.")
+        raise CardError("앞 6자리와 뒤 4자리는 숫자로 입력해 주세요.")
     return raw
 
 
@@ -78,7 +78,7 @@ def add_card(client: str, number: str, label: str = "") -> dict:
     cards = load_cards()
     items = cards.setdefault(client, [])
     if any(i["number"] == num for i in items):
-        raise CardError("이미 넣은 카드입니다.")
+        raise CardError("이미 등록된 카드입니다.")
     items.append({"number": num, "label": str(label or "").strip()[:30]})
     save_cards(cards)
     return {"masked": mask(num), "label": items[-1]["label"], "full": is_full(num)}

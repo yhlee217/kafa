@@ -127,11 +127,11 @@ def save_upload(ctx, client: str, filename: str, data_b64: str) -> dict:
     return {"ok": True, "client": folder.name, "file": dest.name}
 
 
-TRASH = "지운것"
+TRASH = "휴지통"
 
 
 def _trash(ctx, sub: str = "") -> Path:
-    """지운 것은 바로 없애지 않고 _내부/지운것/ 으로 옮긴다(되살리려면 거기서 꺼낸다)."""
+    """삭제한 것은 바로 없애지 않고 _내부/휴지통/ 으로 옮긴다(복원은 거기서 원래 자리로 옮기면 된다)."""
     d = _paths(ctx).internal / TRASH / sub
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -151,7 +151,7 @@ def _to_trash(ctx, src: Path, sub: str = "") -> Path:
 
 
 def remove_waiting(ctx, client: str, filename: str) -> dict:
-    """잘못 넣은 파일 빼기 — 아직 처리하지 않은(받은자료에 있는) 파일만. 지운것 폴더로 옮긴다."""
+    """잘못 넣은 파일 삭제 — 아직 처리하지 않은(받은자료에 있는) 파일만. 휴지통으로 옮긴다."""
     paths = _paths(ctx)
     folder = paths.inbox / _client_dir_name(client)
     target = folder / Path(str(filename or "")).name
@@ -162,7 +162,7 @@ def remove_waiting(ctx, client: str, filename: str) -> dict:
 
 
 def remove_all_waiting(ctx, client: str) -> dict:
-    """그 수임처에 넣은(아직 처리 안 한) 파일을 모두 뺀다."""
+    """그 수임처에 넣은(아직 처리 안 한) 파일을 모두 삭제한다."""
     paths = _paths(ctx)
     folder = paths.inbox / _client_dir_name(client)
     files = _waiting(folder)
@@ -285,7 +285,7 @@ def list_uploads(ctx) -> list[dict]:
 
 
 def remove_upload(ctx, client: str, period: str, name: str) -> dict:
-    """만든 업로드본 지우기 — 같은 묶음(나눠진 part · 검토 리포트)을 함께 지운것 폴더로. 위하고 쪽은 그대로다."""
+    """만든 업로드본 삭제 — 같은 묶음(나눠진 part · 검토 리포트)을 함께 휴지통으로. 위하고 쪽은 그대로다."""
     paths = _paths(ctx)
     folder = paths.uploads
     for part in (client, period):
@@ -470,7 +470,7 @@ def _pg_dir(ctx) -> Path:
 
 
 def _one_card(number: str) -> list[dict]:
-    """화면에서 바로 친 카드번호 — 이번 조회에만 쓰고 저장하지 않는다."""
+    """화면에서 직접 입력한 카드번호 — 이번 조회에만 쓰고 저장하지 않는다."""
     from kafa.lookup.cards import CardError, normalize_number
     try:
         return [{"number": normalize_number(number)}]
@@ -535,7 +535,7 @@ def pg_file_start(ctx, client: str = "", number: str = "") -> dict:
     client = str(client or "").strip()
     cards = _one_card(number) if str(number or "").strip() else None
     if cards is None and not client:
-        raise ActionError("카드번호를 꺼낼 수임처를 고르거나, 카드번호를 넣어 주세요.")
+        raise ActionError("카드가 등록된 수임처를 고르거나 카드번호를 입력해 주세요.")
     base = _paths(ctx).base
     done = load_results(base)
     for t in f["targets"]:
@@ -572,7 +572,7 @@ def pg_file_export(ctx) -> dict:
 
 
 def pg_sites(ctx) -> dict:
-    """한 건 조회 화면의 고를 것 — 조회기가 있는 대행사와, 카드번호를 넣어 둔 수임처."""
+    """한 건 조회 화면의 고를 것 — 조회기가 있는 대행사와, 카드가 등록된 수임처."""
     from kafa.config_loader import load_pg_sites
     from kafa.lookup.cards import load_cards, masked_list
     from kafa.lookup.stage2 import PG_PAGE
@@ -606,7 +606,7 @@ def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index
     except ValueError:
         amt = 0
     if len(day) != 10 or amt <= 0:
-        raise ActionError("결제일과 금액(원)을 넣어 주세요.")
+        raise ActionError("결제일과 금액(원)을 입력해 주세요.")
     client = str(client or "").strip()
     if str(number or "").strip():
         cards = _one_card(number)
@@ -619,7 +619,7 @@ def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index
     elif client:
         cards = None
     else:
-        raise ActionError("수임처의 카드를 고르거나 카드번호를 넣어 주세요.")
+        raise ActionError("수임처의 카드를 고르거나 카드번호를 입력해 주세요.")
     ctx.pg_one_n = getattr(ctx, "pg_one_n", 0) + 1
     t = Target(key=f"한건#{ctx.pg_one_n}", file="", row=0, client=client, date=day, amount=amt,
                vendor=str(site), site=info["창구"], driver=str(info["driver"]), auto=bool(info.get("자동")))
@@ -654,7 +654,7 @@ def _pg_message(ctx, kind: str) -> str:
 # ── 답지 버리기 · 수임처 지우기 · 대행사 조회 파일 지우기 ──
 
 def discard_sheet(ctx) -> dict:
-    """지금 답지를 버린다(지운것 폴더로). 넣은 파일은 그대로라 '처리하기'로 다시 만든다."""
+    """지금 답지를 삭제한다(휴지통으로). 넣은 파일은 그대로라 '처리하기'로 다시 만든다."""
     from kafa.desk import find_sheet
     sheet = find_sheet(_paths(ctx))
     if sheet is None:
@@ -665,7 +665,7 @@ def discard_sheet(ctx) -> dict:
 
 def remove_client(ctx, name: str) -> dict:
     """수임처를 목록에서 뺀다 — 받은자료 폴더(비어 있어야 한다) · 조사표 속성 · 카드번호.
-    처리 이력(kafa.db)은 남긴다. 조사표 속성은 지운것 폴더에 남겨 되살릴 수 있게 한다."""
+    처리 이력(kafa.db)은 남긴다. 조사표 속성은 휴지통에 남겨 복원할 수 있게 한다."""
     import yaml
 
     from kafa.clients import load_yaml_profiles
@@ -675,7 +675,7 @@ def remove_client(ctx, name: str) -> dict:
     name = str(name or "").strip()
     folder = _paths(ctx).inbox / _client_dir_name(name)
     if folder.is_dir() and any(f.is_file() for f in folder.rglob("*")):
-        raise ActionError("받은자료 폴더에 파일이 있습니다. '자료 넣기'에서 먼저 빼 주세요.")
+        raise ActionError("받은자료 폴더에 파일이 있습니다. '자료 넣기'에서 먼저 삭제해 주세요.")
     out = local_clients_path()
     defaults, profiles = load_yaml_profiles(out)
     removed = []
@@ -687,7 +687,7 @@ def remove_client(ctx, name: str) -> dict:
         removed.append("조사표 속성")
     cards = load_cards()
     if cards.pop(name, None) is not None:
-        save_cards(cards)                                # 카드번호는 지운것 폴더에 남기지 않는다
+        save_cards(cards)                                # 카드번호는 휴지통에 남기지 않는다
         removed.append("카드번호")
     if folder.is_dir():
         shutil.rmtree(folder)
@@ -699,14 +699,14 @@ def remove_client(ctx, name: str) -> dict:
 
 
 def pg_file_remove(ctx) -> dict:
-    """대행사 조회에 넣은 파일과 그 결과 엑셀 · 조회 기록을 지운다(파일은 지운것 폴더로)."""
+    """대행사 조회에 넣은 파일과 그 결과 엑셀 · 조회 기록을 삭제한다(파일은 휴지통으로)."""
     from kafa.lookup.pg_auto import store_path
     from kafa.lookup.pg_file import result_path
     f = ctx.pg_file
     if not f:
         raise ActionError("넣은 파일이 없습니다.")
     if ctx.pg_job and ctx.pg_job.running and getattr(ctx, "pg_kind", "") == "file":
-        raise ActionError("조회하는 중입니다. 멈춘 뒤 지워 주세요.")
+        raise ActionError("조회하는 중입니다. 멈춘 뒤 삭제해 주세요.")
     base = _paths(ctx).base
     for p in (_pg_dir(ctx) / "받은파일" / f["name"], result_path(base, f["name"])):
         if p.is_file():

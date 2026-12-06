@@ -1,7 +1,7 @@
 """kafa-lookup try — 대행사 조회 한 건 시험(개발 PC · 첫 실사용 전 점검).
 
 본인 카드로 실제 결제한 대행사 건 하나를 그 대행사 조회 화면에서 찾아본다. 카드번호는 화면에 보이지 않게
-입력받고(또는 --client 로 넣어 둔 카드), 결과는 '읽었나'만 찍는다(--show 면 가게 · 상품 이름도).
+입력받고(또는 --client 로 등록된 카드), 결과는 '읽었나'만 찍는다(--show 면 가게 · 상품 이름도).
 결과 화면은 이름 · 숫자를 가린 구조로 찍고 _내부/pg_debug 에 남긴다 — 그대로 아드님/클로드에게 보내도 된다.
 조회 결과를 읽는 자리(config/lookup/pg_sites.yaml auto_lookup)를 실제 화면에 맞추는 데 쓴다.
 """
@@ -39,7 +39,7 @@ def main_try(args, *, ask_secret=getpass.getpass, session_factory=None, drivers=
     if args.client:
         cards = [c["number"] for c in candidates(args.client) if driver.can_use(c["number"])]
         if not cards:
-            _say(f"그 수임처에 {site['창구']} 조회에 쓸 카드번호가 없습니다(프로그램 '수임처'에서 넣기).")
+            _say(f"그 수임처에 {site['창구']} 조회에 쓸 카드번호가 없습니다(프로그램 '수임처'에서 등록).")
             return 2
     else:
         try:
