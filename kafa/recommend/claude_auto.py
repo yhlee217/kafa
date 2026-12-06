@@ -123,6 +123,7 @@ def system_prompt() -> str:
         "- confidence 는 0~1 로 솔직하게 적는다. 0.5 미만은 적용되지 않는다.\n"
         "- why 는 한국어 한 줄 근거(업종 · 품명 근거).\n"
         "- 모든 질문에 하나씩, 질문의 id 를 그대로 써서 답한다.\n"
+        "- 질문에 note 가 있으면 담당자가 그 수임처에 대해 적은 지시다. 그 질문에 한해 판단 기준보다 먼저 따른다.\n"
         + (f"\n판단 기준(담당자 확인):\n{rules}\n" if rules else "")
     )
 
@@ -165,7 +166,8 @@ def _final_text(response) -> str:
 
 def _ask_chunk(client, cfg: dict, accounts: list, questions: list) -> tuple[list, object]:
     payload = {"accounts": accounts,
-               "questions": [{k: q.get(k, "") for k in ("id", "업태", "종목", "품명", "유형")} for q in questions]}
+               "questions": [{**{k: q.get(k, "") for k in ("id", "업태", "종목", "품명", "유형")},
+                              **({"note": q["note"]} if q.get("note") else {})} for q in questions]}
     request = dict(
         model=cfg["model"],
         max_tokens=cfg["max_tokens"],
@@ -252,3 +254,28 @@ def test_key(key: str | None = None, *, client=None, config_dir: str | None = No
     except anthropic.APIStatusError as e:
         raise ClaudeKeyError(f"클로드 쪽 오류({e.status_code}) — 잠시 뒤 다시 해 주세요.") from e
     return getattr(r, "model", cfg["model"])
+
+
+def summarize_note(note: str, *, client=None, config_dir: str | None = None) -> str:
+    """수임처 지시(이름 · 숫자는 이미 가린 글)를 한 줄로 요약 — 상세 화면에 보일 것. 실패하면 ClaudeKeyError."""
+    import anthropic
+    cfg = settings(config_dir)
+    if client is None:
+        k = load_key()
+        if not k:
+            raise ClaudeKeyError("클로드 API 키가 등록되지 않았습니다.")
+        client = _client(k)
+    try:
+        r = client.messages.create(
+            model=cfg["model"], max_tokens=1024, output_config={"effort": "low"},
+            system=("세무사 사무실 담당자가 수임처 한 곳의 카드 매입 분류 기준을 적은 메모를 한국어 한 줄(60자 안팎)로 "
+                    "요약한다. 어떤 결제를 어떤 계정으로 보는지 핵심만, 설명 없이 요약문만 쓴다."),
+            messages=[{"role": "user", "content": note}])
+    except anthropic.AuthenticationError as e:
+        raise ClaudeKeyError("API 키가 맞지 않습니다.") from e
+    except anthropic.APIError as e:
+        raise ClaudeKeyError(f"요약을 만들지 못했습니다({type(e).__name__}).") from e
+    if getattr(r, "stop_reason", "") == "refusal":
+        raise ClaudeKeyError("클로드가 요약하지 않았습니다.")
+    text = "".join(b.text for b in r.content if getattr(b, "type", "") == "text")
+    return " ".join(text.split())[:120]

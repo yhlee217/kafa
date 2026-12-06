@@ -285,6 +285,7 @@ def _post_routes(ctx: Ctx, body: dict):
                                                           body.get("name", "")),
              "/api/remove-client": lambda: a.remove_client(ctx, body.get("client", "")),
              "/api/client-save": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}),
+             "/api/client-prompt": lambda: a.client_prompt_save(ctx, body.get("client", ""), body.get("prompt", "")),
              "/api/client-add": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}, new=True),
              "/api/pg-file-remove": lambda: a.pg_file_remove(ctx),
              "/api/open": lambda: a.open_folder(ctx, body.get("what", ""), body.get("client", "")),

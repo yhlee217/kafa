@@ -781,13 +781,81 @@ def client_detail(ctx, name: str) -> dict:
     if meal:
         code, got = resolve_account_text(str(meal), ctx.config_dir)
         meal_name = got if code is not None else str(meal)
+    paths = _paths(ctx)
+    files = [{"name": p.name, "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M")}
+             for p in _waiting(folder)]
     return {"name": name, "registered": name in registered,
+            "prompt": str(prof.get("prompt") or ""), "prompt_summary": str(prof.get("prompt_summary") or ""),
+            "files": files, "sheet": _client_sheet_stats(ctx, name),
+            "uploads": [u for u in list_uploads(ctx) if u["client"] == folder.name],
+            "history": _client_history(paths, name),
             "client_type": prof.get("client_type") or "corporate",
             "type_by_name": prof.get("client_type_by") == "name",
             "has_employees": bool(prof.get("has_employees", True)), "note": str(prof.get("note") or ""),
             "meal_account": meal_name, "cargo_vehicle": bool(prof.get("cargo_vehicle")),
             "restaurant": bool(prof.get("restaurant")), "cards": masked_list(name),
             "waiting": len(_waiting(folder))}
+
+
+def _client_sheet_stats(ctx, name: str) -> dict:
+    """이번 답지에서 이 수임처 건 — 전체 · 골라야 함(계정 빈 칸) · 추천됨 · 올리지 않음."""
+    from kafa.desk import find_sheet, read_sheet
+    sheet = find_sheet(_paths(ctx))
+    out = {"rows": 0, "pick": 0, "reco": 0, "excl": 0}
+    if sheet is None:
+        return out
+    try:
+        rows = [r for r in read_sheet(sheet) if str(r.get("client") or "") == name]
+    except Exception:  # noqa: BLE001 — 답지가 깨져도 상세 화면은 그린다
+        return out
+    for r in rows:
+        out["rows"] += 1
+        if str(r.get("exclude") or "").strip():
+            out["excl"] += 1
+        elif r.get("chosen"):
+            out["reco"] += 1
+        else:
+            out["pick"] += 1
+    return out
+
+
+def _client_history(paths, name: str) -> dict:
+    from kafa.store.db import VoucherStore
+    db = paths.internal / "kafa.db"
+    if not db.exists():
+        return {"vouchers": 0, "periods": 0, "latest": "", "father": 0}
+    with VoucherStore(db) as store:
+        return store.client_summary(name)
+
+
+def client_prompt_save(ctx, name: str, prompt: str) -> dict:
+    """수임처 지시(원문)를 저장하고 AI 요약을 만든다. 클로드에게는 이름 · 숫자를 가린 글만 간다.
+    키가 없거나 요약이 안 되면 앞부분을 요약 대신 보인다."""
+    from kafa.clients_cli import _save
+    from kafa.config_loader import load_clients
+    from kafa.recommend.claude_auto import ClaudeKeyError, summarize_note
+    from kafa.recommend.host_picks import clean_note
+    name = str(name or "").strip()
+    client_detail(ctx, name)                                   # 없는 수임처면 여기서 멈춘다
+    out, defaults, profiles = _client_store()
+    prof = dict(profiles.get(name) or {})
+    text = str(prompt or "").strip()[:1000]
+    note_msg = ""
+    if text:
+        prof["prompt"] = text
+        sent = clean_note(text, name)
+        try:
+            prof["prompt_summary"] = summarize_note(sent, client=ctx.claude_client, config_dir=ctx.config_dir)
+        except ClaudeKeyError as e:
+            prof["prompt_summary"] = sent[:60] + ("…" if len(sent) > 60 else "")
+            note_msg = f"AI 요약은 못 만들어 앞부분을 보입니다({e})"
+    else:
+        prof.pop("prompt", None)
+        prof.pop("prompt_summary", None)
+    profiles[name] = prof
+    _save(out, profiles, defaults)
+    load_clients.cache_clear()
+    return {**client_detail(ctx, name), "ok": True, "message": note_msg}
 
 
 def client_save(ctx, name: str, fields: dict, *, new: bool = False) -> dict:

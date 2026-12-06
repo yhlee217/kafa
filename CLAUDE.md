@@ -49,6 +49,7 @@ kafa/
     recommender.py    Recommender(LLM 우선/시드 폴백), build_recommender, 자가 시딩
     type_seed.py      처리 전 전표의 유형(카과/일반) 추천 — 같은 수임처·같은 가맹점 처리 이력만
     host_picks.py     운영용 Claude 추천 — 특징 서명 단위 질문지↔답지(_ai/), 이력 다음 순위, 시험·채점
+                      수임처 지시(clients.yaml prompt)가 있으면 그 수임처 몫으로 따로 묻고(id@범위, note=가린 지시) 그 수임처에만 적용
     claude_auto.py    프로그램 처리하기의 클로드 자동 묻기(API) — 질문지 그대로 보내 구조화 출력으로 답, 같은 검증(merge_answers).
                       키는 ~/.kafa/claude_api_key(이 PC 에만), 설정 rules.yaml recommend.auto
     office_prior.py   사무실 전체 이력(다른 수임처가 같은 업종을 처리한 계정) — 기본 off, kafa-ask prior 로 측정 후 켬

@@ -416,6 +416,15 @@ class VoucherStore:
                "WHERE 차변계정코드 IS NOT NULL AND skipped=0 GROUP BY 1")
         return {k: int(n) for k, n in self._conn.execute(sql)}
 
+    def client_summary(self, client_id: str) -> dict:
+        """수임처 한 곳의 처리 이력 요약(수치 · 기간만) — 프로그램 수임처 상세 화면."""
+        row = self._conn.execute(
+            "SELECT COUNT(*), COUNT(DISTINCT period), MAX(period), "
+            "COALESCE(SUM(확정출처 IN (?,?)),0) FROM vouchers WHERE client_id=?",
+            (*FATHER_SOURCES, client_id)).fetchone()
+        return {"vouchers": int(row[0] or 0), "periods": int(row[1] or 0), "latest": row[2] or "",
+                "father": int(row[3] or 0)}
+
     def board_rows(self) -> list[dict]:
         """고객별 집계(진행 현황 보드용). 값은 모두 비-PII 수치/기간."""
         sql = (
