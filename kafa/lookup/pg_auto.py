@@ -61,6 +61,7 @@ class Target:
     driver: str        # toss / danal / inicis / nicepay
     auto: bool
     memo: str = ""
+    card_hint: str = ""   # 이용내역의 카드 뒤 4자리 — 맞는 카드부터 넣어 본다
 
 
 def targets_from_sheet(rows: list[dict], *, config_dir: str | None = None,
@@ -405,6 +406,9 @@ class LookupJob:
     session_factory: object = BrowserSession
     on_found: object = None            # (target, rec) → 답지 메모 적기 등
     config_dir: str | None = None
+    cards: list | None = None          # 주면 모든 건에 이 카드들만(한 번 쓰고 버리는 번호 — 저장하지 않는다)
+    save: bool = True                  # False 면 결과를 _내부/pg_lookup.json 에 남기지 않는다(한 건 조회)
+    on_done: object = None             # (job) → 끝난 뒤(결과 엑셀 쓰기 등)
     state: dict = field(default_factory=dict)
     message: str = ""
     running: bool = False
@@ -433,7 +437,10 @@ class LookupJob:
                         self.message = "멈췄습니다"
                         break
                     driver = self.drivers.get(t.driver)
-                    cards = [c for c in candidates(t.client) if driver and driver.can_use(c["number"])]
+                    pool = self.cards if self.cards is not None else candidates(t.client)
+                    cards = [c for c in pool if driver and driver.can_use(c["number"])]
+                    if t.card_hint:                    # 이용내역의 카드 뒤 4자리와 맞는 카드부터
+                        cards.sort(key=lambda c: not c["number"].endswith(t.card_hint))
                     if not cards:
                         self._set(t.key, status=NEED_CARD, note="이 수임처의 카드번호가 없습니다('수임처'에서 넣기)")
                         continue
@@ -447,9 +454,14 @@ class LookupJob:
                                           should_stop=lambda: self.stop)
                         except Exception as e:  # noqa: BLE001 — 화면이 바뀌었거나 막혔다
                             out = Outcome(FAILED, note=f"조회 화면에서 문제({type(e).__name__}) — 창을 보고 확인")
+                        try:
+                            shown = _all_text(page)
+                        except Exception:  # noqa: BLE001
+                            shown = ""
+                        self._set(t.key, skeleton=masked_skeleton(shown)[:4000])
                         if out.status in (CHECK, FAILED):
                             try:
-                                save_debug(self.base, t, _all_text(page))
+                                save_debug(self.base, t, shown)
                             except Exception:  # noqa: BLE001
                                 pass
                         if out.status == NONE:
@@ -457,16 +469,17 @@ class LookupJob:
                             page.close()
                             continue                  # 다른 카드로
                         final = out
-                        rec = save_result(self.base, t, out, mask(c["number"]))
+                        rec = self._record(t, out, mask(c["number"]))
                         if out.status == FOUND and self.on_found:
                             self.on_found(t, rec)
                         if out.status == FOUND:
                             page.close()              # 찾은 건은 창을 닫는다(확인 필요는 남겨 둔다)
                         break
                     if final is not None and final.status == NONE:
-                        save_result(self.base, t, final, "")
+                        self._record(t, final, "")
                     self._set(t.key, **({"status": final.status, "note": final.note,
-                                         "merchant": final.merchant, "product": final.product}
+                                         "merchant": final.merchant, "product": final.product,
+                                         "bizno": final.bizno}
                                         if final else {"status": FAILED}))
                 else:
                     self.message = "다 했습니다"
@@ -474,6 +487,18 @@ class LookupJob:
             self.message = str(e) if isinstance(e, RuntimeError) else f"조회를 시작하지 못했습니다({type(e).__name__})"
         finally:
             self.running = False
+            if self.on_done:
+                try:
+                    self.on_done(self)
+                except Exception:  # noqa: BLE001 — 결과 엑셀을 못 써도 조회 결과는 남아 있다
+                    pass
+
+    def _record(self, t, out, card_masked: str) -> dict:
+        if self.save:
+            return save_result(self.base, t, out, card_masked)
+        return {"status": out.status, "site": t.site, "date": t.date, "amount": t.amount,
+                "merchant": out.merchant, "product": out.product, "bizno": out.bizno,
+                "note": out.note, "card": card_masked}
 
     def start(self) -> threading.Thread:
         th = threading.Thread(target=self.run, daemon=True)
@@ -489,7 +514,7 @@ def target_dicts(targets, results: dict, job: LookupJob | None, card_counts: dic
         saved = results.get(t.key) or {}
         if saved and (saved.get("date") != t.date or saved.get("amount") != t.amount):
             saved = {}                               # 같은 칸에 다른 달 자료가 들어온 경우
-        d.update({k: saved.get(k, "") for k in ("status", "merchant", "product", "note", "card", "at")})
+        d.update({k: saved.get(k, "") for k in ("status", "merchant", "product", "bizno", "note", "card", "at")})
         if live.get(t.key):
             d.update({k: v for k, v in live[t.key].items() if v})
         d["status"] = d.get("status") or WAITING

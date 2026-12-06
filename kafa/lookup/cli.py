@@ -4,6 +4,7 @@
     kafa-lookup merge  <lookup_targets.csv> <이용내역 폴더|파일…> [-o 결과.csv]
     kafa-lookup stage2 <resolved.csv> [-o 조회목록.csv] [--min-amount N] [--top N]
     kafa-lookup ask    <targets.csv|resolved.csv> <낼 폴더>
+    kafa-lookup try    <대행사> <결제일> <금액> [--show]      대행사 조회 한 건 시험(카드번호는 가려서 입력)
 
 `plan` 은 무엇을 받아와야 하는지 의뢰서를 만들고, `merge` 는 받아온 이용내역을
 로컬에서 붙인다. 사이의 '카드사에서 받아오기'는 사람이 로그인하고 조수가 화면을
@@ -62,7 +63,20 @@ def main(argv: list[str] | None = None) -> int:
     ask.add_argument("out_dir")
     ask.add_argument("--config-dir")
 
+    one = sub.add_parser("try", help="대행사 조회 한 건 시험 — 본인 카드의 실제 결제로(Edge 창이 뜬다)")
+    one.add_argument("site", help="대행사 이름(토스페이먼츠 · 다날 · KG이니시스 · 나이스페이 …)")
+    one.add_argument("date", help="결제일 2026-12-01 또는 20261201")
+    one.add_argument("amount", type=int, help="결제 금액(원)")
+    one.add_argument("--client", help="카드번호를 입력하지 않고 이 수임처에 넣어 둔 카드로")
+    one.add_argument("--show", action="store_true", help="찾은 가게 · 상품 이름도 보여 준다(남에게 보낼 땐 빼고)")
+    one.add_argument("--base", help="kafa 폴더(가린 화면 구조를 _내부/pg_debug 에 남긴다)")
+    one.add_argument("--config-dir")
+
     args = ap.parse_args(argv)
+
+    if args.cmd == "try":
+        from kafa.lookup.pg_try import main_try
+        return main_try(args)
 
     if args.cmd == "plan":
         groups = ({g.strip() for g in args.groups.split(",") if g.strip()}

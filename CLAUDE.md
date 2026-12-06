@@ -65,12 +65,13 @@ kafa/
                       Edge 앱 창으로 열고, 이미 떠 있으면 창만 다시, 창을 닫으면 스스로 끔. 배치 파일 없음.
                       바탕화면 아이콘은 kafa-desk setup 이 만든다(아이콘 kafa/screen/kafa.ico ← tools/make_icon.py)
   screen/             프로그램 화면(표준 http.server, 127.0.0.1 전용) — 홈·자료 넣기·클로드 질문·답지·업로드본·
-                      조사표 가져오기(actions.py). 답지 저장소는 답지 엑셀 그대로
+                      조사표 가져오기(actions.py). 답지 저장소는 답지 엑셀 그대로. 글꼴 Pretendard(OFL)는 screen/fonts 에 함께
   lookup/             대행사 건 원본 결제내역 되찾기(의뢰서·이용내역 파싱·로컬 대조·수임처 자료요청서)
                       + CLI(kafa-lookup) — 프롬프트는 docs/cowork_lookup.md
                       pg_auto.py: 프로그램 '대행사 조회' — 카드번호+날짜+금액으로 PG 소비자 조회 화면(Playwright·Edge).
                       토스·다날 자동, 이니시스·나이스는 사람이 보안문자. 결과는 답지 메모에. cards.py: 카드번호
-                      ~/.kafa/cards.yaml(레포 밖, 가려서만 보임)
+                      ~/.kafa/cards.yaml(레포 밖, 가려서만 보임). pg_try.py: kafa-lookup try — 한 건 시험(본인 카드).
+                      pg_file.py: 파일로 한꺼번에(위하고 파일 · 카드사 이용내역 → 5_대행사조회/결과 엑셀)
   learn/              처리 이력 → 보류 규칙 추정(infer, 자동적용 금지·근거 제시) + CLI(kafa-learn)
                       type_check.py: 유형 기준표를 담당자가 정한 행과 맞춰 보기(건수만)
   store/              베이스 데이터 SQLite 누적(VoucherStore, 멱등 upsert) — 로컬 단일 원본.

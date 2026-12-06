@@ -1,0 +1,120 @@
+"""대행사 조회 — 파일로 한꺼번에. 위하고 신용카드 다운로드본이나 카드사 이용내역 엑셀을 넣으면
+그 안의 결제대행사 건(조회기가 있는 곳)을 모두 조회하고, 결과를 엑셀로 남긴다.
+
+- 위하고 다운로드본: 연도 · 일자 · 거래처 · 합계 칸(kafa/io_wehago/reader.py).
+- 카드사 이용내역: 헤더 문구는 config/lookup/statements.yaml(날짜 · 금액 · 가맹점 · 카드). 카드 칸에 뒤 4자리가
+  있으면 그 카드부터 넣어 본다.
+파일과 결과 엑셀은 kafa 폴더의 5_대행사조회/ 에만 둔다(이 PC 밖으로 나가지 않는다).
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+FOLDER = "5_대행사조회"
+
+
+class PgFileError(ValueError):
+    """화면에 그대로 보여 줄 말."""
+
+
+@dataclass
+class FileRow:
+    row: int
+    date: str           # YYYY-MM-DD
+    amount: int
+    vendor: str
+    card_hint: str = ""
+
+
+def _int(v) -> int:
+    try:
+        return int(Decimal(str(v).replace(",", "").strip() or "0"))
+    except (InvalidOperation, ValueError):
+        return 0
+
+
+def read_rows(path: Path, *, config_dir: str | None = None) -> tuple[list[FileRow], str]:
+    """파일 → (줄들, 어떤 파일로 읽었나). 둘 다 아니면 PgFileError."""
+    from kafa.io_wehago.reader import InputFormatError, read_download_xlsx
+    from kafa.lookup.pg_auto import _norm_date
+    from kafa.lookup.statements import read_statement
+    path = Path(path)
+    if path.suffix.lower() in (".xlsx", ".xls"):
+        try:
+            rows = read_download_xlsx(path)
+            return [FileRow(row=i + 1, date=_norm_date(f"{r.연도}-{r.일자}"), amount=_int(r.합계),
+                            vendor=r.거래처 or "") for i, r in enumerate(rows)], "위하고 신용카드 파일"
+        except InputFormatError:
+            pass
+        except Exception as e:  # noqa: BLE001 — 깨진 엑셀
+            raise PgFileError(f"파일을 읽지 못했습니다({type(e).__name__}).") from e
+    try:
+        rows = read_statement(path, config_dir=config_dir)
+    except ValueError as e:
+        raise PgFileError("위하고 신용카드 파일도, 카드사 이용내역도 아닌 것 같습니다 — 날짜 · 금액 · 가맹점 칸이 "
+                          "있는 엑셀을 넣어 주세요.") from e
+    out = []
+    for i, r in enumerate(rows):
+        digits = re.sub(r"[^0-9]", "", r.카드 or "")
+        out.append(FileRow(row=i + 1, date=r.날짜, amount=_int(r.금액), vendor=r.가맹점 or "",
+                           card_hint=digits[-4:] if len(digits) >= 4 else ""))
+    return out, "카드사 이용내역"
+
+
+def targets_from_rows(rows: list[FileRow], name: str, *, client: str = "",
+                      config_dir: str | None = None) -> list:
+    """조회기가 있는 대행사 건 — 금액 큰 순(환불 · 0원은 뺀다). 금액 하한은 두지 않는다(넣은 파일 전부)."""
+    from kafa.lookup.pg_auto import Target
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    out = []
+    for r in rows:
+        route, site = route_for(r.vendor, config_dir=config_dir)
+        if route != PG_PAGE or not site.get("driver") or r.amount <= 0 or len(r.date) != 10:
+            continue
+        out.append(Target(key=f"파일:{name}#{r.row}", file=name, row=r.row, client=client, date=r.date,
+                          amount=r.amount, vendor=r.vendor, site=site["창구"], driver=str(site["driver"]),
+                          auto=bool(site.get("자동")), card_hint=r.card_hint))
+    out.sort(key=lambda t: -t.amount)
+    return out
+
+
+def result_path(base: Path, name: str) -> Path:
+    return Path(base) / FOLDER / f"{Path(name).stem}_조회결과.xlsx"
+
+
+def write_results(base: Path, name: str, targets: list, results: dict, live: dict | None = None) -> Path:
+    """조회 결과 엑셀 — 원래 줄 · 결제일 · 대행사 · 금액 · 상태 · 찾은 가게 · 상품 · 사업자번호 · 카드(가림)."""
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+    live = live or {}
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "대행사 조회"
+    head = ["원래 줄", "결제일", "카드 내역의 이름", "대행사", "금액", "상태", "찾은 가게", "상품", "사업자번호",
+            "카드", "비고"]
+    ws.append(head)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+        c.fill = PatternFill("solid", fgColor="E1EFEC")
+    for t in sorted(targets, key=lambda x: x.row):
+        rec = dict(results.get(t.key) or {})
+        if rec and (rec.get("date") != t.date or rec.get("amount") != t.amount):
+            rec = {}
+        rec.update({k: v for k, v in (live.get(t.key) or {}).items() if v and k != "skeleton"})
+        ws.append([t.row, t.date, t.vendor, t.site, t.amount, rec.get("status") or "대기",
+                   rec.get("merchant", ""), rec.get("product", ""), rec.get("bizno", ""),
+                   rec.get("card", ""), rec.get("note", "")])
+        ws.cell(ws.max_row, 5).number_format = "#,##0"
+    for col, w in zip("ABCDEFGHIJK", (8, 11, 24, 14, 11, 10, 24, 28, 14, 21, 40)):
+        ws.column_dimensions[col].width = w
+    ws.freeze_panes = "A2"
+    out = result_path(base, name)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        wb.save(out)
+    except PermissionError as e:
+        raise PgFileError("결과 엑셀이 열려 있습니다. 닫은 뒤 다시 눌러 주세요.") from e
+    return out

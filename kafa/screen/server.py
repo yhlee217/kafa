@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from collections import Counter
@@ -44,6 +45,10 @@ class Ctx:
     pg_job: object = None              # 대행사 조회(kafa/lookup/pg_auto.py LookupJob)
     pg_session: object = None          # 테스트에서 브라우저 대신 끼운다
     pg_drivers: object = None
+    pg_file: dict = None               # 대행사 조회 '파일로 한꺼번에' — 넣은 파일과 고른 건
+    pg_one_key: str = ""               # 대행사 조회 '한 건' — 지금 보이는 건
+    pg_one_n: int = 0
+    pg_kind: str = ""                  # 지금 작업을 시작한 칸(sheet · file · one)
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()
@@ -242,6 +247,9 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/uploads": lambda: {"uploads": a.list_uploads(ctx)},
             "/api/pg": lambda: a.pg_state(ctx),
             "/api/pg-results": lambda: a.pg_results(ctx),
+            "/api/pg-file": lambda: a.pg_file_state(ctx),
+            "/api/pg-sites": lambda: a.pg_sites(ctx),
+            "/api/pg-one": lambda: a.pg_one_state(ctx),
             "/api/cards": lambda: a.cards_of(ctx, q.get("client", ""))}
 
 
@@ -259,6 +267,13 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/claude-answer": lambda: a.save_claude_answer(ctx, body.get("text", "")),
              "/api/pg-start": lambda: a.pg_start(ctx, body.get("keys")),
              "/api/pg-stop": lambda: a.pg_stop(ctx),
+             "/api/pg-file-load": lambda: a.pg_file_load(ctx, body.get("filename", ""), body.get("data", ""),
+                                                          body.get("client", "")),
+             "/api/pg-file-start": lambda: a.pg_file_start(ctx, body.get("client", ""), body.get("number", "")),
+             "/api/pg-file-export": lambda: a.pg_file_export(ctx),
+             "/api/pg-one-start": lambda: a.pg_one_start(ctx, body.get("site", ""), body.get("date", ""),
+                                                        body.get("amount", 0), body.get("client", ""),
+                                                        body.get("card_index"), body.get("number", "")),
              "/api/card-add": lambda: a.card_add(ctx, body.get("client", ""), body.get("number", ""),
                                                  body.get("label", "")),
              "/api/card-remove": lambda: a.card_remove(ctx, body.get("client", ""), body.get("index", -1))}
@@ -298,6 +313,12 @@ def make_handler(ctx: Ctx):
             url = urlsplit(self.path)
             if url.path in ("/", "/index.html"):
                 return self._send(200, _page(), "text/html; charset=utf-8")
+            if url.path.startswith("/fonts/"):      # 프로그램이 함께 주는 글꼴(Pretendard, OFL)만
+                name = url.path[len("/fonts/"):]
+                font = resources.files("kafa.screen").joinpath("fonts", name)
+                if re.fullmatch(r"[A-Za-z0-9.\-]+\.woff2", name) and font.is_file():
+                    return self._send(200, font.read_bytes(), "font/woff2")
+                return self._json(404, {"error": "없는 글꼴입니다."})
             if url.path == "/favicon.ico":         # 창 · 작업 표시줄 아이콘(바탕화면 아이콘과 같은 모양)
                 return self._send(200, resources.files("kafa.screen").joinpath("kafa.ico").read_bytes(),
                                   "image/x-icon")
