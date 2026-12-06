@@ -1046,7 +1046,7 @@ async function viewClient() {
     el("p", { class: "note", style: "margin:0", text: h.vouchers ? `${h.vouchers.toLocaleString()}건 · ${h.periods}개월 · 최근 ${h.latest} · 담당자가 정한 건 ${h.father.toLocaleString()}건` : "아직 처리 이력이 없습니다." }),
     el("div", {}, small("수임처 삭제", async () => {
       if (!await askOk("수임처 삭제", `${d.name} 을(를) 삭제합니다 — 받은자료 폴더${d.files.length ? `(처리 전 파일 ${d.files.length}개 포함)` : ""} · 조사표 속성 · 클로드 지시${d.cards.length ? ` · 카드번호 ${d.cards.length}장` : ""}. 처리 이력은 남습니다.`)) return;
-      try { const r = await api("/api/remove-client", { client: d.name }); banner("info", `${d.name}: ${r.removed.join(" · ")}을(를) 삭제했습니다.`); S.cSel = ""; store.set("kafa-client", ""); refreshOverview(); go("clients"); }
+      try { const r = await api("/api/remove-client", { client: d.name }); const what = r.removed.filter((x) => x !== "수임처 목록에서"); banner("info", what.length ? `${d.name}: ${what.join(" · ")}을(를) 삭제했습니다.` : `${d.name}을(를) 수임처 목록에서 뺐습니다.`, ["처리 이력은 남겨 둡니다(휴지통을 비워도 목록에 다시 나타나지 않습니다)."]); S.cSel = ""; store.set("kafa-client", ""); refreshOverview(); go("clients"); }
       catch (e) { banner("bad", e.message); } }, true)));
 
   const stat = (n, label) => el("div", {}, el("b", { text: n }), el("span", { text: label }));

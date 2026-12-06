@@ -64,6 +64,11 @@ CREATE TABLE IF NOT EXISTS vouchers (
     원유형        TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_vouchers_client_period ON vouchers(client_id, period);
+-- 프로그램에서 '수임처 삭제'를 한 곳 — 처리 이력은 남기므로, 이력만으로 수임처 목록에 되살아나지 않게(휴지통은 비울 수 있어 여기에 둔다)
+CREATE TABLE IF NOT EXISTS removed_clients (
+    client_id  TEXT PRIMARY KEY,
+    removed_at TEXT
+);
 CREATE TABLE IF NOT EXISTS runs (
     run_id     TEXT,
     started_at TEXT,
@@ -416,6 +421,17 @@ class VoucherStore:
         sql = ("SELECT COALESCE(확정출처,''), COUNT(*) FROM vouchers "
                "WHERE 차변계정코드 IS NOT NULL AND skipped=0 GROUP BY 1")
         return {k: int(n) for k, n in self._conn.execute(sql)}
+
+    def mark_removed(self, client_id: str) -> None:
+        self._conn.execute("INSERT OR REPLACE INTO removed_clients VALUES (?, datetime('now'))", (client_id,))
+        self._conn.commit()
+
+    def unmark_removed(self, client_id: str) -> None:
+        self._conn.execute("DELETE FROM removed_clients WHERE client_id=?", (client_id,))
+        self._conn.commit()
+
+    def removed_clients(self) -> set[str]:
+        return {r[0] for r in self._conn.execute("SELECT client_id FROM removed_clients")}
 
     def client_ids(self) -> list[str]:
         """처리 이력이 있는 수임처 이름들 — 프로그램 수임처 목록(폴더를 지워도 이력이 있으면 보이게)."""
