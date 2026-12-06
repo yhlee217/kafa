@@ -286,6 +286,17 @@ function header(title, sub, ...actions) {
     el("div", {}, el("h1", { text: title }), sub ? el("p", { class: "sub", text: sub }) : null),
     el("div", { class: "tools" }, ...actions));
 }
+function askOk(title, text, okLabel) {
+  // 지우기 전에 한 번 묻는다 — 지운 것은 '_내부\지운것' 폴더로 옮겨지니 되살릴 수 있다
+  return new Promise((done) => {
+    const close = (v) => { box.remove(); done(v); };
+    const box = veil(el("h2", { text: title }), el("p", { text }),
+      el("p", { class: "note", text: "지운 것은 kafa 폴더의 '_내부\\지운것' 으로 옮겨집니다. 되살리려면 거기서 꺼내세요." }),
+      el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "그만두기", onclick: () => close(false) }),
+        el("button", { class: "btn btn-pri", type: "button", style: "background:var(--bad)", text: okLabel || "지우기", onclick: () => close(true) })));
+    box.querySelector(".btn-sec").focus();
+  });
+}
 async function openWehago() {
   try { await api("/api/open-link", { what: "wehago" }); banner("info", "위하고를 브라우저로 엽니다 — 로그인은 직접 해 주세요."); }
   catch (e) { banner("bad", e.message); }
@@ -455,8 +466,12 @@ async function viewIntake() {
       el("td", {}, status, filesBox),
       el("td", { style: "text-align:right;white-space:nowrap" }, input,
         el("button", { class: "btn btn-pri btn-sm", type: "button", text: "파일 넣기", onclick: () => input.click() }), " ",
-        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "넣은 파일", onclick: () => showFiles(c, filesBox, status) }), " ",
+        c.waiting ? el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad)", text: "모두 빼기", onclick: async () => {
+          if (!await askOk(`${c.name} — 넣은 파일 모두 빼기`, `아직 처리하지 않은 파일 ${c.waiting}개를 뺍니다.`, "모두 빼기")) return;
+          try { const r = await api("/api/remove-all-files", { client: c.name }); banner("info", `${c.name}: 파일 ${r.removed}개를 뺐습니다.`); refreshOverview(); await viewIntake(); }
+          catch (e) { banner("bad", e.message); } } }) : null, " ",
         el("button", { class: "btn btn-sec btn-sm", type: "button", text: "폴더 열기", onclick: () => openFolder("client", c.name) })));
+    if (c.waiting) showFiles(c, filesBox, status);
     tr.addEventListener("dragover", (e) => { e.preventDefault(); tr.classList.add("drop-on"); });
     tr.addEventListener("dragleave", () => tr.classList.remove("drop-on"));
     tr.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); tr.classList.remove("drop-on"); upload(c, [...e.dataTransfer.files], status); });
@@ -482,6 +497,7 @@ async function viewIntake() {
     const { files } = await api("/api/files?client=" + encodeURIComponent(c.name));
     box.append(el("ul", { class: "files" }, files.length ? files.map((f) => el("li", {}, el("span", { text: `${f.name} · ${f.mtime}` }),
       el("button", { class: "link bad", type: "button", text: "빼기", onclick: async () => {
+        if (!await askOk("넣은 파일 빼기", `${c.name} — '${f.name}' 을(를) 뺍니다.`, "빼기")) return;
         try { await api("/api/remove-file", { client: c.name, filename: f.name }); c.waiting--; box.replaceChildren(); status.textContent = c.waiting ? `${c.waiting}개` : "없음"; showFiles(c, box, status); refreshOverview(); }
         catch (e) { banner("bad", e.message); }
       } }))) : el("li", { class: "note", text: "넣은 파일이 없습니다" })));
@@ -642,6 +658,9 @@ async function viewPgFile() {
       el("button", { class: "btn btn-sec btn-sm", type: "button", text: "결과 엑셀 저장", disabled: !st.targets.length,
         onclick: async () => { try { const r = await api("/api/pg-file-export", {}); banner("info", `결과 엑셀: 5_대행사조회\\${r.result}`); viewPg(); } catch (e) { banner("bad", e.message); } } }),
       el("button", { class: "btn btn-sec btn-sm", type: "button", text: "결과 폴더 열기", onclick: () => api("/api/open", { what: "pg" }) }),
+      el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad)", text: "파일 지우기", disabled: st.running, onclick: async () => {
+        if (!await askOk("대행사 조회 파일 지우기", `'${st.file}' 과(와) 그 조회 결과 엑셀 · 기록을 지웁니다.`)) return;
+        try { await api("/api/pg-file-remove", {}); banner("info", "파일을 지웠습니다."); viewPg(); } catch (e) { banner("bad", e.message); } } }),
       st.result ? el("span", { class: "note", text: `저장됨: ${st.result}` }) : null)) : null;
   const rows = st.targets.map((t) => el("tr", {},
     el("td", {}, el("span", { class: PGCLS[t.status] || "badge b-mute", text: t.status })),
@@ -720,7 +739,11 @@ async function viewUploads() {
     el("button", { class: "btn btn-sec", type: "button", text: "업로드본 폴더 열기", onclick: () => openFolder("uploads") }), wehagoBtn("btn-pri"));
   const rows = uploads.map((u) => el("tr", {}, el("td", { class: "vend", text: u.client }), el("td", { class: "num", text: u.period }),
     el("td", { text: u.name }), el("td", { class: "num", text: u.mtime }),
-    el("td", { style: "text-align:right" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "폴더 열기", onclick: () => openFolder("uploads") }))));
+    el("td", { style: "text-align:right;white-space:nowrap" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "폴더 열기", onclick: () => openFolder("uploads") }), " ",
+      el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad)", text: "지우기", onclick: async () => {
+        if (!await askOk("업로드본 지우기", `${u.client} ${u.period} — '${u.name}' (같이 만든 검토 리포트 포함)을 지웁니다. 위하고에 이미 올렸다면 위하고 쪽은 그대로입니다.`)) return;
+        try { await api("/api/remove-upload", { client: u.client, period: u.period, name: u.name }); banner("info", "업로드본을 지웠습니다."); refreshOverview(); viewUploads(); }
+        catch (e) { banner("bad", e.message); } } }))));
   $("view").replaceChildren(
     el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, ["수임처", "기간", "파일", "만든 때", ""].map((h) => el("th", { text: h })))),
@@ -747,12 +770,17 @@ async function viewClients() {
   const rows = clients.map((c) => el("tr", {}, el("td", { class: "vend", text: c.name }), el("td", {}, el("span", { class: "badge b-mute", text: c.profile })),
     el("td", { text: c.registered ? "있음" : "없음" }), el("td", { class: "num", text: c.waiting }),
     el("td", {}, el("button", { class: "btn btn-sec btn-sm", type: "button", text: c.cards ? `카드 ${c.cards}장` : "카드번호 넣기",
-      onclick: () => cardsDialog(c.name, viewClients) }))));
+      onclick: () => cardsDialog(c.name, viewClients) })),
+    el("td", { style: "text-align:right" }, el("button", { class: "link bad", type: "button", text: "수임처 지우기", onclick: async () => {
+      if (c.waiting) { banner("bad", `${c.name}: 넣은 파일 ${c.waiting}개가 있습니다. '자료 넣기'에서 먼저 빼 주세요.`); return; }
+      if (!await askOk("수임처 지우기", `${c.name} 을(를) 목록에서 뺍니다 — 받은자료 폴더 · 조사표 속성${c.cards ? ` · 카드번호 ${c.cards}장` : ""}. 처리 이력은 남습니다.`)) return;
+      try { const r = await api("/api/remove-client", { client: c.name }); banner("info", `${c.name}: ${r.removed.join(" · ")}을(를) 지웠습니다.`); refreshOverview(); viewClients(); }
+      catch (e) { banner("bad", e.message); } } }))));
   $("view").replaceChildren(
     el("div", { class: "toolbar" }, input, pick, el("span", { class: "note", text: "아버님이 채워 보내신 수임처 조사표 엑셀을 고르세요. 받은자료 폴더도 수임처마다 만들어집니다." })),
     el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
-      el("thead", {}, el("tr", {}, ["수임처", "구분", "조사표", "넣은 파일", "카드(대행사 조회용)"].map((h) => el("th", { text: h })))),
-      el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 5, class: "note", style: "padding:24px;text-align:center", text: "아직 수임처가 없습니다. 조사표를 가져오세요." })))))),
+      el("thead", {}, el("tr", {}, ["수임처", "구분", "조사표", "넣은 파일", "카드(대행사 조회용)", ""].map((h) => el("th", { text: h })))),
+      el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 6, class: "note", style: "padding:24px;text-align:center", text: "아직 수임처가 없습니다. 조사표를 가져오세요." })))))),
     el("p", { class: "note", text: "카드번호는 결제대행사 건 조회에만 쓰고 이 PC 에만 저장합니다. 식대 계정 · 화물차 · 음식점 표시는 아드님이 설정합니다." }));
 }
 
@@ -797,8 +825,14 @@ function renderDapji() {
       el("div", {}, el("button", { class: "btn btn-sec", type: "button", text: "자료 넣기", onclick: () => go("intake") }), " ", prepBtn())));
     return;
   }
+  const discard = el("button", { class: "btn btn-sec", type: "button", style: "color:var(--bad)", text: "답지 버리기", onclick: async () => {
+    const edited = S.rows.filter((r) => r.chosen || r.type_chosen || r.exclude || r.memo).length;
+    if (!await askOk("답지 버리기", `지금 답지를 버립니다${edited ? ` — 고친 칸이 있는 ${edited}건도 같이 사라집니다` : ""}. 넣은 파일은 그대로 있으니 '처리하기'로 새로 만들 수 있습니다.`, "답지 버리기")) return;
+    await saveNow();
+    try { await api("/api/discard-sheet", {}); S.sheet = null; banner("info", "답지를 버렸습니다. 파일을 고친 뒤 '처리하기'를 다시 누르세요."); refreshOverview(); go("home"); }
+    catch (e) { banner("bad", e.message); } } });
   header("답지", (period() ? period() + " · " : "") + "계정과 유형을 확인하고 틀린 것만 고르세요",
-    el("span", { class: "save", id: "save", "aria-live": "polite" }), prepBtn(), fin);
+    el("span", { class: "save", id: "save", "aria-live": "polite" }), discard, prepBtn(), fin);
   const shown = S.rows.filter(inClient);
   const done = shown.filter((r) => S.reviewed.has(r.key)).length;
   const pct = shown.length ? Math.round((done / shown.length) * 1000) / 10 : 0;

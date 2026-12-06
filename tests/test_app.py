@@ -208,3 +208,69 @@ def test_wehago_link_opens_in_the_browser(app, tmp_path):
     (cfg / "links.yaml").write_text("links:\n  x: {이름: 엑스, 주소: 'http://example.com'}\n", encoding="utf-8")
     with pytest.raises(ActionError):                                           # https 가 아니면 안 연다
         open_link(SimpleNamespace(config_dir=str(cfg), opener=opened.append), "x")
+
+
+def test_removing_things_goes_to_the_trash(app, tmp_path):
+    """지우기 — 넣은 파일 · 답지 · 업로드본 · 수임처 · 대행사 조회 파일. 모두 _내부/지운것 으로 옮긴다."""
+    import xlwt
+    base, url, _, srv = app
+    trash = base / "_내부" / "지운것"
+    data = base64.b64encode(_xlsx_bytes(tmp_path, [_todo()])).decode()
+    for n in ("3월.xlsx", "4월.xlsx", "5월.xlsx"):
+        _call(url + "/api/upload", {"client": "고객A", "filename": n, "data": data})
+    assert _call(url + "/api/remove-file", {"client": "고객A", "filename": "3월.xlsx"})[0] == 200
+    assert len(list((trash / "받은자료" / "고객A").glob("*_3월.xlsx"))) == 1
+    code, r = _call(url + "/api/remove-client", {"client": "고객A"})
+    assert code == 400 and "먼저 빼" in r["error"]                         # 넣은 파일이 있으면 수임처를 못 지운다
+    code, r = _call(url + "/api/remove-all-files", {"client": "고객A"})
+    assert code == 200 and r["removed"] == 2 and not list((base / "1_받은자료" / "고객A").glob("*.xlsx"))
+
+    # 답지 버리기
+    _call(url + "/api/upload", {"client": "고객A", "filename": "6월.xlsx", "data": data})
+    assert _call(url + "/api/prepare", {})[0] == 200
+    assert (base / "3_답지" / "답지.xlsx").exists()
+    assert _call(url + "/api/discard-sheet", {})[0] == 200
+    assert not (base / "3_답지" / "답지.xlsx").exists() and list((trash / "답지").glob("*_답지.xlsx"))
+    assert _call(url + "/api/discard-sheet", {})[0] == 400
+    assert (base / "1_받은자료" / "고객A" / "6월.xlsx").exists()             # 넣은 파일은 그대로
+
+    # 업로드본 지우기
+    _call(url + "/api/prepare", {})
+    assert _call(url + "/api/finish", {})[1]["ok"]
+    code, up = _call(url + "/api/uploads")
+    u = up["uploads"][0]
+    assert _call(url + "/api/remove-upload", {"client": "..", "period": "..", "name": u["name"]})[0] == 400
+    assert _call(url + "/api/remove-upload", {"client": u["client"], "period": u["period"], "name": "x.txt"})[0] == 400
+    code, r = _call(url + "/api/remove-upload", u)
+    assert code == 200 and r["removed"] >= 2                                   # .xls 와 검토 리포트를 같이
+    assert _call(url + "/api/uploads")[1]["uploads"] == [] and not (base / "4_업로드본" / u["client"]).exists()
+    assert list((trash / "업로드본" / u["client"] / u["period"]).glob("*_upload.xls"))
+
+    # 수임처 지우기 — 조사표 속성 · 카드번호 · 빈 받은자료 폴더(처리 이력은 남긴다)
+    p = tmp_path / "조사표.xls"
+    wb = xlwt.Workbook()
+    ws = wb.add_sheet("수임처")
+    for i, row in enumerate([["수임처 이름", "개인/법인", "직원 있나요?"], ["가나상사", "법인", "유"], ["다라식당", "개인", "무"]]):
+        for j, v in enumerate(row):
+            ws.write(i, j, v)
+    wb.save(str(p))
+    _call(url + "/api/import-survey", {"filename": "조사표.xls", "data": base64.b64encode(p.read_bytes()).decode()})
+    _call(url + "/api/card-add", {"client": "가나상사", "number": "9410000000001111", "label": ""})
+    code, r = _call(url + "/api/remove-client", {"client": "가나상사"})
+    assert code == 200 and r["removed"] == ["조사표 속성", "카드번호", "받은자료 폴더"]
+    names = [c["name"] for c in _call(url + "/api/clients")[1]["clients"]]
+    assert "가나상사" not in names and "다라식당" in names
+    kept = list((trash / "수임처").glob("*.yaml"))
+    assert kept and "9410" not in kept[0].read_text(encoding="utf-8")         # 카드번호는 지운것에도 남기지 않는다
+    assert _call(url + "/api/remove-client", {"client": "없는곳"})[0] == 400
+
+    # 대행사 조회 파일 지우기
+    rows = [_todo(vendor="토스페이먼츠")]
+    code, st = _call(url + "/api/pg-file-load", {"filename": "11월.xlsx", "data": base64.b64encode(_xlsx_bytes(tmp_path, rows)).decode()})
+    assert code == 200 and st["file"] == "11월.xlsx"
+    assert _call(url + "/api/pg-file-export", {})[0] == 200
+    assert _call(url + "/api/pg-file-remove", {})[0] == 200
+    assert _call(url + "/api/pg-file")[1]["file"] is None
+    assert not list((base / "5_대행사조회").rglob("*.xlsx")) and len(list((trash / "대행사조회").glob("*.xlsx"))) == 2
+    assert _call(url + "/api/pg-file-remove", {})[0] == 400
+    assert _call(url + "/api/open", {"what": "trash"})[0] == 200

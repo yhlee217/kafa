@@ -259,11 +259,17 @@ def _post_routes(ctx: Ctx, body: dict):
     heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
              "/api/prepare": lambda: run_prepare(ctx),
              "/api/finish": lambda: run_finish(ctx),
-             "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", ""))}
+             "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", "")),
+             "/api/discard-sheet": lambda: a.discard_sheet(ctx)}
     light = {"/api/folder": lambda: a.add_client_folder(ctx, body.get("client", "")),
              "/api/upload": lambda: a.save_upload(ctx, body.get("client", ""), body.get("filename", ""),
                                                   body.get("data", "")),
              "/api/remove-file": lambda: a.remove_waiting(ctx, body.get("client", ""), body.get("filename", "")),
+             "/api/remove-all-files": lambda: a.remove_all_waiting(ctx, body.get("client", "")),
+             "/api/remove-upload": lambda: a.remove_upload(ctx, body.get("client", ""), body.get("period", ""),
+                                                          body.get("name", "")),
+             "/api/remove-client": lambda: a.remove_client(ctx, body.get("client", "")),
+             "/api/pg-file-remove": lambda: a.pg_file_remove(ctx),
              "/api/open": lambda: a.open_folder(ctx, body.get("what", ""), body.get("client", "")),
              "/api/open-link": lambda: a.open_link(ctx, body.get("what", "")),
              "/api/claude-answer": lambda: a.save_claude_answer(ctx, body.get("text", "")),

@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -126,15 +127,48 @@ def save_upload(ctx, client: str, filename: str, data_b64: str) -> dict:
     return {"ok": True, "client": folder.name, "file": dest.name}
 
 
+TRASH = "지운것"
+
+
+def _trash(ctx, sub: str = "") -> Path:
+    """지운 것은 바로 없애지 않고 _내부/지운것/ 으로 옮긴다(되살리려면 거기서 꺼낸다)."""
+    d = _paths(ctx).internal / TRASH / sub
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _to_trash(ctx, src: Path, sub: str = "") -> Path:
+    dest = _trash(ctx, sub) / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{src.name}"
+    n = 2
+    while dest.exists():
+        dest = dest.with_name(f"{dest.stem}_{n}{dest.suffix}")
+        n += 1
+    try:
+        shutil.move(str(src), str(dest))
+    except PermissionError as e:
+        raise ActionError(f"'{src.name}' 이(가) 엑셀에서 열려 있습니다. 닫은 뒤 다시 눌러 주세요.") from e
+    return dest
+
+
 def remove_waiting(ctx, client: str, filename: str) -> dict:
-    """잘못 넣은 파일 빼기 — 아직 처리하지 않은(받은자료에 있는) 파일만."""
+    """잘못 넣은 파일 빼기 — 아직 처리하지 않은(받은자료에 있는) 파일만. 지운것 폴더로 옮긴다."""
     paths = _paths(ctx)
     folder = paths.inbox / _client_dir_name(client)
     target = folder / Path(str(filename or "")).name
     if target.parent != folder or not target.is_file() or target.suffix.lower() not in DATA_EXT:
         raise ActionError("그 파일을 찾지 못했습니다.")
-    target.unlink()
+    _to_trash(ctx, target, f"받은자료/{folder.name}")
     return {"ok": True}
+
+
+def remove_all_waiting(ctx, client: str) -> dict:
+    """그 수임처에 넣은(아직 처리 안 한) 파일을 모두 뺀다."""
+    paths = _paths(ctx)
+    folder = paths.inbox / _client_dir_name(client)
+    files = _waiting(folder)
+    for f in files:
+        _to_trash(ctx, f, f"받은자료/{folder.name}")
+    return {"ok": True, "removed": len(files)}
 
 
 def waiting_files(ctx, client: str) -> list[dict]:
@@ -159,7 +193,8 @@ def open_folder(ctx, what: str, client: str = "") -> dict:
     paths = _paths(ctx)
     from kafa.lookup.pg_file import FOLDER as PG_FOLDER
     folders = {"base": paths.base, "inbox": paths.inbox, "claude": paths.claude,
-               "sheets": paths.sheets, "uploads": paths.uploads, "pg": paths.base / PG_FOLDER}
+               "sheets": paths.sheets, "uploads": paths.uploads, "pg": paths.base / PG_FOLDER,
+               "trash": paths.internal / TRASH}
     if what == "client":
         target = paths.inbox / _client_dir_name(client)
         target.mkdir(parents=True, exist_ok=True)
@@ -247,6 +282,31 @@ def list_uploads(ctx) -> list[dict]:
                     "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M")})
     out.sort(key=lambda u: u["mtime"], reverse=True)
     return out
+
+
+def remove_upload(ctx, client: str, period: str, name: str) -> dict:
+    """만든 업로드본 지우기 — 같은 묶음(나눠진 part · 검토 리포트)을 함께 지운것 폴더로. 위하고 쪽은 그대로다."""
+    paths = _paths(ctx)
+    folder = paths.uploads
+    for part in (client, period):
+        if part:
+            folder = folder / Path(str(part)).name
+    name = Path(str(name or "")).name
+    target = folder / name
+    root = paths.uploads.resolve()
+    if (not name.lower().endswith(".xls") or not target.is_file()
+            or root not in target.resolve().parents):           # '..' 로 업로드본 폴더 밖을 못 가리킨다
+        raise ActionError("그 업로드본을 찾지 못했습니다.")
+    i = name.find("_upload")
+    prefix = name[:i + len("_upload")] if i >= 0 else Path(name).stem
+    group = sorted(f for f in folder.iterdir() if f.is_file() and f.name.startswith(prefix))
+    sub = "업로드본/" + "/".join(p for p in (Path(client).name, Path(period).name) if p)
+    for f in group:
+        _to_trash(ctx, f, sub)
+    while folder != paths.uploads and folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()                                   # 빈 달 · 수임처 폴더는 치운다
+        folder = folder.parent
+    return {"ok": True, "removed": len(group)}
 
 
 # ── 조사표 가져오기 ──
@@ -589,3 +649,76 @@ def _pg_message(ctx, kind: str) -> str:
     if getattr(ctx, "pg_kind", "") == kind:
         return job.message
     return "다른 조회가 진행 중입니다 — 끝난 뒤 시작할 수 있습니다." if job.running else ""
+
+
+# ── 답지 버리기 · 수임처 지우기 · 대행사 조회 파일 지우기 ──
+
+def discard_sheet(ctx) -> dict:
+    """지금 답지를 버린다(지운것 폴더로). 넣은 파일은 그대로라 '처리하기'로 다시 만든다."""
+    from kafa.desk import find_sheet
+    sheet = find_sheet(_paths(ctx))
+    if sheet is None:
+        raise ActionError("버릴 답지가 없습니다.")
+    dest = _to_trash(ctx, sheet, "답지")
+    return {"ok": True, "trash": dest.name}
+
+
+def remove_client(ctx, name: str) -> dict:
+    """수임처를 목록에서 뺀다 — 받은자료 폴더(비어 있어야 한다) · 조사표 속성 · 카드번호.
+    처리 이력(kafa.db)은 남긴다. 조사표 속성은 지운것 폴더에 남겨 되살릴 수 있게 한다."""
+    import yaml
+
+    from kafa.clients import load_yaml_profiles
+    from kafa.clients_cli import _save
+    from kafa.config_loader import load_clients, local_clients_path
+    from kafa.lookup.cards import load_cards, save_cards
+    name = str(name or "").strip()
+    folder = _paths(ctx).inbox / _client_dir_name(name)
+    if folder.is_dir() and any(f.is_file() for f in folder.rglob("*")):
+        raise ActionError("받은자료 폴더에 파일이 있습니다. '자료 넣기'에서 먼저 빼 주세요.")
+    out = local_clients_path()
+    defaults, profiles = load_yaml_profiles(out)
+    removed = []
+    if name in profiles:
+        keep = _trash(ctx, "수임처") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{folder.name}.yaml"
+        keep.write_text(yaml.safe_dump({"clients": {name: profiles.pop(name)}}, allow_unicode=True),
+                        encoding="utf-8")
+        _save(out, profiles, defaults)
+        removed.append("조사표 속성")
+    cards = load_cards()
+    if cards.pop(name, None) is not None:
+        save_cards(cards)                                # 카드번호는 지운것 폴더에 남기지 않는다
+        removed.append("카드번호")
+    if folder.is_dir():
+        shutil.rmtree(folder)
+        removed.append("받은자료 폴더")
+    if not removed:
+        raise ActionError("그 수임처를 찾지 못했습니다.")
+    load_clients.cache_clear()
+    return {"ok": True, "removed": removed}
+
+
+def pg_file_remove(ctx) -> dict:
+    """대행사 조회에 넣은 파일과 그 결과 엑셀 · 조회 기록을 지운다(파일은 지운것 폴더로)."""
+    from kafa.lookup.pg_auto import store_path
+    from kafa.lookup.pg_file import result_path
+    f = ctx.pg_file
+    if not f:
+        raise ActionError("넣은 파일이 없습니다.")
+    if ctx.pg_job and ctx.pg_job.running and getattr(ctx, "pg_kind", "") == "file":
+        raise ActionError("조회하는 중입니다. 멈춘 뒤 지워 주세요.")
+    base = _paths(ctx).base
+    for p in (_pg_dir(ctx) / "받은파일" / f["name"], result_path(base, f["name"])):
+        if p.is_file():
+            _to_trash(ctx, p, "대행사조회")
+    sp = store_path(base)
+    if sp.exists():
+        try:
+            data = json.loads(sp.read_text(encoding="utf-8"))
+        except ValueError:
+            data = {}
+        prefix = f"파일:{f['name']}#"
+        sp.write_text(json.dumps({k: v for k, v in data.items() if not k.startswith(prefix)},
+                                 ensure_ascii=False, indent=1), encoding="utf-8")
+    ctx.pg_file = None
+    return {"ok": True}
