@@ -5,7 +5,7 @@
 
 - 이미 떠 있으면(같은 포트에 kafa 가 있으면) 새로 띄우지 않고 창만 다시 연다.
 - 창은 Edge(없으면 Chrome)의 앱 창 모드로 연다 — 주소창 없는 프로그램 창. 둘 다 없으면 기본 브라우저.
-- 창을 닫으면 화면의 신호(/api/ping)가 끊기고, 잠시 뒤 프로그램이 스스로 꺼진다.
+- 창을 닫으면 화면의 신호(/api/ping)가 끊기고, 10분 뒤 프로그램이 스스로 꺼진다(절전에서 깨어나면 다시 기다린다).
 - 콘솔이 없으니 문제는 kafa 폴더의 _내부/kafa-app.log 에 남긴다(거래처 이름은 쓰지 않는다).
 - 켜질 때 배포본(CI 를 통과한 stable)에 새 버전이 있으면 받아 적용한 뒤 켠다(kafa/update.py).
   켜져 있는 동안 화면의 '업데이트'를 누르면 받아서 프로그램을 다시 시작한다(창은 그대로).
@@ -27,7 +27,7 @@ import webbrowser
 from pathlib import Path
 
 DEFAULT_PORT = 8765
-IDLE_SECONDS = 90          # 창을 닫은 뒤 이만큼 신호가 없으면 끈다
+IDLE_SECONDS = 600         # 창을 닫은 뒤 이만큼 신호가 없으면 끈다(절전 · 창 최소화로 신호가 늦어도 꺼지지 않게 넉넉히)
 FIRST_SECONDS = 600        # 창이 끝내 안 열려 신호가 한 번도 없으면 이만큼 뒤에 끈다
 SHORTCUT_NAME = "kafa 세무"
 
@@ -51,6 +51,11 @@ def should_stop(now: float, started: float, last_ping: float, *,
     if last_ping:
         return now - last_ping > idle
     return now - started > first
+
+
+def resumed_from_sleep(now: float, last_tick: float, step: float) -> bool:
+    """감시가 한참 멈췄다(컴퓨터가 잠들었다 깨어남) — 그동안 신호가 없던 건 창을 닫아서가 아니다."""
+    return now - last_tick > step * 6
 
 
 def _app_browsers() -> list[Path]:
@@ -138,9 +143,17 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
     log.info("시작 %s", url)
 
     def watchdog():
+        step = min(5.0, idle / 3)
+        last_tick = time.time()
         while True:
-            time.sleep(min(5.0, idle / 3))
-            if should_stop(time.time(), ctx.started, ctx.last_ping, idle=idle, first=first):
+            time.sleep(step)
+            now = time.time()
+            if resumed_from_sleep(now, last_tick, step) and ctx.last_ping:
+                # 컴퓨터가 잠들었다 깨어났다 — 그동안 신호가 없던 건 창을 닫아서가 아니다. 화면이 다시 신호를 보낼 시간을 준다
+                log.info("절전에서 깨어남 — 기다린다")
+                ctx.last_ping = now
+            last_tick = now
+            if should_stop(now, ctx.started, ctx.last_ping, idle=idle, first=first):
                 log.info("창이 닫혀 끝냄")
                 srv.shutdown()
                 return

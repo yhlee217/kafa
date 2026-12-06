@@ -281,11 +281,27 @@ function confNum(c) { const n = parseInt(String(c), 10); return isFinite(n) ? n 
 
 async function api(path, body) {
   const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Kafa": "1" }, body: JSON.stringify(body) };
-  const res = await fetch(path, opt);
+  let res;
+  try { res = await fetch(path, opt); }
+  catch (e) { programDown(); throw new Error("kafa 프로그램이 꺼져 있습니다."); }    // 'Failed to fetch' — 창만 남고 프로그램이 꺼짐
   let data = {};
   try { data = await res.json(); } catch (e) { data = { error: "응답을 읽지 못했습니다." }; }
   if (!res.ok && !data.errors) throw new Error(data.error || "문제가 생겼습니다.");
   return data;
+}
+// 프로그램이 꺼졌을 때(절전 뒤 · 강제 종료 · 다시 시작 실패): 알아듣게 알리고, 다시 켜지면 화면을 다시 읽는다
+function programDown() {
+  if (S.down) return;
+  S.down = true;
+  const v = veil(el("h2", { text: "kafa 프로그램이 꺼져 있습니다" }),
+    el("p", { text: "이 창은 남아 있지만 뒤에서 도는 프로그램이 꺼졌습니다. 바탕화면의 'kafa 세무' 아이콘을 눌러 다시 켜 주세요. 켜지면 이 화면이 저절로 다시 읽힙니다." }),
+    el("p", { class: "note", text: "고친 칸은 이미 답지 엑셀에 저장되어 있습니다." }),
+    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "창 닫기", onclick: () => window.close() })));
+  const poll = async () => {
+    try { const p = await fetch("/api/ping"); if (p.ok) { v.remove(); location.reload(); return; } } catch (e) { /* 아직 꺼져 있다 */ }
+    setTimeout(poll, 3000);
+  };
+  setTimeout(poll, 3000);
 }
 function banner(kind, title, items) {
   const wrap = $("banner-wrap");
@@ -1399,6 +1415,9 @@ window.addEventListener("beforeunload", (e) => { if (S.dirty.size) { saveNow(); 
 // 프로그램에 '아직 열려 있음'을 알린다 — 창을 닫으면 끊기고, 잠시 뒤 프로그램이 스스로 꺼진다
 function ping() { fetch("/api/ping").catch(() => {}); }
 ping(); setInterval(ping, 15000);
+// 창을 다시 보거나(최소화 · 절전에서 돌아옴) 키보드 · 마우스를 쓰면 바로 신호 — 프로그램이 창이 닫혔다고 오해하지 않게
+document.addEventListener("visibilitychange", () => { if (!document.hidden) ping(); });
+window.addEventListener("focus", ping);
 if (store.get("kafa-big", true)) document.documentElement.classList.add("big");
 go(location.hash.slice(1) || "home");
 </script>
