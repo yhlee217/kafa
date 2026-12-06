@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,28 @@ _DEFAULT_CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 
 # YAML 에서 미확정 자리표시자로 쓰는 문자열 (spec: TODO).
 TODO = "TODO"
+
+# 지금 처리 중인 수임처 — 있으면 계정표를 읽는 곳이 그 수임처 계정표(kafa/client_accounts.py)를 기본표에 겹친다.
+# 스레드(화면 서버의 요청)마다 따로다.
+_ACTIVE_CLIENT: ContextVar[str] = ContextVar("kafa_active_client", default="")
+
+
+def set_active_client(client: str | None):
+    return _ACTIVE_CLIENT.set(str(client or ""))
+
+
+def reset_active_client(token) -> None:
+    _ACTIVE_CLIENT.reset(token)
+
+
+@contextmanager
+def using_client(client: str | None):
+    """이 안에서는 그 수임처 계정표로 — 계정명 → 코드, 대변 쪽 코드, 목록, 검사 모두."""
+    token = set_active_client(client)
+    try:
+        yield
+    finally:
+        reset_active_client(token)
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -32,9 +56,38 @@ def load_rules(config_dir: str | None = None) -> dict[str, Any]:
     return _load_yaml(base / "rules.yaml")
 
 
-@lru_cache(maxsize=None)
+def account_chart_key() -> tuple[str, Any]:
+    """지금 쓰는 계정표의 열쇠(수임처, 계정표 파일 시각) — 계정표로 만든 것을 캐시할 때 함께 쓴다(수임처끼리 섞이지 않게)."""
+    client = _ACTIVE_CLIENT.get()
+    if not client:
+        return "", None
+    from kafa import client_accounts
+    st = client_accounts.stamp(client)
+    return (client, st) if st is not None else ("", None)
+
+
 def load_account_codes(config_dir: str | None = None) -> dict[str, int]:
-    """config/account_codes.yaml 의 계정명→코드 매핑 로드.
+    """계정명 → 코드. 처리 중인 수임처(using_client)가 계정표를 가졌으면 기본표에 겹친 표."""
+    base = _base_account_codes(config_dir)
+    client = _ACTIVE_CLIENT.get()
+    if not client:
+        return base
+    from kafa import client_accounts
+    st = client_accounts.stamp(client)
+    return base if st is None else _client_account_codes(config_dir, client, st)
+
+
+@lru_cache(maxsize=None)
+def _client_account_codes(config_dir: str | None, client: str, stamp) -> dict[str, int]:
+    from kafa import client_accounts
+    chart = client_accounts.load(client)
+    return _base_account_codes(config_dir) if chart is None else client_accounts.overlay_codes(
+        _base_account_codes(config_dir), chart)
+
+
+@lru_cache(maxsize=None)
+def _base_account_codes(config_dir: str | None = None) -> dict[str, int]:
+    """config/account_codes.yaml 의 계정명→코드 매핑 로드(기본표 — 수임처 계정표 없이).
 
     업로드 양식 '계정과목(참고용)' 시트 파싱분이 있으면 io_wehago.account_sheet
     에서 머지해 사용한다(현재는 시트 미확보 → 검증분만).
@@ -150,8 +203,29 @@ def same_client_by_name(client_id: str, clients: dict) -> str | None:
     return cands[0]
 
 
-@lru_cache(maxsize=None)
 def load_credit_side_codes(config_dir: str | None = None) -> frozenset[int]:
+    """대변 쪽 코드. 처리 중인 수임처가 SmartA 추출본(차대구분)을 가져왔으면 그 표를 겹친다."""
+    base = _base_credit_side_codes(config_dir)
+    client = _ACTIVE_CLIENT.get()
+    if not client:
+        return base
+    from kafa import client_accounts
+    chart = client_accounts.load(client)
+    return base if chart is None else client_accounts.overlay_credit(base, chart)
+
+
+def _clear_account_caches() -> None:
+    _base_account_codes.cache_clear()
+    _client_account_codes.cache_clear()
+    _base_credit_side_codes.cache_clear()
+
+
+load_account_codes.cache_clear = _clear_account_caches          # 예전처럼 load_account_codes.cache_clear() 로 비운다
+load_credit_side_codes.cache_clear = _clear_account_caches
+
+
+@lru_cache(maxsize=None)
+def _base_credit_side_codes(config_dir: str | None = None) -> frozenset[int]:
     """대변 계정 코드 집합(차대구분='대변'). 차변계정 추천 후보 제외에 쓴다.
 
     account_codes.yaml 의 `credit_side_codes` (위하고 계정과목 추출본의 차대구분 유래).

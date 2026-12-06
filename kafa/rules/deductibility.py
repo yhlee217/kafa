@@ -113,9 +113,15 @@ def resolve_deductibility(
                       note=f"국세청 값 미상: {nts_value!r} → 공제 기본")
 
 
-@lru_cache(maxsize=None)
 def _account_decisions(config_dir: str | None) -> dict[int, str]:
-    """계정코드 → '공제'/'불공제'. config `non_deductible.by_account` 의 말이 계정명에 들어 있으면."""
+    """계정코드 → '공제'/'불공제'. config `non_deductible.by_account` 의 말이 계정명에 들어 있으면.
+    수임처 계정표(이름이 다를 수 있다)마다 따로 캐시한다."""
+    from kafa.config_loader import account_chart_key
+    return _account_decisions_for(config_dir, *account_chart_key())
+
+
+@lru_cache(maxsize=None)
+def _account_decisions_for(config_dir: str | None, client: str, stamp) -> dict[int, str]:
     rules = (load_rules(config_dir).get("non_deductible") or {}).get("by_account") or {}
     out: dict[int, str] = {}
     for name, code in load_account_codes(config_dir).items():

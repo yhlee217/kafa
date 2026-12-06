@@ -378,6 +378,22 @@ def account_list(config_dir=None, usage: dict | None = None) -> list[str]:
     return [names[c] for c in used + rest]
 
 
+def sheet_accounts(config_dir=None, usage: dict | None = None, clients=()) -> list[str]:
+    """엑셀 전표 검토의 계정 목록 — 기본 목록 뒤에 수임처 계정표에만 있는 이름을 붙인다(한 엑셀에 여러 수임처가 있다).
+    수임처에 맞는지는 업로드본 만들기 · 화면 저장이 수임처마다 다시 본다."""
+    from kafa import client_accounts
+    from kafa.config_loader import using_client
+    out = account_list(config_dir, usage)
+    seen = set(out)
+    for client in client_accounts.clients_with_charts(clients):
+        with using_client(client):
+            for n in account_list(config_dir, usage):
+                if n not in seen:
+                    seen.add(n)
+                    out.append(n)
+    return out
+
+
 def _keep_father_edits(new: list[SheetRow], existing: list[dict]) -> int:
     """다시 만들 때 아버님이 이미 고친 칸은 살린다. 고치지 않은 추천은 새 추천으로 바꾼다."""
     old = {(e["file"], e["row"]): e for e in existing}
@@ -497,12 +513,14 @@ def prepare(base=None, *, config_dir: str | None = None) -> PrepareReport:
 
     paths = Paths(base_dir(base)).ensure()
     rep = PrepareReport(claude_notes=ingest_claude_answers(paths, config_dir=config_dir))
-    names = _names(config_dir)
     rows: list[SheetRow] = []
+    names_of: dict[str, dict] = {}
 
     def on_file(file_rel, ctx, classified):
         from kafa.dup_guard import SKIP_REASON
         rep.dup_skipped += sum(1 for c in classified if c.skip_reason == SKIP_REASON)
+        # 계정 이름은 그 수임처 계정표로(처리하기가 그 수임처를 처리 중일 때 불린다)
+        names = names_of.setdefault(ctx.client, _names(config_dir))
         for c in classified:
             r = sheet_row(ctx.client, file_rel, c, names)
             if r is not None:
@@ -529,7 +547,7 @@ def prepare(base=None, *, config_dir: str | None = None) -> PrepareReport:
         usage = db.account_usage()
     finally:
         db.close()
-    rep.sheet = write_sheet(paths.sheet, rows, account_list(config_dir, usage))
+    rep.sheet = write_sheet(paths.sheet, rows, sheet_accounts(config_dir, usage, {r.client for r in rows}))
     if old is not None and old != paths.sheet:
         try:
             old.unlink()                           # .xls · 옛 이름으로 있던 것 — 새 전표 검토로 대신한다
@@ -554,13 +572,15 @@ class FinishReport:
 
 def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
     from kafa.clients import resolve_account_text
+    from kafa.config_loader import using_client
     answers, errors, problems = {}, [], []
     labels = set(_type_labels(config_dir).values())
     for r in rows:
         exclude = r["exclude"].lower() in _EXCLUDE_WORDS
         name = ""
         if r["chosen"] and not exclude:
-            code, got = resolve_account_text(r["chosen"], config_dir)
+            with using_client(r.get("client")):                 # 그 수임처 계정표로 본다
+                code, got = resolve_account_text(r["chosen"], config_dir)
             if code is None:
                 errors.append(f"{r['sheet_row']}행 확정 계정 '{r['chosen']}': {got}")
                 problems.append({"file": r["file"], "row": r["row"], "field": "chosen",

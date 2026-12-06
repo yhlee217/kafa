@@ -31,8 +31,13 @@ def policy(config_dir: str | None = None) -> dict:
     return load_rules(config_dir).get("type_policy") or {}
 
 
-@lru_cache(maxsize=None)
 def _names_by_code(config_dir: str | None) -> dict[int, tuple[str, ...]]:
+    from kafa.config_loader import account_chart_key
+    return _names_by_code_for(config_dir, *account_chart_key())
+
+
+@lru_cache(maxsize=None)
+def _names_by_code_for(config_dir: str | None, client: str, stamp) -> dict[int, tuple[str, ...]]:
     out: dict[int, list[str]] = {}
     for name, code in load_account_codes(config_dir).items():
         out.setdefault(int(code), []).append(str(name))

@@ -1,0 +1,150 @@
+"""수임처별 계정과목 — 같은 코드라도 수임처마다 이름이 다르거나 따로 만든 계정(촬영비)이 있다. 합성 데이터만."""
+import base64
+import io
+import sqlite3
+
+import openpyxl
+import pytest
+
+from kafa import client_accounts as ca
+from kafa.clients import resolve_account_text
+from kafa.config_loader import load_account_codes, load_credit_side_codes, using_client
+from kafa.desk import DeskError, Paths, finish, prepare
+from kafa.io_wehago.account_sheet import parse_chart
+from kafa.screen import actions as a
+from kafa.screen.server import Ctx, save_changes, sheet_state
+from tests.test_desk import _done, _set, _sheet, _todo, _xlsx
+
+
+def _smarta(path, rows):
+    """SmartA '계정과목 및 적요 추출' 비슷한 표(합성)."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "계정과목"
+    ws.append(["코드", "계정과목명", "구분", "사용여부", "차대구분", "표준코드"])
+    for r in rows:
+        ws.append(r)
+    wb.save(path)
+    return path
+
+
+ROWS = [[811, "복  리  후  생  비", "일반", "사용", "차변", 811],
+        [262, "미 지 급 비 용", "일반", "사용", "대변", 262],
+        [810, "촬    영    비", "일반", "사용", "차변", 810],
+        [809, "회 사 설정계정과목", "일반", "사용", "차변", 809],
+        [846, "수   주   비", "일반", "미사용", "차변", 846],
+        [845, "거래처접대비", "일반", "사용", "차변", 845]]
+
+
+def test_parse_smarta_extract(tmp_path):
+    c = parse_chart(_smarta(tmp_path / "추출.xlsx", ROWS))
+    assert c["kind"] == "smarta" and c["credit"] == [262]
+    assert c["accounts"] == {811: "(판)복리후생비", 262: "미지급비용", 810: "(판)촬영비", 845: "(판)거래처접대비"}
+
+
+def test_parse_upload_template_sheet(tmp_path):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "계정과목(참고용)"
+    ws.append(["자산", None, "판관비", None])
+    ws.append(["코드", "계정과목", "코드", "계정과목"])
+    ws.append([101, "현   금", 811, "복리후생비"])
+    ws.append([122, "소 모 품", 810, "회 사 설정계정과목"])
+    wb.save(tmp_path / "양식.xlsx")
+    c = parse_chart(tmp_path / "양식.xlsx")
+    assert c["kind"] == "template" and c["accounts"] == {101: "현금", 122: "소모품", 811: "(판)복리후생비"}
+
+
+def test_overlay_only_inside_the_client(tmp_path):
+    ca.import_file("고객A", _smarta(tmp_path / "추출.xlsx", ROWS), "추출.xlsx")
+    base = load_account_codes()
+    assert "(판)촬영비" not in base and base["(판)인적용역료"] == 845
+    with using_client("고객A"):
+        m = load_account_codes()
+        assert m["(판)촬영비"] == 810 and m["(판)거래처접대비"] == 845
+        assert "(판)인적용역료" not in m                                # 이 수임처에서 845 는 다른 이름
+        assert m["(판)복리후생비"] == 811 and 262 in load_credit_side_codes()
+        assert resolve_account_text("촬영비")[0] == 810
+    with using_client("고객B"):
+        assert resolve_account_text("촬영비")[0] is None                  # 다른 수임처엔 없다
+    assert load_account_codes() is base
+
+
+def test_deduct_rule_follows_the_client_names(tmp_path):
+    """접대비 → 불공제는 계정 이름으로 정한다 — 수임처마다 이름이 달라도 섞이지 않게."""
+    from kafa.rules.deductibility import _account_decisions
+    ca.import_file("고객A", _smarta(tmp_path / "추출.xlsx", ROWS), "추출.xlsx")
+    assert _account_decisions(None).get(845) is None                   # 기본표의 845 는 인적용역료
+    with using_client("고객A"):
+        assert _account_decisions(None).get(845) == "불공제"            # 고객A 의 845 는 거래처접대비
+    assert _account_decisions(None).get(845) is None
+
+
+def test_custom_account_flows_from_review_to_upload(tmp_path):
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    filled = _done(vendor="행복스튜디오", bizno="555-55-55556")
+    filled[14] = "(판)촬영비"                                           # 위하고가 그 수임처 계정으로 채운 행
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [filled, _todo()])
+    _xlsx(b / "1_받은자료" / "고객B" / "3월.xlsx", [_todo(vendor="라마바사진", bizno="333-33-33336")])
+    ca.add_custom("고객A", "촬영비", 810)
+    prepare(b)
+    _, _, _, rows = _sheet(b)
+    assert {r["거래처"] for r in rows} == {"가나다인쇄소", "라마바사진"}   # 위하고가 채운 촬영비 행은 매핑돼 검토에 안 올라온다
+    _set(b, "가나다인쇄소", **{"확정 계정": "촬영비"})                    # 고객A — 그 수임처 계정
+    _set(b, "라마바사진", **{"확정 계정": "촬영비"})                      # 고객B — 없는 계정
+    with pytest.raises(DeskError) as e:
+        finish(b)
+    assert [p["file"] for p in e.value.problems] == ["고객B/3월.xlsx"]
+    _set(b, "라마바사진", **{"확정 계정": ""})
+    fin = finish(b)
+    assert fin.result.ok
+    con = sqlite3.connect(b / "_내부" / "kafa.db")
+    got = dict(con.execute("SELECT 거래처, 차변계정코드 FROM vouchers WHERE client_id='고객A'").fetchall())
+    assert got == {"행복스튜디오": 810, "가나다인쇄소": 810}
+
+
+def test_screen_lists_and_checks_per_client(tmp_path):
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [_todo()])
+    _xlsx(b / "1_받은자료" / "고객B" / "3월.xlsx", [_todo(vendor="라마바사진", bizno="333-33-33336")])
+    ca.add_custom("고객A", "촬영비", 810)
+    prepare(b)
+    ctx = Ctx(base=b)
+    st = sheet_state(ctx)
+    assert list(st["client_accounts"]) == ["고객A"] and "(판)촬영비" in st["client_accounts"]["고객A"]
+    assert "(판)촬영비" not in st["accounts"]
+    rows = {r["client"]: r for r in st["rows"]}
+    ok = save_changes(ctx, [{"file": rows["고객A"]["file"], "row": rows["고객A"]["row"], "chosen": "촬영비"}])
+    assert ok["ok"]
+    bad = save_changes(ctx, [{"file": rows["고객B"]["file"], "row": rows["고객B"]["row"], "chosen": "촬영비"}])
+    assert not bad["ok"] and bad["errors"][0]["key"] == rows["고객B"]["key"]
+
+
+def test_client_detail_import_add_reset_rename_remove(tmp_path):
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    a.add_client_folder(ctx, "고객A")
+    buf = io.BytesIO()
+    _smarta(buf, ROWS)
+    r = a.client_accounts_import(ctx, "고객A", "추출.xlsx", base64.b64encode(buf.getvalue()).decode())
+    assert r["count"] == 4 and r["kind"] == "smarta"
+    renamed = {x["code"]: x for x in r["accounts"]["renamed"]}
+    assert renamed[845] == {"code": 845, "name": "(판)거래처접대비", "base": "(판)인적용역료"}
+    assert {"code": 810, "name": "(판)촬영비"} in r["accounts"]["new"]
+    r = a.client_accounts_add(ctx, "고객A", "드론촬영비", "959")
+    assert {"name": "드론촬영비", "code": 959} in r["accounts"]["custom"]
+    with pytest.raises(a.ActionError):
+        a.client_accounts_add(ctx, "고객A", "이상한", "abc")
+    assert a.client_detail(ctx, "고객A")["accounts"]["count"] == 4
+    a.rename_client(ctx, "고객A", "고객가")
+    assert ca.load("고객가") and not ca.path_for("고객A").exists()
+    a.client_accounts_reset(ctx, "고객가")
+    assert ca.load("고객가") is None and list((b / "_내부" / "휴지통" / "계정과목").glob("*.yaml"))
+    ca.add_custom("고객가", "촬영비", 810)
+    a.remove_client(ctx, "고객가")                                       # 수임처 삭제 — 계정표도 휴지통 yaml 로
+    assert ca.load("고객가") is None
+    kept = next((b / "_내부" / "휴지통" / "수임처").glob("*.yaml")).read_text(encoding="utf-8")
+    assert "촬영비" in kept

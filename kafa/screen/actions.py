@@ -809,12 +809,15 @@ def remove_client(ctx, name: str) -> dict:
     out, defaults, profiles = _client_store()
     removed = []
     info = remove_info(name)                                  # 주민등록번호는 휴지통에도 남기지 않는다
-    if name in profiles or info:
+    from kafa import client_accounts
+    chart = client_accounts.remove(name)
+    if name in profiles or info or chart:
         keep = _trash(ctx, "수임처") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{folder.name}.yaml"
-        keep.write_text(yaml.safe_dump({"clients": {name: profiles.pop(name, {})}, "info": {name: info or {}}},
+        keep.write_text(yaml.safe_dump({"clients": {name: profiles.pop(name, {})}, "info": {name: info or {}},
+                                        "accounts": {name: chart or {}}},
                                        allow_unicode=True), encoding="utf-8")
         _save(out, profiles, defaults)
-        removed.append("조사표 속성" + (" · 기본 정보" if info else ""))
+        removed.append("조사표 속성" + (" · 기본 정보" if info else "") + (" · 계정과목" if chart else ""))
     cards = load_cards()
     if cards.pop(name, None) is not None:
         save_cards(cards)
@@ -920,6 +923,8 @@ def rename_client(ctx, old: str, new: str) -> dict:
         save_cards(cards)
     from kafa.client_info import rename as rename_info
     rename_info(old, new)
+    from kafa import client_accounts
+    client_accounts.rename(old, new)
     load_clients.cache_clear()
     return {"ok": True, "name": new, "folders": len(moved), "history": history, "sheet_rows": sheet_rows}
 
@@ -927,7 +932,7 @@ def rename_client(ctx, old: str, new: str) -> dict:
 def client_detail(ctx, name: str) -> dict:
     """수임처 관리 화면의 오른쪽 — 속성 · 카드(가린 번호) · 넣은 파일 수."""
     from kafa.clients import resolve_account_text
-    from kafa.config_loader import client_profile, load_clients
+    from kafa.config_loader import client_profile, load_clients, using_client
     from kafa.lookup.cards import masked_list
     name = str(name or "").strip()
     load_clients.cache_clear()
@@ -940,7 +945,8 @@ def client_detail(ctx, name: str) -> dict:
     meal = prof.get("meal_account")
     meal_name = ""
     if meal:
-        code, got = resolve_account_text(str(meal), ctx.config_dir)
+        with using_client(name):
+            code, got = resolve_account_text(str(meal), ctx.config_dir)
         meal_name = got if code is not None else str(meal)
     paths = _paths(ctx)
     files = [{"name": p.name, "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M")}
@@ -959,7 +965,8 @@ def client_detail(ctx, name: str) -> dict:
             "has_employees": bool(prof.get("has_employees", True)), "note": str(prof.get("note") or ""),
             "meal_account": meal_name, "cargo_vehicle": bool(prof.get("cargo_vehicle")),
             "restaurant": bool(prof.get("restaurant")), "cards": masked_list(name),
-            "waiting": len(_waiting(folder)), "folder_missing": not folder.is_dir()}
+            "waiting": len(_waiting(folder)), "folder_missing": not folder.is_dir(),
+            "accounts": client_accounts_summary(ctx, name)}
 
 
 def _traces(ctx) -> set[str]:
@@ -995,6 +1002,76 @@ def _set_removed(ctx, name: str, on: bool) -> None:
     from kafa.store.db import VoucherStore
     with VoucherStore(_paths(ctx).internal / "kafa.db") as store:
         (store.mark_removed if on else store.unmark_removed)(name)
+
+
+# ── 수임처 계정과목 ──
+
+def client_accounts_summary(ctx, name: str) -> dict | None:
+    from kafa import client_accounts
+    from kafa.config_loader import _base_account_codes
+    return client_accounts.summary(name, _base_account_codes(ctx.config_dir))
+
+
+def client_accounts_import(ctx, name: str, filename: str, data_b64: str) -> dict:
+    """그 수임처의 계정표 파일(SmartA '계정과목 및 적요 추출' · 업로드 양식)을 가져온다."""
+    from kafa import client_accounts
+    name = str(name or "").strip()
+    if not name:
+        raise ActionError("수임처를 골라 주세요.")
+    fname = Path(str(filename or "").replace("\\", "/")).name
+    if Path(fname).suffix.lower() not in DATA_EXT:
+        raise ActionError("엑셀 파일(.xlsx · .xls)만 가져올 수 있습니다.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    fd, tmp = tempfile.mkstemp(suffix=Path(fname).suffix.lower(), dir=str(_paths(ctx).internal))
+    os.close(fd)                                     # Windows 는 열린 파일을 지우지 못한다
+    try:
+        Path(tmp).write_bytes(raw)
+        data = client_accounts.import_file(name, Path(tmp), fname)
+    except ValueError as e:
+        raise ActionError(str(e)) from e
+    except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일
+        raise ActionError(f"계정과목 표를 읽지 못했습니다({type(e).__name__}). SmartA '계정과목 및 적요 추출' 엑셀이나 "
+                          "위하고 업로드 양식인지 확인해 주세요.") from e
+    finally:
+        try:
+            Path(tmp).unlink(missing_ok=True)
+        except OSError:
+            pass
+    return {"ok": True, "count": len(data["accounts"]), "kind": data["kind"],
+            "accounts": client_accounts_summary(ctx, name)}
+
+
+def client_accounts_add(ctx, name: str, account: str, code) -> dict:
+    from kafa import client_accounts
+    try:
+        client_accounts.add_custom(str(name or "").strip(), str(account or ""), int(str(code).strip()))
+    except (ValueError, TypeError) as e:
+        raise ActionError(str(e) if isinstance(e, ValueError) and "invalid literal" not in str(e)
+                          else "계정 코드는 세 자리 숫자입니다(예: 810)") from e
+    return {"ok": True, "accounts": client_accounts_summary(ctx, name)}
+
+
+def client_accounts_remove_custom(ctx, name: str, account: str) -> dict:
+    from kafa import client_accounts
+    client_accounts.remove_custom(str(name or "").strip(), str(account or ""))
+    return {"ok": True, "accounts": client_accounts_summary(ctx, name)}
+
+
+def client_accounts_reset(ctx, name: str) -> dict:
+    """가져온 계정표 · 직접 추가한 계정을 지우고 기본 계정표로 — 지운 것은 휴지통 yaml 에."""
+    import yaml
+
+    from kafa import client_accounts
+    name = str(name or "").strip()
+    chart = client_accounts.remove(name)
+    if not chart:
+        raise ActionError("이 수임처는 기본 계정표를 쓰고 있습니다.")
+    keep = _trash(ctx, "계정과목") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{_client_dir_name(name)}.yaml"
+    keep.write_text(yaml.safe_dump({name: chart}, allow_unicode=True), encoding="utf-8")
+    return {"ok": True, "accounts": None}
 
 
 def _known_elsewhere(ctx, name: str) -> bool:
@@ -1079,7 +1156,7 @@ def client_save(ctx, name: str, fields: dict, *, new: bool = False) -> dict:
     """수임처 속성 저장(~/.kafa/clients.yaml). new 면 새 수임처 — 받은자료 폴더도 만든다."""
     from kafa.clients import resolve_account_text
     from kafa.clients_cli import _save
-    from kafa.config_loader import load_clients
+    from kafa.config_loader import load_clients, using_client
     name = str(name or "").strip()
     folder = _paths(ctx).inbox / _client_dir_name(name)
     out, defaults, profiles = _client_store()
@@ -1106,7 +1183,8 @@ def client_save(ctx, name: str, fields: dict, *, new: bool = False) -> dict:
     if "meal_account" in fields:
         text = str(fields["meal_account"] or "").strip()
         if text:
-            code, got = resolve_account_text(text, ctx.config_dir)
+            with using_client(name):
+                code, got = resolve_account_text(text, ctx.config_dir)
             if code is None:
                 raise ActionError(f"식대 계정: {got}")
             prof["meal_account"] = code

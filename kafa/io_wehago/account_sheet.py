@@ -132,6 +132,70 @@ def parse_account_sheet(path: str | Path, sheet_name: str = "계정과목") -> d
     return mapping
 
 
+def band_marker(code: int) -> str:
+    """코드 대역 → 원가구분 접두 — 5xx 제조(제) · 6xx 도급(도) · 7xx 분양(분) · 8xx 판관비(판), 그 밖은 없음."""
+    return {5: "(제)", 6: "(도)", 7: "(분)", 8: "(판)"}.get(int(code) // 100, "") if 500 <= int(code) < 900 else ""
+
+
+def _with_marker(code: int, name: str) -> str:
+    return name if name.startswith("(") else band_marker(code) + name
+
+
+def parse_chart(path: str | Path) -> dict:
+    """수임처 계정표 파일 → {"kind", "accounts": {코드: 이름}, "credit": [대변 쪽 코드]}.
+
+    받는 것: (1) SmartA '계정과목 및 적요 추출'(코드 · 계정과목명 · 사용여부 · 차대구분 …, kind="smarta"),
+    (2) 업로드 양식의 '계정과목(참고용)' 시트(분류별 (코드, 계정과목) 쌍 반복, kind="template"),
+    (3) 코드 · 계정과목 열만 있는 표(kind="simple"). 구조(머리글)만 보고 읽는다.
+    '회사설정계정과목'(비어 있는 칸) · 미사용 계정은 뺀다. 이름에 원가구분 접두가 없으면 코드 대역으로 붙인다.
+    """
+    import pandas as pd
+
+    xls = pd.ExcelFile(path)
+    target = next((s for s in xls.sheet_names if "계정과목" in str(s)), xls.sheet_names[0])
+    raw = xls.parse(target, dtype=object, header=None)
+    accounts: dict[int, str] = {}
+    credit: list[int] = []
+
+    found = _find_pair_header(raw)
+    if found and len(found[1]) >= 2:          # 분류별 쌍이 가로로 반복될 때만 양식(한 쌍이면 아래 한 줄 머리글로)
+        header_i, code_cols = found
+        cat_row = raw.iloc[header_i - 1] if header_i > 0 else None
+        for c in code_cols:
+            marker = _CATEGORY_MARKER.get(_norm(cat_row.iloc[c]) if cat_row is not None else "", "")
+            for i in range(header_i + 1, len(raw)):
+                code, name = _to_code(raw.iloc[i].iloc[c]), _norm(raw.iloc[i].iloc[c + 1])
+                if code is None or not name or "회사설정" in name:
+                    continue
+                accounts.setdefault(code, (f"({marker})" if marker else "") + name)
+        if accounts:
+            return {"kind": "template", "accounts": accounts, "credit": credit}
+
+    # 한 줄 머리글(코드 · 계정과목명 · …) — 위쪽 30행 안에서 찾는다
+    for i in range(min(len(raw), 30)):
+        heads = [_norm(v) for v in raw.iloc[i]]
+        code_col = next((j for j, h in enumerate(heads) if h in ("코드", "계정코드")), None)
+        name_col = next((j for j, h in enumerate(heads) if h in ("계정과목명", "계정과목", "계정명")), None)
+        if code_col is None or name_col is None:
+            continue
+        side_col = next((j for j, h in enumerate(heads) if "차대" in h), None)
+        use_col = next((j for j, h in enumerate(heads) if "사용" in h), None)
+        for k in range(i + 1, len(raw)):
+            row = raw.iloc[k]
+            code, name = _to_code(row.iloc[code_col]), _norm(row.iloc[name_col])
+            if code is None or not name or "회사설정" in name:
+                continue
+            if use_col is not None and _norm(row.iloc[use_col]) in ("미사용", "N", "n", "아니오", "X", "x", "0"):
+                continue
+            accounts.setdefault(code, _with_marker(code, name))
+            if side_col is not None and _norm(row.iloc[side_col]).startswith("대"):
+                credit.append(code)
+        if accounts:
+            return {"kind": "smarta" if side_col is not None else "simple", "accounts": accounts,
+                    "credit": sorted(set(credit))}
+    raise ValueError("계정과목 표를 찾지 못했습니다(코드 · 계정과목 머리글이 있는 엑셀인지 확인해 주세요)")
+
+
 def build_mapping(sheet_path: str | Path | None = None,
                   *, config_dir: str | None = None) -> dict[str, int]:
     """검증된 config 매핑 + (있으면)시트 파싱 매핑을 머지. config 우선."""

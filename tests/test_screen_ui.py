@@ -213,7 +213,7 @@ def test_missing_folder_and_duplicate_file(screen, tmp_path):
     assert (screen.base / "1_받은자료" / "가나상사").is_dir()
 
     _go(screen, "client", "S.cSel = '다온인쇄'")
-    p.locator("input[type=file]").set_input_files(str(again))
+    p.locator("input[type=file][multiple]").set_input_files(str(again))      # '처리 전 파일'의 파일 넣기
     expect(p.locator(".veil")).to_contain_text("이미 있는 자료와 겹칩니다")
     p.get_by_role("button", name="넣지 않기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("넣지 않았습니다")
@@ -229,3 +229,22 @@ def test_old_program_is_told_in_korean(screen, monkeypatch):
     screen.page.evaluate("S.cSel = '가나상사'; go('client')")
     expect(screen.page.locator("#banner-wrap")).to_contain_text("옛 버전")
     assert screen.page.evaluate("S.route") == "clients"
+
+
+def test_client_account_is_added_and_offered_only_for_that_client(screen):
+    _prepare(screen)
+    p = screen.page
+    _open(screen, "clients")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p.get_by_role("button", name="계정 추가").click()
+    p.get_by_label("계정 이름").fill("촬영비")
+    p.get_by_label("계정 코드").fill("810")
+    p.locator(".veil .btn-pri").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("추가했습니다")
+    expect(p.locator("section.card", has_text="직접 추가한 계정")).to_contain_text("810 · (판)촬영비")
+    _go(screen, "dapji")
+    p.locator("button.chip", has_text="전체").click()
+    lists = p.evaluate("Object.fromEntries(S.rows.map(r => [r.client, document.querySelector(`tbody tr[data-key=\"${r.key}\"] input.acct`).getAttribute('list')]))")
+    assert lists["가나상사"] != "acctlist" and lists["다온인쇄"] == "acctlist"
+    assert p.evaluate(f"[...document.getElementById({lists['가나상사']!r}).options].some(o => o.value === '(판)촬영비')")
+    assert not p.evaluate("[...document.getElementById('acctlist').options].some(o => o.value === '(판)촬영비')")

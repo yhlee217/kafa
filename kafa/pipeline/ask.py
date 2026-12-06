@@ -27,7 +27,8 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
                       config_dir: str | None = None, on_file=None) -> PrepareResult:
     """on_file(파일 상대경로, FileContext, 분류 결과) — 같은 분류로 다른 것(아버님 전표 검토)도 만들 때."""
     from kafa.cli import classify_rows
-    from kafa.pipeline.runner import file_context, list_inbox, load_office_prior
+    from kafa.config_loader import reset_active_client, set_active_client
+    from kafa.pipeline.runner import file_context, list_inbox, load_office_prior, resolve_client
     from kafa.recommend.host_picks import (
         QuestionSet,
         account_catalog,
@@ -52,6 +53,7 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
         prior = load_office_prior(db, config_dir=config_dir)
         guards: dict = {}       # 수임처마다 하나 — 앞 파일에서 본 전표는 뒤 파일에서 '중복'(저장은 하지 않는다)
         for f in files:
+            token = set_active_client(resolve_client(inbox, f))     # 그 수임처 계정표로
             try:
                 ctx = file_context(f, inbox, out_dir, db, picks, prior=prior,
                                    client_type=client_type, config_dir=config_dir)
@@ -68,6 +70,8 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
                     on_file(f.relative_to(inbox).as_posix(), ctx, classified)
             except Exception as e:  # noqa: BLE001 — 파일별 격리(처리 단계에서 다시 걸린다)
                 res.failures[str(f.relative_to(inbox))] = f"{type(e).__name__}: {e}"
+            finally:
+                reset_active_client(token)
         usage = db.account_usage()
     finally:
         db.close()

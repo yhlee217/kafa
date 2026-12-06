@@ -1039,7 +1039,7 @@ async function viewClient() {
     await go("clients");
     return oldProgram();
   }
-  const acc = await api("/api/accounts").catch(() => ({ accounts: [] }));
+  const acc = await api("/api/accounts?client=" + encodeURIComponent(name)).catch(() => ({ accounts: [] }));
   $("acctlist").replaceChildren(...(acc.accounts || []).map((a) => el("option", { value: a })));
   const back = el("button", { class: "link", type: "button", style: "display:block;margin-bottom:2px;color:var(--fg3);text-decoration:none", text: "← 수임처 목록", onclick: () => go("clients") });
   $("vh").replaceChildren(
@@ -1066,6 +1066,7 @@ async function viewClient() {
       ["카드", d.cards.length ? el("span", {}, ...d.cards.map((c) => el("div", { class: "num", text: `${c.masked} ${c.label || ""}` })), small("카드 관리", () => cardsDialog(d, refresh)))
         : small("카드 등록", () => cardsDialog(d, refresh))],
       ["비고", d.note || "—"]]));
+  const accounts = accountsCard(d, card, small, refresh);
   const prompt = card("클로드 지시", small(d.prompt ? "지시 편집" : "지시 쓰기", () => promptDialog(d, refresh)),
     d.prompt_summary ? el("div", { class: "ai" }, el("b", { text: "AI 요약 · " }), d.prompt_summary)
       : el("p", { class: "note", style: "margin:0", text: "지시가 없습니다. 이 수임처만의 분류 기준이 있으면 적어 두세요(예: 인테리어 업체 — 철물 · 목재는 원재료)." }),
@@ -1115,8 +1116,67 @@ async function viewClient() {
       el("span", { text: `${u.period} · ${u.name}` }), small("폴더 열기", () => openFolder("uploads"))))
     : [el("p", { class: "note", style: "margin:0", text: "아직 만든 업로드본이 없습니다." })]));
   $("view").replaceChildren(el("div", { class: "cl-grid" },
-    el("div", { class: "cl-col" }, basic, info, prompt, hist),
+    el("div", { class: "cl-col" }, basic, info, accounts, prompt, hist),
     el("div", { class: "cl-col" }, todo, files, ups)));
+}
+// 수임처 계정과목 — 같은 코드라도 수임처마다 이름이 다르거나(SmartA 에서 고쳐 씀) 따로 만든 계정(회사설정 칸)이 있다
+const CHART_KIND = { smarta: "SmartA 계정과목 추출", template: "업로드 양식", simple: "계정표" };
+function accountsCard(d, card, small, refresh) {
+  const a = d.accounts;
+  const pickFile = el("input", { type: "file", accept: ".xlsx,.xls", style: "display:none", onchange: async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const r = await api("/api/client-accounts-import", { client: d.name, filename: f.name, data: await readB64(f) });
+      const x = r.accounts || { renamed: [], new: [] };
+      banner("info", `${d.name}: 계정표를 가져왔습니다 — 계정 ${r.count}개(${CHART_KIND[r.kind] || r.kind}).`,
+        [`기본 계정표와 이름이 다른 계정 ${x.renamed.length}개 · 기본표에 없는 계정 ${x.new.length}개 — 이 수임처 건에는 이 표의 이름으로 보입니다.`]);
+      refresh();
+    } catch (x) { banner("bad", x.message); }
+  } });
+  const actions = el("span", { style: "display:flex;gap:6px" }, small("가져오기", () => pickFile.click()), pickFile,
+    small("계정 추가", () => addAccountDialog(d, refresh)),
+    a ? small("기본으로", async () => {
+      if (!await askOk("기본 계정표로", `${d.name}의 가져온 계정표와 직접 추가한 계정을 지우고 기본 계정표를 씁니다.`, "기본으로")) return;
+      try { await api("/api/client-accounts-reset", { client: d.name }); banner("info", `${d.name}: 기본 계정표로 돌렸습니다.`); refresh(); } catch (x) { banner("bad", x.message); }
+    }, true) : null);
+  const kids = [];
+  if (!a) {
+    kids.push(el("p", { class: "note", style: "margin:0", text: "기본 계정표를 씁니다. 이 수임처가 계정과목명을 고쳐 쓰거나 따로 만든 계정(예: 촬영비)이 있으면 가져오거나 추가하세요." }));
+  } else {
+    if (a.count) kids.push(el("p", { style: "margin:0" }, `가져온 계정표 · ${CHART_KIND[a.kind] || "계정표"} · 계정 ${a.count}개`,
+      el("span", { class: "note", text: ` (${a.source}${a.imported_at ? " · " + a.imported_at : ""})` })));
+    const few = (items, show) => el("div", { style: "display:flex;flex-direction:column;gap:2px;font-size:.9em" },
+      items.slice(0, 8).map(show), items.length > 8 ? el("span", { class: "note", text: `… 외 ${items.length - 8}개` }) : null);
+    if (a.renamed.length) kids.push(el("p", { class: "note", style: "margin:0", text: `기본 계정표와 이름이 다른 계정 ${a.renamed.length}개 — 이 수임처 건에는 이 이름으로 보이고 검사합니다.` }),
+      few(a.renamed, (x) => el("span", { class: "num" }, `${x.code} · ${x.name}`, el("span", { class: "note", text: `  (기본: ${x.base})` }))));
+    if (a.new.length) kids.push(el("p", { class: "note", style: "margin:0", text: `기본 계정표에 없는 계정 ${a.new.length}개` }),
+      few(a.new, (x) => el("span", { class: "num", text: `${x.code} · ${x.name}` })));
+    if (a.custom.length) {
+      kids.push(el("p", { class: "note", style: "margin:0", text: "직접 추가한 계정" }));
+      for (const x of a.custom) kids.push(el("div", { class: "filerow" }, el("span", { class: "num", text: `${x.code} · ${x.name}` }),
+        small("삭제", async () => {
+          try { await api("/api/client-accounts-remove", { client: d.name, name: x.name }); refresh(); } catch (e) { banner("bad", e.message); } }, true)));
+    }
+  }
+  kids.push(el("p", { class: "note", style: "margin:0;font-size:.85em", text: "가져오기: 위하고 SmartA '계정과목 및 적요 추출' 엑셀, 또는 그 수임처에서 받은 업로드 양식(계정과목 시트)." }));
+  return card("계정과목", actions, ...kids);
+}
+function addAccountDialog(d, after) {
+  const nm = el("input", { type: "text", class: "big-in", placeholder: "예: 촬영비", "aria-label": "계정 이름" });
+  const cd = el("input", { type: "text", class: "big-in", inputmode: "numeric", placeholder: "예: 810", "aria-label": "계정 코드", style: "width:120px" });
+  const msg = el("p", { class: "warnbox", role: "alert", style: "display:none" });
+  const save = async () => {
+    try { await api("/api/client-accounts-add", { client: d.name, name: nm.value, code: cd.value }); v.remove(); banner("info", `${d.name}: 계정 '${nm.value.trim()}'(${cd.value.trim()})을 추가했습니다.`); after(); }
+    catch (e) { msg.textContent = e.message; msg.style.display = ""; }
+  };
+  const v = veil(el("h2", { text: `${d.name} — 계정 추가` }),
+    el("p", { class: "note", text: "위하고에서 이 수임처가 따로 만든 계정의 이름과 코드를 그대로 적어 주세요. 이 수임처 건에서만 고를 수 있습니다. 코드에 맞춰 (제)/(도)/(분)/(판)이 붙습니다." }),
+    el("div", { style: "display:flex;gap:10px" }, el("div", { class: "field", style: "flex:1" }, el("span", { text: "계정 이름" }), nm), el("div", { class: "field" }, el("span", { text: "코드" }), cd)),
+    msg,
+    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
+      el("button", { class: "btn btn-pri", type: "button", text: "추가", onclick: save })));
+  cd.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+  nm.focus();
 }
 function renameDialog(d) {
   const nm = el("input", { type: "text", class: "big-in", value: d.name, "aria-label": "새 이름" });
@@ -1248,8 +1308,17 @@ async function viewDapji() {
   for (const r of S.rows) if (r.problem && !S.errs.has(r.key)) S.errs.set(r.key, Object.assign({ key: r.key }, r.problem));
   if (S.client && !S.clients.some((c) => c.name === S.client)) S.client = "";
   $("acctlist").replaceChildren(...S.accounts.map((a) => el("option", { value: a })));
+  for (const dl of document.querySelectorAll("datalist.acct-dl")) dl.remove();
+  S.acctLists = {};
+  Object.entries(d.client_accounts || {}).forEach(([client, names], i) => {
+    S.acctLists[client] = { id: "acctlist-" + i, names };
+    document.body.append(el("datalist", { id: "acctlist-" + i, class: "acct-dl" }, names.map((a) => el("option", { value: a }))));
+  });
   renderDapji();
 }
+// 그 건의 수임처가 계정표를 따로 가졌으면 그 목록, 아니면 기본 목록
+function listFor(client) { const l = (S.acctLists || {})[client]; return l ? l.id : "acctlist"; }
+function namesFor(client) { const l = (S.acctLists || {})[client]; return l ? l.names : S.accounts; }
 function reviewKey() { return "kafa-reviewed:" + (S.rows.length ? S.rows[0].key + "|" + S.rows.length : "none"); }
 function saveReviewed() { store.set(reviewKey(), [...S.reviewed]); }
 // 전표 검토의 건은 넷 중 하나다(겹치지 않는다): 계정 없음 · 추천 검토 · 확정 · 업로드 제외. 색도 칸마다 하나로 맞춘다.
@@ -1519,7 +1588,7 @@ function rowEl(r) {
   const tr = el("tr", { class: (S.sel === r.key ? "sel" : "") + (err ? " bad" : ""), "data-key": r.key,
     onclick: (e) => { if (e.target.closest("input,select")) return; select(r.key); } });
   const acct = el("input", { class: "acct" + (!r.chosen && !r.exclude ? " empty" : "") + (err && err.field === "chosen" ? " err" : ""),
-    list: "acctlist", value: r.exclude ? "" : r.chosen, placeholder: r.exclude ? "업로드 제외" : "계정 고르기", disabled: r.exclude,
+    list: listFor(r.client), value: r.exclude ? "" : r.chosen, placeholder: r.exclude ? "업로드 제외" : "계정 고르기", disabled: r.exclude,
     "aria-label": `${r.vendor} 확정 계정`, title: err ? err.message : "",
     onfocus: () => select(r.key, true), onchange: (e) => setField(r, "chosen", e.target.value.trim()) });
   const typeSel = S.hasType ? el("select", { class: "ty" + (r.type_chosen && r.type_chosen !== r.type_suggested ? " chg" : ""),
@@ -1545,7 +1614,7 @@ function detailPane() {
   if (!r) { box.append(el("p", { style: "margin:0;color:var(--fg3)", text: "표에서 한 건을 누르면 여기서 자세히 보고 확정할 수 있습니다." }), keys()); return box; }
   const same = S.rows.filter((x) => x.client === r.client && x.vendor === r.vendor && x.key !== r.key);
   const tag = el("span", { class: SRC[r.source] || "badge b-mute", text: SRC_NAME[r.source] || r.source, title: (CONF_NA[r.source] || [])[1] || "" });
-  const acct = el("input", { id: "d-acct", class: "big-in", list: "acctlist", value: r.exclude ? "" : r.chosen, placeholder: "계정 고르기", disabled: r.exclude });
+  const acct = el("input", { id: "d-acct", class: "big-in", list: listFor(r.client), value: r.exclude ? "" : r.chosen, placeholder: "계정 고르기", disabled: r.exclude });
   let ty = r.type_chosen;
   const seg = S.hasType ? el("div", { class: "seg", role: "group", "aria-label": "확정 유형" },
     S.types.map((t) => el("button", { type: "button", "aria-pressed": String(ty === t), "data-t": t,
@@ -1676,12 +1745,13 @@ function vendorSample(rows) {
   const names = [...new Set(rows.map((r) => r.vendor))];
   return names.slice(0, 5).join(", ") + (names.length > 5 ? ` 외 ${names.length - 5}곳` : "");
 }
-function resolveAcct(text) {
+function resolveAcct(text, names) {
   // 목록의 이름 그대로, 아니면 이름 일부가 딱 하나에 맞을 때만(예: '도서인쇄' → '(판)도서인쇄비')
   const t = (text || "").trim();
+  names = names || S.accounts;
   if (!t) return null;
-  if (S.accounts.includes(t)) return t;
-  const hits = S.accounts.filter((a) => a.replace(/\s+/g, "").includes(t.replace(/\s+/g, "")));
+  if (names.includes(t)) return t;
+  const hits = names.filter((a) => a.replace(/\s+/g, "").includes(t.replace(/\s+/g, "")));
   const pan = hits.filter((a) => a.startsWith("(판)"));
   return pan.length === 1 ? pan[0] : hits.length === 1 ? hits[0] : null;
 }
@@ -1692,7 +1762,8 @@ function bulkSet(rows, field) {
   const acctMode = field === "chosen";
   const confirmed = targets.filter((r) => S.reviewed.has(r.key)).length;
   let picked = "";
-  const input = acctMode ? el("input", { id: "bulk-acct", class: "big-in", list: "acctlist", placeholder: "계정 고르기 (이름 일부도 됩니다)" }) : null;
+  const one = new Set(targets.map((r) => r.client)).size === 1 ? targets[0].client : "";
+  const input = acctMode ? el("input", { id: "bulk-acct", class: "big-in", list: listFor(one), placeholder: "계정 고르기 (이름 일부도 됩니다)" }) : null;
   const seg = acctMode ? null : el("div", { class: "seg", role: "group", "aria-label": "바꿀 확정 유형" },
     S.types.map((t) => el("button", { type: "button", "aria-pressed": "false", "data-t": t, onclick: () => {
       picked = t; for (const b of seg.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.t === t)); } }, t)));
@@ -1700,7 +1771,7 @@ function bulkSet(rows, field) {
   const msg = el("p", { class: "warnbox", role: "alert", style: "display:none" });
   const what = acctMode ? "확정 계정" : "확정 유형";
   const go = () => {
-    const value = acctMode ? resolveAcct(input.value) : picked;
+    const value = acctMode ? resolveAcct(input.value, namesFor(one)) : picked;
     if (!value) {
       msg.textContent = acctMode ? "목록에 있는 계정을 골라 주세요(이름 일부가 여러 계정에 맞으면 정확히 골라 주세요)." : "유형을 하나 골라 주세요.";
       msg.style.display = "";

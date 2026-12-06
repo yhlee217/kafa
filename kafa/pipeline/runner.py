@@ -164,6 +164,7 @@ def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
     """inbox 의 .xlsx 들을 고객별로 일괄 처리 → DB 누적 + 업로드 산출물."""
     from kafa.agent.recon import VendorBaseline
     from kafa.cli import process_rows
+    from kafa.config_loader import reset_active_client, set_active_client
     from kafa.dup_guard import SKIP_REASON
     from kafa.integrity import IntegrityError, check_store, hold
     from kafa.integrity import render as render_tally
@@ -189,6 +190,7 @@ def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
         prior = load_office_prior(db, config_dir=config_dir)
         for f in files:
             client = resolve_client(inbox, f)
+            token = set_active_client(client)       # 이 파일은 그 수임처 계정표로(kafa/client_accounts.py)
             try:
                 ctx = file_context(f, inbox, out_dir, db, picks, prior=prior,
                                    client_type=client_type, row_hook=row_hook,
@@ -234,6 +236,8 @@ def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
                     dup=sum(1 for c in res["classified"] if c.skip_reason == SKIP_REASON)))
             except Exception as e:  # noqa: BLE001 — 파일별 에러 격리
                 result.failures[str(f.relative_to(inbox))] = f"{type(e).__name__}: {e}"
+            finally:
+                reset_active_client(token)
 
         db.record_run(run_id, inbox, len(files),
                       sum(o.written for o in result.outcomes),
