@@ -12,7 +12,7 @@ from pathlib import Path
 
 from kafa.agent.recon import VendorBaseline
 from kafa.config_loader import load_credit_side_codes
-from kafa.dup_guard import DupGuard, make_key
+from kafa.dup_guard import SKIP_REASON, DupGuard, make_key
 from kafa.rules.deductibility import apply_account_rule
 from kafa.recommend.host_picks import HINT_PREFIX
 from kafa.recommend.recommender import Recommender, SeedRecommender
@@ -136,7 +136,7 @@ def classify_rows(rows: list[InputRow], *,
                            row.사업자등록번호, row.합계, row.품명, occurrence)
             if dup.is_duplicate(key):
                 c.skipped = True
-                c.skip_reason = "dup_guard(2차)"
+                c.skip_reason = SKIP_REASON
                 skipped += 1
                 classified.append(c)
                 continue

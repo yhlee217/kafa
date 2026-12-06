@@ -56,7 +56,7 @@ def test_screen_client_prompt_detail_and_scoped_questions(tmp_path):
         assert "가나상사" not in json.dumps(fake.calls[-1]["messages"], ensure_ascii=False)
         data = base64.b64encode(_xlsx_bytes(tmp_path, [_todo()])).decode()
         for c in ("가나상사", "다라식당"):
-            _call(url + "/api/upload", {"client": c, "filename": "3월.xlsx", "data": data})
+            _call(url + "/api/upload", {"client": c, "filename": "3월.xlsx", "data": data, "force": True})   # 두 곳에 같은 자료(시험용)
         fake.calls.clear()
         code, r = _call(url + "/api/prepare", {})
         assert code == 200 and r["auto"]["asked"] == 2                         # 같은 업종이지만 지시가 있는 곳은 따로

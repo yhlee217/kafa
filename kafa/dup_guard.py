@@ -34,6 +34,23 @@ def make_key(거래일자: str, 가맹점: str, 사업자번호: str, 합계, �
     return hash_id(raw, salt="dupguard", length=16)
 
 
+SKIP_REASON = "dup_guard(2차)"
+
+
+def file_keys(rows) -> list[str]:
+    """다운로드본 행들 → 중복 키(처리할 때와 같은 셈). 자료 넣기에서 '이미 처리했거나 넣은 자료와 겹치는지'를 본다."""
+    keys, seen = [], {}
+    for row in rows:
+        if (getattr(row, "전표상태", "") or "").strip() == "중복전표":
+            continue
+        date = f"{row.연도}-{row.일자}"
+        base = make_key(date, row.거래처, row.사업자등록번호, row.합계, row.품명)
+        n = seen.get(base, 0)
+        seen[base] = n + 1
+        keys.append(make_key(date, row.거래처, row.사업자등록번호, row.합계, row.품명, n))
+    return keys
+
+
 class DupGuard:
     """처리한 전표 키를 로컬 JSON 으로 보존하는 멱등 가드."""
 

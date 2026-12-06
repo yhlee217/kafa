@@ -115,8 +115,10 @@ def add_client_folder(ctx, name: str) -> dict:
     return {"ok": True, "client": folder.name}
 
 
-def save_upload(ctx, client: str, filename: str, data_b64: str) -> dict:
-    """위하고에서 받은 신용카드 파일을 1_받은자료/<수임처>/ 에 넣는다. 같은 이름이 있으면 번호를 붙인다."""
+def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = False) -> dict:
+    """위하고에서 받은 신용카드 파일을 1_받은자료/<수임처>/ 에 넣는다. 같은 이름이 있으면 번호를 붙인다.
+    넣기 전에 거래가 이미 처리했거나 넣어 둔 자료와 겹치는지 본다 — 겹치면 넣지 않고 알린다(force 면 그래도 넣는다).
+    겹친 건은 넣어도 처리하기 · 업로드본 만들기가 한 번만 쓴다(dup_guard)."""
     paths = _paths(ctx)
     folder = paths.inbox / _client_dir_name(client)
     name = Path(str(filename or "").replace("\\", "/")).name
@@ -130,6 +132,10 @@ def save_upload(ctx, client: str, filename: str, data_b64: str) -> dict:
         raise ActionError("빈 파일입니다.")
     if len(raw) > MAX_FILE:
         raise ActionError("파일이 너무 큽니다(40MB 넘음).")
+    if not force:
+        found = _overlaps(ctx, raw, Path(name).suffix.lower())
+        if found and found["found"]:
+            return {"ok": False, "duplicate": found, "file": name, "client": _client_dir_name(client)}
     folder.mkdir(parents=True, exist_ok=True)
     dest = folder / name
     n = 2
@@ -138,6 +144,47 @@ def save_upload(ctx, client: str, filename: str, data_b64: str) -> dict:
         n += 1
     dest.write_bytes(raw)
     return {"ok": True, "client": folder.name, "file": dest.name}
+
+
+def _keys_of(path: Path) -> list[str]:
+    from kafa.dup_guard import file_keys
+    from kafa.io_wehago.reader import read_download_xlsx
+    return file_keys(read_download_xlsx(path))
+
+
+def _overlaps(ctx, raw: bytes, suffix: str) -> dict | None:
+    """새 파일의 거래가 (1) 이미 업로드본을 만든 건(수임처마다 dup.json — 다른 수임처 것까지), (2) 넣어 둔 처리 전 파일과
+    겹치는지 — 건수만(거래 내용은 비교만 하고 남기지 않는다). 위하고 다운로드본으로 못 읽으면 None(처리하기가 알린다).
+    파일 바이트가 아니라 거래로 본다 — 같은 자료를 위하고에서 두 번 받으면 파일은 조금씩 달라도 거래는 같다."""
+    if suffix != ".xlsx":
+        return None
+    from kafa.jsonstore import load_json
+    paths = _paths(ctx)
+    tmp = Path(tempfile.mkstemp(suffix=".xlsx", dir=str(paths.internal))[1])
+    try:
+        tmp.write_bytes(raw)
+        keys = set(_keys_of(tmp))
+    except Exception:  # noqa: BLE001 — 형식이 다르면 겹침 검사는 건너뛴다
+        return None
+    finally:
+        tmp.unlink(missing_ok=True)
+    if not keys:
+        return None
+    found = []
+    for state in sorted(paths.internal.glob("*/_state/dup.json")):
+        n = len(keys & set(load_json(state, []) or []))
+        if n:
+            found.append({"kind": "done", "client": state.parent.parent.name, "rows": n})
+    for f in sorted(paths.inbox.rglob("*.xlsx")):
+        if f.name.startswith("~$"):
+            continue
+        try:
+            n = len(keys & set(_keys_of(f)))
+        except Exception:  # noqa: BLE001
+            continue
+        if n:
+            found.append({"kind": "waiting", "client": f.parent.name, "file": f.name, "rows": n})
+    return {"rows": len(keys), "found": found}
 
 
 TRASH = "휴지통"

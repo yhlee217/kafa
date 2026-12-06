@@ -30,6 +30,7 @@ class FileOutcome:
     existing: int = 0
     integrity: str = ""     # 행 수·금액 대사 한 줄(kafa/integrity.py)
     ai_applied: int = 0     # Claude 답(_ai/picks.json)으로 계정을 채운 행
+    dup: int = 0            # 이미 업로드본을 만들었거나 앞 파일과 겹쳐서 뺀 행(skipped 에 들어 있다)
 
 
 @dataclass
@@ -163,6 +164,7 @@ def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
     """inbox 의 .xlsx 들을 고객별로 일괄 처리 → DB 누적 + 업로드 산출물."""
     from kafa.agent.recon import VendorBaseline
     from kafa.cli import process_rows
+    from kafa.dup_guard import SKIP_REASON
     from kafa.integrity import IntegrityError, check_store, hold
     from kafa.integrity import render as render_tally
     from kafa.recommend.host_picks import BASIS_PREFIX, load_picks, merge_answers, settings
@@ -228,7 +230,8 @@ def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
                     upgraded=ing.upgraded, integrity=tally.line(),
                     ai_applied=sum(1 for c in res["classified"]
                                    if not c.skipped
-                                   and (c.추천근거 or "").startswith(BASIS_PREFIX))))
+                                   and (c.추천근거 or "").startswith(BASIS_PREFIX)),
+                    dup=sum(1 for c in res["classified"] if c.skip_reason == SKIP_REASON)))
             except Exception as e:  # noqa: BLE001 — 파일별 에러 격리
                 result.failures[str(f.relative_to(inbox))] = f"{type(e).__name__}: {e}"
 

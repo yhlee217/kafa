@@ -246,7 +246,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None) -> dict:
             rep.kept = max(rep.kept, first.kept)
     return {"ok": not rep.failures, "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
-            "questions": rep.questions, "claude_notes": rep.claude_notes, "auto": asked,
+            "questions": rep.questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped,
             "failures": [{"file": k, "why": str(v)} for k, v in rep.failures.items()]}
 
 
@@ -264,7 +264,7 @@ def run_finish(ctx: Ctx) -> dict:
     res = rep.result
     return {"ok": res.ok, "answered": rep.answered, "excluded": rep.excluded,
             "outcomes": [{"client": o.client, "period": o.period, "written": o.written,
-                          "skipped": o.skipped, "integrity": str(o.integrity)}
+                          "skipped": o.skipped, "dup": o.dup, "integrity": str(o.integrity)}
                          for o in res.outcomes],
             "failures": [{"file": k, "why": str(v)} for k, v in res.failures.items()],
             "uploads": sum(1 for p in rep.copied if p.suffix.lower() == ".xls"),
@@ -312,7 +312,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/update-apply": lambda: a.update_apply(ctx)}
     light = {"/api/folder": lambda: a.add_client_folder(ctx, body.get("client", "")),
              "/api/upload": lambda: a.save_upload(ctx, body.get("client", ""), body.get("filename", ""),
-                                                  body.get("data", "")),
+                                                  body.get("data", ""), force=bool(body.get("force"))),
              "/api/remove-file": lambda: a.remove_waiting(ctx, body.get("client", ""), body.get("filename", "")),
              "/api/remove-all-files": lambda: a.remove_all_waiting(ctx, body.get("client", "")),
              "/api/remove-upload": lambda: a.remove_upload(ctx, body.get("client", ""), body.get("period", ""),

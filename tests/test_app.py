@@ -105,7 +105,11 @@ def test_home_intake_and_files(app, tmp_path):
     code, r = _call(url + "/api/upload", {"client": "고객A", "filename": "C:\\받은\\3월.xlsx", "data": data})
     assert code == 200 and r["file"] == "3월.xlsx"
     code, r = _call(url + "/api/upload", {"client": "고객A", "filename": "3월.xlsx", "data": data})
-    assert r["file"] == "3월 (2).xlsx"                                         # 같은 이름은 번호를 붙인다
+    assert code == 200 and not r["ok"] and r["duplicate"]["found"] == [                # 같은 자료 — 넣기 전에 알린다
+        {"kind": "waiting", "client": "고객A", "file": "3월.xlsx", "rows": 1}]
+    assert not (base / "1_받은자료" / "고객A" / "3월 (2).xlsx").exists()
+    code, r = _call(url + "/api/upload", {"client": "고객A", "filename": "3월.xlsx", "data": data, "force": True})
+    assert r["file"] == "3월 (2).xlsx"                                         # 그래도 넣으면 같은 이름은 번호를 붙인다
     assert (base / "1_받은자료" / "고객A" / "3월.xlsx").exists()
     code, r = _call(url + "/api/upload", {"client": "고객A", "filename": "메모.txt", "data": data})
     assert code == 400 and "엑셀" in r["error"]
@@ -219,15 +223,15 @@ def test_removing_things_goes_to_the_trash(app, tmp_path):
     base, url, _, srv = app
     trash = base / "_내부" / "휴지통"
     data = base64.b64encode(_xlsx_bytes(tmp_path, [_todo()])).decode()
-    for n in ("3월.xlsx", "4월.xlsx", "5월.xlsx"):
-        _call(url + "/api/upload", {"client": "고객A", "filename": n, "data": data})
+    for n in ("3월.xlsx", "4월.xlsx", "5월.xlsx"):                          # 같은 자료 셋 — 겹침 경고는 넘기고 넣는다
+        _call(url + "/api/upload", {"client": "고객A", "filename": n, "data": data, "force": True})
     assert _call(url + "/api/remove-file", {"client": "고객A", "filename": "3월.xlsx"})[0] == 200
     assert len(list((trash / "받은자료" / "고객A").glob("*_3월.xlsx"))) == 1
     code, r = _call(url + "/api/remove-all-files", {"client": "고객A"})
     assert code == 200 and r["removed"] == 2 and not list((base / "1_받은자료" / "고객A").glob("*.xlsx"))
 
     # 답지 버리기
-    _call(url + "/api/upload", {"client": "고객A", "filename": "6월.xlsx", "data": data})
+    _call(url + "/api/upload", {"client": "고객A", "filename": "6월.xlsx", "data": data, "force": True})
     assert _call(url + "/api/prepare", {})[0] == 200
     assert (base / "3_전표검토" / "전표검토.xlsx").exists()
     assert _call(url + "/api/discard-sheet", {})[0] == 200
@@ -257,7 +261,7 @@ def test_removing_things_goes_to_the_trash(app, tmp_path):
     wb.save(str(p))
     _call(url + "/api/import-survey", {"filename": "조사표.xls", "data": base64.b64encode(p.read_bytes()).decode()})
     _call(url + "/api/card-add", {"client": "가나상사", "number": "9410000000001111", "label": ""})
-    _call(url + "/api/upload", {"client": "가나상사", "filename": "7월.xlsx", "data": data})
+    _call(url + "/api/upload", {"client": "가나상사", "filename": "7월.xlsx", "data": data, "force": True})
     (base / "1_받은자료" / "가나상사" / "Thumbs.db").write_bytes(b"x")         # Windows 숨은 파일
     code, r = _call(url + "/api/remove-client", {"client": "가나상사"})          # 넣은 파일이 있어도 폴더째 휴지통으로
     assert code == 200 and r["removed"] == ["조사표 속성", "카드번호", "받은자료 폴더(넣은 파일 1개)"]
