@@ -142,7 +142,10 @@ def classify_rows(rows: list[InputRow], *,
                 continue
             dup.record(key)
         # Phase 2: 미추천 해소 (호스트 Claude 추정 / 시드 — recommender 가 결정)
-        if c.판정유형 == Verdict.UNRESOLVED and c.차변계정코드 is None:
+        # 위하고가 계정을 채웠는데 못 알아본 행(수임처가 따로 만든 계정 등)은 추측해 덮어쓰지 않는다 — 위하고가 적은 그대로
+        # 전표 검토에 올려 그 수임처 계정으로 등록하게 한다(desk.sheet_row · 화면 '고칠 곳')
+        if (c.판정유형 == Verdict.UNRESOLVED and c.차변계정코드 is None
+                and not (row.차변계정 or "").strip()):
             rec = recommender.recommend_for(row)
             if rec.resolved and rec.account_code in load_credit_side_codes(config_dir):
                 rec.resolved = False                 # 대변 쪽 계정은 차변으로 추천하지 않는다(이력 · 답 어디서 왔든)

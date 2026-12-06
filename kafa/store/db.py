@@ -320,11 +320,12 @@ class VoucherStore:
                "AND skipped=0 AND 판정유형='unresolved'")
         return [(r[0], r[1] or "", r[2] or "", r[3] or "") for r in self._conn.execute(sql)]
 
-    def account_usage(self) -> dict[int, int]:
-        """처리된 행의 차변계정 사용 횟수 {코드: 건수} — 이 사무실이 실제로 쓰는 계정."""
+    def account_usage(self, client_id: str | None = None) -> dict[int, int]:
+        """처리된 행의 차변계정 사용 횟수 {코드: 건수} — 이 사무실(client_id 를 주면 그 수임처)이 실제로 쓰는 계정."""
         sql = ("SELECT 차변계정코드, COUNT(*) FROM vouchers WHERE 차변계정코드 IS NOT NULL "
-               "AND skipped=0 AND 판정유형='rule_confirmed' GROUP BY 차변계정코드")
-        return {int(c): int(n) for c, n in self._conn.execute(sql)}
+               "AND skipped=0 AND 판정유형='rule_confirmed'" + (" AND client_id=?" if client_id else "")
+               + " GROUP BY 차변계정코드")
+        return {int(c): int(n) for c, n in self._conn.execute(sql, (client_id,) if client_id else ())}
 
     def count(self, client_id: str | None = None) -> int:
         if client_id is not None:

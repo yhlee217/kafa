@@ -300,3 +300,80 @@ def test_stale_program_restarts_instead_of_import_error(screen, monkeypatch):
             break
         screen.page.wait_for_timeout(100)
     assert restarted
+
+
+def test_code_help_and_registering_an_unknown_code(screen):
+    """위하고가 수임처 계정을 숫자(810)로 채운 행 — 고칠 곳으로 가서 이름을 넣어 등록하면 풀린다. F2 코드도움으로 고르기."""
+    _prepare(screen)
+    path = screen.base.joinpath(*SHEET)
+    wb = openpyxl.load_workbook(path)
+    ws = wb["전표검토"]
+    head = [c.value for c in ws[1]]
+    client = ws.cell(2, head.index("수임처") + 1).value
+    ws.cell(2, head.index("확정 계정") + 1).value = "810"
+    wb.save(path)
+    _open(screen, "dapji")
+    p = screen.page
+    p.get_by_role("button", name="업로드본 만들기").first.click()
+    p.get_by_role("button", name="첫 건으로 이동").click()
+    assert p.evaluate("document.activeElement.id") == "d-reg"                # 등록 칸으로
+    p.keyboard.type("촬영비")
+    p.get_by_role("button", name="이 수임처 계정으로 등록").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("등록했습니다")
+    expect(p.locator(".chip.fix")).to_have_count(0)                         # 다시 읽은 전표 검토에 고칠 곳이 없다
+    assert p.evaluate(f"S.rows.filter(r => r.client === {client!r} && r.chosen === '(판)촬영비').length") == 1
+
+    # 다른 건에서 F2 → 코드도움 → 찾기 → 고르기
+    p.locator("button.chip", has_text="전체").click()
+    p.locator("tbody tr").nth(2).click()
+    p.locator("#d-acct").focus()
+    p.keyboard.press("F2")
+    expect(p.locator(".veil")).to_contain_text("계정과목 코드도움")
+    p.keyboard.type("830")
+    p.keyboard.press("Enter")
+    expect(p.locator("#d-acct")).to_have_value("(판)소모품비")
+
+
+def test_accounts_screen_lists_and_filters(screen):
+    _open(screen, "accounts")
+    p = screen.page
+    expect(p.locator("#vh h1")).to_have_text("계정과목")
+    p.get_by_label("계정 찾기").fill("복리후생")
+    expect(p.locator(".acct-t tbody")).to_contain_text("(판)복리후생비")
+    p.locator(".chips button", has_text="판관비").click()
+    codes = p.eval_on_selector_all(".acct-t tbody tr", "rs => rs.map(r => r.dataset.code)")
+    assert codes and all(c.startswith("8") for c in codes)
+
+
+def test_typing_a_code_and_enter_fills_the_name_and_moves_down(screen):
+    """확정 계정 칸에 코드를 치고 Enter — 그 코드의 계정 이름이 들어가고 다음 줄 확정 계정 칸으로."""
+    _prepare(screen)
+    _open(screen, "dapji")
+    p = screen.page
+    p.locator("button.chip", has_text="전체").click()
+    first, second = p.locator("tbody tr input.acct").nth(0), p.locator("tbody tr input.acct").nth(1)
+    first.click()
+    first.fill("830")
+    p.keyboard.press("Enter")
+    expect(first).to_have_value("(판)소모품비")
+    assert p.evaluate("document.activeElement === document.querySelectorAll('tbody tr input.acct')[1]")
+    keys = p.evaluate("visible().map(r => r.key)")
+    assert p.evaluate("S.sel") == keys[1]                                    # 다음 줄이 골라졌다
+    second.fill("810")                                                       # 계정표에 없는 코드(회사설정 칸) — 그 자리에
+    p.keyboard.press("Enter")
+    expect(p.locator("#banner-wrap")).to_contain_text("계정표에 없습니다")
+    assert p.evaluate("document.activeElement === document.querySelectorAll('tbody tr input.acct')[1]")
+    second.fill("811")
+    p.keyboard.press("Enter")
+    expect(second).to_have_value("(판)복리후생비")
+    expect(p.locator("#save")).to_contain_text("저장됨")
+    cells = _sheet_cells(screen, "확정 계정")
+    assert "(판)소모품비" in cells and "(판)복리후생비" in cells
+
+    # 상세 칸에 코드 + Enter(확정)
+    p.locator("tbody tr").nth(3).click()
+    p.locator("#d-acct").fill("826")
+    key = p.evaluate("S.sel")
+    p.keyboard.press("Enter")
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == "(판)도서인쇄비"
+    assert p.evaluate(f"S.reviewed.has({key!r})")
