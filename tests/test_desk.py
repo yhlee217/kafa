@@ -304,3 +304,18 @@ def test_type_cell_is_checked_and_ignored_without_an_account(base):
     with pytest.raises(DeskError) as e:
         finish(base)
     assert "확정 유형" in str(e.value) and "카과" in str(e.value)
+
+
+
+def test_vendor_written_as_null_is_read_as_empty_and_shown_by_bizno(tmp_path):
+    """위하고 '엑셀변환'이 이름 없는 거래처를 'null' 로 적는다 — 'null' 이 거래처 이름으로 따라가지 않게."""
+    from kafa.io_wehago.reader import read_download_xlsx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    f = b / "1_받은자료" / "고객A" / "3월.xlsx"
+    _xlsx(f, [_todo(vendor="null", bizno="333-33-33336"), _todo(vendor="NULL", bizno="")])
+    assert [r.거래처 for r in read_download_xlsx(f)] == ["", ""]
+    prepare(b)
+    _, _, _, rows = _sheet(b)
+    assert sorted(r["거래처"] for r in rows) == ["(이름 없음 · 333-33-33336)", "(이름 없음)"]
+    assert finish(b).result.ok

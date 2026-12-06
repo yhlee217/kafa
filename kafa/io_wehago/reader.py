@@ -47,11 +47,15 @@ def _to_decimal(value) -> Decimal:
     return d if d.is_finite() else Decimal(0)
 
 
+# 값이 없는 칸을 웹 화면이 글자로 내보낸 것 — 위하고 '엑셀변환'이 이름 없는 거래처를 'null' 로 적는 일이 있다
+_EMPTY_WORDS = {"nan", "null", "none", "undefined"}
+
+
 def _s(value) -> str:
     if value is None:
         return ""
     s = str(value).strip()
-    return "" if s.lower() == "nan" else s
+    return "" if s.lower() in _EMPTY_WORDS else s
 
 
 _COUNT_RE = re.compile(r"\d+\s*건")     # "… : 82건" 같은 집계 문구
