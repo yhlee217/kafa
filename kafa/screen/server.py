@@ -70,13 +70,16 @@ def _paths(ctx: Ctx):
 
 
 def _source_of(basis: str, suggested: str, conf: str = "") -> str:
-    """추천 칸의 출처 — 이력 · 클로드(추정, 확신 있음) / 위하고 · 규칙(이미 정해진 계정, 확신 없음) / 없음."""
-    from kafa.desk import RULE_BASIS, WEHAGO_BASIS
+    """추천 칸의 출처 — 이력 · 클로드(추정, 확신 있음) / 확정(담당자가 위하고에서 전표확정) · 위하고(자동 분류) ·
+    규칙(이미 정해진 계정, 확신 없음) / 없음."""
+    from kafa.desk import CONFIRMED_BASIS, RULE_BASIS, WEHAGO_BASIS
     from kafa.recommend.host_picks import BASIS_PREFIX
     if not suggested:
         return "없음"
     if basis.startswith(BASIS_PREFIX):
         return "클로드"
+    if basis.startswith(CONFIRMED_BASIS):
+        return "확정"
     if basis.startswith(WEHAGO_BASIS):
         return "위하고"
     if basis.startswith(RULE_BASIS):

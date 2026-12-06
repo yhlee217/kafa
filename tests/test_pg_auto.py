@@ -488,3 +488,27 @@ def test_job_is_running_until_the_result_file_is_written(tmp_path, fast):
                     session_factory=FakeSession, on_done=lambda j: seen.append(j.running))
     job.run()
     assert seen == [True] and not job.running
+
+
+@pytest.mark.parametrize("vendor", ["(주)케이지이니시스", "주식회사 케이지이니시스", "케이지이니시스(주)", "㈜케이지이니시스",
+                                    "(주)KG이니시스", "KG 이니시스", "케이지 이니시스"])
+def test_inicis_name_variants_are_lookup_targets(vendor):
+    """카드 내역의 이니시스 표기는 여러 가지다 — 모두 결제대행사로 보고 이니시스 조회 대상으로 넣는다."""
+    from kafa.lookup.pg_auto import targets_from_sheet
+    from kafa.rules.agents import agent_of
+    assert agent_of(vendor)[0] == "결제대행"
+    (t,) = targets_from_sheet([{"vendor": vendor, "date": "2026-11-25", "total": "132000", "client": "가",
+                                "key": "f#1", "file": "f", "row": 1}])
+    assert t.driver == "inicis" and not t.auto                             # 보안문자는 사람이
+
+
+def test_naver_pay_is_found_in_the_app_order_not_by_card_lookup():
+    """네이버파이낸셜(네이버페이)은 카드번호로 조회하는 공개 화면이 없다 — 수임처 계정의 결제내역으로만(app_order)."""
+    from kafa.lookup.pg_auto import targets_from_sheet
+    from kafa.lookup.stage2 import APP_ORDER, route_for
+    from kafa.rules.agents import agent_of
+    for vendor in ("네이버파이낸셜 주식회사", "네이버파이낸셜(주)"):
+        assert agent_of(vendor)[0] == "결제대행"
+        assert route_for(vendor)[0] == APP_ORDER
+        assert targets_from_sheet([{"vendor": vendor, "date": "2026-11-25", "total": "132000", "client": "가",
+                                    "key": "f#1", "file": "f", "row": 1}]) == []

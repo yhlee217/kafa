@@ -53,7 +53,8 @@ TYPE_CHOICES = ("카과", "일반", "카면")                     # 전표 검�
 EXCLUDE_MARK = "예"
 _EXCLUDE_WORDS = {"예", "y", "yes", "o", "○", "v", "✓", "1", "true", "제외", "뺌"}
 # 추천이 아닌데 전표 검토에 올라온 건(확인 표시 때문)의 근거 머리 — 화면이 출처를 '위하고' · '규칙'으로 나눈다
-WEHAGO_BASIS = "위하고가 채운 계정"
+WEHAGO_BASIS = "위하고가 채운 계정"              # 위하고 자동 분류(전표상태 확정가능 등)
+CONFIRMED_BASIS = "위하고에서 전표확정한 계정"     # 담당자가 위하고에서 확정(전표상태 — config confirm_source)
 RULE_BASIS = "규칙으로 정한 계정"
 EXCLUDED_STATUS = "담당자제외"      # config skip_status 에 같은 말이 있어야 한다
 
@@ -288,7 +289,14 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
     parts = [c.추천근거] if c.추천근거 else []
     if code and c.판정유형 != Verdict.RECOMMENDED:
         # 프로그램이 추정한 계정이 아니다 — 위하고가 이미 채웠거나 규칙(결제대행사 기본 계정 등)이 정했다. 확신은 없다.
-        head = WEHAGO_BASIS if (r.차변계정 or "").strip() else RULE_BASIS
+        from kafa.store.db import status_settings
+        confirmed, desk_status = status_settings()
+        if not (r.차변계정 or "").strip():
+            head = RULE_BASIS
+        elif (r.전표상태 or "").strip() in confirmed | {desk_status}:
+            head = CONFIRMED_BASIS          # 담당자가 확정한 값 — 위하고 자동 분류와 구분해 보인다
+        else:
+            head = WEHAGO_BASIS
         parts = [head + (f": {c.추천근거}" if c.추천근거 else "")]
     if c.review_reasons:
         parts.append("확인: " + "; ".join(c.review_reasons))
@@ -296,8 +304,10 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
         parts.append("추천 없음")
     conf = f"{c.신뢰도:.0%}" if c.신뢰도 is not None and c.판정유형 == Verdict.RECOMMENDED else ""
     vat = _type_labels().get(c.유형코드, r.유형 or "") if c.유형코드 is not None else (r.유형 or "")
+    # 거래처 이름이 없는 행(위하고에 등록 안 된 가맹점 등) — 사업자번호로 알아보게(이 PC 화면 · 엑셀에만, 클로드로는 가지 않는다)
+    vendor = r.거래처 or (f"(이름 없음 · {r.사업자등록번호})" if r.사업자등록번호 else "(이름 없음)")
     return SheetRow(
-        client=client, date=f"{r.연도}-{r.일자}".strip("-"), vendor=r.거래처 or "",
+        client=client, date=f"{r.연도}-{r.일자}".strip("-"), vendor=vendor,
         total=str(r.합계), 업태=r.업태 or "", 종목=r.종목 or "", 품명=r.품명 or "",
         유형=vat, suggested=suggested, basis=" / ".join(parts), conf=conf,
         chosen=suggested, exclude="", memo="", file=file_rel, row=int(r.raw_index),
