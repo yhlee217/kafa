@@ -486,12 +486,14 @@ class LookupJob:
         except Exception as e:  # noqa: BLE001
             self.message = str(e) if isinstance(e, RuntimeError) else f"조회를 시작하지 못했습니다({type(e).__name__})"
         finally:
-            self.running = False
+            # 결과 엑셀(on_done)을 다 쓴 뒤에 '조회 중'을 끈다 — 화면 · 시험이 끝난 것을 보고 바로 엑셀을 읽어도
+            # 반쯤 쓴 파일을 읽지 않게(CI 에서 가끔 BadZipFile 로 실패하던 원인).
             if self.on_done:
                 try:
                     self.on_done(self)
                 except Exception:  # noqa: BLE001 — 결과 엑셀을 못 써도 조회 결과는 남아 있다
                     pass
+            self.running = False
 
     def _record(self, t, out, card_masked: str) -> dict:
         if self.save:
