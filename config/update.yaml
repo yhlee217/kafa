@@ -6,3 +6,4 @@ enabled: true
 remote: origin
 branch: stable
 fetch_timeout: 20          # 초 — 인터넷이 느리면 업데이트 없이 켠다
+check_every_minutes: 30    # 켜져 있는 동안에도 이만큼마다 새 버전을 확인한다 — 하던 일이 없을 때 화면이 저절로 업데이트한다

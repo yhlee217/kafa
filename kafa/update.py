@@ -43,7 +43,8 @@ def settings(config_dir: str | None = None) -> dict:
     import os
     off = bool(os.environ.get("KAFA_NO_UPDATE"))          # 시험 · 개발 중에는 끈다(conftest)
     return {"enabled": bool(cfg.get("enabled", True)) and not off, "remote": str(cfg.get("remote", "origin")),
-            "branch": str(cfg.get("branch", "stable")), "fetch_timeout": float(cfg.get("fetch_timeout", 20))}
+            "branch": str(cfg.get("branch", "stable")), "fetch_timeout": float(cfg.get("fetch_timeout", 20)),
+            "check_every": float(cfg.get("check_every_minutes", 30)) * 60}
 
 
 def repo_root() -> Path:
