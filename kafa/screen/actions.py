@@ -160,14 +160,19 @@ def _overlaps(ctx, raw: bytes, suffix: str) -> dict | None:
         return None
     from kafa.jsonstore import load_json
     paths = _paths(ctx)
-    tmp = Path(tempfile.mkstemp(suffix=".xlsx", dir=str(paths.internal))[1])
+    fd, name = tempfile.mkstemp(suffix=".xlsx", dir=str(paths.internal))
+    os.close(fd)                     # Windows 는 열려 있는 파일을 지우지 못한다 — 핸들을 먼저 닫는다
+    tmp = Path(name)
     try:
         tmp.write_bytes(raw)
         keys = set(_keys_of(tmp))
     except Exception:  # noqa: BLE001 — 형식이 다르면 겹침 검사는 건너뛴다
         return None
     finally:
-        tmp.unlink(missing_ok=True)
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass                     # 못 지워도 넣기는 막지 않는다(_내부 의 임시 파일 하나)
     if not keys:
         return None
     found = []
