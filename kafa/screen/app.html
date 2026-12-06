@@ -502,9 +502,26 @@ async function go(route) {
   v.replaceChildren(el("p", { class: "note", text: "불러오는 중…" }));
   try {
     await ({ home: viewHome, intake: viewIntake, claude: viewClaude, dapji: viewDapji, pg: viewPg, uploads: viewUploads, clients: viewClients, client: viewClient }[route] || viewHome)();
-  } catch (e) { banner("bad", e.message); }
+  } catch (e) { await screenError(e); }
   refreshOverview();
 }
+function oldProgram() {
+  banner("bad", "켜져 있는 kafa 프로그램이 이 화면보다 옛 버전입니다.",
+    ["메뉴 맨 아래 '업데이트 확인'을 누르거나, 창을 닫고 잠시(10분) 뒤 바탕화면 'kafa 세무'로 다시 열어 주세요."]);
+  loadApp();                                       // 새 파일을 받아 둔 상태면 '다시 시작' 창이 뜬다
+}
+async function screenError(e) {
+  // 서버가 알려 준 말(한글)은 그대로, 화면 코드에서 난 오류(TypeError 등 영어)는 알아듣게 바꾼다
+  const v = $("view");
+  if (v && v.querySelector(":scope > p.note") && v.children.length === 1) v.replaceChildren();   // '불러오는 중…' 지우기
+  if (!(e instanceof TypeError || e instanceof ReferenceError)) return banner("bad", e.message);
+  try { S.app = await api("/api/app"); } catch (x) { /* 프로그램이 꺼졌으면 programDown 이 알린다 */ }
+  if (S.app && S.app.stale) return oldProgram();
+  banner("bad", "화면을 그리다 문제가 생겼습니다. 창을 닫았다 다시 열어 보세요.",
+    ["그래도 같으면 이 화면을 사진으로 찍어 아드님께 보내 주세요.", `(자세히: ${e.message})`]);
+}
+// 단추를 눌러 생긴 오류(어느 화면이든)도 영어 문구가 그냥 묻히지 않게
+window.addEventListener("unhandledrejection", (ev) => { const e = ev.reason; if (e instanceof Error) { ev.preventDefault(); screenError(e); } });
 window.addEventListener("hashchange", () => { if (S.skipHash) { S.skipHash = false; return; } go(location.hash.slice(1) || "home");
 loadApp(); });
 
@@ -952,7 +969,8 @@ async function viewClients() {
     const qq = (S.cq || "").trim(), qd = qq.replace(/\D/g, "");
     const shown = clients.filter((c) => !qq || c.name.includes(qq) || (qd.length >= 3 && (c.bizno || "").replace(/\D/g, "").includes(qd)));
     tbody.replaceChildren(...(shown.length ? shown.map((c) => el("tr", { style: "cursor:pointer" + (c.engaged === "해지" ? ";opacity:.6" : ""), onclick: () => openClient(c.name) },
-      el("td", { class: "vend", text: c.name }), el("td", { class: "num", text: c.bizno || "—" }),
+      el("td", { class: "vend" }, c.name, c.folder === false ? el("span", { class: "badge b-warn", style: "margin-left:8px", title: "받은자료 폴더가 없습니다(탐색기에서 지웠거나 옮긴 것 같습니다). 상세에서 다시 만들 수 있습니다.", text: "폴더 없음" }) : null),
+      el("td", { class: "num", text: c.bizno || "—" }),
       el("td", {}, el("span", { class: "badge b-mute", text: c.kind })), el("td", { text: c.employees }),
       el("td", { class: "num", text: c.cards ? `${c.cards}장` : "—" }), el("td", { class: "num", text: c.waiting ? `${c.waiting}개` : "—" }),
       el("td", {}, c.engaged ? el("span", { class: c.engaged === "해지" ? "badge b-mute" : "badge b-ok", text: c.engaged }) : el("span", { class: "note", text: c.registered ? "" : "조사표 없음" })),
@@ -987,9 +1005,10 @@ async function viewClient() {
   let d;
   try { d = await api("/api/client?client=" + encodeURIComponent(name)); }
   catch (e) { banner("bad", e.message); return go("clients"); }
-  if (!d.sheet || !d.files || !d.history) {      // 켜져 있는 프로그램이 옛 버전 — 다시 시작해야 한다
-    banner("bad", "프로그램이 옛 버전으로 켜져 있습니다. 메뉴 아래 '업데이트 확인'을 누르거나, 창을 닫았다 다시 열어 주세요.");
-    return go("clients");
+  if (["sheet", "files", "history", "info", "info_fields", "uploads", "cards"].some((k) => d[k] === undefined)) {
+    // 켜져 있는 프로그램이 이 화면보다 옛 버전 — 다시 시작해야 한다
+    await go("clients");
+    return oldProgram();
   }
   const acc = await api("/api/accounts").catch(() => ({ accounts: [] }));
   $("acctlist").replaceChildren(...(acc.accounts || []).map((a) => el("option", { value: a })));
@@ -1027,7 +1046,7 @@ async function viewClient() {
     el("p", { class: "note", style: "margin:0", text: h.vouchers ? `${h.vouchers.toLocaleString()}건 · ${h.periods}개월 · 최근 ${h.latest} · 담당자가 정한 건 ${h.father.toLocaleString()}건` : "아직 처리 이력이 없습니다." }),
     el("div", {}, small("수임처 삭제", async () => {
       if (!await askOk("수임처 삭제", `${d.name} 을(를) 삭제합니다 — 받은자료 폴더${d.files.length ? `(처리 전 파일 ${d.files.length}개 포함)` : ""} · 조사표 속성 · 클로드 지시${d.cards.length ? ` · 카드번호 ${d.cards.length}장` : ""}. 처리 이력은 남습니다.`)) return;
-      try { const r = await api("/api/remove-client", { client: d.name }); banner("info", `${d.name}: ${r.removed.join(" · ")}을(를) 삭제했습니다.`); S.cSel = ""; store.set("kafa-client", ""); refreshOverview(); go("clients"); }
+      try { const r = await api("/api/remove-client", { client: d.name }); const what = r.removed.filter((x) => x !== "수임처 목록에서"); banner("info", what.length ? `${d.name}: ${what.join(" · ")}을(를) 삭제했습니다.` : `${d.name}을(를) 수임처 목록에서 뺐습니다.`, ["처리 이력은 남겨 둡니다(휴지통을 비워도 목록에 다시 나타나지 않습니다)."]); S.cSel = ""; store.set("kafa-client", ""); refreshOverview(); go("clients"); }
       catch (e) { banner("bad", e.message); } }, true)));
 
   const stat = (n, label) => el("div", {}, el("b", { text: n }), el("span", { text: label }));
@@ -1046,6 +1065,10 @@ async function viewClient() {
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.style.borderColor = "var(--accent)"; });
   drop.addEventListener("dragleave", () => { drop.style.borderColor = ""; });
   drop.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); drop.style.borderColor = ""; upload([...e.dataTransfer.files]); });
+  const missing = d.folder_missing ? el("div", { class: "warnbox", style: "display:flex;flex-direction:column;gap:8px" },
+    el("span", { text: "받은자료 폴더가 없습니다 — 탐색기에서 지웠거나 옮긴 것 같습니다. 처리 이력 · 조사표 속성은 그대로 있습니다. 파일을 넣으면 폴더가 다시 생깁니다." }),
+    el("span", {}, small("폴더 다시 만들기", async () => {
+      try { await api("/api/folder", { client: d.name }); banner("info", `${d.name} 받은자료 폴더를 다시 만들었습니다.`); refreshOverview(); refresh(); } catch (e) { banner("bad", e.message); } }))) : null;
   const files = card("처리 전 파일", el("span", { style: "display:flex;gap:8px" },
       el("button", { class: "btn btn-pri btn-sm", type: "button", text: "파일 넣기", onclick: () => pickFile.click() }), pickFile,
       d.files.length ? small("전체 삭제", async () => {
@@ -1055,7 +1078,7 @@ async function viewClient() {
       small("삭제", async () => {
         if (!await askOk("파일 삭제", `${d.name} — '${f.name}' 파일을 삭제합니다.`, "삭제")) return;
         try { await api("/api/remove-file", { client: d.name, filename: f.name }); refreshOverview(); refresh(); } catch (e) { banner("bad", e.message); } }, true)))
-      : [el("p", { class: "note", style: "margin:0", text: "넣은 파일이 없습니다." })]),
+      : [missing || el("p", { class: "note", style: "margin:0", text: "넣은 파일이 없습니다." })]),
     drop);
   const ups = card("업로드본", null, ...(d.uploads.length ? d.uploads.map((u) => el("div", { class: "filerow" },
       el("span", { text: `${u.period} · ${u.name}` }), small("폴더 열기", () => openFolder("uploads"))))
