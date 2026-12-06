@@ -172,8 +172,10 @@ recommend:
   # 질문 파일을 Claude 앱에 붙여넣는 수동 방식. 보내는 것은 질문지 그대로(업태·종목·품명·유형 — 이름·번호 없음).
   auto:
     enabled: true                  # 키가 등록돼 있으면 처리하기 때 자동으로 묻는다
-    model: claude-opus-5-5
-    effort: medium                 # 분류 작업 — Opus 5.5 기본값(medium)을 명시
+    # 2026-12-06 사용자: "너무 비싼 모델이다 Haiku로 내려" — Opus 5.5($4/$20) → Haiku 5.5($0.10/$0.50, 100만 토큰당).
+    model: claude-haiku-5-5
+    effort: medium                 # 분류 작업 — Haiku 5.5 기본값(medium)을 명시
+    fallbacks: none                # 거절 시 서버 쪽 대체 모델 — Haiku 5.5 는 지원하지 않는다. Opus 5.5 · Sonnet 5.5 면 default
     chunk: 60                      # 한 번에 묻는 질문 수(답이 잘리지 않게)
     max_tokens: 16000
 

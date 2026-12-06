@@ -50,6 +50,7 @@ class Ctx:
     pg_one_n: int = 0
     pg_kind: str = ""                  # 지금 작업을 시작한 칸(sheet · file · one)
     claude_client: object = None       # 테스트에서 클로드 API 대신 끼운다(실제는 등록한 키로 만든다)
+    claude_last: dict = None           # 마지막 자동 묻기 결과(물은 수 · 답 · 토큰) — 화면에 보인다
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()

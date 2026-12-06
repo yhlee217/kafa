@@ -91,6 +91,7 @@ def overview(ctx) -> dict:
         "sheet": sheet is not None, "sheet_rows": sheet_rows, "sheet_left": sheet_left,
         "questions": _question_count(q),
         "uploads": len(list_uploads(ctx)),
+        "claude_auto": claude_auto_ready(ctx),
     }
 
 
@@ -263,7 +264,7 @@ def claude_key_state(ctx) -> dict:
     st = key_status()
     cfg = settings(ctx.config_dir)
     return {**st, "auto": cfg["enabled"] and (st["has_key"] or ctx.claude_client is not None),
-            "model": cfg["model"]}
+            "model": cfg["model"], "last": ctx.claude_last}
 
 
 def claude_key_save(ctx, key: str) -> dict:
@@ -310,8 +311,11 @@ def claude_auto_ask(ctx) -> dict:
     if res.answers:
         name = f"클로드_답_자동_{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
         (paths.claude / name).write_text(json.dumps({"answers": res.answers}, ensure_ascii=False), encoding="utf-8")
-    return {"asked": res.asked, "answered": res.answered, "unknown": res.unknown, "errors": res.errors,
-            "tokens": {"input": res.input_tokens, "output": res.output_tokens}, "line": res.line()}
+    out = {"asked": res.asked, "answered": res.answered, "unknown": res.unknown, "errors": res.errors,
+           "tokens": {"input": res.input_tokens, "output": res.output_tokens}, "line": res.line(),
+           "at": datetime.now().strftime("%m-%d %H:%M")}
+    ctx.claude_last = out                          # 클로드 설정 화면에 '마지막 자동 묻기'로 보인다
+    return out
 
 
 def save_claude_answer(ctx, text: str) -> dict:

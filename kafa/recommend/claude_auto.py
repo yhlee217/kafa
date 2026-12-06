@@ -7,7 +7,7 @@
 - 답은 구조화 출력(JSON 스키마)으로 받고, 검증 · 반영은 수동 방식과 같은 길(merge_answers)로 한다 —
   질문지에 없는 id · 허용되지 않은 계정 · 낮은 확신은 그대로 걸러진다.
 - 판단 기준은 docs/cowork_ask.md 의 '판단 기준'(담당자 확인)을 그대로 쓴다.
-설정: config/rules.yaml recommend.auto (모델 · effort · 한 번에 묻는 수).
+설정: config/rules.yaml recommend.auto (모델 · effort · 한 번에 묻는 수 · 대체 모델). 기본 Haiku 5.5(사용자 결정 — 요금).
 """
 from __future__ import annotations
 
@@ -97,9 +97,11 @@ def key_status() -> dict:
 def settings(config_dir: str | None = None) -> dict:
     from kafa.config_loader import load_rules
     cfg = ((load_rules(config_dir).get("recommend") or {}).get("auto") or {})
-    return {"enabled": bool(cfg.get("enabled", True)), "model": cfg.get("model", "claude-opus-5-5"),
+    fb = str(cfg.get("fallbacks") or "none").strip().lower()
+    return {"enabled": bool(cfg.get("enabled", True)), "model": cfg.get("model", "claude-haiku-5-5"),
             "effort": cfg.get("effort", "medium"), "chunk": int(cfg.get("chunk", 60)),
-            "max_tokens": int(cfg.get("max_tokens", 16000))}
+            "max_tokens": int(cfg.get("max_tokens", 16000)),
+            "fallbacks": None if fb in ("", "none", "off", "false") else fb}
 
 
 def judgment_rules() -> str:
@@ -164,15 +166,18 @@ def _final_text(response) -> str:
 def _ask_chunk(client, cfg: dict, accounts: list, questions: list) -> tuple[list, object]:
     payload = {"accounts": accounts,
                "questions": [{k: q.get(k, "") for k in ("id", "업태", "종목", "품명", "유형")} for q in questions]}
-    response = client.beta.messages.create(
+    request = dict(
         model=cfg["model"],
         max_tokens=cfg["max_tokens"],
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",                       # 안전 분류기가 거절하면 다른 모델이 이어서 답한다
         output_config={"effort": cfg["effort"], "format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
         system=system_prompt(),
         messages=[{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
     )
+    if cfg["fallbacks"]:                           # 안전 분류기가 거절하면 다른 모델이 이어서(지원하는 모델만)
+        response = client.beta.messages.create(**request, betas=["server-side-fallback-2026-07-01"],
+                                               fallbacks=cfg["fallbacks"])
+    else:
+        response = client.messages.create(**request)
     if response.stop_reason == "refusal":
         raise RuntimeError("클로드가 답하지 않았습니다(거절)")
     if response.stop_reason == "max_tokens":
