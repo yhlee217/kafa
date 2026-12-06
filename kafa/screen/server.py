@@ -53,6 +53,7 @@ class Ctx:
     claude_last: dict = None           # 마지막 자동 묻기 결과(물은 수 · 답 · 토큰) — 화면에 보인다
     updater: object = None             # 자동 업데이트(kafa.update — 시험에서는 바꿔 끼운다)
     update_info: object = None         # 켜질 때 업데이트 결과(UpdateInfo)
+    update_latest: object = None       # 켜져 있는 동안 마지막으로 확인한 결과(kafa.app.watch_updates — 받지는 않음)
     restart: object = None             # 업데이트 뒤 다시 시작(kafa-app 이 넣는다 — 없으면 창을 닫았다 다시 연다)
     code_version: dict = None          # 이 프로그램이 켜질 때의 코드 버전 — 디스크의 코드가 바뀌면(git pull) 다시 시작하라고 알린다
 
@@ -422,7 +423,7 @@ def make_handler(ctx: Ctx):
             try:
                 return self._json(200, route())
             except Exception as e:  # noqa: BLE001 — 화면에 그대로 보여 준다
-                return self._json(400 if _known(e) else 500, {"error": _say(e)})
+                return self._json(400 if _known(e) else 500, _fail(ctx, e))
 
         def do_POST(self):
             if not self._host_ok() or self.headers.get(GUARD_HEADER) != "1":
@@ -442,7 +443,7 @@ def make_handler(ctx: Ctx):
                 try:
                     return self._json(200, light[self.path]())
                 except Exception as e:  # noqa: BLE001
-                    return self._json(400, {"ok": False, "error": _say(e)})
+                    return self._json(400, _fail(ctx, e))
             route = heavy.get(self.path)
             if route is None:
                 return self._json(404, {"error": "없는 주소입니다."})
@@ -453,11 +454,28 @@ def make_handler(ctx: Ctx):
                 # 저장할 수 없는 값이 있으면 400(무엇이 틀렸는지 errors 에), 그 밖은 결과를 그대로
                 return self._json(400 if data.get("errors") else 200, data)
             except Exception as e:  # noqa: BLE001
-                return self._json(400, {"ok": False, "error": _say(e)})
+                return self._json(400, _fail(ctx, e))
             finally:
                 ctx.lock.release()
 
     return Handler
+
+
+def _stale(ctx: Ctx) -> bool:
+    """디스크의 코드가 켜져 있는 프로그램보다 새것인가(업데이트 · git pull 뒤 다시 시작 안 함)."""
+    try:
+        from kafa.screen.actions import app_state
+        return bool(app_state(ctx)["stale"])
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _fail(ctx: Ctx, e: Exception) -> dict:
+    """오류 응답. 코드만 새것이고 프로그램은 옛것이면(ImportError 등은 대개 이것) 그렇게 알리고 stale 을 붙인다 — 화면이 다시 시작한다."""
+    if not _known(e) and _stale(ctx):
+        return {"ok": False, "stale": True,
+                "error": "kafa 가 새 버전으로 바뀌었는데 켜져 있는 프로그램은 옛 버전입니다 — 다시 시작합니다."}
+    return {"ok": False, "error": _say(e)}
 
 
 def _known(e: Exception) -> bool:

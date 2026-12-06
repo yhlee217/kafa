@@ -101,6 +101,21 @@ def spawn_again(base: Path, port: int) -> None:
                       "--no-window", "--no-update"], creationflags=flags, close_fds=True)
 
 
+def watch_updates(ctx, updater, *, first: float = 60.0, every: float | None = None, sleep=time.sleep) -> None:
+    """켜져 있는 동안에도 새 버전을 확인한다 — 창을 계속 열어 두면(절전 뒤에도 켜져 있다) 켜질 때 업데이트가 영영 안 돈다.
+    받지는 않고 결과만 둔다(ctx.update_latest) — 적용은 화면이 하던 일이 없을 때 한다(/api/update-apply)."""
+    if every is None:
+        every = updater.settings()["check_every"] if hasattr(updater, "settings") else 1800.0
+    sleep(first)
+    while True:
+        try:
+            ctx.update_latest = updater.check()
+            log.info("업데이트 확인: %s", ctx.update_latest.state)
+        except Exception:  # noqa: BLE001 — 확인을 못 해도 프로그램은 계속
+            log.exception("업데이트 확인 실패")
+        sleep(max(60.0, every))
+
+
 def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open_window,
         idle: float = IDLE_SECONDS, first: float = FIRST_SECONDS, ready=None,
         update: bool = True, updater=None, spawn=spawn_again) -> int:
@@ -159,6 +174,8 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
                 return
 
     threading.Thread(target=watchdog, daemon=True).start()
+    if update and hasattr(updater, "check"):
+        threading.Thread(target=watch_updates, args=(ctx, updater), daemon=True).start()
     if window:
         threading.Timer(0.3, lambda: log.info("창: %s", opener(url))).start()
     if ready is not None:

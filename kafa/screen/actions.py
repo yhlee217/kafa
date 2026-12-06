@@ -1241,8 +1241,11 @@ def app_state(ctx) -> dict:
     info = ctx.update_info
     disk, running = up.version(), (ctx.code_version or {})
     stale = bool(running.get("commit") and disk.get("commit") and running["commit"] != disk["commit"])
+    latest = getattr(ctx, "update_latest", None)
     return {"version": disk, "running": running, "stale": stale,     # stale: 코드를 받았는데 다시 시작 안 함
             "update": asdict(info) if info is not None else None,
+            # 켜져 있는 동안 확인한 새 버전(받지는 않음) — 화면이 하던 일이 없을 때 적용한다
+            "available": asdict(latest) if latest is not None and latest.state == "available" else None,
             "last": up.last_update(_paths(ctx).base), "can_restart": ctx.restart is not None}
 
 
@@ -1257,7 +1260,7 @@ def restart_app(ctx) -> dict:
 def update_check(ctx) -> dict:
     from dataclasses import asdict
     info = _updater(ctx).check()
-    ctx.update_info = info
+    ctx.update_latest = info
     return asdict(info)
 
 
@@ -1270,7 +1273,10 @@ def update_apply(ctx) -> dict:
     ctx.update_info = info
     if info.state == "failed":
         raise ActionError(info.reason)
-    restart = info.state == "updated" and ctx.restart is not None
+    ctx.update_latest = None
+    # 새로 받았거나, 이미 받아 둔 새 코드로 아직 다시 시작하지 않았으면(파일만 새것) 다시 시작한다
+    stale = bool(app_state(ctx)["stale"])
+    restart = (info.state == "updated" or stale) and ctx.restart is not None
     if restart:
         ctx.restart()
     return {**asdict(info), "restart": restart}

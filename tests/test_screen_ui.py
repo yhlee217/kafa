@@ -53,7 +53,8 @@ def screen(tmp_path, browser):
     page.set_default_timeout(8000)
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    s = SimpleNamespace(base=base, url=f"http://127.0.0.1:{srv.server_address[1]}/", page=page, errors=errors)
+    s = SimpleNamespace(base=base, url=f"http://127.0.0.1:{srv.server_address[1]}/", page=page, errors=errors,
+                        ctx=srv.kafa_ctx)
     yield s
     page.close()
     srv.shutdown()
@@ -248,3 +249,54 @@ def test_client_account_is_added_and_offered_only_for_that_client(screen):
     assert lists["가나상사"] != "acctlist" and lists["다온인쇄"] == "acctlist"
     assert p.evaluate(f"[...document.getElementById({lists['가나상사']!r}).options].some(o => o.value === '(판)촬영비')")
     assert not p.evaluate("[...document.getElementById('acctlist').options].some(o => o.value === '(판)촬영비')")
+
+
+def _fake_updates(s):
+    """새 버전이 있다고 하는 가짜 업데이터 · 다시 시작(진짜로 끄지 않는다 — 화면이 다시 붙는 것만 본다)."""
+    from kafa import update as up
+
+    class Fake:
+        applied = 0
+        version = staticmethod(lambda root=None: {"commit": "abc1234", "date": "2026-12-06"})
+        last_update = staticmethod(up.last_update)
+        record = staticmethod(up.record)
+
+        def check(self, root=None, **kw):
+            return up.UpdateInfo(state="available", behind=2, subjects=["가 고침", "나 고침"])
+
+        def apply(self, root=None, **kw):
+            Fake.applied += 1
+            return up.UpdateInfo(state="updated", subjects=["가 고침", "나 고침"])
+    restarted = []
+    s.ctx.updater = Fake()
+    s.ctx.code_version = {"commit": "abc1234", "date": "2026-12-06"}
+    s.ctx.update_latest = Fake().check()
+    s.ctx.restart = lambda: restarted.append(1)
+    return Fake, restarted
+
+
+def test_updates_itself_when_idle_and_waits_while_working(screen):
+    fake, restarted = _fake_updates(screen)
+    p = screen.page
+    _open(screen, "home")
+    expect(p.locator(".upd button")).to_contain_text("새 버전 업데이트")
+    p.evaluate("S.busy = true; S.lastTick = 0; updateTick()")                # 일하는 중 — 알림 막대만
+    expect(p.locator("#update-bar")).to_contain_text("새 버전이 있습니다")
+    assert fake.applied == 0
+    p.evaluate("S.busy = false; S.lastInput = 0; S.lastTick = 0; updateTick()")   # 3분 넘게 손대지 않음 — 저절로
+    expect(p.locator("#banner-wrap")).to_contain_text("새 버전으로 업데이트했습니다 (2가지)", timeout=15000)
+    assert fake.applied == 1 and restarted == [1]
+
+
+def test_stale_program_restarts_instead_of_import_error(screen, monkeypatch):
+    from kafa.screen import actions
+    _, restarted = _fake_updates(screen)
+    screen.ctx.update_latest = None
+    screen.ctx.code_version = {"commit": "old0000", "date": "2026-12-05"}     # 파일은 새것 · 프로그램은 옛것
+    _open(screen, "home")
+    expect(screen.page.locator("#vh")).to_be_visible()
+    for _ in range(50):                                                    # 화면을 열면 저절로 다시 시작한다
+        if restarted:
+            break
+        screen.page.wait_for_timeout(100)
+    assert restarted

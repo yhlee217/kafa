@@ -144,3 +144,74 @@ def test_screen_notices_code_changed_under_a_running_program(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_watch_updates_checks_while_running():
+    """창을 계속 열어 두면 켜질 때 업데이트가 영영 안 돈다 — 켜져 있는 동안에도 확인해 둔다(받지는 않음)."""
+    from types import SimpleNamespace
+
+    from kafa.app import watch_updates
+
+    class Checker:
+        def check(self):
+            return up.UpdateInfo(state="available", behind=2, subjects=["가", "나"])
+    slept = []
+
+    def sleep(sec):
+        slept.append(sec)
+        if len(slept) > 1:
+            raise SystemExit                                             # 한 바퀴만
+    ctx = SimpleNamespace(update_latest=None)
+    with pytest.raises(SystemExit):
+        watch_updates(ctx, Checker(), first=0, every=0, sleep=sleep)
+    assert ctx.update_latest.state == "available" and slept == [0, 60.0]
+
+
+def _stale_server(tmp_path, *, restartable=True):
+    from kafa.screen.server import make_server
+
+    class Disk:
+        version = staticmethod(lambda root=None: {"commit": "new1234", "date": "2026-12-06"})
+        last_update = staticmethod(up.last_update)
+        record = staticmethod(up.record)
+        apply = staticmethod(lambda root=None, **kw: up.UpdateInfo(state="uptodate"))
+        check = staticmethod(lambda root=None, **kw: up.UpdateInfo(state="uptodate"))
+    srv = make_server(tmp_path / "kafa", port=0)
+    srv.kafa_ctx.updater = Disk()
+    srv.kafa_ctx.code_version = {"commit": "old1234", "date": "2026-12-05"}
+    restarted = []
+    if restartable:
+        srv.kafa_ctx.restart = lambda: restarted.append(1)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}", restarted
+
+
+def test_update_button_restarts_when_only_the_files_are_new(tmp_path):
+    """이미 받아 둔 새 코드(파일만 새것)면 '업데이트'가 받을 게 없어도 다시 시작한다 — 전에는 그대로 남아 ImportError 가 났다."""
+    from tests.test_app import _call
+    srv, url, restarted = _stale_server(tmp_path)
+    try:
+        code, r = _call(url + "/api/update-apply", {})
+        assert code == 200 and r["state"] == "uptodate" and r["restart"] and restarted == [1]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_unexpected_error_on_a_stale_program_says_restart(tmp_path, monkeypatch):
+    from kafa.screen import actions
+    from tests.test_app import _call
+
+    def broken(ctx):
+        raise ImportError("cannot import name 'using_client'")
+    monkeypatch.setattr(actions, "overview", broken)
+    srv, url, _ = _stale_server(tmp_path)
+    try:
+        code, r = _call(url + "/api/overview")
+        assert code == 500 and r["stale"] and "다시 시작" in r["error"] and "ImportError" not in r["error"]
+        srv.kafa_ctx.code_version = {"commit": "new1234", "date": "2026-12-06"}       # 최신으로 켜져 있으면 원래 말 그대로
+        code, r = _call(url + "/api/overview")
+        assert code == 500 and not r.get("stale") and "ImportError" in r["error"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
