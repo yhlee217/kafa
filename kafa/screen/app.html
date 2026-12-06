@@ -117,6 +117,14 @@ h1 { margin: 0; font-size: 1.45em; line-height: 1.3; font-weight: 700; letter-sp
 table { width: 100%; border-collapse: collapse; font-size: .95em; }
 th { position: sticky; top: 0; z-index: 1; background: #eef2f0; color: #4a5752; font-size: .8em; font-weight: 600; text-align: left; letter-spacing: 0;
   padding: 9px 8px; border-bottom: 1px solid var(--mute-line); white-space: nowrap; }
+.th-sort { all: unset; display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; margin: -2px -5px; border-radius: 5px;
+  cursor: pointer; color: inherit; font: inherit; white-space: nowrap; }
+.th-sort:hover { color: var(--fg); background: #e1e8e4; }
+.th-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.th-sort .arr { font-size: .8em; color: var(--fg3); opacity: .4; }
+.th-sort:hover .arr { opacity: .8; }
+.th-sort.on { color: var(--accent-dk); }
+.th-sort.on .arr { color: var(--accent); opacity: 1; }
 td { padding: 7px 8px; border-bottom: 1px solid var(--line2); vertical-align: middle; }
 tbody tr { cursor: pointer; }
 tbody tr:hover td { background: #f1f5f3; }
@@ -1202,7 +1210,6 @@ const CHIPS = [
   ["excl", STATE.excl.name, (r) => rowState(r) === "excl"],
 ];
 const SOURCES = [["", "추천 출처 전체"], ["이력", "이력 추천"], ["클로드", "클로드 추천"], ["없음", "추천 없음"]];
-const SORTS = [["date", "날짜순"], ["conf_desc", "확신 높은 순"], ["conf_asc", "확신 낮은 순"], ["amount", "금액 큰 순"], ["vendor", "거래처 이름순"]];
 function flagged(r) { return r.basis.includes("확인:"); }
 function inClient(r) { return !S.client || r.client === S.client; }
 function pickChip() {
@@ -1211,23 +1218,40 @@ function pickChip() {
   const mine = S.rows.filter(inClient);
   S.chip = mine.some((r) => rowState(r) === "pick") ? "pick" : mine.some((r) => rowState(r) === "reco") ? "reco" : "all";
 }
+// 정렬은 표 머리글에서 — 누르면 그 칸으로, 한 번 더 누르면 반대로. dir: 처음 눌렀을 때 방향(1 = 작은 것부터)
+const SORT_KEYS = {
+  date: { dir: 1, v: (r) => r.date || "" },
+  client: { dir: 1, v: (r) => r.client || "" },
+  vendor: { dir: 1, v: (r) => r.vendor || "" },
+  amount: { dir: -1, v: (r) => Number(String(r.total || "0").replace(/,/g, "")) || 0 },
+  ind: { dir: 1, v: (r) => [r["업태"], r["종목"]].filter(Boolean).join(" · ") },
+  suggested: { dir: 1, v: (r) => r.suggested || "" },
+  conf: { dir: -1, v: (r) => confNum(r.conf) },
+  chosen: { dir: 1, v: (r) => (r.exclude ? "" : r.chosen) || "" },
+};
+function curSort() { return S.sort && SORT_KEYS[S.sort.key] ? S.sort : { key: "date", dir: 1 }; }
 function sortRows(rows) {
-  const by = S.sort || "date";
-  const conf = (r) => confNum(r.conf);
-  const amt = (r) => Number(String(r.total || "0").replace(/,/g, "")) || 0;
+  const s = curSort();
+  const get = SORT_KEYS[s.key].v;
+  const blank = (v) => v === null || v === "";
   const cmpDate = (a, b) => (a.date || "").localeCompare(b.date || "") || a.vendor.localeCompare(b.vendor, "ko");
-  const out = rows.slice();
-  if (by === "conf_desc" || by === "conf_asc") {
-    const dir = by === "conf_desc" ? -1 : 1;
-    out.sort((a, b) => {                                   // 확신이 없는 건은 늘 뒤로
-      const x = conf(a), y = conf(b);
-      if (x === null || y === null) return (x === null) - (y === null) || cmpDate(a, b);
-      return (x - y) * dir || cmpDate(a, b);
-    });
-  } else if (by === "amount") out.sort((a, b) => amt(b) - amt(a) || cmpDate(a, b));
-  else if (by === "vendor") out.sort((a, b) => a.vendor.localeCompare(b.vendor, "ko") || cmpDate(a, b));
-  else out.sort(cmpDate);
-  return out;
+  return rows.slice().sort((a, b) => {
+    const x = get(a), y = get(b);
+    if (blank(x) || blank(y)) return (blank(x) - blank(y)) || cmpDate(a, b);   // 빈 값(확신 없음 · 계정 없음)은 늘 뒤로
+    const c = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "ko");
+    return c * s.dir || cmpDate(a, b);
+  });
+}
+function sortTh(label, key, attrs) {
+  const s = curSort(), on = s.key === key;
+  return el("th", Object.assign({ scope: "col", "aria-sort": on ? (s.dir > 0 ? "ascending" : "descending") : "none" }, attrs || {}),
+    el("button", { type: "button", class: "th-sort" + (on ? " on" : ""), "data-k": key, title: "눌러서 정렬 · 한 번 더 누르면 반대로",
+      onclick: () => {
+        S.sort = on ? { key, dir: -s.dir } : { key, dir: SORT_KEYS[key].dir };
+        renderDapji();
+        const b = document.querySelector(`.th-sort[data-k="${key}"]`);
+        if (b) b.focus();
+      } }, label, el("span", { class: "arr", "aria-hidden": "true", text: on ? (s.dir > 0 ? "▲" : "▼") : "↕" })));
 }
 function visible() {
   const f = (CHIPS.find((c) => c[0] === S.chip) || CHIPS[0])[2];
@@ -1355,17 +1379,15 @@ function gridPane() {
     el("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
       el("select", { class: "pick-sel", "aria-label": "추천 출처", onchange: (e) => { S.src = e.target.value; renderDapji(); } },
         SOURCES.map(([v, t]) => el("option", { value: v, text: t, selected: (S.src || "") === v }))),
-      el("select", { class: "pick-sel", "aria-label": "정렬", onchange: (e) => { S.sort = e.target.value; renderDapji(); } },
-        SORTS.map(([v, t]) => el("option", { value: v, text: t, selected: (S.sort || "date") === v }))),
       el("span", { style: "font-size:.9em;color:var(--fg3)", text: `${rows.length}건` }),
       rows.some((r) => rowState(r) === "reco") ? el("button", { class: "btn btn-pri btn-sm", type: "button", style: "background:var(--ai)",
         text: `추천 ${rows.filter((r) => rowState(r) === "reco").length}건 일괄 확정`, onclick: () => bulkConfirm(rows) }) : null));
   const thead = el("thead", {}, el("tr", {},
     el("th", { scope: "col", style: "width:30px" }, el("span", { style: "position:absolute;left:-9999px", text: "상태" })),
-    el("th", { scope: "col", text: "날짜" }), S.client ? null : el("th", { scope: "col", text: "수임처" }),
-    el("th", { scope: "col", text: "거래처" }), el("th", { scope: "col", style: "text-align:right", text: "합계" }),
-    el("th", { scope: "col", class: "col-ind", text: "업종" }), el("th", { scope: "col", text: "추천" }),
-    el("th", { scope: "col", text: "확신" }), el("th", { scope: "col", style: "min-width:190px", text: "확정 계정" }),
+    sortTh("날짜", "date"), S.client ? null : sortTh("수임처", "client"),
+    sortTh("거래처", "vendor"), sortTh("합계", "amount", { style: "text-align:right" }),
+    sortTh("업종", "ind", { class: "col-ind" }), sortTh("추천", "suggested"),
+    sortTh("확신", "conf"), sortTh("확정 계정", "chosen", { style: "min-width:190px" }),
     S.hasType ? el("th", { scope: "col" }, "확정 유형 ", tip(TYPE_HELP)) : null,
     el("th", { scope: "col", style: "text-align:center", text: "업로드 제외" })));
   const tbody = el("tbody", {});
@@ -1492,7 +1514,7 @@ async function bulkConfirm(rows) {
   if (!reco.length) return;
   const v = veil(el("h2", { text: `추천 ${reco.length}건 일괄 확정` }),
     el("p", { text: "지금 표에 보이는 '추천 검토' 건을 채워진 추천 계정 그대로 확정합니다. 확정한 뒤에도 한 건씩 '확정 취소'로 되돌릴 수 있습니다." }),
-    low.length ? el("p", { class: "warnbox", text: `확신이 낮은(70% 미만) 추천 ${low.length}건이 들어 있습니다. 먼저 '확신 낮은 순'으로 정렬해 확인하는 것을 권합니다.` }) : null,
+    low.length ? el("p", { class: "warnbox", text: `확신이 낮은(70% 미만) 추천 ${low.length}건이 들어 있습니다. 표의 '확신' 머리글을 눌러 낮은 것부터 먼저 확인하는 것을 권합니다.` }) : null,
     blank.length ? el("p", { class: "warnbox", text: `계정이 비어 있는 ${blank.length}건은 확정하지 않습니다 — 직접 골라야 합니다('계정 없음' 보기).` }) : null,
     el("div", { class: "row" },
       el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
@@ -1593,7 +1615,8 @@ document.addEventListener("keydown", (e) => {
     if (list[j]) select(list[j].key);
     return;
   }
-  if (e.key === "Enter" && S.sel && (!typing || e.target.id === "d-acct")) {
+  // 단추(머리글 정렬 · 보기 · 상세의 단추)에 포커스가 있으면 Enter 는 그 단추를 누른다 — 확정으로 가로채지 않는다
+  if (e.key === "Enter" && S.sel && (!typing || e.target.id === "d-acct") && !e.target.closest("button, a, [role=separator]")) {
     e.preventDefault();
     const btn = [...document.querySelectorAll(".detail .btn-pri")].pop();
     if (btn) btn.click();
