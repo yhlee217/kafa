@@ -259,6 +259,7 @@ def open_folder(ctx, what: str, client: str = "") -> dict:
     from kafa.lookup.pg_file import FOLDER as PG_FOLDER
     folders = {"base": paths.base, "inbox": paths.inbox, "claude": paths.claude,
                "sheets": paths.sheets, "uploads": paths.uploads, "pg": paths.base / PG_FOLDER,
+               "pg_ask": paths.base / PG_FOLDER / PG_ASK_FOLDER,
                "trash": paths.internal / TRASH}
     if what == "client":
         target = paths.inbox / _client_dir_name(client)
@@ -495,7 +496,9 @@ def pg_state(ctx) -> dict:
     counts = _card_counts()
     rows = target_dicts(targets, load_results(_paths(ctx).base), ctx.pg_job, counts)
     job = ctx.pg_job
+    asks = _asks_from_rows(ctx, st["rows"])
     return {"sheet": st["sheet"] is not None, "targets": rows,
+            "asks": {"clients": len(asks), "count": sum(c.건수 for c in asks)},
             "missing_cards": sorted({t.client for t in targets if not counts.get(t.client)}),
             "running": bool(job and job.running), "message": _pg_message(ctx, "sheet"),
             "ready": importlib.util.find_spec("playwright") is not None}
@@ -1158,6 +1161,55 @@ def _vat_cycle_now(prof: dict, ctx) -> str:
     from kafa.progress import vat_cycle
     cycle, auto = vat_cycle(prof, ctx.config_dir)
     return cycle + (" (자동 — 법인 분기 · 개인 반기)" if auto else "")
+
+
+# ── 대행사 조회: 수임처에 확인 요청(앱 주문내역 건 — kafa/lookup/ask.py) ──
+
+PG_ASK_FOLDER = "자료요청"            # 5_대행사조회/자료요청 — 수임처마다 한 파일
+
+def _asks_from_rows(ctx, sheet_rows, include_chosen: bool = False):
+    """전표 검토 행 중 카드번호로 조회할 수 없는 대행사 건(네이버페이 · 카카오페이 · 쿠팡 …)을 수임처별로.
+    업로드 제외 건은 빼고, 기본은 계정을 아직 안 고른 건만."""
+    from kafa.lookup.ask import collect_rows
+    rows = []
+    for r in sheet_rows:
+        if r.get("exclude") or (r.get("chosen") and not include_chosen):
+            continue
+        rows.append({"client_id": r["client"], "수임처": r["client"], "거래일자": r.get("date", ""),
+                     "합계": r.get("total", ""), "대행사": r.get("vendor", "")})
+    return collect_rows(rows, config_dir=ctx.config_dir)
+
+
+def _ask_clients(ctx, include_chosen: bool = False):
+    from kafa.screen.server import sheet_state
+    st = sheet_state(ctx)
+    return _asks_from_rows(ctx, st["rows"], include_chosen), st["sheet"] is not None
+
+
+def pg_requests(ctx, include_chosen: bool = False) -> dict:
+    """대행사 조회 › 수임처에 확인 요청 — 수임처마다 물어볼 결제(날짜 · 금액 · 결제수단 · 어디서 찾나)."""
+    clients, has_sheet = _ask_clients(ctx, include_chosen)
+    out = []
+    for c in clients:
+        out.append({"client": c.수임처, "count": c.건수, "total": int(c.금액합), "period": c.기간,
+                    "items": [{"date": a.거래일자, "kind": a.구분, "amount": int(a.금액), "site": a.창구, "guide": a.안내}
+                              for a in c.항목]})
+    return {"sheet": has_sheet, "clients": out}
+
+
+def pg_request_export(ctx, client: str, include_chosen: bool = False) -> dict:
+    """그 수임처에 보낼 자료요청서 엑셀(수임처마다 따로 — 남의 거래가 보이지 않게)을 5_대행사조회/자료요청 에."""
+    from kafa.lookup.ask import _safe, _write_xlsx
+    from kafa.lookup.pg_file import FOLDER as PG_FOLDER
+    c = next((x for x in _ask_clients(ctx, include_chosen)[0] if x.수임처 == str(client or "").strip()), None)
+    if c is None:
+        raise ActionError("그 수임처에 물어볼 건이 없습니다.")
+    path = _paths(ctx).base / PG_FOLDER / PG_ASK_FOLDER / f"자료요청_{_safe(c.수임처)}_{datetime.now().strftime('%Y%m%d')}.xlsx"
+    try:
+        _write_xlsx(c, path)
+    except PermissionError as e:
+        raise ActionError(f"'{path.name}' 이(가) 엑셀에서 열려 있습니다. 닫고 다시 눌러 주세요.") from e
+    return {"ok": True, "file": path.name, "folder": str(path.parent)}
 
 
 def client_accounts_summary(ctx, name: str) -> dict | None:

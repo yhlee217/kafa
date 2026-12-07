@@ -69,24 +69,30 @@ def _safe(name: str) -> str:
 
 def collect(source_csv: str | Path, *, config_dir: str | None = None) -> list[ClientAsk]:
     """의뢰 목록(또는 1단계 결과)에서 '수임처에게 물어야 하는 건'만 모은다."""
+    with Path(source_csv).open(encoding="utf-8-sig", newline="") as fh:
+        return collect_rows(list(csv.DictReader(fh)), config_dir=config_dir)
+
+
+def collect_rows(rows, *, config_dir: str | None = None) -> list[ClientAsk]:
+    """행들(client_id · 번호 · 수임처 · 거래일자 · 합계 · 대행사/거래처 · 결과)에서 '수임처에게 물어야 하는 건'만 모은다.
+    프로그램 대행사 조회 화면은 지금 전표 검토의 행을 이 모양으로 넘긴다(screen/actions.pg_requests)."""
     spec = (load_pg_sites(config_dir) or {}).get("routes", {}).get(APP_ORDER, {})
     안내표 = spec.get("안내") or {}
 
     골라낸: list[tuple[str, str, str, Ask]] = []
-    with Path(source_csv).open(encoding="utf-8-sig", newline="") as fh:
-        for row in csv.DictReader(fh):
-            if row.get("결과") == FOUND:
-                continue                      # 1단계에서 이미 풀린 건은 묻지 않는다
-            대행사 = row.get("대행사") or row.get("거래처") or ""
-            경로, site = route_for(대행사, config_dir=config_dir)
-            if 경로 != APP_ORDER:
-                continue
-            창구 = site.get("창구", "")
-            key = row.get("client_id") or row.get("수임처") or row.get("번호") or ""
-            골라낸.append((key, row.get("번호", ""), row.get("수임처", ""), Ask(
-                거래일자=row.get("거래일자", ""),
-                금액=normalize_amount(row.get("합계", "")),
-                창구=창구, 안내=str(안내표.get(창구, "")), 대행사=대행사)))
+    for row in rows:
+        if row.get("결과") == FOUND:
+            continue                      # 1단계에서 이미 풀린 건은 묻지 않는다
+        대행사 = row.get("대행사") or row.get("거래처") or ""
+        경로, site = route_for(대행사, config_dir=config_dir)
+        if 경로 != APP_ORDER:
+            continue
+        창구 = site.get("창구", "")
+        key = row.get("client_id") or row.get("수임처") or row.get("번호") or ""
+        골라낸.append((key, row.get("번호", ""), row.get("수임처", ""), Ask(
+            거래일자=row.get("거래일자", ""),
+            금액=normalize_amount(row.get("합계", "")),
+            창구=창구, 안내=str(안내표.get(창구, "")), 대행사=대행사)))
 
     # 결제와 취소가 짝을 이뤄 순액이 0인 건은 묻지 않는다 — 물어봐야 살 게 없다.
     def 짝(key: str, a: Ask) -> tuple:

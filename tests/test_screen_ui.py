@@ -7,6 +7,7 @@
 돌린다 — 그때는 브라우저를 못 띄우면 실패한다.
 """
 import os
+import re
 import runpy
 import shutil
 import threading
@@ -428,3 +429,27 @@ def test_home_first_run_without_clients(tmp_path, browser):
         page.close()
         srv.shutdown()
         srv.server_close()
+
+def test_pg_client_request_bundle(screen):
+    """네이버페이 등은 카드번호로 조회할 수 없다 — 수임처마다 보낼 글 · 엑셀을 만든다(그 수임처 건만)."""
+    _prepare(screen)
+    _open(screen, "pg")
+    p = screen.page
+    expect(p.locator("#view")).to_contain_text("수임처에 물어볼 결제 1건(1곳)")
+    p.get_by_role("button", name="수임처에 확인 요청으로").click()
+    _settled(screen)
+    card = p.locator("section[data-ask='가나상사']")
+    expect(card).to_contain_text("네이버파이낸셜")
+    expect(card).to_contain_text("39,000")
+    assert p.locator("section[data-ask]").count() == 1                      # 다온인쇄의 토스 · 이니시스는 카드번호로 조회
+    msg = card.locator("textarea").input_value()
+    assert "11월 8일 39,000원" in msg and "pay.naver.com" in msg and "다온인쇄" not in msg
+    card.get_by_role("button", name="보낼 글 복사").click()
+    expect(card.locator("button").first).to_have_text(re.compile("복사했습니다|글을 선택했습니다"))
+    card.get_by_role("button", name="엑셀로 저장").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("자료요청_가나상사_")
+    assert list((screen.base / "5_대행사조회" / "자료요청").glob("자료요청_가나상사_*.xlsx"))
+    p.get_by_label("계정을 이미 고른 건도 포함").check()
+    _settled(screen)
+    expect(p.locator("section[data-ask='가나상사']")).to_be_visible()
+    assert not screen.errors, screen.errors
