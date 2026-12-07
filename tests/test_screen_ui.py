@@ -453,3 +453,79 @@ def test_pg_client_request_bundle(screen):
     _settled(screen)
     expect(p.locator("section[data-ask='가나상사']")).to_be_visible()
     assert not screen.errors, screen.errors
+
+
+def _fake_lookup(screen, monkeypatch):
+    """진짜 브라우저 · 대행사 화면 대신 정해 둔 답 — 합성 카드번호로 합성상점이 나온다."""
+    from kafa.lookup import pg_auto
+    from tests.test_pg_auto import HIT, FakeDriver, FakeSession
+    real = pg_auto._cfg
+    monkeypatch.setattr(pg_auto, "_cfg", lambda cd=None: {**real(cd), "wait_auto_seconds": 0.3, "wait_human_seconds": 0.3})
+    screen.ctx.pg_session = FakeSession
+    screen.ctx.pg_drivers = {"toss": FakeDriver({"9410000000001111": HIT}),
+                             "inicis": FakeDriver({}, name="inicis", auto=False)}
+
+
+def test_review_pg_row_registers_a_card_then_looks_it_up(screen, monkeypatch):
+    """전표 검토 상세에서 결제대행사 건 → 카드 등록하고 조회 → 찾은 가게가 근거 · 메모에."""
+    _prepare(screen)
+    _fake_lookup(screen, monkeypatch)
+    _open(screen, "dapji")
+    p = screen.page
+    expect(p.locator("#pg-chip")).to_have_text("대행사 조회 2건 →")
+    p.locator("tbody tr", has_text="토스페이먼츠").click()
+    box = p.locator("#pg-box")
+    expect(box).to_contain_text("결제대행사(토스페이먼츠) 건")
+    box.get_by_role("button", name="카드 등록하고 조회").click()
+    veil = p.locator(".veil")
+    expect(veil.locator("h2")).to_have_text("사업용 카드 — 다온인쇄")
+    veil.get_by_label("카드번호").fill("9410-0000-0000-1111")
+    veil.get_by_role("button", name="카드 등록", exact=True).click()
+    expect(veil).to_contain_text("9410-****-****-1111")
+    veil.get_by_role("button", name="닫기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("대행사 조회가 끝났습니다", timeout=15000)
+    expect(p.locator("#pg-box")).to_contain_text("합성상점")
+    assert "[대행사 조회 토스페이먼츠] 합성상점 · 합성상품" in _sheet_cells(screen, "메모")
+    expect(p.locator("#pg-chip")).to_have_text("대행사 조회 1건 →")           # 이니시스 한 건 남음
+    p.locator("#pg-chip").click()
+    expect(p.locator(".veil h2")).to_have_text("대행사 조회 1건")
+    p.locator(".veil").get_by_role("button", name="취소").click()
+    assert not screen.errors, screen.errors
+
+
+def test_review_app_order_row_goes_to_client_request(screen):
+    _prepare(screen)
+    _open(screen, "dapji")
+    p = screen.page
+    p.locator("tbody tr", has_text="네이버파이낸셜").click()
+    p.locator("#pg-box").get_by_role("button", name="수임처에 확인 요청 →").click()
+    _settled(screen)
+    expect(p.locator("section[data-ask='가나상사']")).to_contain_text("네이버파이낸셜")
+    assert not screen.errors, screen.errors
+
+
+def test_client_detail_and_pg_screen_register_cards(screen):
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p = screen.page
+    sec = p.locator("section.card", has=p.locator("h3", has_text="사업용 카드"))
+    expect(sec).to_contain_text("등록된 카드가 없습니다")
+    sec.get_by_role("button", name="카드 등록").click()
+    veil = p.locator(".veil")
+    veil.get_by_label("카드번호").fill("9410000000001111")
+    veil.get_by_label("카드번호").press("Enter")                              # Enter 로도 등록
+    expect(veil).to_contain_text("9410-****-****-1111")
+    veil.get_by_role("button", name="닫기").click()
+    _settled(screen)
+    expect(p.locator("section.card", has=p.locator("h3", has_text="사업용 카드"))).to_contain_text("9410-****-****-1111")
+    _go(screen, "pg")
+    p.get_by_role("button", name="다온인쇄 카드 등록").click()               # 카드 없는 수임처는 대행사 조회에서 바로
+    expect(p.locator(".veil h2")).to_have_text("사업용 카드 — 다온인쇄")
+    p.locator(".veil").get_by_role("button", name="닫기").click()
+    p.locator("#vh").get_by_role("button", name="카드 등록").click()          # 수임처를 골라 등록
+    expect(p.locator(".veil").get_by_label("수임처")).to_have_value("다온인쇄")
+    p.locator(".veil").get_by_label("수임처").select_option("가나상사")
+    expect(p.locator(".veil")).to_contain_text("9410-****-****-1111")
+    p.locator(".veil").get_by_role("button", name="닫기").click()
+    assert not screen.errors, screen.errors

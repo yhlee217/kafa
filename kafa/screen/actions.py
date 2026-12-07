@@ -480,11 +480,13 @@ def _card_counts() -> dict:
     return {k: len(v) for k, v in load_cards().items()}
 
 
-def _pg_targets(ctx):
+def _pg_targets(ctx, every: bool = False):
+    """전표 검토의 대행사 조회 대상. every=True 면 금액 하한 · 건수 상한 없이(전표 검토에서 고른 한 건)."""
     from kafa.lookup.pg_auto import targets_from_sheet
     from kafa.screen.server import sheet_state
     st = sheet_state(ctx)
-    return targets_from_sheet(st["rows"], config_dir=ctx.config_dir), st
+    extra = {"min_amount": 0, "top_n": 0} if every else {}
+    return targets_from_sheet(st["rows"], config_dir=ctx.config_dir, **extra), st
 
 
 def pg_state(ctx) -> dict:
@@ -505,9 +507,32 @@ def pg_state(ctx) -> dict:
 
 
 def pg_results(ctx) -> dict:
-    """전표 검토 화면에 붙일 결과 {행 키: 결과} — 같은 날짜·금액일 때만."""
-    from kafa.lookup.pg_auto import load_results
-    return {"results": load_results(_paths(ctx).base)}
+    """전표 검토 화면에 붙일 대행사 조회 정보.
+
+    results  {행 키: 저장된 결과}
+    rows     {행 키: 대행사 · 상태 · 찾은 것 · 그 수임처 카드 수} — 조회기가 있는 결제대행사 건 모두(금액 하한 없이,
+             같은 날짜 · 금액의 결과만 붙는다)
+    asks     카드번호로 조회할 수 없는 간편결제 건(네이버페이 …)의 행 키 — 수임처에 확인 요청으로
+    todo     '대행사 조회 시작'이 조회할 건수(대행사 조회 › 이번 달 전표와 같은 기준: 3만원 이상 · 아직 못 찾은 것)
+    """
+    import importlib.util
+
+    from kafa.lookup.pg_auto import FOUND, load_results, target_dicts, targets_from_sheet
+    from kafa.lookup.stage2 import APP_ORDER, route_for
+    every, st = _pg_targets(ctx, every=True)
+    results = load_results(_paths(ctx).base)
+    counts = _card_counts()
+    keep = ("site", "auto", "status", "merchant", "product", "note", "cards", "client")
+    rows = {d["key"]: {k: d.get(k) for k in keep} for d in target_dicts(every, results, ctx.pg_job, counts)}
+    todo = [t for t in targets_from_sheet(st["rows"], config_dir=ctx.config_dir)
+            if rows.get(t.key, {}).get("status") != FOUND]
+    asks = [r["key"] for r in st["rows"]
+            if not r.get("exclude") and route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[0] == APP_ORDER]
+    job = ctx.pg_job
+    return {"results": results, "rows": rows, "asks": asks, "todo": len(todo),
+            "todo_missing_cards": sorted({t.client for t in todo if not counts.get(t.client)}),
+            "running": bool(job and job.running), "kind": ctx.pg_kind if job else "",
+            "message": _pg_message(ctx, "sheet"), "ready": importlib.util.find_spec("playwright") is not None}
 
 
 def pg_start(ctx, keys: list | None = None) -> dict:
@@ -521,7 +546,7 @@ def pg_start(ctx, keys: list | None = None) -> dict:
     )
     if ctx.pg_job and ctx.pg_job.running:
         raise ActionError("이미 조회하고 있습니다.")
-    targets, _ = _pg_targets(ctx)
+    targets, _ = _pg_targets(ctx, every=bool(keys))     # 골라서 조회하는 건은 금액이 작아도 한다
     done = load_results(_paths(ctx).base)
     if keys:
         targets = [t for t in targets if t.key in set(keys)]
