@@ -529,3 +529,20 @@ def test_client_detail_and_pg_screen_register_cards(screen):
     expect(p.locator(".veil")).to_contain_text("9410-****-****-1111")
     p.locator(".veil").get_by_role("button", name="닫기").click()
     assert not screen.errors, screen.errors
+
+
+def test_cards_dialog_takes_many_numbers_at_once(screen):
+    _prepare(screen)
+    _open(screen, "pg")
+    p = screen.page
+    p.get_by_role("button", name="다온인쇄 카드 등록").click()
+    veil = p.locator(".veil")
+    veil.locator("summary", has_text="여러 장 한꺼번에").click()
+    veil.get_by_label("여러 장 붙여넣기").fill("9410-0000-0000-1111 신한 법인\n9410-0000-0000-2222 국민 체크\n9410-0000-0000-1111")
+    veil.get_by_role("button", name="붙여넣은 번호 등록").click()
+    expect(veil.get_by_role("status")).to_contain_text("카드 2장을 등록했습니다 — 이미 있는 1장은 건너뜀")
+    expect(veil).to_contain_text("9410-****-****-2222")
+    veil.get_by_role("button", name="닫기").click()
+    _settled(screen)
+    assert "카드번호가 없는 수임처" not in p.locator("#view").inner_text()
+    assert not screen.errors, screen.errors

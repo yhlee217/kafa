@@ -214,10 +214,25 @@ def load_credit_side_codes(config_dir: str | None = None) -> frozenset[int]:
     return base if chart is None else client_accounts.overlay_credit(base, chart)
 
 
+@lru_cache(maxsize=None)
+def load_debit_allowed_codes(config_dir: str | None = None) -> frozenset[int]:
+    """차대구분은 대변이지만 카드 매입 차변에 써도 되는 코드(account_codes.yaml `debit_allowed_codes`, 예: 400 손익).
+    담당자가 고르거나 위하고가 채운 값으로는 받는다 — 추천 후보 제외(load_credit_side_codes)는 그대로."""
+    base = Path(config_dir) if config_dir else _DEFAULT_CONFIG_DIR
+    data = _load_yaml(base / "account_codes.yaml")
+    return frozenset(int(c) for c in (data.get("debit_allowed_codes") or []))
+
+
+def unusable_debit_codes(config_dir: str | None = None) -> frozenset[int]:
+    """차변에 쓸 수 없는 코드 — 대변 쪽 코드에서 담당자가 허용한 코드를 뺀 것(처리 중인 수임처 표를 겹친 뒤)."""
+    return load_credit_side_codes(config_dir) - load_debit_allowed_codes(config_dir)
+
+
 def _clear_account_caches() -> None:
     _base_account_codes.cache_clear()
     _client_account_codes.cache_clear()
     _base_credit_side_codes.cache_clear()
+    load_debit_allowed_codes.cache_clear()
 
 
 load_account_codes.cache_clear = _clear_account_caches          # 예전처럼 load_account_codes.cache_clear() 로 비운다

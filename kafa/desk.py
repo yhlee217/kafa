@@ -268,8 +268,16 @@ class SheetRow:
 
 
 def _names(config_dir) -> dict[int, str]:
+    """전표 검토에 보일 차변 계정 {코드: 이름} — 추천 후보(account_names)에 담당자가 허용한 대변 쪽 코드(400 손익)를 더한다."""
+    from kafa.config_loader import load_account_codes, load_debit_allowed_codes
     from kafa.recommend.host_picks import account_names
-    return account_names(config_dir)
+    names = dict(account_names(config_dir))
+    extra = load_debit_allowed_codes(config_dir)
+    if extra:
+        for n, c in load_account_codes(config_dir).items():
+            if c in extra:
+                names.setdefault(c, n)
+    return names
 
 
 def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow | None:
@@ -291,8 +299,9 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
         # 프로그램이 추정한 계정이 아니다 — 위하고가 이미 채웠거나 규칙(결제대행사 기본 계정 등)이 정했다. 확신은 없다.
         from kafa.store.db import status_settings
         confirmed, desk_status = status_settings()
-        if not (r.차변계정 or "").strip():
-            head = RULE_BASIS
+        from kafa.rules.engine import RULE_AGENT_AUTO
+        if not (r.차변계정 or "").strip() or RULE_AGENT_AUTO in c.판정근거:
+            head = RULE_BASIS               # 비어 있어 규칙이 채웠거나, 위하고가 잡은 대변 쪽 계정을 규칙이 바꿨다
         elif (r.전표상태 or "").strip() in confirmed | {desk_status}:
             head = CONFIRMED_BASIS          # 담당자가 확정한 값 — 위하고 자동 분류와 구분해 보인다
         else:
