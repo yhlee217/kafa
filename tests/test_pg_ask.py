@@ -1,0 +1,78 @@
+"""대행사 조회 › 수임처에 확인 요청 — 카드번호로 조회할 수 없는 간편결제(네이버페이 · 카카오페이 · 쿠팡 …)를
+수임처마다 묶어 보낼 글 · 엑셀을 만든다. 합성 데이터만."""
+import openpyxl
+import pytest
+
+from kafa.desk import Paths, prepare
+from kafa.screen import actions as a
+from kafa.screen.server import Ctx, save_changes, sheet_state
+from tests.test_desk import _todo, _xlsx
+
+
+def _base(tmp_path):
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [
+        _todo(vendor="네이버파이낸셜(주)", bizno="333-33-33333", 업태="서비스", 종목="전자지급결제대행", 일자="03-03", 합계=32000),
+        _todo(vendor="카카오페이", bizno="333-33-33334", 업태="서비스", 종목="전자지급결제대행", 일자="03-05", 합계=17000),
+        _todo(vendor="카카오페이", bizno="333-33-33334", 업태="서비스", 종목="전자지급결제대행", 일자="03-05", 합계=-17000),
+        _todo(vendor="카카오페이", bizno="333-33-33334", 업태="서비스", 종목="전자지급결제대행", 일자="03-09", 합계=-8800),
+        _todo(vendor="토스페이먼츠(주)", bizno="333-33-33331", 업태="서비스", 종목="전자지급결제대행", 일자="03-10", 합계=55000),
+        _todo()])
+    _xlsx(b / "1_받은자료" / "고객B" / "3월.xlsx", [
+        _todo(vendor="쿠팡(주)", bizno="333-33-33335", 업태="도소매", 종목="전자상거래", 일자="03-07", 합계=27500)])
+    prepare(b)
+    return b, Ctx(base=b)
+
+
+def _row(ctx, vendor, client="고객A"):
+    return next(r for r in sheet_state(ctx)["rows"] if r["vendor"] == vendor and r["client"] == client)
+
+
+def test_requests_list_only_app_order_payments_per_client(tmp_path):
+    _, ctx = _base(tmp_path)
+    r = a.pg_requests(ctx)
+    assert r["sheet"] and [c["client"] for c in r["clients"]] == ["고객A", "고객B"]
+    ga, gb = r["clients"]
+    # 토스(카드번호로 조회) · 인쇄소(대행사 아님)는 빠지고, 같은 날 결제 · 취소 짝(카카오페이 17,000)은 묻지 않는다
+    assert [(i["date"], i["kind"], i["amount"], i["site"]) for i in ga["items"]] == [
+        ("2026-03-03", "결제", 32000, "네이버파이낸셜"), ("2026-03-09", "환불", -8800, "카카오페이")]
+    assert ga["count"] == 2 and ga["total"] == 40800                     # 합계는 크기(환불도 더한다) — 요청서 엑셀과 같게
+    assert "pay.naver.com" in ga["items"][0]["guide"]
+    assert [(i["site"], i["amount"]) for i in gb["items"]] == [("쿠팡", 27500)]
+    st = a.pg_state(ctx)
+    assert st["asks"] == {"clients": 2, "count": 3}
+    assert [t["site"] for t in st["targets"]] == ["토스페이먼츠"]          # 카드번호 조회 대상과 겹치지 않는다
+
+
+def test_chosen_rows_are_left_out_unless_asked_and_excluded_rows_always(tmp_path):
+    _, ctx = _base(tmp_path)
+    naver = _row(ctx, "네이버파이낸셜(주)")
+    assert save_changes(ctx, [{"file": naver["file"], "row": naver["row"], "chosen": "소모품비"}])["ok"]
+    coupang = _row(ctx, "쿠팡(주)", "고객B")
+    assert save_changes(ctx, [{"file": coupang["file"], "row": coupang["row"], "exclude": True}])["ok"]
+    r = a.pg_requests(ctx)
+    assert [(c["client"], c["count"]) for c in r["clients"]] == [("고객A", 1)]   # 계정 고른 네이버 · 올리지 않는 쿠팡 빠짐
+    r = a.pg_requests(ctx, include_chosen=True)
+    assert [(c["client"], c["count"]) for c in r["clients"]] == [("고객A", 2)]   # 올리지 않는 건은 그래도 빠진다
+
+
+def test_export_writes_one_file_per_client_without_others_rows(tmp_path):
+    b, ctx = _base(tmp_path)
+    r = a.pg_request_export(ctx, "고객A")
+    path = b / "5_대행사조회" / "자료요청" / r["file"]
+    assert r["file"].startswith("자료요청_고객A_") and path.exists()
+    text = " ".join(str(c.value) for row in openpyxl.load_workbook(path).active.iter_rows() for c in row if c.value is not None)
+    assert "고객A" in text and "32000" in text and "고객B" not in text and "27500" not in text
+    with pytest.raises(a.ActionError):
+        a.pg_request_export(ctx, "없는수임처")
+    opened = []
+    ctx.opener = opened.append
+    a.open_folder(ctx, "pg_ask")
+    assert opened == [b / "5_대행사조회" / "자료요청"]
+
+
+def test_no_sheet_yet(tmp_path):
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    assert a.pg_requests(Ctx(base=b)) == {"sheet": False, "clients": []}

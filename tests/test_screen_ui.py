@@ -7,6 +7,7 @@
 돌린다 — 그때는 브라우저를 못 띄우면 실패한다.
 """
 import os
+import re
 import runpy
 import shutil
 import threading
@@ -428,3 +429,103 @@ def test_home_first_run_without_clients(tmp_path, browser):
         page.close()
         srv.shutdown()
         srv.server_close()
+
+def test_pg_client_request_bundle(screen):
+    """네이버페이 등은 카드번호로 조회할 수 없다 — 수임처마다 보낼 글 · 엑셀을 만든다(그 수임처 건만)."""
+    _prepare(screen)
+    _open(screen, "pg")
+    p = screen.page
+    expect(p.locator("#view")).to_contain_text("수임처에 물어볼 결제 1건(1곳)")
+    p.get_by_role("button", name="수임처에 확인 요청으로").click()
+    _settled(screen)
+    card = p.locator("section[data-ask='가나상사']")
+    expect(card).to_contain_text("네이버파이낸셜")
+    expect(card).to_contain_text("39,000")
+    assert p.locator("section[data-ask]").count() == 1                      # 다온인쇄의 토스 · 이니시스는 카드번호로 조회
+    msg = card.locator("textarea").input_value()
+    assert "11월 8일 39,000원" in msg and "pay.naver.com" in msg and "다온인쇄" not in msg
+    card.get_by_role("button", name="보낼 글 복사").click()
+    expect(card.locator("button").first).to_have_text(re.compile("복사했습니다|글을 선택했습니다"))
+    card.get_by_role("button", name="엑셀로 저장").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("자료요청_가나상사_")
+    assert list((screen.base / "5_대행사조회" / "자료요청").glob("자료요청_가나상사_*.xlsx"))
+    p.get_by_label("계정을 이미 고른 건도 포함").check()
+    _settled(screen)
+    expect(p.locator("section[data-ask='가나상사']")).to_be_visible()
+    assert not screen.errors, screen.errors
+
+
+def _fake_lookup(screen, monkeypatch):
+    """진짜 브라우저 · 대행사 화면 대신 정해 둔 답 — 합성 카드번호로 합성상점이 나온다."""
+    from kafa.lookup import pg_auto
+    from tests.test_pg_auto import HIT, FakeDriver, FakeSession
+    real = pg_auto._cfg
+    monkeypatch.setattr(pg_auto, "_cfg", lambda cd=None: {**real(cd), "wait_auto_seconds": 0.3, "wait_human_seconds": 0.3})
+    screen.ctx.pg_session = FakeSession
+    screen.ctx.pg_drivers = {"toss": FakeDriver({"9410000000001111": HIT}),
+                             "inicis": FakeDriver({}, name="inicis", auto=False)}
+
+
+def test_review_pg_row_registers_a_card_then_looks_it_up(screen, monkeypatch):
+    """전표 검토 상세에서 결제대행사 건 → 카드 등록하고 조회 → 찾은 가게가 근거 · 메모에."""
+    _prepare(screen)
+    _fake_lookup(screen, monkeypatch)
+    _open(screen, "dapji")
+    p = screen.page
+    expect(p.locator("#pg-chip")).to_have_text("대행사 조회 2건 →")
+    p.locator("tbody tr", has_text="토스페이먼츠").click()
+    box = p.locator("#pg-box")
+    expect(box).to_contain_text("결제대행사(토스페이먼츠) 건")
+    box.get_by_role("button", name="카드 등록하고 조회").click()
+    veil = p.locator(".veil")
+    expect(veil.locator("h2")).to_have_text("사업용 카드 — 다온인쇄")
+    veil.get_by_label("카드번호").fill("9410-0000-0000-1111")
+    veil.get_by_role("button", name="카드 등록", exact=True).click()
+    expect(veil).to_contain_text("9410-****-****-1111")
+    veil.get_by_role("button", name="닫기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("대행사 조회가 끝났습니다", timeout=15000)
+    expect(p.locator("#pg-box")).to_contain_text("합성상점")
+    assert "[대행사 조회 토스페이먼츠] 합성상점 · 합성상품" in _sheet_cells(screen, "메모")
+    expect(p.locator("#pg-chip")).to_have_text("대행사 조회 1건 →")           # 이니시스 한 건 남음
+    p.locator("#pg-chip").click()
+    expect(p.locator(".veil h2")).to_have_text("대행사 조회 1건")
+    p.locator(".veil").get_by_role("button", name="취소").click()
+    assert not screen.errors, screen.errors
+
+
+def test_review_app_order_row_goes_to_client_request(screen):
+    _prepare(screen)
+    _open(screen, "dapji")
+    p = screen.page
+    p.locator("tbody tr", has_text="네이버파이낸셜").click()
+    p.locator("#pg-box").get_by_role("button", name="수임처에 확인 요청 →").click()
+    _settled(screen)
+    expect(p.locator("section[data-ask='가나상사']")).to_contain_text("네이버파이낸셜")
+    assert not screen.errors, screen.errors
+
+
+def test_client_detail_and_pg_screen_register_cards(screen):
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p = screen.page
+    sec = p.locator("section.card", has=p.locator("h3", has_text="사업용 카드"))
+    expect(sec).to_contain_text("등록된 카드가 없습니다")
+    sec.get_by_role("button", name="카드 등록").click()
+    veil = p.locator(".veil")
+    veil.get_by_label("카드번호").fill("9410000000001111")
+    veil.get_by_label("카드번호").press("Enter")                              # Enter 로도 등록
+    expect(veil).to_contain_text("9410-****-****-1111")
+    veil.get_by_role("button", name="닫기").click()
+    _settled(screen)
+    expect(p.locator("section.card", has=p.locator("h3", has_text="사업용 카드"))).to_contain_text("9410-****-****-1111")
+    _go(screen, "pg")
+    p.get_by_role("button", name="다온인쇄 카드 등록").click()               # 카드 없는 수임처는 대행사 조회에서 바로
+    expect(p.locator(".veil h2")).to_have_text("사업용 카드 — 다온인쇄")
+    p.locator(".veil").get_by_role("button", name="닫기").click()
+    p.locator("#vh").get_by_role("button", name="카드 등록").click()          # 수임처를 골라 등록
+    expect(p.locator(".veil").get_by_label("수임처")).to_have_value("다온인쇄")
+    p.locator(".veil").get_by_label("수임처").select_option("가나상사")
+    expect(p.locator(".veil")).to_contain_text("9410-****-****-1111")
+    p.locator(".veil").get_by_role("button", name="닫기").click()
+    assert not screen.errors, screen.errors

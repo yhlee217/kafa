@@ -325,6 +325,45 @@ def test_screen_cards_and_lookup_flow(tmp_path, fast):
         srv.server_close()
 
 
+
+def test_review_info_and_a_picked_row_ignores_the_amount_floor(tmp_path, fast):
+    """전표 검토 상세의 '이 건 대행사 조회' — 3만원 아래라도 고른 건은 조회하고, 한꺼번에는 3만원 이상만 센다."""
+    from kafa.desk import Paths, prepare
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx, sheet_state
+    from tests.test_desk import _todo, _xlsx
+
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [
+        _todo(vendor="토스페이먼츠(주)", bizno="333-33-33331", 일자="03-10", 합계=55000),
+        _todo(vendor="토스페이먼츠(주)", bizno="333-33-33331", 일자="03-11", 합계=12000),
+        _todo(vendor="네이버파이낸셜(주)", bizno="333-33-33333", 일자="03-12", 합계=39000),
+        _todo()])
+    prepare(b)
+    ctx = Ctx(base=b)
+    keys = {r["date"][-5:]: r["key"] for r in sheet_state(ctx)["rows"]}
+    info = a.pg_results(ctx)
+    assert set(info["rows"]) == {keys["03-10"], keys["03-11"]}                 # 작은 건도 상세에는 조회 칸이 뜬다
+    assert {g["status"] for g in info["rows"].values()} == {"대기"} and {g["cards"] for g in info["rows"].values()} == {0}
+    assert info["todo"] == 1 and info["todo_missing_cards"] == ["고객A"]      # 한꺼번에는 3만원 이상만
+    assert info["asks"] == [keys["03-12"]] and not info["running"]
+
+    cards.add_card("고객A", CARD_A)
+    ctx.pg_session = FakeSession
+    ctx.pg_drivers = {"toss": FakeDriver({CARD_A: HIT.replace("55,000", "12,000")})}
+    assert a.pg_start(ctx, [keys["03-11"]])["count"] == 1
+    for _ in range(100):
+        if not ctx.pg_job.running:
+            break
+        time.sleep(0.05)
+    info = a.pg_results(ctx)
+    got = info["rows"][keys["03-11"]]
+    assert (got["status"], got["merchant"], got["cards"]) == (FOUND, "합성상점", 1)
+    assert info["todo"] == 1 and info["todo_missing_cards"] == []
+    memo = next(r["memo"] for r in sheet_state(ctx)["rows"] if r["key"] == keys["03-11"])
+    assert memo == "[대행사 조회 토스페이먼츠] 합성상점 · 합성상품"
+
 # ── 한 건 시험(kafa-lookup try) ──
 
 def _ns(**kw):
