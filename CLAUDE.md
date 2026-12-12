@@ -66,6 +66,8 @@ kafa/
                       config_loader.using_client(수임처) 안에서 load_account_codes · load_credit_side_codes 가 기본표에 겹친다
   client_info.py      수임처 기본 정보(사업자번호 · 대표자 · 주민번호 · 주소 · 연락처 · 세무서 · 수임 여부) — ~/.kafa/client_info.yaml(0600).
                       화면만 읽는다(처리 · 추천 · 클로드는 안 읽음). 주민번호는 상세에서 가림
+                      위하고 수임처관리에서 한꺼번에: screen/wehago_export.js(위하고 화면 콘솔에서 목록을 눌러 읽고 파일로) →
+                      screen/wehago_clients.py(맞춰 보고 채움, 칸 이름 config/fetch/wehago_clients.yaml)
   office.py           사무실 이름(보내는 사람) — ~/.kafa/office.yaml(레포 밖). 수임처에 보내는 글 · 자료요청서에만 쓴다
   progress.py         홈의 수임처 진행표(그 달 단계 · '위하고 올림' 표시 _내부/progress.json) · 다가오는 신고(config/calendar.yaml)
   run_cli.py          kafa-run — 수집→속성→처리를 한 명령으로(설정은 ~/.kafa/run.json)

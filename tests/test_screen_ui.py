@@ -742,3 +742,75 @@ def test_update_state_shows_only_on_the_button(screen):
     assert "네트워크 없음" in btn.get_attribute("title") and not _banner(screen).strip()
     assert not screen.errors, screen.errors
 
+
+
+def _fake_wehago(n=30):
+    """위하고 수임처관리 비슷한 가짜 화면 — 왼쪽 목록(스크롤) · 누르면 잠시 뒤 가운데 상세가 바뀐다. 저장 단추는 눌리면 안 된다."""
+    items = "".join(f'<div class="it" data-i="{i}"><span class="nm">가상상사{i}</span><span class="cd">{1000 + i}</span></div>' for i in range(n))
+    return f"""<html><body style="margin:0;display:flex">
+<div style="width:260px"><p class="cnt">{n}건의 수임기업이 조회되었습니다.</p>
+<div class="lst" style="height:300px;overflow:auto">{items}</div></div>
+<div id="detail" style="flex:1;padding:10px"></div>
+<script>
+window.saved = false;
+const body = (i) => `<table>
+<tr><th>사업자등록번호</th><td><input value="${{100 + i}}"><input value="22"><input value="${{String(10000 + i)}}"></td></tr>
+<tr><th>대표자명</th><td><input value="대표${{i}}"></td></tr>
+<tr><th>주민등록번호</th><td><input value="900101-12345${{String(i).padStart(2, '0')}}"></td></tr>
+<tr><th>회사구분</th><td><select><option ${{i % 2 ? '' : 'selected'}}>법인</option><option ${{i % 2 ? 'selected' : ''}}>개인</option></select></td></tr>
+<tr><th>업태</th><td>도소매 ${{i}}</td></tr>
+<tr><th>수임여부</th><td><label><input type="radio" name="e${{i}}" ${{i === 3 ? '' : 'checked'}}>수임</label><label><input type="radio" name="e${{i}}" ${{i === 3 ? 'checked' : ''}}>해지</label></td></tr>
+<tr><th>특이칸</th><td>값</td></tr>
+</table><button onclick="window.saved = true">저장</button>`;
+const show = (i) => {{ document.getElementById('detail').innerHTML = body(i); }};
+document.querySelectorAll('.it').forEach((it) => it.addEventListener('click', () => setTimeout(() => show(+it.dataset.i), 80)));
+show(0);
+</script></body></html>"""
+
+
+def test_wehago_console_script_reads_every_client(browser, tmp_path):
+    """콘솔 조각: 목록을 차례로 눌러(스크롤 포함) 상세 칸을 읽고 파일로 내려받는다 — 저장 단추는 누르지 않는다."""
+    import json
+    from kafa.screen import wehago_clients as wc
+    page = browser.new_page(viewport={"width": 1200, "height": 700})
+    page.set_content(_fake_wehago(30))
+    with page.expect_download(timeout=60000) as dl:
+        page.evaluate(wc.script())
+    path = tmp_path / "out.json"
+    dl.value.save_as(path)
+    assert dl.value.suggested_filename.startswith("위하고_수임처정보_")
+    data = wc.parse(path.read_bytes())
+    assert data["expected"] == 30 and data["read"] == 30 and not data["stopped"]
+    assert not page.evaluate("window.saved")
+    p = wc.plan(data, {"가상상사5": "", "다른곳": ""})
+    by = {e.wehago_name: e for e in p.entries}
+    assert len(by) == 30 and by["가상상사5"].match == "가상상사5"
+    e = by["가상상사7"]
+    assert e.fields["bizno"] == "107-22-10007" and e.fields["ceo"] == "대표7" and e.fields["ceo_rrn"] == "900101-1234507"
+    assert e.kind == "individual" and by["가상상사8"].kind == "corporate"
+    assert e.fields["biz_type"] == "도소매 7" and e.fields["engaged"] == "수임" and by["가상상사3"].closed
+    assert "특이칸" in p.unused_labels and "값" not in json.dumps(data["other_labels"], ensure_ascii=False)
+    page.close()
+
+
+def test_wehago_import_dialog(screen, tmp_path):
+    import json
+    from kafa.screen import wehago_clients as wc
+    p = screen.page
+    data = {"source": wc.SOURCE, "version": 1, "expected": 3, "read": 3, "stopped": False, "records": [
+        {"item": "가나상사", "labels": {"사업자등록번호": "2222222227", "대표자명": "가대표", "수임여부": "수임"}},
+        {"item": "새가게", "labels": {"사업자등록번호": "3333333336", "회사구분": "개인", "수임여부": "수임"}},
+        {"item": "닫은가게", "labels": {"수임여부": "해지"}}]}
+    f = tmp_path / "위하고_수임처정보_20261212.json"
+    f.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    _open(screen, "clients")
+    p.get_by_role("button", name="위하고에서 가져오기").click()
+    expect(p.locator(".veil")).to_contain_text("콘솔에 붙여넣을 글 복사")
+    p.locator(".veil input[type=file]").set_input_files(str(f))
+    expect(p.locator(".veil")).to_contain_text("kafa 에 있는 수임처 1곳")
+    expect(p.locator(".veil")).to_contain_text("kafa 에 없는 수임처 2곳")
+    expect(p.locator(".veil")).to_contain_text("해지 1곳")
+    p.locator(".veil").get_by_role("button", name="가져오기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("있던 수임처 1곳 기본 정보 채움 · 새 수임처 1곳 추가")
+    expect(p.locator("#view")).to_contain_text("새가게")
+    expect(p.locator("#view")).not_to_contain_text("닫은가게")

@@ -1,0 +1,62 @@
+# 위하고 '수임처정보 : 수임처관리' 상세 칸 이름 → kafa 수임처 기본 정보(kafa/client_info.py FIELDS) 키.
+# 수임처 관리 › '위하고에서 가져오기'(kafa/wehago_clients.py) 가 쓴다. 콘솔 조각(kafa/screen/wehago_export.js)은
+# 여기 있는 칸 이름만 읽는다. 칸 이름은 띄어쓰기 · * · : 를 뗀 글자로 맞춘다.
+# 실제 화면의 칸 이름이 다르면 여기에 한 줄 더한다(추측 금지 — 가져오기 결과의 '못 쓴 칸'에 이름이 보인다).
+fields:
+  사업자등록번호: bizno
+  사업자번호: bizno
+  종사업장번호: sub_no
+  법인등록번호: corp_no
+  업종코드: industry_code
+  업태: biz_type
+  종목: biz_item
+  업종: biz_item
+  개업연월일: opened
+  개업일: opened
+  개업일자: opened
+  폐업연월일: closed
+  폐업일: closed
+  폐업일자: closed
+  대표자: ceo
+  대표자명: ceo
+  대표자성명: ceo
+  대표자이름: ceo
+  주민등록번호: ceo_rrn
+  대표자주민등록번호: ceo_rrn
+  주민번호: ceo_rrn
+  대표자주소: ceo_addr
+  전화번호: tel
+  전화: tel
+  회사전화번호: tel
+  휴대전화: mobile
+  휴대전화번호: mobile
+  휴대폰: mobile
+  휴대폰번호: mobile
+  팩스: fax
+  팩스번호: fax
+  법정동: dong_legal
+  행정동: dong_admin
+  사업장주소: biz_addr
+  사업장소재지: biz_addr
+  소재지: biz_addr
+  주소: biz_addr                # '대표자주소' 칸이 따로 있으면 그쪽이 대표자 주소
+  세무서: tax_office
+  관할세무서: tax_office
+  담당세무서: tax_office
+  세무서담당자: tax_officer
+  세무서담당자전화번호: tax_officer_tel
+  세무서담당자연락처: tax_officer_tel
+  수임여부: engaged
+  수임상태: engaged
+  수임일: engaged_on
+  수임일자: engaged_on
+  수임시작일: engaged_on
+# 수임처 이름 칸(없으면 왼쪽 목록 줄의 글자로)
+name_labels: [수임기업명, 수임처명, 회사명, 기업명, 상호, 상호명]
+# 개인 · 법인 칸 → 수임처 속성 client_type(처리에 쓰인다 — 이미 정해진 수임처는 바꾸지 않고 다르면 알린다)
+kind_labels: [회사구분, 사업자구분, 법인구분, 구분]
+kind_values:
+  법인: corporate
+  법인사업자: corporate
+  개인: individual
+  개인사업자: individual

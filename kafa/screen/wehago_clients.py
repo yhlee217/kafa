@@ -1,0 +1,200 @@
+"""위하고 '수임처정보 : 수임처관리'에서 읽은 수임처 → kafa 수임처 기본 정보(~/.kafa/client_info.yaml).
+
+흐름(값은 이 PC 안에서만 오간다 — 클로드 · 인터넷으로 가지 않는다):
+  1. 수임처 관리 › '위하고에서 가져오기'에서 콘솔 조각(kafa/screen/wehago_export.js)을 복사해 위하고 화면 F12 › Console 에 붙여넣는다.
+     조각이 왼쪽 목록을 차례로 눌러 가운데 상세의 칸(config/fetch/wehago_clients.yaml 의 칸 이름)을 읽고 파일로 내려받는다.
+  2. 그 파일을 같은 화면에서 고르면 여기서 kafa 수임처와 맞춰 보고(사업자번호 → 이름), 기본 정보를 채우거나 새 수임처로 더한다.
+위하고 자동 접속은 하지 않는다(로그인 · 화면 열기는 사람이, 2026-11-26 결정) — 사람이 연 화면에서 목록만 누른다.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+SOURCE = "kafa-wehago-clients"
+SCRIPT = Path(__file__).resolve().parent / "wehago_export.js"
+
+
+class ImportError_(ValueError):
+    pass
+
+
+def settings(config_dir: str | None = None) -> dict:
+    import yaml
+    from kafa.config_loader import _DEFAULT_CONFIG_DIR
+    base = Path(config_dir) if config_dir else _DEFAULT_CONFIG_DIR
+    p = base / "fetch" / "wehago_clients.yaml"
+    return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+
+
+def _clean(label: str) -> str:
+    return re.sub(r"[\s*:：]+", "", str(label or ""))
+
+
+def labels(config_dir: str | None = None) -> list[str]:
+    """콘솔 조각이 읽을 칸 이름 — 정보 칸 · 이름 칸 · 구분 칸."""
+    cfg = settings(config_dir)
+    out = list((cfg.get("fields") or {}).keys()) + list(cfg.get("name_labels") or []) + list(cfg.get("kind_labels") or [])
+    return sorted({_clean(x) for x in out if _clean(x)})
+
+
+def script(config_dir: str | None = None) -> str:
+    return SCRIPT.read_text(encoding="utf-8").replace(
+        "/*__LABELS__*/[]", json.dumps(labels(config_dir), ensure_ascii=False))
+
+
+def parse(raw: bytes) -> dict:
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError) as e:
+        raise ImportError_("위하고에서 내려받은 파일(위하고_수임처정보_….json)을 골라 주세요.") from e
+    if not isinstance(data, dict) or data.get("source") != SOURCE or not isinstance(data.get("records"), list):
+        raise ImportError_("위하고에서 내려받은 파일(위하고_수임처정보_….json)이 아닙니다.")
+    return data
+
+
+_CORP = re.compile(r"\(주\)|㈜|주식회사|\(유\)|유한회사|\(합\)|합자회사|\(사\)|\(재\)|사단법인|재단법인|\s+")
+
+
+def norm_name(name: str) -> str:
+    return _CORP.sub("", str(name or "")).lower()
+
+
+def _digits(v) -> str:
+    return re.sub(r"\D", "", str(v or ""))
+
+
+def _name_from_item(item: str) -> str:
+    """왼쪽 목록 줄의 글자에서 수임처 이름 — 번호(코드 · 사업자번호)처럼 보이는 조각은 뺀다."""
+    for part in re.split(r"\s{2,}|\s*[|/]\s*|\n", str(item or "")):
+        p = part.strip()
+        if p and not re.fullmatch(r"[\d\-.()\s]+", p) and not re.fullmatch(r"(법인|개인|수임|해지|일반|간이)", p):
+            return re.sub(r"\s*\d{3}-\d{2}-\d{5}\s*", " ", p).strip()
+    return ""
+
+
+def _engaged(v: str) -> str:
+    v = str(v or "").strip()
+    if not v:
+        return ""
+    if "해지" in v or v.upper() in ("N", "NO") or v in ("아니오", "미수임"):
+        return "해지"
+    if "수임" in v or v.upper() in ("Y", "YES") or v == "예":
+        return "수임"
+    return ""
+
+
+@dataclass
+class Entry:
+    wehago_name: str
+    fields: dict
+    kind: str = ""                 # corporate · individual · ""
+    match: str = ""                # kafa 수임처 이름(있으면)
+    how: str = ""                  # 사업자번호 · 이름
+    warnings: list = field(default_factory=list)
+
+    @property
+    def closed(self) -> bool:
+        return self.fields.get("engaged") == "해지"
+
+
+@dataclass
+class Plan:
+    expected: int = 0
+    read: int = 0
+    stopped: bool = False
+    entries: list = field(default_factory=list)
+    unnamed: int = 0
+    duplicate: int = 0
+    unused_labels: dict = field(default_factory=dict)     # 읽었지만 kafa 칸이 없는 칸 이름 → 수임처 수
+    filled: dict = field(default_factory=dict)            # kafa 칸 이름 → 값이 있던 수임처 수
+
+    @property
+    def matched(self) -> list:
+        return [e for e in self.entries if e.match]
+
+    @property
+    def new(self) -> list:
+        return [e for e in self.entries if not e.match]
+
+
+def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) -> Plan:
+    """known: kafa 수임처 이름 → 사업자번호(없으면 빈 글자)."""
+    from kafa.client_info import LABEL, clean
+    cfg = settings(config_dir)
+    fmap = {_clean(k): str(v) for k, v in (cfg.get("fields") or {}).items()}
+    name_labels = [_clean(x) for x in cfg.get("name_labels") or []]
+    kind_labels = [_clean(x) for x in cfg.get("kind_labels") or []]
+    kind_values = {_clean(k): str(v) for k, v in (cfg.get("kind_values") or {}).items()}
+    by_bizno = {_digits(b): n for n, b in known.items() if len(_digits(b)) == 10}
+    by_name: dict[str, str] = {}
+    for n in known:
+        by_name.setdefault(norm_name(n), n)
+
+    p = Plan(expected=int(data.get("expected") or 0), read=len(data["records"]), stopped=bool(data.get("stopped")))
+    for label in data.get("other_labels") or []:          # 위하고 화면에 있지만 조각이 읽지 않은 칸(이름만)
+        c = _clean(label)
+        if c and c not in fmap:
+            p.unused_labels.setdefault(c, 0)
+    seen: set[str] = set()
+    for rec in data["records"]:
+        raw = {_clean(k): " ".join(str(v or "").split()) for k, v in (rec.get("labels") or {}).items()}
+        name = next((raw[k] for k in name_labels if raw.get(k)), "") or _name_from_item(rec.get("item", ""))
+        name = name.strip()[:60]
+        if not name:
+            p.unnamed += 1
+            continue
+        fields: dict[str, str] = {}
+        for label, value in raw.items():
+            key = fmap.get(label)
+            if key is None:
+                if value and label not in name_labels and label not in kind_labels:
+                    p.unused_labels[label] = p.unused_labels.get(label, 0) + 1
+                continue
+            if not value:
+                continue
+            if key == "biz_addr" and label == "주소" and fields.get("biz_addr"):
+                continue                          # '사업장주소'가 이미 있으면 그쪽
+            fields.setdefault(key, value)
+        if "engaged" in fields:
+            e = _engaged(fields["engaged"])
+            if e:
+                fields["engaged"] = e
+            else:
+                fields.pop("engaged")
+        values, warnings = clean(fields)
+        kind = next((kind_values.get(_clean(raw[k]), "") for k in kind_labels if raw.get(k)), "")
+        ent = Entry(wehago_name=name, fields=values, kind=kind, warnings=warnings)
+        b = _digits(values.get("bizno"))
+        if b in by_bizno:
+            ent.match, ent.how = by_bizno[b], "사업자번호"
+        elif norm_name(name) in by_name:
+            ent.match, ent.how = by_name[norm_name(name)], "이름"
+        key = ent.match or norm_name(name)
+        if key in seen:
+            p.duplicate += 1
+            continue
+        seen.add(key)
+        for k in values:
+            p.filled[LABEL[k]] = p.filled.get(LABEL[k], 0) + 1
+        p.entries.append(ent)
+    return p
+
+
+def summary(p: Plan) -> dict:
+    """화면에 보일 미리보기 — 이 PC 화면에서만(수임처 이름은 보이되 번호 · 주소는 넣지 않는다)."""
+    return {
+        "expected": p.expected, "read": p.read, "stopped": p.stopped, "unnamed": p.unnamed, "duplicate": p.duplicate,
+        "matched": [{"name": e.match, "wehago": e.wehago_name, "how": e.how, "fields": len(e.fields)} for e in p.matched],
+        "new": [{"name": e.wehago_name, "closed": e.closed, "fields": len(e.fields)} for e in p.new],
+        "filled": dict(sorted(p.filled.items(), key=lambda kv: -kv[1])),
+        "unused": dict(sorted(p.unused_labels.items(), key=lambda kv: -kv[1])),
+        "warnings": sum(len(e.warnings) for e in p.entries),
+    }
+
+
+if __name__ == "__main__":          # python -m kafa.screen.wehago_clients > 조각.js — 화면 없이 조각만 뽑을 때
+    import sys
+    sys.stdout.write(script())
