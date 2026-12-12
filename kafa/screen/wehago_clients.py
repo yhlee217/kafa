@@ -15,6 +15,7 @@ from pathlib import Path
 
 SOURCE = "kafa-wehago-clients"
 SCRIPT = Path(__file__).resolve().parent / "wehago_export.js"
+PROMPT = Path(__file__).resolve().parent / "wehago_prompt.txt"     # Claude in Chrome 에게 시킬 글(조각을 붙여 넣는다)
 
 
 class ImportError_(ValueError):
@@ -43,6 +44,11 @@ def labels(config_dir: str | None = None) -> list[str]:
 def script(config_dir: str | None = None) -> str:
     return SCRIPT.read_text(encoding="utf-8").replace(
         "/*__LABELS__*/[]", json.dumps(labels(config_dir), ensure_ascii=False))
+
+
+def prompt(config_dir: str | None = None) -> str:
+    """크롬 확장(Claude in Chrome)에게 시킬 글 — 값은 읽지 말고 조각만 돌리게. 조각이 들어 있다."""
+    return PROMPT.read_text(encoding="utf-8").replace("{SCRIPT}", script(config_dir).rstrip())
 
 
 def parse(raw: bytes) -> dict:
@@ -197,4 +203,4 @@ def summary(p: Plan) -> dict:
 
 if __name__ == "__main__":          # python -m kafa.screen.wehago_clients > 조각.js — 화면 없이 조각만 뽑을 때
     import sys
-    sys.stdout.write(script())
+    sys.stdout.write(prompt() if "--prompt" in sys.argv else script())

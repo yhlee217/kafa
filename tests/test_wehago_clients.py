@@ -87,3 +87,9 @@ def test_import_fills_info_adds_new_and_keeps_client_type(tmp_path):
     assert names["가상상사"]["kind"] == "개인" and names["가상인쇄"]["kind"] == "법인" and names["새가게"]["kind"] == "개인"
     with pytest.raises(a.ActionError):
         a.wehago_clients_preview(ctx, "x.xlsx", b64)
+
+
+def test_prompt_for_chrome_extension_embeds_the_script():
+    p = wc.prompt()
+    assert "{SCRIPT}" not in p and wc.script().rstrip() in p
+    assert "대화에 쓰지 마" in p and "저장 · 수정 · 삭제" in p

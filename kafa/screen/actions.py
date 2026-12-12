@@ -479,7 +479,7 @@ def import_survey(ctx, filename: str, data_b64: str) -> dict:
 def wehago_clients_script(ctx) -> dict:
     """위하고 화면 F12 › Console 에 붙여넣을 조각 — 목록을 차례로 눌러 상세 칸을 읽고 파일로 내려받는다(kafa/wehago_clients.py)."""
     from kafa.screen import wehago_clients
-    return {"script": wehago_clients.script(ctx.config_dir)}
+    return {"script": wehago_clients.script(ctx.config_dir), "prompt": wehago_clients.prompt(ctx.config_dir)}
 
 
 def _wehago_plan(ctx, filename: str, data_b64: str):
