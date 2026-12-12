@@ -252,7 +252,9 @@ def test_routes_each_agent_to_where_it_can_be_found():
     assert route_for("토스페이먼츠 주식회사")[0] == PG_PAGE
     assert route_for("엔에이치엔한국사이버결제 주식회사")[0] == PG_PAGE
     assert route_for("쿠팡페이 주식회사")[0] == APP_ORDER
-    assert route_for("한국정보통신（주）")[0] == VAN_STATEMENT
+    assert route_for("나이스정보통신（주）")[0] == VAN_STATEMENT
+    route, kicc = route_for("한국정보통신（주）")                 # KICC 의 PG(이지페이) 조회 화면 — 조회기는 아직 없다
+    assert route == PG_PAGE and kicc["창구"] == "이지페이" and not kicc.get("driver")
     assert route_for("처음보는회사")[0] == UNKNOWN
     assert route_for("")[0] == UNKNOWN
 

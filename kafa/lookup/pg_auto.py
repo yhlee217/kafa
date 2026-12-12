@@ -193,6 +193,21 @@ def _set(page, selector: str, value: str) -> None:
         e.dispatchEvent(new Event('change', {bubbles: true})); }""", value)
 
 
+def _radio(page, selector: str) -> None:
+    """라디오 · 체크박스를 고른다 — 꾸민 것(라벨만 보이는 것)은 라벨을 누르고, 그래도 안 되면 값만 넣는다."""
+    try:
+        page.check(selector, force=True, timeout=3000)
+        return
+    except Exception:  # noqa: BLE001
+        pass
+    el_id = page.eval_on_selector(selector, "e => e.id")
+    if el_id and page.locator(f"label[for='{el_id}']").count():
+        page.locator(f"label[for='{el_id}']").first.click()
+        return
+    page.eval_on_selector(selector, """e => { e.checked = true; e.dispatchEvent(new Event('click', {bubbles: true}));
+        e.dispatchEvent(new Event('change', {bubbles: true})); }""")
+
+
 def _check(page, selector: str) -> None:
     try:
         page.check(selector, force=True, timeout=3000)
@@ -273,7 +288,87 @@ class NicepayDriver(Driver):
         page.focus("#answer")                     # 사람이 보안문자를 입력하고 '확인'을 누른다
 
 
-DRIVERS: dict[str, Driver] = {d.name: d for d in (TossDriver(), DanalDriver(), InicisDriver(), NicepayDriver())}
+class SmartroDriver(Driver):
+    """스마트로페이 — 카드번호 + 결제일(시작 · 끝) + 금액, 보안문자 없음(2026-12-12 확인). BC · 국민 · 우리카드는 승인번호로만 된다.
+    '카드번호' 조회방식을 누르면 화면을 다시 그린다. 결제일은 오늘보다 2일 이상 지난 날만 받는다."""
+    name, url, auto = "smartro", "https://pg.smartro.co.kr/customer/payment-search/", True
+
+    def fill(self, page, t, number):
+        page.locator("input[name=search_method_sel][value='3']").click(force=True)
+        page.wait_for_load_state("domcontentloaded")
+        page.wait_for_selector("#cardNo1", timeout=15000)
+        for i in range(4):
+            page.fill(f"#cardNo{i + 1}", number[i * 4:(i + 1) * 4])
+        _set(page, "#frDt", t.date)
+        _set(page, "#toDt", t.date)
+        page.fill("#amt", str(t.amount))
+        _check(page, "#privacy")
+
+    def submit(self, page):
+        page.click("#submit_btn")
+
+
+class KocesDriver(Driver):
+    """한국신용카드결제(KOCES) PG 거래내역 — 거래일자(시작 · 끝) + 카드번호, 금액 칸 없음 · 보안문자 없음(2026-12-12 확인).
+    결과는 화면 안 창(iframe)에 뜬다."""
+    name, url, auto = "koces", "https://www.koces.com/pg/trst/auth/pgAuthSrch.do", True
+
+    def fill(self, page, t, number):
+        d = t.date.replace("-", "")
+        _set(page, "#sDateFrom1", d)
+        _set(page, "#sDateTo1", d)
+        page.fill("#sFlag10", number[:4])
+        page.fill("#sFlag11", number[4:8])
+        page.fill("#sFlag12", number[8:12])
+        page.fill("#sFlag13", number[12:])
+
+    def submit(self, page):
+        page.locator("a.pg_pop", has_text="조회하기").first.click()
+
+
+class PayletterDriver(Driver):
+    """페이레터 — 카드번호 16자리 + 결제기간 + 금액, reCAPTCHA(사람이 '로봇이 아닙니다'). KB국민카드는 승인번호로만 된다(2026-12-12 확인)."""
+    name, url, auto = "payletter", "https://www.payletter.com/ko/customer/history", False
+
+    def fill(self, page, t, number):
+        _radio(page, "input[name=temp3][value='1']")          # 신용카드
+        _radio(page, "input[name=temp2][value='1']")          # 카드번호 검색
+        d = t.date.replace("-", ".")
+        _set(page, "#datepicker", d)
+        _set(page, "#datepicker2", d)
+        page.fill("#txtPayAmt", str(t.amount))
+        for i in range(4):
+            page.fill(f"#txtCardNo{i + 1}", number[i * 4:(i + 1) * 4])
+        _radio(page, "input[name=temp1][value='Y']")          # 개인정보 수집 동의
+
+    def after_human(self, page):
+        token = page.eval_on_selector_all("textarea[name='g-recaptcha-response']",
+                                          "es => es.map(e => e.value).join('')")
+        if not token:
+            return False
+        page.locator("button[type=submit]", has_text="조회").last.click()
+        return True
+
+
+class BillgateDriver(Driver):
+    """빌게이트(갤럭시아머니트리) — 카드번호 + 결제일 + 금액, 이미지 보안문자(사람이 입력하고 '결제내역 조회'). 2026-12-12 확인."""
+    name, url, auto = "billgate", "https://www.billgate.net/billgate/center/paymentlist.do", False
+
+    def fill(self, page, t, number):
+        _radio(page, "#agree")
+        _radio(page, "#s-creditcard")
+        page.wait_for_timeout(500)
+        _radio(page, "#searchCardNumber")
+        for i in range(3):
+            page.fill(f"#card-no{i + 1}", number[i * 4:(i + 1) * 4])
+        page.fill("#card-no4", number[12:])
+        _set(page, "#credit-date", t.date.replace("-", ""))      # 칸을 누르면 달력이 열려 다른 칸을 가린다
+        page.fill("#credit-amount", str(t.amount))
+        page.focus("#captcha-creditcard")          # 사람이 보안문자를 입력하고 '결제내역 조회'를 누른다
+
+
+DRIVERS: dict[str, Driver] = {d.name: d for d in (TossDriver(), DanalDriver(), InicisDriver(), NicepayDriver(),
+                                                  SmartroDriver(), KocesDriver(), PayletterDriver(), BillgateDriver())}
 
 
 # ── 브라우저 ──
@@ -313,6 +408,11 @@ def _all_text(page) -> str:
             texts.append(p.inner_text("body"))
         except Exception:  # noqa: BLE001
             continue
+        for f in list(getattr(p, "frames", []))[1:]:   # 화면 안 창(iframe)에 결과를 띄우는 곳도 있다(KOCES)
+            try:
+                texts.append(f.inner_text("body"))
+            except Exception:  # noqa: BLE001
+                continue
     return "\n".join(texts)
 
 
