@@ -551,3 +551,49 @@ def test_naver_pay_is_found_in_the_app_order_not_by_card_lookup():
         assert route_for(vendor)[0] == APP_ORDER
         assert targets_from_sheet([{"vendor": vendor, "date": "2026-11-25", "total": "132000", "client": "가",
                                     "key": "f#1", "file": "f", "row": 1}]) == []
+
+
+# ── 카드 여러 장 한꺼번에(붙여넣기 · 위하고 거래처등록 카드 목록 같은 표) ──
+
+def test_find_numbers_in_pasted_text_and_names():
+    pairs, bad = cards.find_numbers("9410-0000-0000-1111 신한 법인\n9410 0000 0000 2222\t국민\t001\t사용\n"
+                                    "1234-****-****-5678 가려진 것\n3700-000000-12345 아멕스\n"
+                                    "사업자 123-45-67890 · 전화 010-1234-5678\n9410-00**-****-3333")
+    assert pairs == [("9410000000001111", "신한 법인"), ("9410000000002222", "국민 사용"),
+                     ("370000000012345", "아멕스"), ("941000******3333", "")]
+    assert bad == 1                                                     # 앞 6자리가 가려진 번호는 쓸 수 없다
+
+
+def test_card_import_from_a_table_file_skips_duplicates(tmp_path):
+    import openpyxl
+
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    cards.add_card("고객A", CARD_A, "이미 있음")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["코드", "카드번호", "카드명", "카드사", "사용"])            # 합성 — 칸 이름은 보지 않는다
+    ws.append(["99601", "9410-0000-0000-1111", "법인카드", "신한카드", "여"])
+    ws.append(["99602", "9410000000002222", "체크카드", "국민카드", "여"])
+    ws.append(["99603", "1234-****-****-5678", "가린 것", "", "부"])
+    buf = tmp_path / "카드.xlsx"
+    wb.save(buf)
+    data = base64.b64encode(buf.read_bytes()).decode()
+    r = a.card_import(ctx, "고객A", "C:\\받은\\카드.xlsx", data)
+    assert r["added"] == ["9410-****-****-2222"] and r["duplicates"] == 1 and r["unusable"] == 1
+    assert [c["label"] for c in cards.masked_list("고객A")] == ["이미 있음", "체크카드 국민카드 여"]
+    csv_bytes = "카드번호,카드명\n9410-0000-0000-3333,주유카드\n".encode("cp949")
+    r = a.card_import(ctx, "고객A", "카드.csv", base64.b64encode(csv_bytes).decode())
+    assert r["added"] == ["9410-****-****-3333"]
+    with pytest.raises(a.ActionError):
+        a.card_import(ctx, "고객A", "카드.pdf", data)
+    with pytest.raises(a.ActionError) as e:
+        a.card_add_many(ctx, "고객A", "1234-****-****-5678")
+    assert "가려진 번호 1개" in str(e.value)
+    r = a.card_add_many(ctx, "고객B", "9410-0000-0000-4444 신한\n9410-0000-0000-4444 신한")
+    assert r["added"] == ["9410-****-****-4444"] and r["duplicates"] == 1
+    assert CARD_A not in json.dumps(r)                                    # 화면에 가는 것엔 번호가 없다

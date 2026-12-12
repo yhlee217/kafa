@@ -60,7 +60,7 @@ def test_plain_row_keeps_agent_fields_empty():
 def test_shipped_config_lists_every_group():
     from kafa.config_loader import load_rules
     groups = (load_rules().get("payment_agents") or {}).get("groups") or {}
-    assert set(groups) == {"결제대행", "교통·선불정산", "주차·모빌리티",
+    assert set(groups) == {"결제대행", "지로·공과금", "교통·선불정산", "주차·모빌리티",
                            "오픈마켓·배달", "카드사청구"}
     assert all(g.get("keywords") and g.get("note") for g in groups.values())
 
@@ -180,3 +180,36 @@ def test_other_review_reasons_survive():
     before = len(c.review_reasons)
     _settle_agent_review(c, 0.95, None)
     assert c.needs_review and 0 < len(c.review_reasons) < before
+
+
+# ── 지로 · 공과금(금융결제원) — 손익(400)으로 두고 나중에 분류(담당자 2026-12-07) ──
+
+def test_giro_card_payment_goes_to_profit_and_loss_400():
+    c = classify_row(_row(거래처="(사단법인) 금융결제원", 차변계정=""), client_type="corporate")
+    assert c.agent_group == "지로·공과금" and c.차변계정코드 == 400 and not c.needs_review
+    assert "AGENT-AUTO" in c.판정근거
+
+
+def test_wehago_liability_account_on_giro_is_replaced_and_flagged():
+    """위하고가 255(부가세예수금 — 대변 쪽)로 잡아 온 건 잘못 — 손익으로 바꾸고 담당자가 보게 한다."""
+    c = classify_row(_row(거래처="사단법인금융결제원", 차변계정="부가세예수금"), client_type="corporate")
+    assert c.차변계정코드 == 400 and c.needs_review
+    assert any("255" in r for r in c.review_reasons) and "255" in c.추천근거
+
+
+def test_wehago_expense_account_on_giro_is_kept_but_hinted():
+    c = classify_row(_row(거래처="금융결제원", 차변계정="(판)세금과공과금"), client_type="corporate")
+    assert c.차변계정코드 == 817 and c.needs_review                       # 위하고가 채운 비용 계정은 그대로 — 손익 안내만
+    assert any("손익(400)" in r for r in c.review_reasons)
+    c = classify_row(_row(거래처="금융결제원", 차변계정="손익"), client_type="corporate")
+    assert c.차변계정코드 == 400 and not c.needs_review                  # 이미 손익이면 따로 볼 것 없다
+
+
+def test_profit_and_loss_is_accepted_but_never_recommended():
+    from kafa.clients import resolve_account_text
+    from kafa.desk import _names
+    from kafa.recommend.llm import allowed_accounts
+    assert resolve_account_text("400") == (400, "손익") and resolve_account_text("손익") == (400, "손익")
+    assert resolve_account_text("255")[0] is None                        # 다른 대변 쪽 계정은 여전히 막는다
+    assert 400 not in allowed_accounts().values()                        # 클로드 · 이력 추천 후보에는 없다
+    assert _names(None)[400] == "손익"                                   # 전표 검토 목록에는 있다

@@ -174,11 +174,11 @@ def sheet_state(ctx: Ctx) -> dict:
 def register_hint(text: str, why: str, config_dir=None) -> dict | None:
     """계정표에 없어 막힌 값이 그 수임처 계정으로 등록할 만한 것인가 — 숫자(코드)면 이름을, 이름이면 코드를 받는다.
     대변 쪽 코드 · 여러 계정에 맞는 이름은 등록할 것이 아니다. 처리 중인 수임처(using_client) 안에서 부른다."""
-    from kafa.config_loader import load_credit_side_codes
+    from kafa.config_loader import unusable_debit_codes
     t = str(text or "").strip()
     if t.isdigit():
         code = int(t)
-        return None if code in load_credit_side_codes(config_dir) or not 100 <= code <= 999 else {"code": code}
+        return None if code in unusable_debit_codes(config_dir) or not 100 <= code <= 999 else {"code": code}
     if not t or str(why).startswith("여러 계정"):
         return None
     return {"name": t}
@@ -395,6 +395,8 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/pg-one-start": lambda: a.pg_one_start(ctx, body.get("site", ""), body.get("date", ""),
                                                         body.get("amount", 0), body.get("client", ""),
                                                         body.get("card_index"), body.get("number", "")),
+             "/api/card-add-many": lambda: a.card_add_many(ctx, body.get("client", ""), body.get("text", "")),
+             "/api/card-import": lambda: a.card_import(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", "")),
              "/api/card-add": lambda: a.card_add(ctx, body.get("client", ""), body.get("number", ""),
                                                  body.get("label", "")),
              "/api/card-remove": lambda: a.card_remove(ctx, body.get("client", ""), body.get("index", -1))}

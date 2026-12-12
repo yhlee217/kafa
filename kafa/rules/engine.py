@@ -113,13 +113,24 @@ def classify_row(
         out.add_rule(RULE_AGENT)
         spec = (agents_cfg.get("groups") or {}).get(group) or {}
         auto = spec.get("default_account") if spec.get("auto_confirm") else None
-        if auto and out.차변계정코드 is None:
-            # 성격이 분명한 갈래(예: 교통)는 기본 계정으로 자동 확정한다.
-            # 위하고가 채운 값이 있으면 건드리지 않는다.
+        wrong = None
+        if auto and out.차변계정코드 is not None and spec.get("replace_unusable"):
+            from kafa.config_loader import unusable_debit_codes
+            if out.차변계정코드 in unusable_debit_codes(config_dir):
+                wrong = out.차변계정코드      # 위하고가 대변 쪽 계정(예: 255 부가세예수금)을 잡아 왔다 — 업로드할 수 없다
+        if auto and (out.차변계정코드 is None or wrong is not None):
+            # 성격이 분명한 갈래(예: 교통 · 지로)는 기본 계정으로 자동 확정한다.
+            # 위하고가 채운 값이 있으면 건드리지 않는다 — 차변에 쓸 수 없는 계정일 때만 바꾼다(replace_unusable).
             out.차변계정코드 = int(auto)
             out.판정유형 = Verdict.RULE_CONFIRMED
             out.add_rule(RULE_AGENT_AUTO)
             out.추천근거 = agent_note(group, label, config_dir=config_dir)
+            if wrong is not None:
+                out.추천근거 += f" (위하고가 잡은 {wrong} 은(는) 대변 쪽 계정이라 바꿨습니다)"
+                out.needs_review = True
+                out.review_reasons.append(f"위하고가 차변에 {wrong}(대변 쪽 계정)을 잡아 와 {int(auto)} 로 바꿨습니다 — 확인")
+        elif auto and out.차변계정코드 == int(auto):
+            pass                              # 위하고도 그 갈래의 기본 계정으로 잡았다(교통 812 · 지로 400) — 따로 볼 것 없다
         elif agents_cfg.get("flag_review", True):
             out.needs_review = True
             out.review_reasons.append(

@@ -600,6 +600,55 @@ def card_add(ctx, client: str, number: str, label: str = "") -> dict:
         raise ActionError(str(e)) from e
 
 
+def _cards_report(found: int, bad: int, r: dict) -> dict:
+    return {"ok": True, "found": found, "unusable": bad, "added": r["added"], "duplicates": r["duplicates"]}
+
+
+def card_add_many(ctx, client: str, text: str) -> dict:
+    """붙여넣은 여러 줄(한 줄에 한 장 — 번호 뒤에 카드 이름을 써도 된다)."""
+    from kafa.lookup.cards import CardError, add_many, find_numbers
+    pairs, bad = find_numbers(text)
+    if not pairs:
+        raise ActionError("카드번호를 찾지 못했습니다 — 한 줄에 한 장씩(15~16자리, 앞 6 · 뒤 4자리는 숫자) 붙여넣어 주세요."
+                          + (f" 앞 6 · 뒤 4자리가 가려진 번호 {bad}개는 쓸 수 없습니다." if bad else ""))
+    try:
+        return _cards_report(len(pairs), bad, add_many(client, pairs))
+    except CardError as e:
+        raise ActionError(str(e)) from e
+
+
+def card_import(ctx, client: str, filename: str, data_b64: str) -> dict:
+    """카드 목록 파일(위하고 거래처등록 › 카드에서 받은 엑셀 등)에서 카드번호를 찾아 그 수임처에 넣는다 — 칸 이름은 보지 않고
+    카드번호 모양(15~16자리)인 값을 찾고, 같은 행의 글(카드사 · 카드 이름)을 이름으로 붙인다."""
+    from kafa.lookup.cards import CardError, add_many, find_numbers, table_text
+    fname = Path(str(filename or "").replace("\\", "/")).name
+    if Path(fname).suffix.lower() not in (".xlsx", ".xls", ".csv"):
+        raise ActionError("엑셀(.xlsx · .xls) 또는 CSV 파일만 가져올 수 있습니다.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    fd, tmp = tempfile.mkstemp(suffix=Path(fname).suffix.lower(), dir=str(_paths(ctx).internal))
+    os.close(fd)
+    try:
+        Path(tmp).write_bytes(raw)
+        text = table_text(Path(tmp))
+    except CardError as e:
+        raise ActionError(str(e)) from e
+    except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일
+        raise ActionError(f"파일을 읽지 못했습니다({type(e).__name__}). 엑셀 · CSV 인지 확인해 주세요.") from e
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    pairs, bad = find_numbers(text)
+    if not pairs:
+        raise ActionError(f"'{fname}' 에서 카드번호(15~16자리)를 찾지 못했습니다."
+                          + (f" 앞 6 · 뒤 4자리가 가려진 번호 {bad}개는 쓸 수 없습니다 — 번호가 다 보이는 파일로 받아 주세요." if bad else ""))
+    try:
+        return _cards_report(len(pairs), bad, add_many(client, pairs))
+    except CardError as e:
+        raise ActionError(str(e)) from e
+
+
 def card_remove(ctx, client: str, index) -> dict:
     from kafa.lookup.cards import CardError, remove_card
     try:
@@ -1039,14 +1088,14 @@ def account_chart(ctx, client: str = "") -> dict:
     """계정과목 코드도움 — 기본 계정표(수임처를 주면 그 수임처 표를 겹친 것) 전체.
     계정마다 코드 · 이름 · 차변/대변 쪽 · 출처(기본 · 수임처 이름 · 수임처 표 · 직접 추가) · 처리 이력에서 쓴 건수."""
     from kafa import client_accounts
-    from kafa.config_loader import _base_account_codes, load_account_codes, load_credit_side_codes, using_client
+    from kafa.config_loader import _base_account_codes, load_account_codes, unusable_debit_codes, using_client
     client = str(client or "").strip()
     base = _base_account_codes(ctx.config_dir)
     base_aliases: dict[int, set[str]] = {}
     for n, c in base.items():
         base_aliases.setdefault(c, set()).add(n.replace(" ", ""))
     with using_client(client):
-        mapping, credit = load_account_codes(ctx.config_dir), load_credit_side_codes(ctx.config_dir)
+        mapping, credit = load_account_codes(ctx.config_dir), unusable_debit_codes(ctx.config_dir)
     names: dict[int, str] = {}
     for n, c in mapping.items():
         names[c] = n                                   # 뒤에 온 이름(수임처 이름)이 이긴다 — 전표 검토 목록과 같은 셈

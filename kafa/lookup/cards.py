@@ -84,6 +84,77 @@ def add_card(client: str, number: str, label: str = "") -> dict:
     return {"masked": mask(num), "label": items[-1]["label"], "full": is_full(num)}
 
 
+# ── 여러 장 한꺼번에 — 붙여넣은 글 · 위하고 거래처등록(카드) 등에서 받은 표 ──
+
+# 4-4-4-4(또는 4-4-4-3) · 아멕스 4-6-5. 가운데는 * · ● · x 로 가려져 있을 수 있다. 앞뒤가 숫자면 카드번호가 아니다.
+_CARD_IN_TEXT = re.compile(r"(?<![0-9*])(?:\d{4}[ \-]?[0-9*●xX]{4}[ \-]?[0-9*●xX]{4}[ \-]?\d{3,4}"
+                           r"|\d{4}[ \-]?[0-9*●xX]{6}[ \-]?\d{5})(?![0-9*])")
+
+
+def find_numbers(text: str) -> tuple[list[tuple[str, str]], int]:
+    """글에서 카드번호를 찾는다 — ([(번호, 같은 줄의 나머지 글 = 카드 이름)], 앞 6 · 뒤 4자리가 가려져 못 쓰는 번호 수).
+    한 줄에 한 장씩이 보통이다(표는 한 행을 한 줄로 이어 붙여 넘긴다)."""
+    out, bad = [], 0
+    for line in str(text or "").splitlines():
+        for m in _CARD_IN_TEXT.finditer(line):
+            try:
+                num = normalize_number(m.group(0))
+            except CardError:
+                bad += 1
+                continue
+            rest = [w for w in re.split(r"[\t,;|]+|\s{2,}", line[:m.start()] + "\t" + line[m.end():]) if w.strip()]
+            words = [w.strip() for w in rest if not re.fullmatch(r"[\d\-./: ]+", w.strip())]   # 코드 · 날짜 같은 숫자 칸은 이름에서 뺀다
+            out.append((num, " ".join(words)[:30]))
+    return out, bad
+
+
+def table_text(path: Path) -> str:
+    """엑셀(.xlsx · .xls) · CSV 의 모든 시트 · 행을 '한 행 = 한 줄(칸은 탭)' 글로 — find_numbers 에 넘긴다."""
+    import pandas as pd
+    path = Path(path)
+    if path.suffix.lower() == ".csv":
+        for enc in ("utf-8-sig", "cp949"):
+            try:
+                frames = {"csv": pd.read_csv(path, header=None, dtype=str, encoding=enc, keep_default_na=False)}
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            raise CardError("CSV 파일의 글자를 읽지 못했습니다.")
+    else:
+        frames = pd.read_excel(path, sheet_name=None, header=None, dtype=str, keep_default_na=False)
+    lines = []
+    for df in frames.values():
+        for row in df.itertuples(index=False):
+            cells = [str(v).strip() for v in row if str(v).strip() and str(v).strip().lower() != "nan"]
+            if cells:
+                lines.append("\t".join(cells))
+    return "\n".join(lines)
+
+
+def add_many(client: str, pairs: list[tuple[str, str]]) -> dict:
+    """여러 장을 한 번에 — 이미 있는 번호는 건너뛴다. {'added': [가린 번호], 'duplicates': n}"""
+    client = str(client or "").strip()
+    if not client:
+        raise CardError("수임처를 고르세요.")
+    cards = load_cards()
+    items = cards.setdefault(client, [])
+    have = {i["number"] for i in items}
+    added, dup = [], 0
+    for num, label in pairs:
+        if num in have:
+            dup += 1
+            continue
+        have.add(num)
+        items.append({"number": num, "label": str(label or "").strip()[:30]})
+        added.append(mask(num))
+    if not items:
+        cards.pop(client, None)
+    if added:
+        save_cards(cards)
+    return {"added": added, "duplicates": dup}
+
+
 def remove_card(client: str, index: int) -> None:
     cards = load_cards()
     items = cards.get(client) or []

@@ -1713,9 +1713,31 @@ function cardsDialog(d, after) {
     catch (e) { banner("bad", e.message); }
   };
   num.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+  // 여러 장 한꺼번에 — 붙여넣기(한 줄에 한 장) · 위하고 거래처등록 › 카드 목록 등 엑셀/CSV 파일
+  const msg = el("p", { class: "note", role: "status", style: "margin:0" });
+  const many = el("textarea", { rows: 5, "aria-label": "여러 장 붙여넣기", style: "width:100%;font-size:.95em",
+    placeholder: "한 줄에 한 장씩 — 번호 뒤에 카드 이름을 써도 됩니다\n9410-1234-5678-1111 신한 법인\n9410-1234-5678-2222 국민 체크" });
+  const report = (r) => {
+    const tail = [r.duplicates ? `이미 있는 ${r.duplicates}장은 건너뜀` : "", r.unusable ? `앞 6 · 뒤 4자리가 가려진 번호 ${r.unusable}개는 못 넣음` : ""].filter(Boolean);
+    msg.textContent = `카드 ${r.added.length}장을 등록했습니다${tail.length ? " — " + tail.join(" · ") : ""}.`;
+  };
+  const pickTable = el("input", { type: "file", accept: ".xlsx,.xls,.csv", style: "display:none", onchange: async (e) => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f || !d.name) return;
+    try { report(await api("/api/card-import", { client: d.name, filename: f.name, data: await readB64(f) })); await draw(); }
+    catch (x) { msg.textContent = x.message; } } });
+  const bulk = el("details", {}, el("summary", { class: "note", style: "cursor:pointer", text: "여러 장 한꺼번에 (붙여넣기 · 엑셀 파일)" }),
+    el("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:8px" },
+      many,
+      el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "붙여넣은 번호 등록", onclick: async () => {
+          if (!d.name) return;
+          try { report(await api("/api/card-add-many", { client: d.name, text: many.value })); many.value = ""; await draw(); }
+          catch (x) { msg.textContent = x.message; } } }),
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "파일에서 가져오기", onclick: () => pickTable.click() }), pickTable),
+      el("p", { class: "note", style: "margin:0", text: "위하고에서 그 회사의 거래처등록 › 카드 목록을 엑셀로 받아 넣으면 카드번호(15~16자리)를 찾아 넣고, 같은 줄의 카드사 · 이름을 카드 이름으로 붙입니다. 이미 있는 번호는 건너뜁니다." })));
   const v = veil(title,
     el("p", { class: "note", text: "위하고 · 홈택스에 등록한 사업용 카드번호를 입력하세요. 대행사 조회(카드번호 + 결제일 + 금액으로 실제 가게 찾기)에만 쓰고 이 PC 에만 저장됩니다. 여러 장이면 모두 넣으세요." }),
-    pick, list, num, lab,
+    pick, list, num, lab, bulk, msg,
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => { v.remove(); if (after) after(count); } }),
       el("button", { class: "btn btn-pri", type: "button", text: "카드 등록", onclick: add })));
   draw(); num.focus();

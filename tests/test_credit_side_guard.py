@@ -40,5 +40,5 @@ def test_credit_side_recommendation_is_not_applied():
 
 
 def test_message_says_what_is_wrong_without_meal_wording():
-    code, why = resolve_account_text("400")
-    assert code is None and "손익" in why and "대변 쪽 계정" in why and "식대" not in why
+    code, why = resolve_account_text("255")                 # (400 손익은 담당자가 허용 — debit_allowed_codes)
+    assert code is None and "부가세예수금" in why and "대변 쪽 계정" in why and "식대" not in why
