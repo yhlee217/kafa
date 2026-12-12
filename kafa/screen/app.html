@@ -1460,6 +1460,8 @@ function wehagoClientsDialog() {
       Object.keys(r.unused).length ? el("p", { class: "note", text: "kafa 에 넣을 자리가 없는 칸(가져오지 않음): " + Object.keys(r.unused).join(" · ") }) : null,
       r.warnings ? el("p", { class: "note", text: `형식이 이상한 값 ${r.warnings}개 — kafa 에 값이 없는 칸에만 넣습니다(상세에서 경고로 보입니다)` }) : null,
       r.masked ? el("p", { class: "note", text: `위하고가 *** 로 가려 보여 준 값 ${r.masked}개는 가져오지 않습니다` }) : null,
+      r.missed ? el("p", { class: "note", text: `위하고에서 눌렀지만 상세를 못 읽은 ${r.missed}곳은 빠졌습니다 — 다시 읽어 가져오면 됩니다` }) : null,
+      r.ambiguous.length ? el("p", { class: "warnbox", text: `이름이 같은 위하고 수임처가 여럿이라 가져오지 않은 곳(사업자번호를 kafa 에 먼저 넣으면 맞춥니다): ${r.ambiguous.join(", ")}` }) : null,
       el("p", { class: "warnbox", text: "고른 파일(위하고_수임처정보_….json)에는 주민등록번호가 들어 있습니다 — 가져온 뒤(가져오지 않더라도) 내려받기 폴더에서 지워 주세요." }),
       el("div", { class: "row" }, go));
   }

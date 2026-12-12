@@ -117,3 +117,23 @@ def test_masked_and_shaky_values_do_not_overwrite(tmp_path):
     got = ci.get("가상상사")
     assert got["ceo_rrn"] == "900101-1234567" and got["opened"] == "2020-01-01" and got["bizno"] == "222-22-22227"
     assert list(ci.info_path().parent.glob("client_info.before-wehago-*.yaml"))       # 가져오기 전 것을 남긴다
+
+
+def test_name_from_list_row_skips_marks_and_status_words():
+    assert wc._name_from_item("(주)  가상상사  1001") == "(주)가상상사"
+    assert wc._name_from_item("폐업  가상상사") == "가상상사"
+    assert wc._name_from_item("0001  면세  가상식당") == "가상식당"
+    assert wc._name_from_item("에이/에스상사  123-45-67891") == "에이/에스상사"
+
+
+def test_business_address_wins_whatever_the_screen_order():
+    for labels in ({"주소": "대표 집", "사업장주소": "사업장"}, {"사업장주소": "사업장", "주소": "대표 집"}):
+        p = wc.plan(_data({"item": "가상상사", "labels": labels}), {})
+        assert p.entries[0].fields["biz_addr"] == "사업장"
+
+
+def test_same_name_twice_without_bizno_match_is_left_out():
+    recs = [_rec("새식당", "1111111119", engaged="해지"), _rec("새식당", "2208162517")]
+    p = wc.plan(_data(*recs), {"새식당": ""})
+    assert not p.matched and p.ambiguous == ["새식당", "새식당"]
+    assert wc.summary(p)["ambiguous"] == ["새식당"]

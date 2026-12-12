@@ -72,12 +72,22 @@ def _digits(v) -> str:
     return re.sub(r"\D", "", str(v or ""))
 
 
+_STATUS = re.compile(r"(법인|개인|수임|해지|일반|간이|면세|과세|폐업|휴업|계속|사용|미사용|신규|정상|중지)")
+_MARK = re.compile(r"(\(주\)|㈜|주식회사|\(유\)|유한회사|\(사\)|\(재\)|사단법인|재단법인)")
+
+
 def _name_from_item(item: str) -> str:
-    """왼쪽 목록 줄의 글자에서 수임처 이름 — 번호(코드 · 사업자번호)처럼 보이는 조각은 뺀다."""
-    for part in re.split(r"\s{2,}|\s*[|/]\s*|\n", str(item or "")):
-        p = part.strip()
-        if p and not re.fullmatch(r"[\d\-.()\s]+", p) and not re.fullmatch(r"(법인|개인|수임|해지|일반|간이)", p):
-            return re.sub(r"\s*\d{3}-\d{2}-\d{5}\s*", " ", p).strip()
+    """왼쪽 목록 줄의 글자에서 수임처 이름 — 번호(코드 · 사업자번호) · 상태 글자(폐업 · 면세 …)는 빼고,
+    따로 떨어진 (주) 같은 표시는 이름 앞에 붙인다."""
+    mark = ""
+    for part in re.split(r"\s{2,}|\s*\|\s*|\n", str(item or "")):
+        p = re.sub(r"\s*\d{3}-\d{2}-\d{5}\s*", " ", part).strip()
+        if not p or re.fullmatch(r"[\d\-.()\s]+", p) or _STATUS.fullmatch(p):
+            continue
+        if _MARK.fullmatch(p):
+            mark = p
+            continue
+        return (mark + p) if mark and not _MARK.search(p) else p
     return ""
 
 
@@ -116,6 +126,8 @@ class Plan:
     unnamed: int = 0
     duplicate: int = 0
     masked: int = 0                                       # 위하고가 *** 로 가려 보여 준 값 — 가져오지 않는다
+    missed: int = 0                                       # 콘솔 조각이 눌렀지만 상세를 못 읽은 곳
+    ambiguous: list = field(default_factory=list)         # 이름이 같은 위하고 수임처가 여럿이라 맞추지 않은 곳(가져오지 않음)
     unused_labels: dict = field(default_factory=dict)     # 읽었지만 kafa 칸이 없는 칸 이름 → 수임처 수
     filled: dict = field(default_factory=dict)            # kafa 칸 이름 → 값이 있던 수임처 수
 
@@ -142,12 +154,20 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
         by_name.setdefault(norm_name(n), n)
     known_bizno = {n: _digits(b) for n, b in known.items()}
 
-    p = Plan(expected=int(data.get("expected") or 0), read=len(data["records"]), stopped=bool(data.get("stopped")))
+    p = Plan(expected=int(data.get("expected") or 0), read=len(data["records"]), stopped=bool(data.get("stopped")),
+             missed=int(data.get("missed") or 0))
     for label in data.get("other_labels") or []:          # 위하고 화면에 있지만 조각이 읽지 않은 칸(이름만)
         c = _clean(label)
         if c and c not in fmap:
             p.unused_labels.setdefault(c, 0)
     seen: set[str] = set()
+    # 사업자번호로 못 맞추는 위하고 수임처 중 이름이 같은 것이 여럿이면 — 이름으로는 어느 것인지 모른다(맞추지 않는다)
+    name_count: dict[str, int] = {}
+    for rec in data["records"]:
+        raw = {_clean(k): " ".join(str(v or "").split()) for k, v in (rec.get("labels") or {}).items()}
+        nm = next((raw[k] for k in name_labels if raw.get(k)), "") or _name_from_item(rec.get("item", ""))
+        if nm:
+            name_count[norm_name(nm)] = name_count.get(norm_name(nm), 0) + 1
     for rec in data["records"]:
         raw = {_clean(k): " ".join(str(v or "").split()) for k, v in (rec.get("labels") or {}).items()}
         name = next((raw[k] for k in name_labels if raw.get(k)), "") or _name_from_item(rec.get("item", ""))
@@ -157,19 +177,17 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
             continue
         fields: dict[str, str] = {}
         for label, value in raw.items():
-            key = fmap.get(label)
-            if key is None:
-                if value and label not in name_labels and label not in kind_labels:
-                    p.unused_labels[label] = p.unused_labels.get(label, 0) + 1
-                continue
-            if not value:
+            if label not in fmap and value and label not in name_labels and label not in kind_labels:
+                p.unused_labels[label] = p.unused_labels.get(label, 0) + 1
+        # 칸 이름 표(config) 순서대로 — 같은 kafa 칸에 여러 위하고 칸이 맞으면 앞의 것(사업장주소 > … > 주소). 화면 순서와 상관없다
+        for label, key in fmap.items():
+            value = raw.get(label, "")
+            if not value or key in fields:
                 continue
             if "*" in value:                      # 가려진 값(900101-1******) — 가져오면 kafa 의 온전한 값을 덮는다
                 p.masked += 1
                 continue
-            if key == "biz_addr" and label == "주소" and fields.get("biz_addr"):
-                continue                          # '사업장주소'가 이미 있으면 그쪽
-            fields.setdefault(key, value)
+            fields[key] = value
         if "engaged" in fields:
             e = _engaged(fields["engaged"])
             if e:
@@ -186,6 +204,9 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
         elif norm_name(name) in by_name:
             cand = by_name[norm_name(name)]
             # 이름이 같아도 사업자번호가 서로 있고 다르면 다른 사업자다 — 맞추지 않는다(남의 주민번호가 섞이지 않게)
+            if name_count.get(norm_name(name), 0) > 1:
+                p.ambiguous.append(name)
+                continue
             if not (len(b) == 10 and len(known_bizno.get(cand, "")) == 10 and known_bizno[cand] != b):
                 ent.match, ent.how = cand, "이름"
         key = ent.match or (b if len(b) == 10 else norm_name(name))
@@ -207,7 +228,8 @@ def summary(p: Plan) -> dict:
         "new": [{"name": e.wehago_name, "closed": e.closed, "fields": len(e.fields)} for e in p.new],
         "filled": dict(sorted(p.filled.items(), key=lambda kv: -kv[1])),
         "unused": dict(sorted(p.unused_labels.items(), key=lambda kv: -kv[1])),
-        "warnings": sum(len(e.warnings) for e in p.entries), "masked": p.masked,
+        "warnings": sum(len(e.warnings) for e in p.entries), "masked": p.masked, "missed": p.missed,
+        "ambiguous": sorted(set(p.ambiguous)),
     }
 
 

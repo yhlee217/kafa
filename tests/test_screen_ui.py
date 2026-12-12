@@ -859,6 +859,66 @@ def test_wehago_console_script_dumps_masked_structure_when_values_are_unreadable
     page.close()
 
 
+def _fake_tricky(n, *, mode):
+    """mode=reload: 누르면 상세를 비웠다가 0.7초 뒤 채운다 / slow3: 3번째만 11초 걸린다 / coords: 좌표로 줄을 고르는 그리드."""
+    items = "".join(f'<div class="row"><span>가상상사{i}</span></div>' for i in range(n))
+    return f"""<html><body style="margin:0;display:flex"><div style="width:260px"><p>{n}건의 수임기업이 조회되었습니다.</p>
+<div class="grid" style="position:relative">{items}</div></div><div style="flex:1"><table id="d"></table></div>
+<script>
+const fill = (i) => {{ document.getElementById('d').innerHTML = `<tr><th>회사명</th><td><input value="가상상사${{i}}"></td><th>홈페이지</th><td><input value="www.x${{i}}.kr"></td></tr>
+<tr><th>사업자등록번호</th><td><input value="${{100 + i}}-22-${{10000 + i}}"></td><th>성별</th><td><label><input type="radio" name="g" checked>남</label></td></tr>`; }};
+const clear = () => {{ document.querySelectorAll('#d input:not([type=radio])').forEach((x) => x.value = ''); }};
+const pick = (i) => {{
+  if ('{mode}' === 'reload') {{ clear(); setTimeout(() => fill(i), 700); }}
+  else if ('{mode}' === 'slow3' && i === 3) setTimeout(() => fill(i), 11000);
+  else setTimeout(() => fill(i), 50);
+}};
+const rows = [...document.querySelectorAll('.row')];
+if ('{mode}' === 'coords') {{
+  document.querySelector('.grid').addEventListener('mousedown', (e) => {{
+    if (!e.clientY) return;                         // 좌표 없는 클릭은 무시하는 그리드
+    const i = rows.findIndex((r) => {{ const b = r.getBoundingClientRect(); return e.clientY >= b.top && e.clientY < b.bottom; }});
+    if (i >= 0) pick(i);
+  }});
+}} else rows.forEach((r, i) => r.addEventListener('click', () => pick(i)));
+fill(0);
+</script></body></html>"""
+
+
+@pytest.mark.parametrize("mode", ["reload", "coords"])
+def test_wehago_console_script_waits_for_the_right_client(browser, tmp_path, mode):
+    """상세를 비웠다 채우는 화면 · 좌표로 고르는 그리드에서도 — 수임처마다 제 값(앞 수임처 값이 섞이지 않게).
+    옆 칸 이름(홈페이지 · 성별)이 config 에 없어도 그 값을 가져오지 않는다."""
+    from kafa.screen import wehago_clients as wc
+    page = browser.new_page(viewport={"width": 1200, "height": 700})
+    page.set_content(_fake_tricky(6, mode=mode))
+    with page.expect_download(timeout=90000) as dl:
+        page.evaluate(wc.script())
+    path = tmp_path / "w.json"
+    dl.value.save_as(path)
+    data = wc.parse(path.read_bytes())
+    assert data["read"] == 6 and not data.get("missed")
+    for r in data["records"]:
+        i = r["item"].replace("가상상사", "")
+        assert r["labels"]["회사명"] == f"가상상사{i}" and r["labels"]["사업자등록번호"] == f"{100 + int(i)}-22-{10000 + int(i)}"
+    page.close()
+
+
+def test_wehago_console_script_skips_a_client_that_never_loads(browser, tmp_path):
+    from kafa.screen import wehago_clients as wc
+    page = browser.new_page(viewport={"width": 1200, "height": 700})
+    page.set_content(_fake_tricky(6, mode="slow3"))
+    with page.expect_download(timeout=90000) as dl:
+        page.evaluate(wc.script())
+    path = tmp_path / "w.json"
+    dl.value.save_as(path)
+    data = wc.parse(path.read_bytes())
+    names = {r["labels"]["회사명"] for r in data["records"]}
+    assert data["missed"] >= 1 and all(r["item"].replace("가상상사", "") == r["labels"]["회사명"].replace("가상상사", "") for r in data["records"])
+    assert "가상상사2" in names and len(names) == data["read"]
+    page.close()
+
+
 def test_wehago_console_script_says_why_it_stopped(browser):
     """목록을 못 찾으면 오른쪽 아래 상자에 까닭을 남기고, 닫기를 누를 때까지 둔다."""
     from kafa.screen import wehago_clients as wc

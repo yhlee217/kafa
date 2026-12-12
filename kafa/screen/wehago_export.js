@@ -56,50 +56,71 @@
     return String(x.value || "").trim();
   };
   const INPUTS = "input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=button]):not([type=submit]), select, textarea";
-  // 묶음들 안의 값 — 고른 라디오 > 입력 칸 > 글자(칸 이름 · 단추 글자는 뺀다). 없으면 null
-  const fromNodes = (nodes, withText) => {
-    const radios = nodes.flatMap((n) => [...(n.matches("input[type=radio]") ? [n] : n.querySelectorAll("input[type=radio]"))]);
-    if (radios.length) { const on = radios.find((r) => r.checked); return on ? radioText(on) : ""; }
-    const inputs = nodes.flatMap((n) => [...(n.matches(INPUTS) ? [n] : n.querySelectorAll(INPUTS))]).filter(shown);
-    if (inputs.length) {
-      const vals = inputs.map(valOf).filter(Boolean);
-      return vals.length && vals.every((v) => /^[\d-]+$/.test(v)) ? vals.join("-") : vals.join(" ");
+  // 칸 이름처럼 보이는 것 — 아는 칸 이름이거나, th · label · dt 의 짧은 글(모르는 칸 이름: 홈페이지 · 성별 …)
+  const labelish = (e) => {
+    if (isLabel(e)) return true;
+    if (!e.matches("th, label, dt")) return false;
+    if (e.matches("label")) {                    // 라디오 · 체크 상자의 글(수임 · 해지 · 남 …)은 칸 이름이 아니라 고를 것
+      const tgt = e.htmlFor ? e.ownerDocument.getElementById(e.htmlFor) : null;
+      if (e.querySelector("input") || (tgt && tgt.matches("input[type=radio], input[type=checkbox]"))) return false;
     }
-    if (!withText) return null;
-    const text = nodes.map((n) => {
-      const copy = n.cloneNode(true);
-      copy.querySelectorAll("button, script, style").forEach((x) => x.remove());
-      for (const x of copy.querySelectorAll("*")) if (isLabel(x)) x.remove();
-      return isLabel(copy) ? "" : (copy.textContent || "");
-    }).join(" ").replace(/\s+/g, " ").trim();
-    return text;
+    const t = clean(own(e));
+    return !!t && t.length <= 15 && !/\d/.test(t);
   };
+  // 목록 쪽(목록 표의 머리줄 포함)의 칸 이름은 상세가 아니다
+  let listRoot = null;
+  const inList = (e) => !!listRoot && (listRoot.contains(e) || !!(e.closest("table") && e.closest("table").contains(listRoot)));
   const valueNear = (label) => {
-    // 칸 이름에서 위로 올라간다. 다른 칸 이름이 섞이지 않는 묶음에 입력 칸이 있으면 그 값.
-    // 칸 이름이 여럿 든 줄(사업자등록번호 | 값 | 법인등록번호 | 값)에 닿으면 — 내 칸 다음 형제들 중 다음 칸 이름 전까지가 내 값.
-    let cell = label, best = null;
-    for (let node = label.parentElement, hops = 0; node && hops < 6 && node.tagName !== "BODY"; cell = node, node = node.parentElement, hops++) {
-      if (labelsIn(node) > 1) {
-        const sibs = [];
-        for (let x = cell.nextElementSibling; x && labelsIn(x) === 0; x = x.nextElementSibling) sibs.push(x);
-        if (sibs.length) return fromNodes(sibs, true);
-        break;
+    // 칸 이름 다음(문서 순서)의 첫 값 — 입력 칸(나뉜 칸은 이어 붙임) · 고른 라디오 · 글자. 다음 칸 이름을 만나면 거기까지.
+    // 찾는 범위는 그 줄(tr) 또는 칸 이름에서 세 겹 위까지.
+    const own_inputs = [...label.querySelectorAll(INPUTS + ", input[type=radio]")];
+    let scope = label.closest("tr");
+    if (!scope) { scope = label; for (let i = 0; i < 3 && scope.parentElement && scope.parentElement.tagName !== "BODY"; i++) scope = scope.parentElement; }
+    const after = (n) => { for (let x = n; x && x !== scope; x = x.parentNode) if (x.nextSibling) return x.nextSibling; return null; };
+    const nextNode = (n) => n.firstChild || after(n);
+    const vals = [];
+    let cur = own_inputs.length ? own_inputs[0] : after(label);
+    for (let steps = 0; cur && steps < 400; steps++) {
+      if (cur.nodeType === 1) {
+        if (cur.matches("script, style, button, [role=button]") || cur.id === "kafa-x" || !shown(cur)) { cur = after(cur); continue; }
+        if (cur !== own_inputs[0] && labelish(cur)) break;
+        if (cur.matches("input[type=radio]")) {
+          if (vals.length) break;
+          const group = cur.name ? [...scope.querySelectorAll("input[type=radio]")].filter((r) => r.name === cur.name) : [cur];
+          const on = group.find((r) => r.checked);
+          return on ? radioText(on) : "";
+        }
+        if (cur.matches(INPUTS)) { vals.push(valOf(cur)); cur = after(cur); continue; }
+        cur = nextNode(cur);
+        continue;
       }
-      best = node;
-      const v = fromNodes([node], false);
-      if (v !== null) return v;
+      if (cur.nodeType === 3) {
+        const t = cur.textContent.replace(/\s+/g, " ").trim();
+        if (t) {
+          if (vals.length) { if (/^[-~/.:()\s]+$/.test(t)) { cur = after(cur); continue; } break; }
+          // 글자 값 — 그 글자를 품은 칸(다른 칸 이름이 섞이지 않는 데까지)의 글자 전부
+          let cell = cur.parentElement;
+          while (cell.parentElement && cell.parentElement !== scope && scope.contains(cell.parentElement)
+                 && ![...cell.parentElement.querySelectorAll("*")].some((x) => x !== cell.parentElement && (x === label || x.contains(label) || labelish(x)))) cell = cell.parentElement;
+          const copy = cell.cloneNode(true);
+          copy.querySelectorAll("button, script, style").forEach((x) => x.remove());
+          return (copy.textContent || "").replace(/\s+/g, " ").trim();
+        }
+      }
+      cur = nextNode(cur);
     }
-    return best ? fromNodes([best], true) : null;
+    const got = vals.filter(Boolean);
+    return got.length && got.every((v) => /^[\d-]+$/.test(v)) ? got.join("-") : got.join(" ");
   };
   const readDetail = () => {
     const got = {};
     for (const doc of docs()) {
       for (const e of doc.querySelectorAll("th, label, dt, span, div, td, p, strong, li, em, b")) {
-        if (e.closest("#kafa-x") || !isLabel(e) || !shown(e)) continue;
+        if (e.closest("#kafa-x") || !isLabel(e) || !shown(e) || inList(e)) continue;
         const c = clean(own(e));
         if (got[c]) continue;
         const v = valueNear(e);
-        if (v !== null && v !== "") got[c] = v;
+        if (v) got[c] = v;
         else if (!(c in got)) got[c] = "";
       }
     }
@@ -172,7 +193,8 @@
         if (kids.length < minItems || !shown(e) || e.getBoundingClientRect().left > width * 0.45) continue;
         const sig0 = signature(kids[0]);
         const same = kids.filter((k) => signature(k) === sig0 && (k.innerText || "").trim());
-        if (same.length < minItems || same.some(unsafe)) continue;
+        // 단추 · 입력 칸이 든 줄, 칸 이름(사업자등록번호 …)이 든 줄(상세 표), 선택 상자 안은 목록이 아니다
+        if (same.length < minItems || same.some(unsafe) || e.closest("select, datalist") || same.some((k) => [k, ...k.querySelectorAll("*")].some(isLabel))) continue;
         const score = [near(e), same.length];
         if (!best || score[0] > best.score[0] || (score[0] === best.score[0] && score[1] > best.score[1])) best = { el: e, items: same, score };
       }
@@ -194,25 +216,45 @@
   };
   const press = (it) => {
     if (unsafe(it)) return false;                // 한 번 더 — 단추 · 입력 칸은 누르지 않는다
-    const target = [...it.querySelectorAll("*")].find((x) => own(x)) || it;
-    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
-      const Ev = type.startsWith("pointer") && window.PointerEvent ? PointerEvent : MouseEvent;
-      target.dispatchEvent(new Ev(type, { bubbles: true, cancelable: true, view: window }));
-    }
+    // 사람이 누르듯 — 줄 가운데 좌표에 실제로 있는 요소에, 좌표를 실어 누른다(좌표로 줄을 고르는 표 · 그리드가 있다)
+    const r = it.getBoundingClientRect();
+    const x = r.left + Math.min(r.width / 2, 60), y = r.top + r.height / 2;
+    const doc = it.ownerDocument, view = doc.defaultView || window;
+    let target = doc.elementFromPoint(x, y);
+    if (!target || !(it === target || it.contains(target))) target = [...it.querySelectorAll("*")].find((n) => own(n)) || it;
+    if (unsafe(target) && target !== it) return false;
+    const opts = { bubbles: true, cancelable: true, view, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons: 1 };
+    const P = view.PointerEvent || view.MouseEvent, M = view.MouseEvent;
+    target.dispatchEvent(new P("pointerover", opts)); target.dispatchEvent(new M("mouseover", opts));
+    target.dispatchEvent(new P("pointerdown", { ...opts, pointerId: 1, isPrimary: true }));
+    target.dispatchEvent(new M("mousedown", opts));
+    if (target.focus) try { target.focus({ preventScroll: true }); } catch (e) { /* 그대로 */ }
+    target.dispatchEvent(new P("pointerup", { ...opts, buttons: 0, pointerId: 1, isPrimary: true }));
+    target.dispatchEvent(new M("mouseup", { ...opts, buttons: 0 }));
+    target.dispatchEvent(new M("click", { ...opts, buttons: 0 }));
     return true;
   };
-  const waitChange = async (before) => {
-    let last = null;
-    for (let i = 0; i < 40; i++) {               // 6초까지
+  // 상세가 다 그려질 때까지 — 앞 수임처와 달라지고, 값이 하나라도 있고, 0.9초 동안 그대로이고,
+  // 상세에 이름 칸이 있으면 그 이름이 누른 줄의 글자에 들어 있을 때. (비웠다가 다시 채우는 화면에서 앞 수임처 값이 섞이지 않게)
+  const NAME_LABELS = ["수임기업명", "수임처명", "회사명", "기업명", "상호", "상호명"];
+  const ready = (d, item) => {
+    if (!Object.values(d).some(Boolean)) return false;
+    const nm = NAME_LABELS.map((k) => d[k]).find(Boolean);
+    return !nm || clean(item).includes(clean(nm).replace(/\(주\)|㈜|주식회사/g, "").slice(0, 6));
+  };
+  const waitChange = async (before, item) => {
+    let last = null, since = 0;
+    for (let i = 0; i < 70; i++) {               // 10초까지
       await sleep(150);
       const d = readDetail(), s = sig(d);
-      if (s !== before && s === last) return { d, changed: true };
-      last = s;
+      if (s === last) since += 150; else { since = 0; last = s; }
+      if (s !== before && since >= 900 && ready(d, item)) return { d, changed: true };
     }
     return { d: readDetail(), changed: false };
   };
 
   const done = new Map();
+  let missed = 0;
   try {
     const first = findList();
     if (!first) {
@@ -223,12 +265,14 @@
     }
     if (!Object.keys(readDetail()).length) say("가운데 상세의 칸 이름을 아직 못 찾았습니다 — 첫 수임처를 눌러 보고 다시 봅니다…");
     let still = 0, stale = 0, listEl = first.el, listSig = signature(first.items[0]);
+    listRoot = listEl;
+    const tried = new Set();                     // 눌렀지만 상세를 못 읽은 줄 — 다시 누르지 않고, 앞 수임처 값으로 채우지도 않는다
     while (!window.__kafaStop) {
       // 처음 고른 목록만 누른다 — 다시 그려져 바뀌었으면 같은 모양의 목록을 다시 찾는다
       let list = listEl.isConnected ? { el: listEl, items: [...listEl.children].filter((k) => signature(k) === listSig && (k.innerText || "").trim()) } : findList();
       if (!list || !list.items.length) break;
       listEl = list.el;
-      const next = list.items.find((it) => !done.has(keyOf(it)));
+      const next = list.items.find((it) => !done.has(keyOf(it)) && !tried.has(keyOf(it)));
       if (!next) {
         if (expected && done.size >= expected) break;
         const sc = scrollBox(list.el);
@@ -242,19 +286,23 @@
       next.scrollIntoView({ block: "nearest" });
       const before = sig(readDetail());
       if (!press(next)) { say("목록 줄에 단추가 들어 있어 누르지 않았습니다 — 멈췄습니다."); break; }
-      const { d, changed } = await waitChange(before);
-      if (!changed && done.size > 0) still++; else still = 0;
+      let { d, changed } = await waitChange(before, keyOf(next));
+      if (!changed && done.size === 0 && tried.size === 0 && ready(d, keyOf(next))) changed = true;   // 처음 줄은 이미 골라 둔 것일 수 있다
+      if (!changed) { still++; missed++; tried.add(keyOf(next)); } else still = 0;
       if (still >= 3) {
-        const empty = [...done.values()].every((r) => !Object.values(r.labels).some(Boolean));
+        const empty = !done.size || [...done.values()].every((r) => !Object.values(r.labels).some(Boolean));
         say(empty ? "칸 이름은 찾았는데 값을 하나도 읽지 못했습니다 — 멈췄습니다. 콘솔의 '구조' 줄을 복사해 보내 주세요."
                   : "목록을 눌러도 가운데 상세가 바뀌지 않습니다 — 멈췄습니다. 화면을 확인해 주세요.");
         if (empty) dumpStructure();
+        else (console.warn || console.log).call(console, "[kafa] 목록 구조(값은 가림) — 이 줄을 복사해 보내 주세요:\n"
+          + skeleton(listEl.parentElement || listEl).slice(0, 3000));
         break;
       }
       if (!Object.keys(d).length && done.size === 0) { say("가운데 상세에서 아는 칸 이름을 하나도 찾지 못했습니다 — 멈췄습니다."); break; }
+      if (!changed) continue;
       done.set(keyOf(next), { item: keyOf(next).slice(0, 160), labels: d });
       if (done.size <= 3) noteOthers();
-      say(`${done.size}${expected ? " / " + expected : ""}곳 읽음`);
+      say(`${done.size}${expected ? " / " + expected : ""}곳 읽음${missed ? ` (못 읽은 곳 ${missed})` : ""}`);
     }
   } finally {
     window.__kafaRun = false;
@@ -262,7 +310,7 @@
     if (done.size && anyValue) {
       const now = new Date();
       const ymd = now.getFullYear() + String(now.getMonth() + 1).padStart(2, "0") + String(now.getDate()).padStart(2, "0");
-      const data = { source: "kafa-wehago-clients", version: 1, expected, read: done.size, stopped: !!window.__kafaStop,
+      const data = { source: "kafa-wehago-clients", version: 1, expected, read: done.size, missed, stopped: !!window.__kafaStop,
         other_labels: [...others].slice(0, 60), records: [...done.values()] };
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
