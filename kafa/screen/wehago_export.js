@@ -117,6 +117,8 @@
     for (const doc of docs()) {
       for (const e of doc.querySelectorAll("th, label, dt, span, div, td, p, strong, li, em, b")) {
         if (e.closest("#kafa-x") || !isLabel(e) || !shown(e) || inList(e)) continue;
+        // 목록 오른쪽(가운데 상세)만 — 목록 위의 거르기 칸(구분 · 과세유형 …)은 상세가 아니다
+        if (listRoot && listRoot.ownerDocument === e.ownerDocument && e.getBoundingClientRect().left < listRoot.getBoundingClientRect().right - 5) continue;
         const c = clean(own(e));
         if (got[c]) continue;
         const v = valueNear(e);
@@ -173,8 +175,12 @@
   })();
   // 단추 · 입력 칸이 든 줄, '저장' · '삭제' 같은 글자의 줄은 목록으로 보지 않는다 — 누르면 안 되는 것
   const ACTION = /^(신규|저장|삭제|수정|등록|추가|엑셀|인쇄|새로고침|조회|검색|닫기|확인|취소|권한|변경|적용|초기화|업로드|다운로드|내보내기|가져오기|설정|도움말|전송|승인|해지)$/;
-  const CONTROL = "button, input, select, textarea, [role=button], a[href]:not([href^='#']):not([href^='javascript'])";
-  const unsafe = (it) => it.matches(CONTROL) || !!it.querySelector(CONTROL) || ACTION.test(clean(it.innerText || ""));
+  // 줄 자체가 단추 · 입력 칸이거나, 줄 안에 입력 칸이 있거나(상세 표), 글자가 '저장' · '삭제' 같은 줄은 목록이 아니다.
+  // 줄 안의 작은 단추(즐겨찾기 등)는 있어도 되지만 그것은 누르지 않는다(press 가 단추 밖 글자를 누른다).
+  const unsafe = (it) => it.matches("button, input, select, textarea, [role=button]")
+    || !!it.querySelector("input:not([type=checkbox]):not([type=radio]), select, textarea")
+    || ACTION.test(clean(it.innerText || ""));
+  const inControl = (n) => !!n.closest("button, [role=button], input, select, textarea, [contenteditable=true]");
   const signature = (e) => e.tagName + "." + (cls(e).split(/\s+/)[0] || "");     // 고른 줄에 붙는 'on' 같은 뒤쪽 이름은 뺀다
   const depth = (e) => { let d = 0; for (let x = e; x; x = x.parentElement) d++; return d; };
   const near = (e) => {                // '…건의 수임기업이 조회' 글과 얼마나 가까운 묶음인가(공통 조상이 깊을수록)
@@ -217,15 +223,34 @@
     }
     return null;
   };
+  // 줄의 이름 글자(위하고: span.company_name_text) — 누를 곳이자 그 수임처의 이름
+  const nameEl = (it) => [...it.querySelectorAll("[class*=company_name_text], [class*=name_text], [class*=company_name], [class*=name]")]
+    .find((n) => (n.textContent || "").trim() && !inControl(n) && shown(n)) || null;
+  const nameOf = (it) => { const n = nameEl(it); return n ? n.textContent.replace(/\s+/g, " ").trim() : ""; };
+  // 상세 맨 위의 수임처 이름(위하고: .company_top_box … strong) — 누른 줄과 같은 수임처가 떴는지 맞춰 본다
+  const headName = () => {
+    for (const doc of docs()) {
+      const h = doc.querySelector(".company_top_box .left_text strong, .company_top_box strong, [class*=company_top] strong");
+      if (h) return (h.textContent || "").trim();
+    }
+    return null;
+  };
   const press = (it) => {
     if (unsafe(it)) return false;                // 한 번 더 — 단추 · 입력 칸은 누르지 않는다
     // 사람이 누르듯 — 줄 가운데 좌표에 실제로 있는 요소에, 좌표를 실어 누른다(좌표로 줄을 고르는 표 · 그리드가 있다)
-    const r = it.getBoundingClientRect();
-    const x = r.left + Math.min(r.width / 2, 60), y = r.top + r.height / 2;
     const doc = it.ownerDocument, view = doc.defaultView || window;
-    let target = doc.elementFromPoint(x, y);
-    if (!target || !(it === target || it.contains(target))) target = [...it.querySelectorAll("*")].find((n) => own(n)) || it;
-    if (unsafe(target) && target !== it) return false;
+    let r = it.getBoundingClientRect();
+    let x = r.left + Math.min(r.width / 2, 60), y = r.top + r.height / 2;
+    let target = nameEl(it);
+    if (target) { r = target.getBoundingClientRect(); x = r.left + Math.min(r.width / 2, 20); y = r.top + r.height / 2; }
+    else target = doc.elementFromPoint(x, y);
+    if (!target || !(it === target || it.contains(target)) || inControl(target)) {
+      // 그 자리에 단추가 있으면 — 단추 밖의 글자(수임처 이름 등)를 누른다
+      target = [...it.querySelectorAll("*")].find((n) => own(n) && !inControl(n) && shown(n)) || it;
+      r = target.getBoundingClientRect();
+      x = r.left + Math.min(r.width / 2, 20); y = r.top + r.height / 2;
+    }
+    if (inControl(target)) return false;
     const opts = { bubbles: true, cancelable: true, view, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons: 1 };
     const P = view.PointerEvent || view.MouseEvent, M = view.MouseEvent;
     target.dispatchEvent(new P("pointerover", opts)); target.dispatchEvent(new M("mouseover", opts));
@@ -240,18 +265,24 @@
   // 상세가 다 그려질 때까지 — 앞 수임처와 달라지고, 값이 하나라도 있고, 0.9초 동안 그대로이고,
   // 상세에 이름 칸이 있으면 그 이름이 누른 줄의 글자에 들어 있을 때. (비웠다가 다시 채우는 화면에서 앞 수임처 값이 섞이지 않게)
   const NAME_LABELS = ["수임기업명", "수임처명", "회사명", "기업명", "상호", "상호명"];
-  const ready = (d, item) => {
+  const bare = (t) => clean(t).replace(/\(주\)|㈜|주식회사|\[[^\]]*\]|\([^)]*\)/g, "");
+  const ready = (d, item, name) => {
     if (!Object.values(d).some(Boolean)) return false;
+    const head = headName();
+    if (name && head !== null) {                 // 상세 제목이 누른 줄의 이름과 같아야 — 앞 수임처가 아직 떠 있으면 기다린다
+      const a = bare(head), b = bare(name);
+      if (!a || !b || !(a.includes(b.slice(0, 8)) || b.includes(a.slice(0, 8)))) return false;
+    }
     const nm = NAME_LABELS.map((k) => d[k]).find(Boolean);
     return !nm || clean(item).includes(clean(nm).replace(/\(주\)|㈜|주식회사/g, "").slice(0, 6));
   };
-  const waitChange = async (before, item) => {
+  const waitChange = async (before, item, name) => {
     let last = null, since = 0;
     for (let i = 0; i < 70; i++) {               // 10초까지
       await sleep(150);
       const d = readDetail(), s = sig(d);
       if (s === last) since += 150; else { since = 0; last = s; }
-      if (s !== before && since >= 900 && ready(d, item)) return { d, changed: true };
+      if (s !== before && since >= 900 && ready(d, item, name)) return { d, changed: true };
     }
     return { d: readDetail(), changed: false };
   };
@@ -294,8 +325,9 @@
       next.scrollIntoView({ block: "nearest" });
       const before = sig(readDetail());
       if (!press(next)) { say("목록 줄에 단추가 들어 있어 누르지 않았습니다 — 멈췄습니다."); break; }
-      let { d, changed } = await waitChange(before, keyOf(next));
-      if (!changed && done.size === 0 && tried.size === 0 && ready(d, keyOf(next))) changed = true;   // 처음 줄은 이미 골라 둔 것일 수 있다
+      const nm = nameOf(next);
+      let { d, changed } = await waitChange(before, keyOf(next), nm);
+      if (!changed && done.size === 0 && tried.size === 0 && ready(d, keyOf(next), nm)) changed = true;   // 처음 줄은 이미 골라 둔 것일 수 있다
       if (!changed) { still++; missed++; tried.add(keyOf(next)); } else still = 0;
       if (still >= 3) {
         const empty = !done.size || [...done.values()].every((r) => !Object.values(r.labels).some(Boolean));
@@ -308,7 +340,7 @@
       }
       if (!Object.keys(d).length && done.size === 0) { say("가운데 상세에서 아는 칸 이름을 하나도 찾지 못했습니다 — 멈췄습니다."); break; }
       if (!changed) continue;
-      done.set(keyOf(next), { item: keyOf(next).slice(0, 160), labels: d });
+      done.set(keyOf(next), { item: keyOf(next).slice(0, 160), name: nm.slice(0, 80), labels: d });
       if (done.size <= 3) noteOthers();
       say(`${done.size}${expected ? " / " + expected : ""}곳 읽음${missed ? ` (못 읽은 곳 ${missed})` : ""}`);
     }

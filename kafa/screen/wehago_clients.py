@@ -37,7 +37,8 @@ def _clean(label: str) -> str:
 def labels(config_dir: str | None = None) -> list[str]:
     """콘솔 조각이 읽을 칸 이름 — 정보 칸 · 이름 칸 · 구분 칸."""
     cfg = settings(config_dir)
-    out = list((cfg.get("fields") or {}).keys()) + list(cfg.get("name_labels") or []) + list(cfg.get("kind_labels") or [])
+    out = (list((cfg.get("fields") or {}).keys()) + list((cfg.get("split_fields") or {}).keys())
+           + list(cfg.get("name_labels") or []) + list(cfg.get("kind_labels") or []))
     return sorted({_clean(x) for x in out if _clean(x)})
 
 
@@ -148,6 +149,7 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
     name_labels = [_clean(x) for x in cfg.get("name_labels") or []]
     kind_labels = [_clean(x) for x in cfg.get("kind_labels") or []]
     kind_values = {_clean(k): str(v) for k, v in (cfg.get("kind_values") or {}).items()}
+    splits = {_clean(k): [str(x) for x in (v or [])] for k, v in (cfg.get("split_fields") or {}).items()}
     by_bizno = {_digits(b): n for n, b in known.items() if len(_digits(b)) == 10}
     by_name: dict[str, str] = {}
     for n in known:
@@ -165,20 +167,34 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
     name_count: dict[str, int] = {}
     for rec in data["records"]:
         raw = {_clean(k): " ".join(str(v or "").split()) for k, v in (rec.get("labels") or {}).items()}
-        nm = next((raw[k] for k in name_labels if raw.get(k)), "") or _name_from_item(rec.get("item", ""))
+        nm = next((raw[k] for k in name_labels if raw.get(k)), "") or " ".join(str(rec.get("name") or "").split()) \
+            or _name_from_item(rec.get("item", ""))
         if nm:
             name_count[norm_name(nm)] = name_count.get(norm_name(nm), 0) + 1
     for rec in data["records"]:
         raw = {_clean(k): " ".join(str(v or "").split()) for k, v in (rec.get("labels") or {}).items()}
-        name = next((raw[k] for k in name_labels if raw.get(k)), "") or _name_from_item(rec.get("item", ""))
+        name = next((raw[k] for k in name_labels if raw.get(k)), "") or " ".join(str(rec.get("name") or "").split()) \
+            or _name_from_item(rec.get("item", ""))
         name = name.strip()[:60]
         if not name:
             p.unnamed += 1
             continue
         fields: dict[str, str] = {}
         for label, value in raw.items():
-            if label not in fmap and value and label not in name_labels and label not in kind_labels:
+            if label not in fmap and label not in splits and value and label not in name_labels and label not in kind_labels:
                 p.unused_labels[label] = p.unused_labels.get(label, 0) + 1
+        # 한 칸에 값이 둘(대표자이름 / 주민등록번호 …) — '/' 로 나눠 차례로
+        for label, keys in splits.items():
+            value = raw.get(label, "")
+            if not value:
+                continue
+            for key, part in zip(keys, [x.strip() for x in value.split("/")]):
+                if not part or key in fields:
+                    continue
+                if "*" in part:
+                    p.masked += 1
+                    continue
+                fields[key] = part
         # 칸 이름 표(config) 순서대로 — 같은 kafa 칸에 여러 위하고 칸이 맞으면 앞의 것(사업장주소 > … > 주소). 화면 순서와 상관없다
         for label, key in fmap.items():
             value = raw.get(label, "")
@@ -188,6 +204,9 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
                 p.masked += 1
                 continue
             fields[key] = value
+        for key in ("tel", "mobile", "fax", "tax_officer_tel"):      # '070 - 1234 - 5678' → '070-1234-5678'
+            if key in fields:
+                fields[key] = re.sub(r"\s*-\s*", "-", fields[key])
         if "engaged" in fields:
             e = _engaged(fields["engaged"])
             if e:

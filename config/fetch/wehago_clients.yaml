@@ -43,6 +43,7 @@ fields:
   세무서: tax_office
   관할세무서: tax_office
   담당세무서: tax_office
+  수임기업담당세무서: tax_office
   세무서담당자: tax_officer
   세무서담당자전화번호: tax_officer_tel
   세무서담당자연락처: tax_officer_tel
@@ -51,7 +52,19 @@ fields:
   수임일: engaged_on
   수임일자: engaged_on
   수임시작일: engaged_on
-# 수임처 이름 칸(없으면 왼쪽 목록 줄의 글자로)
+# 한 칸에 값이 둘 — 위하고 기본정보 탭(2026-12-12 실화면 구조): '대표자이름 / 주민등록번호' 칸의 값이 "이름 / 번호".
+# 값을 '/' 로 나눠 차례로 넣는다(뒤 값이 없으면 앞 것만). 사업자등록번호 칸은 "번호 / 종사업장번호" 일 수 있다.
+split_fields:
+  대표자이름/주민등록번호: [ceo, ceo_rrn]
+  대표자/주민등록번호: [ceo, ceo_rrn]
+  업태/업종: [biz_type, biz_item]
+  업태/종목: [biz_type, biz_item]
+  법정동/행정동: [dong_legal, dong_admin]
+  개업/폐업년월일: [opened, closed]
+  개업/폐업연월일: [opened, closed]
+  세무서담당자/전화번호: [tax_officer, tax_officer_tel]
+  사업자등록번호: [bizno, sub_no]
+# 수임처 이름 칸(없으면 목록 줄의 이름 글자, 그것도 없으면 줄의 글자로)
 name_labels: [수임기업명, 수임처명, 회사명, 기업명, 상호, 상호명]
 # 개인 · 법인 칸 → 수임처 속성 client_type(처리에 쓰인다 — 이미 정해진 수임처는 바꾸지 않고 다르면 알린다)
 kind_labels: [회사구분, 사업자구분, 법인구분, 구분]
