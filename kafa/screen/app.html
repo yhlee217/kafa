@@ -1439,7 +1439,8 @@ function wehagoClientsDialog() {
             [x.kind_set ? `개인 · 법인을 처음 정한 곳 ${x.kind_set}곳` : "",
               x.closed_left ? `해지된 ${x.closed_left}곳은 더하지 않았습니다` : "",
               x.differ.length ? `개인 · 법인이 위하고와 다른 곳(바꾸지 않음 — 확인): ${x.differ.join(", ")}` : "",
-              ...x.failed.map((t) => "더하지 못함: " + t),
+              ...x.failed.map((t) => "못 한 것: " + t),
+              "가져오기 전 기본 정보는 ~/.kafa 에 client_info.before-wehago-날짜.yaml 로 남겨 두었습니다.",
               "내려받은 파일(위하고_수임처정보_….json)에는 주민등록번호가 들어 있습니다 — 가져왔으면 지워 주세요."].filter(Boolean));
           await viewClients();
         } catch (err) { banner("bad", err.message); }
@@ -1457,7 +1458,9 @@ function wehagoClientsDialog() {
       closed ? el("label", { style: "display:flex;align-items:center;gap:8px" }, withClosed, `해지된 ${closed}곳도 더하기`) : null,
       Object.keys(r.filled).length ? el("p", { class: "note", text: "읽은 칸: " + Object.entries(r.filled).map(([k, n]) => `${k} ${n}`).join(" · ") }) : null,
       Object.keys(r.unused).length ? el("p", { class: "note", text: "kafa 에 넣을 자리가 없는 칸(가져오지 않음): " + Object.keys(r.unused).join(" · ") }) : null,
-      r.warnings ? el("p", { class: "note", text: `형식이 이상한 값 ${r.warnings}개 — 그대로 넣고, 상세에서 경고로 보입니다` }) : null,
+      r.warnings ? el("p", { class: "note", text: `형식이 이상한 값 ${r.warnings}개 — kafa 에 값이 없는 칸에만 넣습니다(상세에서 경고로 보입니다)` }) : null,
+      r.masked ? el("p", { class: "note", text: `위하고가 *** 로 가려 보여 준 값 ${r.masked}개는 가져오지 않습니다` }) : null,
+      el("p", { class: "warnbox", text: "고른 파일(위하고_수임처정보_….json)에는 주민등록번호가 들어 있습니다 — 가져온 뒤(가져오지 않더라도) 내려받기 폴더에서 지워 주세요." }),
       el("div", { class: "row" }, go));
   }
   const v = veil(el("h2", { text: "위하고에서 수임처 정보 가져오기" }),

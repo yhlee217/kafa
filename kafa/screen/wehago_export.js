@@ -11,9 +11,19 @@
   const own = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(" ").trim();
   const cls = (e) => (typeof e.className === "string" ? e.className : "").trim();
   const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  let blocked = 0;                     // 다른 주소의 틀(iframe) — 이 콘솔에서 안을 볼 수 없다
   const docs = () => {
     const out = [document];
-    for (const f of document.querySelectorAll("iframe")) { try { if (f.contentDocument && f.contentDocument.body) out.push(f.contentDocument); } catch (e) { /* 다른 곳 화면 */ } }
+    let b = 0;
+    const walk = (doc) => {
+      for (const f of doc.querySelectorAll("iframe, frame")) {
+        let inner = null;
+        try { inner = f.contentDocument; } catch (e) { inner = null; }
+        if (inner && inner.body) { out.push(inner); walk(inner); } else if (f.getBoundingClientRect().width > 200) b++;
+      }
+    };
+    walk(document);
+    blocked = b;
     return out;
   };
 
@@ -28,7 +38,8 @@
   stop.onclick = () => { window.__kafaStop = true; stop.disabled = true; stop.textContent = "멈추는 중…"; };
   box.append(msg, stop);
   document.body.append(box);
-  const say = (t) => { msg.textContent = "kafa: " + t; console.log("[kafa] " + t); };
+  const say = (t) => { msg.textContent = "kafa: " + t; (console.warn || console.log).call(console, "[kafa] " + t); };
+  say("시작합니다…");
 
   // ── 가운데 상세: 칸 이름(LABELS) 옆의 값 ──
   const isLabel = (e) => { const c = clean(own(e)); return c.length > 0 && c.length <= 20 && LABELS.has(c); };
@@ -89,24 +100,39 @@
   };
 
   // ── 왼쪽 목록: 같은 모양으로 되풀이되는 줄(화면 왼쪽) ──
+  let countEl = null;
   const expected = (() => {
     for (const doc of docs()) for (const e of doc.querySelectorAll("body *")) {
       const m = own(e).match(/([\d,]+)\s*건.*조회/);
-      if (m) return Number(m[1].replace(/,/g, ""));
+      if (m) { countEl = e; return Number(m[1].replace(/,/g, "")); }
     }
     return 0;
   })();
-  const signature = (e) => e.tagName + "." + cls(e);
+  // 단추 · 입력 칸이 든 줄, '저장' · '삭제' 같은 글자의 줄은 목록으로 보지 않는다 — 누르면 안 되는 것
+  const ACTION = /^(신규|저장|삭제|수정|등록|추가|엑셀|인쇄|새로고침|조회|검색|닫기|확인|취소|권한|변경|적용|초기화|업로드|다운로드|내보내기|가져오기|설정|도움말|전송|승인|해지)$/;
+  const CONTROL = "button, input, select, textarea, [role=button], a[href]:not([href^='#']):not([href^='javascript'])";
+  const unsafe = (it) => it.matches(CONTROL) || !!it.querySelector(CONTROL) || ACTION.test(clean(it.innerText || ""));
+  const signature = (e) => e.tagName + "." + (cls(e).split(/\s+/)[0] || "");     // 고른 줄에 붙는 'on' 같은 뒤쪽 이름은 뺀다
+  const depth = (e) => { let d = 0; for (let x = e; x; x = x.parentElement) d++; return d; };
+  const near = (e) => {                // '…건의 수임기업이 조회' 글과 얼마나 가까운 묶음인가(공통 조상이 깊을수록)
+    if (!countEl || countEl.ownerDocument !== e.ownerDocument) return 0;
+    const up = new Set(); for (let x = countEl; x; x = x.parentElement) up.add(x);
+    for (let x = e; x; x = x.parentElement) if (up.has(x)) return depth(x);
+    return 0;
+  };
+  const minItems = expected ? Math.min(5, Math.max(2, expected)) : 5;
   const findList = () => {
     let best = null;
     for (const doc of docs()) {
       const width = (doc.defaultView || window).innerWidth;
       for (const e of doc.querySelectorAll("body *")) {
         const kids = [...e.children];
-        if (kids.length < 5 || !shown(e) || e.getBoundingClientRect().left > width * 0.45) continue;
+        if (kids.length < minItems || !shown(e) || e.getBoundingClientRect().left > width * 0.45) continue;
         const sig0 = signature(kids[0]);
         const same = kids.filter((k) => signature(k) === sig0 && (k.innerText || "").trim());
-        if (same.length >= 5 && (!best || same.length > best.items.length)) best = { el: e, items: same };
+        if (same.length < minItems || same.some(unsafe)) continue;
+        const score = [near(e), same.length];
+        if (!best || score[0] > best.score[0] || (score[0] === best.score[0] && score[1] > best.score[1])) best = { el: e, items: same, score };
       }
     }
     return best;
@@ -125,11 +151,13 @@
     return null;
   };
   const press = (it) => {
+    if (unsafe(it)) return false;                // 한 번 더 — 단추 · 입력 칸은 누르지 않는다
     const target = [...it.querySelectorAll("*")].find((x) => own(x)) || it;
     for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
       const Ev = type.startsWith("pointer") && window.PointerEvent ? PointerEvent : MouseEvent;
       target.dispatchEvent(new Ev(type, { bubbles: true, cancelable: true, view: window }));
     }
+    return true;
   };
   const waitChange = async (before) => {
     let last = null;
@@ -145,12 +173,19 @@
   const done = new Map();
   try {
     const first = findList();
-    if (!first) { say("왼쪽 수임처 목록을 찾지 못했습니다. 수임처관리 화면이 열려 있는지 확인해 주세요."); return; }
+    if (!first) {
+      say(blocked && !countEl
+        ? "위하고 화면이 다른 주소의 틀 안에 있어 이 콘솔에서는 목록이 안 보입니다. 콘솔 위쪽의 'top' 을 눌러 위하고 화면(wehago 가 들어간 이름)을 고른 뒤 다시 붙여넣으세요."
+        : `왼쪽 수임처 목록을 찾지 못했습니다(${countEl ? "'…건 조회' 글은 찾음" : "'…건 조회' 글도 못 찾음"}). 수임처관리 화면이 열려 있는지 확인해 주세요.`);
+      return;
+    }
     if (!Object.keys(readDetail()).length) say("가운데 상세의 칸 이름을 아직 못 찾았습니다 — 첫 수임처를 눌러 보고 다시 봅니다…");
-    let still = 0, stale = 0;
+    let still = 0, stale = 0, listEl = first.el, listSig = signature(first.items[0]);
     while (!window.__kafaStop) {
-      const list = findList();
-      if (!list) break;
+      // 처음 고른 목록만 누른다 — 다시 그려져 바뀌었으면 같은 모양의 목록을 다시 찾는다
+      let list = listEl.isConnected ? { el: listEl, items: [...listEl.children].filter((k) => signature(k) === listSig && (k.innerText || "").trim()) } : findList();
+      if (!list || !list.items.length) break;
+      listEl = list.el;
       const next = list.items.find((it) => !done.has(keyOf(it)));
       if (!next) {
         if (expected && done.size >= expected) break;
@@ -164,7 +199,7 @@
       }
       next.scrollIntoView({ block: "nearest" });
       const before = sig(readDetail());
-      press(next);
+      if (!press(next)) { say("목록 줄에 단추가 들어 있어 누르지 않았습니다 — 멈췄습니다."); break; }
       const { d, changed } = await waitChange(before);
       if (!changed && done.size > 0) still++; else still = 0;
       if (still >= 3) { say("목록을 눌러도 가운데 상세가 바뀌지 않습니다 — 멈췄습니다. 화면을 확인해 주세요."); break; }
@@ -186,10 +221,12 @@
       document.body.append(a); a.click(); a.remove();
       const filled = {};
       for (const r of done.values()) for (const [k, v] of Object.entries(r.labels)) if (v) filled[k] = (filled[k] || 0) + 1;
-      say(`${done.size}${expected ? " / " + expected : ""}곳을 읽어 파일로 내려받았습니다 — kafa 에서 그 파일을 고르세요.`);
+      say(`${done.size}${expected ? " / " + expected : ""}곳을 읽어 파일로 내려받았습니다 — kafa 에서 가져온 뒤 그 파일은 지우세요(주민번호가 들어 있습니다).`);
       console.log("[kafa] 칸마다 값이 있던 수임처 수:", filled);
     }
-    stop.remove();
-    setTimeout(() => box.remove(), 15000);
+    // 상자는 닫기를 누를 때까지 둔다(멈춘 까닭을 놓치지 않게)
+    stop.disabled = false;
+    stop.textContent = "닫기";
+    stop.onclick = () => box.remove();
   }
 })();

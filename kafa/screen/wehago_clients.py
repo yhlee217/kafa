@@ -100,6 +100,7 @@ class Entry:
     match: str = ""                # kafa 수임처 이름(있으면)
     how: str = ""                  # 사업자번호 · 이름
     warnings: list = field(default_factory=list)
+    shaky: set = field(default_factory=set)    # 형식이 이상한 칸 — kafa 에 값이 있으면 덮어쓰지 않는다
 
     @property
     def closed(self) -> bool:
@@ -114,6 +115,7 @@ class Plan:
     entries: list = field(default_factory=list)
     unnamed: int = 0
     duplicate: int = 0
+    masked: int = 0                                       # 위하고가 *** 로 가려 보여 준 값 — 가져오지 않는다
     unused_labels: dict = field(default_factory=dict)     # 읽었지만 kafa 칸이 없는 칸 이름 → 수임처 수
     filled: dict = field(default_factory=dict)            # kafa 칸 이름 → 값이 있던 수임처 수
 
@@ -138,6 +140,7 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
     by_name: dict[str, str] = {}
     for n in known:
         by_name.setdefault(norm_name(n), n)
+    known_bizno = {n: _digits(b) for n, b in known.items()}
 
     p = Plan(expected=int(data.get("expected") or 0), read=len(data["records"]), stopped=bool(data.get("stopped")))
     for label in data.get("other_labels") or []:          # 위하고 화면에 있지만 조각이 읽지 않은 칸(이름만)
@@ -161,6 +164,9 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
                 continue
             if not value:
                 continue
+            if "*" in value:                      # 가려진 값(900101-1******) — 가져오면 kafa 의 온전한 값을 덮는다
+                p.masked += 1
+                continue
             if key == "biz_addr" and label == "주소" and fields.get("biz_addr"):
                 continue                          # '사업장주소'가 이미 있으면 그쪽
             fields.setdefault(key, value)
@@ -171,14 +177,18 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
             else:
                 fields.pop("engaged")
         values, warnings = clean(fields)
+        shaky = {k for k in values if clean({k: fields[k]})[1]}
         kind = next((kind_values.get(_clean(raw[k]), "") for k in kind_labels if raw.get(k)), "")
-        ent = Entry(wehago_name=name, fields=values, kind=kind, warnings=warnings)
+        ent = Entry(wehago_name=name, fields=values, kind=kind, warnings=warnings, shaky=shaky)
         b = _digits(values.get("bizno"))
-        if b in by_bizno:
+        if len(b) == 10 and b in by_bizno:
             ent.match, ent.how = by_bizno[b], "사업자번호"
         elif norm_name(name) in by_name:
-            ent.match, ent.how = by_name[norm_name(name)], "이름"
-        key = ent.match or norm_name(name)
+            cand = by_name[norm_name(name)]
+            # 이름이 같아도 사업자번호가 서로 있고 다르면 다른 사업자다 — 맞추지 않는다(남의 주민번호가 섞이지 않게)
+            if not (len(b) == 10 and len(known_bizno.get(cand, "")) == 10 and known_bizno[cand] != b):
+                ent.match, ent.how = cand, "이름"
+        key = ent.match or (b if len(b) == 10 else norm_name(name))
         if key in seen:
             p.duplicate += 1
             continue
@@ -197,7 +207,7 @@ def summary(p: Plan) -> dict:
         "new": [{"name": e.wehago_name, "closed": e.closed, "fields": len(e.fields)} for e in p.new],
         "filled": dict(sorted(p.filled.items(), key=lambda kv: -kv[1])),
         "unused": dict(sorted(p.unused_labels.items(), key=lambda kv: -kv[1])),
-        "warnings": sum(len(e.warnings) for e in p.entries),
+        "warnings": sum(len(e.warnings) for e in p.entries), "masked": p.masked,
     }
 
 

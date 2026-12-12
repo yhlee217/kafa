@@ -793,6 +793,39 @@ def test_wehago_console_script_reads_every_client(browser, tmp_path):
     page.close()
 
 
+def test_wehago_console_script_never_presses_buttons(browser, tmp_path):
+    """왼쪽에 단추 줄(신규 · 저장 · 삭제 …)이 있고, 고른 줄에 'on' 이 붙어도 — 수임처 목록만 누른다."""
+    from kafa.screen import wehago_clients as wc
+    page = browser.new_page(viewport={"width": 1200, "height": 700})
+    html = _fake_wehago(8).replace('<div style="width:260px">', '<div style="width:260px"><div class="tb">' + "".join(
+        f'<button class="b" onclick="window.pressed.push(\'{t}\')">{t}</button>' for t in ["신규", "저장", "삭제", "엑셀", "인쇄", "새로고침", "권한"]) + "</div>")
+    html = html.replace("window.saved = false;", "window.saved = false; window.pressed = [];").replace(
+        "it.addEventListener('click', () => setTimeout(() => show(+it.dataset.i), 80))",
+        "it.addEventListener('click', () => { document.querySelectorAll('.it').forEach((x) => x.className = 'it'); it.className = 'it on'; setTimeout(() => show(+it.dataset.i), 80); })")
+    page.set_content(html)
+    with page.expect_download(timeout=60000) as dl:
+        page.evaluate(wc.script())
+    path = tmp_path / "o.json"
+    dl.value.save_as(path)
+    assert wc.parse(path.read_bytes())["read"] == 8
+    assert page.evaluate("window.pressed") == [] and not page.evaluate("window.saved")
+    page.close()
+
+
+def test_wehago_console_script_says_why_it_stopped(browser):
+    """목록을 못 찾으면 오른쪽 아래 상자에 까닭을 남기고, 닫기를 누를 때까지 둔다."""
+    from kafa.screen import wehago_clients as wc
+    page = browser.new_page()
+    page.set_content("<html><body><p>다른 화면</p></body></html>")
+    page.evaluate(wc.script())
+    box = page.locator("#kafa-x")
+    expect(box).to_contain_text("목록을 찾지 못했습니다")
+    page.wait_for_timeout(300)
+    box.get_by_role("button", name="닫기").click()
+    expect(box).to_have_count(0)
+    page.close()
+
+
 def test_wehago_import_dialog(screen, tmp_path):
     import json
     from kafa.screen import wehago_clients as wc

@@ -93,3 +93,27 @@ def test_prompt_for_chrome_extension_embeds_the_script():
     p = wc.prompt()
     assert "{SCRIPT}" not in p and wc.script().rstrip() in p
     assert "대화에 쓰지 마" in p and "저장 · 수정 · 삭제" in p
+
+
+def test_same_name_but_different_bizno_is_another_business():
+    p = wc.plan(_data(_rec("한빛", "2222222227")), {"(주)한빛": "1111111119"})
+    assert p.entries[0].match == "" and p.duplicate == 0
+
+
+def test_masked_and_shaky_values_do_not_overwrite(tmp_path):
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    ctx = Ctx(base=base)
+    a.client_save(ctx, "가상상사", {}, new=True)
+    ci.save("가상상사", {"ceo_rrn": RRN, "opened": "20200101"})
+    data = _data(_rec("가상상사", "2222222227", extra={"주민등록번호": "900101-1******", "개업일": "작년"}))
+    p = wc.plan(data, {"가상상사": ""})
+    assert p.masked == 1 and "ceo_rrn" not in p.entries[0].fields and "opened" in p.entries[0].shaky
+    b64 = base64.b64encode(json.dumps(data, ensure_ascii=False).encode()).decode()
+    a.wehago_clients_import(ctx, "w.json", b64)
+    got = ci.get("가상상사")
+    assert got["ceo_rrn"] == "900101-1234567" and got["opened"] == "2020-01-01" and got["bizno"] == "222-22-22227"
+    assert list(ci.info_path().parent.glob("client_info.before-wehago-*.yaml"))       # 가져오기 전 것을 남긴다

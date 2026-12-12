@@ -504,20 +504,33 @@ def wehago_clients_import(ctx, filename: str, data_b64: str, *, add_new: bool = 
                           include_closed: bool = False) -> dict:
     """kafa 에 있는 수임처는 기본 정보를 채우고(위하고 값이 있는 칸만 바꾼다), 없는 곳은 새 수임처로 더한다(고르면).
     개인 · 법인(처리에 쓰인다)은 아직 정하지 않은 수임처에만 넣고, 이미 정한 값과 다르면 알리기만 한다."""
-    from kafa.client_info import get, save
+    from kafa.client_info import get, info_path, save
     p = _wehago_plan(ctx, filename, data_b64)
+    src = info_path()
+    if src.exists():                                       # 가져오기 전 기본 정보 — 잘못 덮었을 때 되돌릴 수 있게(이 PC 에만)
+        bak = src.with_name(f"client_info.before-wehago-{datetime.now().strftime('%Y%m%d-%H%M%S')}.yaml")
+        shutil.copy2(src, bak)
+        try:
+            os.chmod(bak, 0o600)
+        except OSError:
+            pass
     _, _, profiles = _client_store()
     filled, added, closed_left, kind_set = 0, 0, 0, 0
     differ: list[str] = []
     failed: list[str] = []
     for e in p.matched:
         if e.fields:
-            save(e.match, {**get(e.match), **e.fields})
+            have = get(e.match)
+            # 형식이 이상한 위하고 값은 kafa 에 값이 없을 때만 넣는다
+            save(e.match, {**have, **{k: v for k, v in e.fields.items() if not (k in e.shaky and have.get(k))}})
             filled += 1
         cur = (profiles.get(e.match) or {}).get("client_type")
         if e.kind and not cur:
-            client_save(ctx, e.match, {"client_type": e.kind})
-            kind_set += 1
+            try:
+                client_save(ctx, e.match, {"client_type": e.kind})
+                kind_set += 1
+            except ActionError as err:
+                failed.append(f"{e.match}: 개인 · 법인을 넣지 못함({err})")
         elif e.kind and cur != e.kind:
             differ.append(e.match)
     if add_new:
