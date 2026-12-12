@@ -72,6 +72,7 @@ kafa/
                       업로드본 만들기(전표 검토 → 업로드본, 답은 처리 이력으로 학습). 쓰는 법 docs/desk.md
   update.py           자동 업데이트(CD) — CI 가 테스트 통과 커밋을 stable 로 올리면, 프로그램이 켜질 때 받아 적용(앞으로 감기 ·
                       바뀐 패키지만 설치). 고친 파일 · 개발 브랜치 · 오프라인이면 건드리지 않음. 설정 config/update.yaml
+  quiet.py            명령 프로그램(git · pip · powershell)을 창 없이 — Windows 에서 검은 cmd 창이 깜박이지 않게(subprocess 에 **hidden())
   app.py              kafa 프로그램 실행기(kafa-app — Windows 에선 콘솔 없는 kafa-app.exe, 바탕화면 'kafa 세무').
                       Edge 앱 창으로 열고, 이미 떠 있으면 창만 다시, 창을 닫으면 스스로 끔. 배치 파일 없음.
                       바탕화면 아이콘은 kafa-desk setup 이 만든다(아이콘 kafa/screen/kafa.ico ← tools/make_icon.py)

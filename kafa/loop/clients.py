@@ -84,8 +84,9 @@ class CliCompletion:
         cmd += self.extra_args
 
         try:
+            from kafa.quiet import hidden
             proc = subprocess.run(cmd, capture_output=True, text=True,
-                                  timeout=self.timeout, stdin=subprocess.DEVNULL)
+                                  timeout=self.timeout, stdin=subprocess.DEVNULL, **hidden())
         except subprocess.TimeoutExpired as e:
             raise RuntimeError(f"claude CLI 타임아웃({self.timeout}s 초과)") from e
         if proc.returncode != 0:
