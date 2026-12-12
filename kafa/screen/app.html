@@ -1095,7 +1095,7 @@ function skelBtn(t) {
       pre, el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() }), copy));
   } });
 }
-const PG_HOW = "토스페이먼츠 · 다날 · 스마트로 · 한국신용카드결제는 프로그램이 끝까지 조회합니다. KG이니시스 · 나이스페이 · 페이레터 · 빌게이트(갤럭시아머니트리)는 프로그램이 칸을 채운 뒤 기다립니다 — 새로 뜬 창에서 '로봇이 아닙니다'를 누르거나 보안문자를 입력하고 조회를 눌러 주세요.";
+const PG_HOW = "토스페이먼츠 · 다날 · 스마트로 · 한국신용카드결제는 프로그램이 끝까지 조회합니다. KG이니시스 · 나이스페이 · 페이레터 · 빌게이트(갤럭시아머니트리)는 프로그램이 칸을 채운 뒤 기다립니다 — 새로 뜬 창에서 '로봇이 아닙니다'를 누르거나 보안문자를 입력하고 조회를 눌러 주세요. KCP · 웰컴페이먼츠는 승인번호가 꼭 필요해 카드사 이용내역(파일로 한꺼번에)이나 한 건 조회에 승인번호를 넣은 건만 합니다 — KCP 는 칸을 채우고 보안문자는 사람이, 웰컴은 창만 열고 넣을 값을 이 화면에 보입니다.";
 const PG_SITES_TXT = "토스 · 다날 · 이니시스 · 나이스 · 스마트로 · 한국신용카드결제 · 페이레터 · 빌게이트";
 
 async function viewPgSheet() {
@@ -1198,9 +1198,13 @@ async function viewPgFile() {
   const rows = st.targets.map((t) => el("tr", {},
     el("td", {}, el("span", { class: PGCLS[t.status] || "badge b-mute", text: t.status })),
     el("td", { class: "num", text: (t.date || "").slice(2) }), el("td", { class: "vend", text: t.vendor }),
-    el("td", { text: t.site + (t.auto ? "" : " · 보안문자") }), el("td", { class: "num r", text: won(t.amount) }),
+    el("td", {}, t.site + (t.auto ? "" : " · 보안문자"), t.approval ? el("div", { class: "note num", text: `승인번호 ${t.approval}` }) : null),
+    el("td", { class: "num r", text: won(t.amount) }),
     el("td", {}, pgFound(t), " ", skelBtn(t))));
-  $("view").replaceChildren(pgTabs(), ...pgNotes(st), drop, info || el("p", { class: "note", text: PG_HOW }),
+  const noAppr = (st.no_approval || []).length ? el("div", { class: "banner info", style: "margin:0 0 12px" },
+    el("strong", { text: `승인번호가 없어 뺀 건 ${st.no_approval.reduce((n, x) => n + x.count, 0)}건` }),
+    ` — ${st.no_approval.map((x) => `${x.site} ${x.count}건`).join(" · ")}. 이 대행사는 승인번호가 꼭 필요합니다 — 승인번호 칸이 있는 카드사 이용내역 파일로 넣으면 조회합니다.`) : null;
+  $("view").replaceChildren(pgTabs(), ...pgNotes(st), noAppr, drop, info || el("p", { class: "note", text: PG_HOW }),
     st.file ? el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, ["상태", "결제일", "카드 내역의 이름", "대행사", "금액", "찾은 것"].map((h) => el("th", { text: h })))),
       el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 6, class: "note", style: "padding:24px;text-align:center",
@@ -1210,10 +1214,15 @@ async function viewPgFile() {
 
 async function viewPgOne() {
   const [sites, st] = await Promise.all([api("/api/pg-sites"), api("/api/pg-one")]);
-  const f = S.pgOne || (S.pgOne = { site: (sites.sites[0] || {}).name || "", date: "", amount: "" });
-  const site = el("select", { class: "big-in", "aria-label": "대행사", onchange: (e) => { f.site = e.target.value; } },
-    sites.sites.map((x) => el("option", { value: x.name, text: x.name + (x.auto ? "" : " (보안문자)") })));
+  const f = S.pgOne || (S.pgOne = { site: (sites.sites[0] || {}).name || "", date: "", amount: "", approval: "" });
+  const apprField = el("div", { class: "field" }, el("span", { text: "승인번호" }),
+    el("input", { type: "text", class: "big-in", inputmode: "numeric", placeholder: "카드사 앱 · 이용내역의 승인번호", value: f.approval || "", "aria-label": "승인번호",
+      oninput: (e) => { f.approval = e.target.value; } }));
+  const needAppr = () => !!(sites.sites.find((x) => x.name === f.site) || {}).approval;
+  const site = el("select", { class: "big-in", "aria-label": "대행사", onchange: (e) => { f.site = e.target.value; apprField.style.display = needAppr() ? "" : "none"; } },
+    sites.sites.map((x) => el("option", { value: x.name, text: x.name + (x.approval ? " (승인번호 필요)" : x.auto ? "" : " (보안문자)") })));
   site.value = f.site;
+  apprField.style.display = needAppr() ? "" : "none";
   const date = el("input", { type: "date", class: "big-in", value: f.date, "aria-label": "결제일", oninput: (e) => { f.date = e.target.value; } });
   const amount = el("input", { type: "text", inputmode: "numeric", class: "big-in", placeholder: "예: 55000", value: f.amount, "aria-label": "금액",
     oninput: (e) => { f.amount = e.target.value; } });
@@ -1221,7 +1230,7 @@ async function viewPgOne() {
   const go1 = el("button", { class: "btn btn-pri", type: "button", text: st.running ? "조회하는 중…" : "조회", disabled: !!st.running || !st.ready,
     onclick: async () => {
       const c = src.pick();
-      try { const r = await api("/api/pg-one-start", { site: f.site, date: f.date, amount: f.amount, client: c.client || "", card_index: c.card_index, number: c.number || "" });
+      try { const r = await api("/api/pg-one-start", { site: f.site, date: f.date, amount: f.amount, client: c.client || "", card_index: c.card_index, number: c.number || "", approval: needAppr() ? (f.approval || "") : "" });
         src.num.value = ""; banner("info", r.auto ? "조회 창을 엽니다." : "조회 창을 엽니다 — 창에서 보안문자를 풀고 조회를 눌러 주세요(5분 기다립니다)."); viewPg(); }
       catch (e) { banner("bad", e.message); } } });
   header("대행사 조회", "한 건만 바로 찾습니다 — 대행사 · 결제일 · 금액 · 카드", go1);
@@ -1237,6 +1246,7 @@ async function viewPgOne() {
       el("div", { class: "field" }, el("span", { text: "대행사" }), site),
       el("div", { class: "field" }, el("span", { text: "결제일" }), date),
       el("div", { class: "field" }, el("span", { text: "금액(원)" }), amount),
+      apprField,
       el("div", { class: "field" }, el("span", { text: "카드" }), src.sel, src.num, cardAddLink()),
       el("p", { class: "note", style: "margin:0", text: "결과는 이 화면에만 보입니다(전표 검토 · 기록에 남기지 않음). 직접 입력한 카드번호는 저장하지 않습니다." })),
     result || el("div", { class: "card", style: "padding:16px 18px;flex:1 1 300px" }, el("p", { class: "note", style: "margin:0", text: PG_HOW }))));
@@ -2177,7 +2187,9 @@ function pgBox(r) {
   const m = (p.manual || {})[r.key];
   if (m) {
     return box("",
-      el("span", {}, el("strong", { text: `결제대행사(${m.site}) 건` }), " — 조회 화면은 있지만 프로그램이 칸을 채우지 못하는 곳입니다. 화면을 열어 직접 찾아 주세요."),
+      el("span", {}, el("strong", { text: `결제대행사(${m.site}) 건` }), m.approval
+        ? " — 승인번호가 꼭 필요한 곳입니다. 카드사 이용내역을 '대행사 조회 › 파일로 한꺼번에'에 넣거나 '한 건 조회'에 승인번호를 넣으면 프로그램이 칸을 채웁니다. 화면을 열어 직접 찾아도 됩니다."
+        : " — 조회 화면은 있지만 프로그램이 칸을 채우지 못하는 곳입니다. 화면을 열어 직접 찾아 주세요."),
       m.inputs.length ? el("span", { class: "note", text: "넣을 것: " + m.inputs.join(" / ") }) : null,
       el("span", {}, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "조회 화면 열기 ↗",
         onclick: async () => { try { await api("/api/pg-open-site", { site: m.site }); } catch (e) { banner("bad", e.message); } } })));

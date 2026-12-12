@@ -991,8 +991,8 @@ SmartA 추출본 가져오기 · 직접 추가, 전표 검토의 '이 수임처 
 | 한국신용카드결제(KOCES) | www.koces.com/pg/trst/auth/pgAuthSrch.do | 됨(거래일자 + 카드번호, 금액 칸 없음) | 없음 | 조회기 `koces`(결과는 화면 안 창) |
 | 페이레터 | www.payletter.com/ko/customer/history | 됨(KB국민은 승인번호만) | reCAPTCHA | 조회기 `payletter` |
 | 빌게이트(갤럭시아머니트리) | www.billgate.net/billgate/center/paymentlist.do | 됨 | 이미지 보안문자 | 조회기 `billgate` |
-| NHN KCP | www.kcp.co.kr/viewPaymentParent/viewPayment/ | **승인번호 칸이 있음** | 이미지 보안문자 | 조회 화면 열기만 |
-| 웰컴페이먼츠 | www.welcomepayments.co.kr/helpdesk/card | 승인번호 필요(검색 요약) | — | 조회 화면 열기만 |
+| NHN KCP | www.kcp.co.kr/viewPaymentParent/viewPayment/ | **승인번호 칸이 있음** | 이미지 보안문자 | 조회기 `kcp` — 승인번호가 있는 건만(반자동) |
+| 웰컴페이먼츠 | www.welcomepayments.co.kr/helpdesk/card | 승인번호 필요(검색 요약) | — | `welcome` — 창만 열고 넣을 값을 보임 |
 | 모빌리언스 · 키움페이 · KISPG · 이지페이 · 헥토파이낸셜 | pg_sites.yaml | 미확인 | 미확인 | 조회 화면 열기만 |
 
 ### 막히는 이유 (개발 환경에서)

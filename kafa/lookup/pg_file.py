@@ -27,6 +27,7 @@ class FileRow:
     amount: int
     vendor: str
     card_hint: str = ""
+    approval: str = ""      # 카드사 이용내역의 승인번호(위하고 파일엔 없다)
 
 
 def _int(v) -> int:
@@ -60,25 +61,40 @@ def read_rows(path: Path, *, config_dir: str | None = None) -> tuple[list[FileRo
     for i, r in enumerate(rows):
         digits = re.sub(r"[^0-9]", "", r.카드 or "")
         out.append(FileRow(row=i + 1, date=r.날짜, amount=_int(r.금액), vendor=r.가맹점 or "",
-                           card_hint=digits[-4:] if len(digits) >= 4 else ""))
+                           card_hint=digits[-4:] if len(digits) >= 4 else "",
+                           approval=re.sub(r"[^0-9A-Za-z]", "", r.승인번호 or "")))
     return out, "카드사 이용내역"
 
 
 def targets_from_rows(rows: list[FileRow], name: str, *, client: str = "",
                       config_dir: str | None = None) -> list:
-    """조회기가 있는 대행사 건 — 금액 큰 순(환불 · 0원은 뺀다). 금액 하한은 두지 않는다(넣은 파일 전부)."""
-    from kafa.lookup.pg_auto import Target
+    """조회기가 있는 대행사 건 — 금액 큰 순(환불 · 0원은 뺀다). 금액 하한은 두지 않는다(넣은 파일 전부).
+    승인번호가 꼭 필요한 곳(KCP · 웰컴)은 승인번호가 있는 줄(카드사 이용내역)만."""
+    return _split(rows, name, client=client, config_dir=config_dir)[0]
+
+
+def no_approval(rows: list[FileRow], *, config_dir: str | None = None) -> dict[str, int]:
+    """승인번호가 없어 뺀 건 {대행사: 건수} — 위하고 파일로 넣으면 KCP · 웰컴 건은 여기로 간다."""
+    return _split(rows, "", config_dir=config_dir)[1]
+
+
+def _split(rows, name, *, client="", config_dir=None):
+    from kafa.lookup.pg_auto import DRIVERS, Target
     from kafa.lookup.stage2 import PG_PAGE, route_for
-    out = []
+    out, skipped = [], {}
     for r in rows:
         route, site = route_for(r.vendor, config_dir=config_dir)
         if route != PG_PAGE or not site.get("driver") or r.amount <= 0 or len(r.date) != 10:
             continue
+        driver = DRIVERS.get(str(site["driver"]))
+        if driver is not None and driver.needs_approval and not r.approval:
+            skipped[site["창구"]] = skipped.get(site["창구"], 0) + 1
+            continue
         out.append(Target(key=f"파일:{name}#{r.row}", file=name, row=r.row, client=client, date=r.date,
                           amount=r.amount, vendor=r.vendor, site=site["창구"], driver=str(site["driver"]),
-                          auto=bool(site.get("자동")), card_hint=r.card_hint))
+                          auto=bool(site.get("자동")), card_hint=r.card_hint, approval=r.approval))
     out.sort(key=lambda t: -t.amount)
-    return out
+    return out, skipped
 
 
 def result_path(base: Path, name: str) -> Path:

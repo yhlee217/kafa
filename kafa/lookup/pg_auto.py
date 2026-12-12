@@ -62,6 +62,7 @@ class Target:
     auto: bool
     memo: str = ""
     card_hint: str = ""   # 이용내역의 카드 뒤 4자리 — 맞는 카드부터 넣어 본다
+    approval: str = ""    # 카드사 이용내역의 승인번호 — 승인번호가 꼭 필요한 곳(KCP · 웰컴)에 넣는다
 
 
 def targets_from_sheet(rows: list[dict], *, config_dir: str | None = None,
@@ -75,8 +76,8 @@ def targets_from_sheet(rows: list[dict], *, config_dir: str | None = None,
     out = []
     for r in rows:
         route, site = route_for(r.get("vendor", ""), config_dir=config_dir)
-        if route != PG_PAGE or not site.get("driver"):
-            continue
+        if route != PG_PAGE or not site.get("driver") or needs_approval(site):
+            continue                      # 승인번호가 꼭 필요한 곳(KCP · 웰컴)은 위하고 자료로는 못 한다
         amt = _amount(r.get("total"))
         if abs(amt) < floor or amt <= 0:
             continue                      # 작은 건·환불은 조회하지 않는다
@@ -86,6 +87,20 @@ def targets_from_sheet(rows: list[dict], *, config_dir: str | None = None,
                           memo=r.get("memo", "")))
     out.sort(key=lambda t: -t.amount)
     return out[:limit] if limit > 0 else out
+
+
+def needs_approval(site: dict) -> bool:
+    """그 대행사 조회기가 승인번호를 꼭 받아야 하나(pg_sites.yaml 의 driver → 조회기)."""
+    d = DRIVERS.get(str(site.get("driver") or ""))
+    return bool(d and d.needs_approval)
+
+
+def assist_note(t, number: str) -> str:
+    """칸을 프로그램이 채우지 못하는 곳(웰컴) — 사람이 창에 넣을 값. 카드는 앞 6 · 뒤 4자리만(영수증에 찍히는 만큼)."""
+    card = f"{number[:6]}…{number[-4:]}" if len(number) >= 10 else ""
+    parts = [f"카드 앞 6 · 뒤 4: {card}" if card else "", f"승인번호 {t.approval}" if t.approval else "",
+             f"날짜 {t.date}", f"금액 {t.amount:,}원"]
+    return "창에 넣을 것 — " + " / ".join(p for p in parts if p)
 
 
 # ── 결과 읽기 ──
@@ -171,6 +186,8 @@ class Driver:
     name = ""
     url = ""
     auto = True
+    needs_approval = False     # 승인번호가 꼭 필요한 곳 — 승인번호가 있는 건(카드사 이용내역)만 조회한다
+    assist = False             # 칸을 프로그램이 채우지 못하는 곳 — 화면만 열고 넣을 값을 프로그램 화면에 보인다
 
     def can_use(self, number: str) -> bool:
         return "*" not in number
@@ -206,6 +223,25 @@ def _radio(page, selector: str) -> None:
         return
     page.eval_on_selector(selector, """e => { e.checked = true; e.dispatchEvent(new Event('click', {bubbles: true}));
         e.dispatchEvent(new Event('change', {bubbles: true})); }""")
+
+
+def _vuetify_date(page, opener: str, day: str) -> None:
+    """달력(Vuetify)에서만 고를 수 있는 날짜 칸 — 달력을 열어 그 달로 넘기고 그 날을 누른다(사람이 하는 것과 같다)."""
+    y, m, d = (int(x) for x in day.split("-"))
+    page.click(opener)
+    menu = page.locator(".v-menu__content.menuable__content__active").last
+    menu.wait_for(timeout=5000)
+    for _ in range(36):
+        page.wait_for_timeout(350)                     # 달을 넘기는 동안은 머리글이 둘 — 보이는 것을 읽는다
+        head = menu.locator(".v-date-picker-header__value button:visible").last.inner_text()
+        hy, hm = (int(x) for x in re.findall(r"\d+", head)[:2])
+        if (hy, hm) == (y, m):
+            break
+        label = "Previous month" if (hy, hm) > (y, m) else "Next month"
+        menu.locator(f"button[aria-label='{label}']").first.click()
+    page.wait_for_timeout(350)
+    menu.locator(".v-date-picker-table--date button:visible", has_text=re.compile(rf"^\s*{d}\s*$")).last.click()
+    page.wait_for_timeout(300)
 
 
 def _check(page, selector: str) -> None:
@@ -367,8 +403,36 @@ class BillgateDriver(Driver):
         page.focus("#captcha-creditcard")          # 사람이 보안문자를 입력하고 '결제내역 조회'를 누른다
 
 
+class KcpDriver(Driver):
+    """NHN KCP — 카드번호 + **승인번호** + 결제금액 + 결제일자(달력) + 이미지 보안문자(2026-12-12 화면 있는 브라우저로 확인).
+    승인번호가 꼭 필요해 카드사 이용내역(파일로 한꺼번에)이나 한 건 조회에 승인번호를 넣은 건만 한다.
+    사람이 보안문자를 입력하면 '동의하고 조회하기'가 켜진다 — 그 버튼도 사람이 누른다."""
+    name, url, auto = "kcp", "https://www.kcp.co.kr/viewPaymentParent/viewPayment/", False
+    needs_approval = True
+
+    def fill(self, page, t, number):
+        page.fill("#cardNumber", number)
+        page.fill("#approvalNumber", t.approval)
+        page.fill("#paymentPrice", str(t.amount))
+        _vuetify_date(page, ".payment-date-picker button.btn-date", t.date)
+        page.focus("#captcha")
+
+
+class WelcomeDriver(Driver):
+    """웰컴페이먼츠 — 카드번호 앞 6 · 뒤 4 + 승인번호 + 승인일자 + 금액(검색 결과 요약). 개발 환경에서 화면이 막혀(보안 장비)
+    칸을 확인하지 못했다 → 화면만 열고, 넣을 값은 프로그램 화면에 보인다(사람이 넣고 조회). 결과는 프로그램이 읽는다.
+    `kafa-lookup probe 웰컴페이먼츠` 로 칸 구조를 받으면 KcpDriver 처럼 채우게 바꾼다."""
+    name, url, auto = "welcome", "https://www.welcomepayments.co.kr/helpdesk/card", False
+    needs_approval = True
+    assist = True
+
+    def fill(self, page, t, number):
+        pass
+
+
 DRIVERS: dict[str, Driver] = {d.name: d for d in (TossDriver(), DanalDriver(), InicisDriver(), NicepayDriver(),
-                                                  SmartroDriver(), KocesDriver(), PayletterDriver(), BillgateDriver())}
+                                                  SmartroDriver(), KocesDriver(), PayletterDriver(), BillgateDriver(),
+                                                  KcpDriver(), WelcomeDriver())}
 
 
 # ── 브라우저 ──
@@ -541,6 +605,8 @@ class LookupJob:
                     cards = [c for c in pool if driver and driver.can_use(c["number"])]
                     if t.card_hint:                    # 이용내역의 카드 뒤 4자리와 맞는 카드부터
                         cards.sort(key=lambda c: not c["number"].endswith(t.card_hint))
+                    if driver is not None and driver.assist:
+                        cards = cards[:1]              # 사람이 넣는 곳은 맞는 카드 한 장만
                     if not cards:
                         self._set(t.key, status=NEED_CARD, note="이 수임처의 카드번호가 없습니다('수임처'에서 넣기)")
                         continue
@@ -549,8 +615,9 @@ class LookupJob:
                         self._set(t.key, status=RUNNING, card=mask(c["number"]))
                         page = sess.new_page()
                         try:
+                            note = assist_note(t, c["number"]) if driver.assist else ""
                             out = run_one(driver, page, t, c["number"], config_dir=self.config_dir,
-                                          on_human=lambda k=t.key: self._set(k, status=HUMAN),
+                                          on_human=lambda k=t.key, n=note: self._set(k, status=HUMAN, note=n),
                                           should_stop=lambda: self.stop)
                         except Exception as e:  # noqa: BLE001 — 화면이 바뀌었거나 막혔다
                             out = Outcome(FAILED, note=f"조회 화면에서 문제({type(e).__name__}) — 창을 보고 확인")

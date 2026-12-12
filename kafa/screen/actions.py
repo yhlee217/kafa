@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -508,8 +509,15 @@ def pg_state(ctx) -> dict:
 
 
 def _manual_site(site: dict) -> dict:
+    from kafa.lookup.pg_auto import needs_approval
     return {"site": site.get("창구", ""), "inputs": [str(x) for x in site.get("입력") or []],
-            "gates": [str(x) for x in site.get("관문") or []]}
+            "gates": [str(x) for x in site.get("관문") or []], "approval": needs_approval(site)}
+
+
+def _is_manual(site: dict) -> bool:
+    """이번 달 전표(위하고 자료)로는 프로그램이 조회하지 못하는 곳 — 조회기가 없거나, 승인번호가 꼭 필요하다."""
+    from kafa.lookup.pg_auto import needs_approval
+    return bool(site.get("주소")) and (not site.get("driver") or needs_approval(site))
 
 
 def pg_manual_counts(ctx, sheet_rows) -> list[dict]:
@@ -521,7 +529,7 @@ def pg_manual_counts(ctx, sheet_rows) -> list[dict]:
         if r.get("exclude"):
             continue
         route, site = route_for(r.get("vendor", ""), config_dir=ctx.config_dir)
-        if route == PG_PAGE and not site.get("driver"):
+        if route == PG_PAGE and _is_manual(site):
             x = by.setdefault(site.get("창구", ""), {"site": site.get("창구", ""), "count": 0, "amount": 0})
             x["count"] += 1
             x["amount"] += abs(_amount(r.get("total")))
@@ -570,8 +578,8 @@ def pg_results(ctx) -> dict:
         route, site = route_for(r.get("vendor", ""), config_dir=ctx.config_dir)
         if route == APP_ORDER:
             asks.append(r["key"])
-        elif route == PG_PAGE and not site.get("driver") and site.get("주소"):
-            manual[r["key"]] = _manual_site(site)            # 조회 화면은 있지만 프로그램이 칸을 못 채우는 곳
+        elif route == PG_PAGE and _is_manual(site):
+            manual[r["key"]] = _manual_site(site)            # 조회기가 없거나 승인번호가 필요한 곳 — 사람이(또는 카드사 이용내역으로)
     job = ctx.pg_job
     return {"results": results, "rows": rows, "asks": asks, "manual": manual, "todo": len(todo),
             "todo_missing_cards": sorted({t.client for t in todo if not counts.get(t.client)}),
@@ -725,7 +733,7 @@ def _one_card(number: str) -> list[dict]:
 
 def pg_file_load(ctx, filename: str, data_b64: str, client: str = "") -> dict:
     """위하고 신용카드 파일 · 카드사 이용내역을 받아 그 안의 대행사 건을 고른다(아직 조회하지 않는다)."""
-    from kafa.lookup.pg_file import PgFileError, read_rows, targets_from_rows
+    from kafa.lookup.pg_file import PgFileError, no_approval, read_rows, targets_from_rows
     name = Path(str(filename or "").replace("\\", "/")).name
     if not name or Path(name).suffix.lower() not in PG_FILE_EXT:
         raise ActionError("엑셀(.xlsx · .xls) 이나 .csv 파일을 넣어 주세요.")
@@ -743,7 +751,8 @@ def pg_file_load(ctx, filename: str, data_b64: str, client: str = "") -> dict:
     except PgFileError as e:
         raise ActionError(str(e)) from e
     ctx.pg_file = {"name": name, "kind": kind, "rows": len(rows), "client": str(client or ""),
-                   "targets": targets_from_rows(rows, name, client=str(client or ""), config_dir=ctx.config_dir)}
+                   "targets": targets_from_rows(rows, name, client=str(client or ""), config_dir=ctx.config_dir),
+                   "no_approval": no_approval(rows, config_dir=ctx.config_dir)}
     return pg_file_state(ctx)
 
 
@@ -760,6 +769,7 @@ def pg_file_state(ctx) -> dict:
     rows = target_dicts(f["targets"], load_results(_paths(ctx).base), job, _card_counts())
     out = result_path(_paths(ctx).base, f["name"])
     return {"file": f["name"], "kind": f["kind"], "rows": f["rows"], "client": f["client"], "targets": rows,
+            "no_approval": [{"site": k, "count": v} for k, v in (f.get("no_approval") or {}).items()],
             "result": out.name if out.exists() else "", **base}
 
 
@@ -822,14 +832,15 @@ def pg_sites(ctx) -> dict:
     from kafa.lookup.cards import load_cards, masked_list
     from kafa.lookup.stage2 import PG_PAGE
     spec = load_pg_sites(ctx.config_dir) or {}
-    sites = [{"name": name, "auto": bool(site.get("자동"))}
+    from kafa.lookup.pg_auto import needs_approval
+    sites = [{"name": name, "auto": bool(site.get("자동")), "approval": needs_approval(site)}
              for name, site in ((spec.get("routes") or {}).get(PG_PAGE, {}).get("sites") or {}).items()
              if site.get("driver")]
     return {"sites": sites, "clients": [{"name": c, "cards": masked_list(c)} for c in sorted(load_cards())]}
 
 
 def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index=None,
-                 number: str = "") -> dict:
+                 number: str = "", approval: str = "") -> dict:
     """한 건 조회 — 대행사 · 결제일 · 금액 · 카드. 결과는 화면에만(전표 검토 · 기록에 남기지 않는다)."""
     from kafa.lookup.cards import candidates
     from kafa.lookup.pg_auto import (
@@ -852,6 +863,9 @@ def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index
         amt = 0
     if len(day) != 10 or amt <= 0:
         raise ActionError("결제일과 금액(원)을 입력해 주세요.")
+    approval = re.sub(r"[^0-9A-Za-z]", "", str(approval or ""))
+    if DRIVERS[str(info["driver"])].needs_approval and not approval:
+        raise ActionError(f"{info['창구']} 는 승인번호가 꼭 필요합니다 — 카드사 앱 · 이용내역에서 승인번호를 찾아 넣어 주세요.")
     client = str(client or "").strip()
     if str(number or "").strip():
         cards = _one_card(number)
@@ -867,7 +881,8 @@ def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index
         raise ActionError("수임처의 카드를 고르거나 카드번호를 입력해 주세요.")
     ctx.pg_one_n = getattr(ctx, "pg_one_n", 0) + 1
     t = Target(key=f"한건#{ctx.pg_one_n}", file="", row=0, client=client, date=day, amount=amt,
-               vendor=str(site), site=info["창구"], driver=str(info["driver"]), auto=bool(info.get("자동")))
+               vendor=str(site), site=info["창구"], driver=str(info["driver"]), auto=bool(info.get("자동")),
+               approval=approval)
     job = LookupJob(base=_paths(ctx).base, targets=[t], drivers=ctx.pg_drivers or dict(DRIVERS),
                     session_factory=ctx.pg_session or BrowserSession, config_dir=ctx.config_dir,
                     cards=cards, save=False)
