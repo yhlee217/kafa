@@ -1013,21 +1013,25 @@ function askPeriod(p) {
   return a && a === b ? a : p;
 }
 function askMessage(c) {
-  // 수임처에 보낼 글 — 그 수임처의 건만(남의 거래가 섞이지 않게). 결제수단마다 어디서 찾는지 붙인다.
+  // 수임처에 보낼 글 — 그 수임처의 건만(남의 거래가 섞이지 않게). 앱 이름으로, 앱마다 어디서 찾는지 붙이고 답하는 모양을 보여 준다.
+  const names = [...new Set(c.items.map((i) => i.name || i.site))];
+  const first = c.items.find((i) => i.kind !== "환불") || c.items[0];
   const lines = [
-    "안녕하세요.",
-    `카드 내역에 결제대행사 이름(${[...new Set(c.items.map((i) => i.site))].join(" · ")})만 남아 실제로 어디서 무엇을 사셨는지 저희 쪽에서 확인할 수 없는 결제가 ${c.count}건 있습니다.`,
-    "아래 결제를 각 앱의 주문내역에서 찾아 '어디서 · 무엇을' 사셨는지 알려 주세요. 정확한 계정 처리를 위해 필요합니다.",
+    c.ceo ? `${c.ceo} 대표님, 안녕하세요.` : "안녕하세요.",
+    `카드 사용 내역 가운데 결제처가 ${names.map((n) => `'${n}'`).join(", ")}라고만 표시되어, 실제로 어디서 무엇을 사셨는지 저희가 알 수 없는 결제가 ${c.count}건 있습니다.`,
+    "번거로우시겠지만 각 앱의 주문 · 결제 내역에서 아래 결제를 찾아, 어디서 무엇을 사셨는지 짧게 알려 주세요. 비용 처리에 반영하겠습니다.",
   ];
-  let site = null;
+  let name = null;
   for (const i of c.items) {
-    if (i.site !== site) {
-      site = i.site;
-      lines.push("", `[${i.site}]${i.guide ? " " + i.guide : ""}`);
+    const n = i.name || i.site;
+    if (n !== name) {
+      name = n;
+      lines.push("", `■ ${n}${i.guide ? ` — 찾는 곳: ${i.guide}` : ""}`);
     }
-    lines.push(`- ${askDay(i.date)} ${won(i.amount)}원${i.kind === "환불" ? " (취소 · 환불)" : ""}`);
+    lines.push(`· ${askDay(i.date)} ${won(i.amount)}원${i.kind === "환불" ? " (취소된 결제 — 무엇을 취소하셨는지)" : ""}`);
   }
-  lines.push("", "감사합니다.");
+  if (first) lines.push("", `답은 이렇게 주시면 됩니다: ${askDay(first.date)} ${won(first.amount)}원 — 산 곳, 산 것`);
+  lines.push("찾지 못한 건은 빼고 보내 주셔도 됩니다. 감사합니다.");
   return lines.join("\n");
 }
 async function viewPgAsk() {
@@ -1077,7 +1081,7 @@ async function viewPgAsk() {
     const rows = c.items.map((i) => el("tr", {},
       el("td", { class: "num", text: askDay(i.date) }),
       el("td", {}, el("span", { class: i.kind === "환불" ? "badge b-bad" : "badge b-mute", text: i.kind })),
-      el("td", { class: "num r", text: won(i.amount) }), el("td", { text: i.site }), el("td", { class: "note", text: i.guide })));
+      el("td", { class: "num r", text: won(i.amount) }), el("td", { text: i.name || i.site }), el("td", { class: "note", text: i.guide })));
     return el("section", { class: "card", style: "padding:14px 18px", "data-ask": c.client },
       el("div", { style: "display:flex;gap:10px;align-items:baseline;flex-wrap:wrap" },
         el("h3", { style: "margin:0", text: c.client }),

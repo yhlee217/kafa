@@ -106,19 +106,19 @@ def _answered_file(b, ctx, client="고객A", fill=None, title=True, rename=None)
 def test_read_answers_takes_only_filled_rows(tmp_path):
     from kafa.lookup.ask import read_answers
     b, ctx = _base(tmp_path)
-    name, _ = _answered_file(b, ctx, fill={"네이버파이낸셜": ("합성마트", "사무용품")})
+    name, _ = _answered_file(b, ctx, fill={"네이버페이": ("합성마트", "사무용품")})          # 요청서의 결제수단은 앱 이름
     client, got = read_answers(b / "5_대행사조회" / "자료요청" / name)
     assert client == "고객A"
-    assert got == [{"date": "2026-03-03", "amount": 32000, "site": "네이버파이낸셜", "merchant": "합성마트", "product": "사무용품"}]
+    assert got == [{"date": "2026-03-03", "amount": 32000, "site": "네이버페이", "merchant": "합성마트", "product": "사무용품"}]
 
 
 def test_answers_land_on_the_review_row_and_leave_the_request_list(tmp_path):
     b, ctx = _base(tmp_path)
-    name, data = _answered_file(b, ctx, fill={"네이버파이낸셜": ("합성마트", "사무용품"), "카카오페이": ("합성카페", "환불", -9900)})
+    name, data = _answered_file(b, ctx, fill={"네이버페이": ("합성마트", "사무용품"), "카카오페이": ("합성카페", "환불", -9900)})
     r = a.pg_answers_import(ctx, name, data)
     assert (r["client"], r["filled"], r["attached"], r["memo"], r["unmatched"]) == ("고객A", 2, 1, 1, 1)  # 금액이 다른 건은 못 잇는다
     naver = _row(ctx, "네이버파이낸셜(주)")
-    assert naver["memo"] == "[수임처 답 네이버파이낸셜] 합성마트 · 사무용품"
+    assert naver["memo"] == "[수임처 답 네이버페이] 합성마트 · 사무용품"
     assert a.pg_results(ctx)["answers"][naver["key"]]["merchant"] == "합성마트"
     req = a.pg_requests(ctx)
     assert req["answered"] == 1 and [(c["client"], c["count"]) for c in req["clients"]] == [("고객A", 1), ("고객B", 1)]
@@ -139,7 +139,7 @@ def json_answers(b):
 
 def test_client_from_file_name_when_the_title_was_removed(tmp_path):
     b, ctx = _base(tmp_path)
-    name, data = _answered_file(b, ctx, fill={"네이버파이낸셜": ("합성마트", "사무용품")}, title=False,
+    name, data = _answered_file(b, ctx, fill={"네이버페이": ("합성마트", "사무용품")}, title=False,
                                 rename="자료요청_고객A_20261212 (1).xlsx")
     assert a.pg_answers_import(ctx, name, data)["client"] == "고객A"
     name, data = _answered_file(b, ctx, fill={"카카오페이": ("합성카페", "음료 환불")}, title=False, rename="답장.xlsx")
@@ -148,3 +148,19 @@ def test_client_from_file_name_when_the_title_was_removed(tmp_path):
     assert "어느 수임처" in str(e.value)
     with pytest.raises(a.ActionError):
         a.pg_answers_import(ctx, "다른표.csv", data)
+
+
+def test_request_uses_app_names_and_greets_the_ceo(tmp_path):
+    from kafa import client_info
+    from kafa.lookup.ask import display_name, link_answers
+    _, ctx = _base(tmp_path)
+    client_info.save("고객A", {"ceo": "홍길동"})
+    req = {c["client"]: c for c in a.pg_requests(ctx)["clients"]}
+    assert req["고객A"]["ceo"] == "홍길동" and req["고객B"]["ceo"] == ""       # 보낼 글 인사 — 이 PC 화면에만
+    assert [i["name"] for i in req["고객A"]["items"]] == ["네이버페이", "카카오페이"]
+    assert [i["name"] for i in req["고객B"]["items"]] == ["쿠팡"]
+    assert display_name("우아한형제들") == "배달의민족" and display_name("처음보는창구") == "처음보는창구"
+    # 예전 요청서 · 기록(결제수단이 회사 이름)도 같은 건에 이어진다
+    rows = sheet_state(ctx)["rows"]
+    old = [{"client": "고객A", "date": "2026-03-03", "amount": 32000, "site": "네이버파이낸셜", "merchant": "합성마트"}]
+    assert list(link_answers(rows, old)) == [_row(ctx, "네이버파이낸셜(주)")["key"]]

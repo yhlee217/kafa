@@ -1485,9 +1485,11 @@ def pg_requests(ctx, include_chosen: bool = False) -> dict:
     answered = len(_answers_linked(ctx, st["rows"]))
     out = []
     for c in clients:
+        from kafa import client_info
         out.append({"client": c.수임처, "count": c.건수, "total": int(c.금액합), "period": c.기간,
-                    "items": [{"date": a.거래일자, "kind": a.구분, "amount": int(a.금액), "site": a.창구, "guide": a.안내}
-                              for a in c.항목]})
+                    "ceo": str(client_info.get(c.수임처).get("ceo") or "").strip(),   # 보낼 글 인사(이 PC 화면에만)
+                    "items": [{"date": a.거래일자, "kind": a.구분, "amount": int(a.금액), "site": a.창구,
+                               "name": a.이름 or a.창구, "guide": a.안내} for a in c.항목]})
     return {"sheet": has_sheet, "clients": out, "answered": answered}
 
 
