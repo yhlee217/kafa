@@ -24,8 +24,9 @@ class PrepareResult:
 
 
 def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
-                      config_dir: str | None = None, on_file=None) -> PrepareResult:
-    """on_file(파일 상대경로, FileContext, 분류 결과) — 같은 분류로 다른 것(아버님 전표 검토)도 만들 때."""
+                      config_dir: str | None = None, on_file=None, row_hook=None) -> PrepareResult:
+    """on_file(파일 상대경로, FileContext, 분류 결과) — 같은 분류로 다른 것(아버님 전표 검토)도 만들 때.
+    row_hook(파일 상대경로, 행들) — 분류 전에 행을 고친다(찾은 실제 상품 붙이기 등, runner.file_context)."""
     from kafa.cli import classify_rows
     from kafa.config_loader import reset_active_client, set_active_client
     from kafa.pipeline.runner import file_context, list_inbox, load_office_prior, resolve_client
@@ -56,7 +57,7 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
             token = set_active_client(resolve_client(inbox, f))     # 그 수임처 계정표로
             try:
                 ctx = file_context(f, inbox, out_dir, db, picks, prior=prior,
-                                   client_type=client_type, config_dir=config_dir)
+                                   client_type=client_type, row_hook=row_hook, config_dir=config_dir)
                 ctx.dup = guards.setdefault(ctx.client, ctx.dup)
                 classified, _ = classify_rows(
                     ctx.rows, client_type=ctx.ctype, seed=ctx.seed,

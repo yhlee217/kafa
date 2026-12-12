@@ -547,7 +547,8 @@ def prepare(base=None, *, config_dir: str | None = None) -> PrepareReport:
             if r is not None:
                 rows.append(r)
 
-    res = prepare_questions(paths.inbox, paths.internal, config_dir=config_dir, on_file=on_file)
+    res = prepare_questions(paths.inbox, paths.internal, config_dir=config_dir, on_file=on_file,
+                            row_hook=_found_hook(paths, config_dir))
     rep.files, rep.failures, rep.questions = res.files, res.failures, res.new
 
     qpath = paths.claude / QUESTION_FILE
@@ -589,6 +590,42 @@ class FinishReport:
     result: object = None          # PipelineResult
     copied: list = field(default_factory=list)
     archived: Path | None = None
+
+
+def _found_hook(paths: Paths, config_dir):
+    """처리하기 전 — 결제대행사 건에 찾아 둔 실제 가게 · 상품(대행사 조회 결과 · 파일로 찾아 이은 것 · 수임처 답)을 붙인다.
+    상품이 있으면 그 상품으로 클로드에게 묻는다(host_picks.question_features). 찾은 것이 없으면 아무것도 하지 않는다."""
+    import json
+
+    from kafa.lookup.ask import link_answers
+    from kafa.lookup.pg_auto import FOUND, load_results
+    from kafa.lookup.pg_file import link_file_results
+    results = load_results(paths.base)
+    try:
+        answers = json.loads((paths.internal / "client_answers.json").read_text(encoding="utf-8")).get("answers") or []
+    except (OSError, ValueError):
+        answers = []
+    if not results and not answers:
+        return None
+
+    def hook(file_rel: str, rows) -> None:
+        client = file_rel.split("/")[0]
+        pseudo = [{"key": f"{file_rel}#{r.raw_index}", "client": client, "date": f"{r.연도}-{r.일자}",
+                   "total": str(r.합계), "vendor": r.거래처 or ""} for r in rows if r.raw_index is not None]
+        from kafa.lookup.pg_auto import _norm_date
+        day = {p["key"]: _norm_date(p["date"]) for p in pseudo}
+        found = {k: rec for k, rec in results.items() if k in day and rec.get("status") == FOUND and rec.get("date") == day[k]}
+        for k, rec in link_file_results(pseudo, results, config_dir=config_dir).items():
+            found.setdefault(k, rec)
+        for k, a in link_answers(pseudo, [x for x in answers if x.get("client") == client], config_dir=config_dir).items():
+            found.setdefault(k, a)
+        for r in rows:
+            rec = found.get(f"{file_rel}#{r.raw_index}")
+            if rec and (rec.get("product") or rec.get("merchant")):
+                r.실제가맹점 = str(rec.get("merchant") or "")
+                r.실제품목 = str(rec.get("product") or "")
+
+    return hook
 
 
 def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
