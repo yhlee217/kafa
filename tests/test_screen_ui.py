@@ -565,3 +565,16 @@ def test_agent_without_a_driver_offers_its_lookup_page(screen):
     p.wait_for_timeout(300)
     assert opened == ["https://www.kcp.co.kr/viewPaymentParent/viewPayment/"]
     assert not screen.errors, screen.errors
+
+
+def test_one_lookup_shows_the_approval_field_only_where_needed(screen):
+    _open(screen, "pg")
+    p = screen.page
+    p.get_by_role("button", name="한 건 조회").click()
+    _settled(screen)
+    expect(p.get_by_label("승인번호")).to_be_hidden()
+    p.get_by_label("대행사").select_option("엔에이치엔한국사이버결제")
+    expect(p.get_by_label("승인번호")).to_be_visible()
+    p.get_by_label("대행사").select_option("토스페이먼츠")
+    expect(p.get_by_label("승인번호")).to_be_hidden()
+    assert not screen.errors, screen.errors

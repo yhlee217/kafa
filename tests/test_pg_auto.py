@@ -69,7 +69,7 @@ def test_aliases_route_to_the_right_lookup_page():
     assert route_for("토스페이먼츠(주)")[1]["driver"] == "toss"
     assert route_for("나이스페이먼츠 주식회사")[1]["driver"] == "nicepay"
     route, site = route_for("NHN KCP")
-    assert route == PG_PAGE and not site.get("driver")              # KCP 는 조회기 없음
+    assert route == PG_PAGE and site["driver"] == "kcp" and pg_auto.needs_approval(site)   # KCP 는 승인번호가 있어야
 
 
 def _row(key, vendor, total, client="가나상사", date="2026-03-15", memo=""):
@@ -464,7 +464,8 @@ def test_screen_file_batch_and_single_lookup(tmp_path, fast):
     try:
         code, sites = _call(url + "/api/pg-sites")
         assert {s["name"] for s in sites["sites"]} == {"토스페이먼츠", "케이지이니시스", "나이스페이먼츠", "다날",
-                                                       "스마트로", "한국신용카드결제", "페이레터", "갤럭시아머니트리"}
+                                                       "스마트로", "한국신용카드결제", "페이레터", "갤럭시아머니트리",
+                                                       "엔에이치엔한국사이버결제", "웰컴페이먼츠"}
         assert _call(url + "/api/pg-file")[1]["file"] is None
         code, r = _call(url + "/api/pg-file-start", {"client": "고객A"})
         assert code == 400 and "파일을 넣어" in r["error"]
@@ -605,7 +606,8 @@ def test_card_import_from_a_table_file_skips_duplicates(tmp_path):
 @pytest.mark.parametrize("vendor, site, driver", [
     ("(주)스마트로", "스마트로", "smartro"), ("한국신용카드결제(주)", "한국신용카드결제", "koces"),
     ("페이레터(주)", "페이레터", "payletter"), ("갤럭시아머니트리(주)", "갤럭시아머니트리", "billgate"),
-    ("엔에이치엔케이씨피(주)", "엔에이치엔한국사이버결제", None), ("주식회사 케이지모빌리언스", "케이지모빌리언스", None),
+    ("엔에이치엔케이씨피(주)", "엔에이치엔한국사이버결제", "kcp"), ("웰컴페이먼츠(주)", "웰컴페이먼츠", "welcome"),
+    ("주식회사 케이지모빌리언스", "케이지모빌리언스", None),
     ("(주)다우데이타", "키움페이", None), ("헥토파이낸셜(주)", "헥토파이낸셜", None)])
 def test_new_agents_route_to_their_lookup_page(vendor, site, driver):
     route, s = route_for(vendor)
@@ -707,3 +709,64 @@ def test_probe_saves_field_shapes_only(tmp_path):
     data = json.loads(saved[0].read_text(encoding="utf-8"))
     assert data["pages"][0]["fields"] == [{"tag": "input", "type": "text", "id": "cardNo", "visible": True, "maxlength": 16}]
     assert main_probe(SimpleNamespace(site="처음보는회사", base=str(tmp_path), config_dir=None), session_factory=Sess) == 2
+
+
+# ── KCP · 웰컴 반자동 — 승인번호가 있는 건(카드사 이용내역 · 한 건 조회)만 ──
+
+def test_statement_approval_numbers_open_kcp_and_welcome(tmp_path):
+    from kafa.lookup.pg_file import no_approval, read_rows, targets_from_rows
+    c = tmp_path / "이용내역.csv"
+    c.write_text("카드 이용내역\n이용일자,이용카드,가맹점명,이용금액,승인번호\n"
+                 "2026.11.20,본인 9410-****-****-2222,엔에이치엔케이씨피(주),44000,30012345\n"
+                 "2026.11.21,본인 9410-****-****-2222,웰컴페이먼츠(주),22000,30054321\n"
+                 "2026.11.22,본인 9410-****-****-2222,엔에이치엔케이씨피(주),11000,\n", encoding="utf-8-sig")
+    rows, kind = read_rows(c)
+    assert kind == "카드사 이용내역" and [r.approval for r in rows] == ["30012345", "30054321", ""]
+    ts = targets_from_rows(rows, "이용내역.csv")
+    assert [(t.driver, t.approval, t.amount) for t in ts] == [("kcp", "30012345", 44000), ("welcome", "30054321", 22000)]
+    assert no_approval(rows) == {"엔에이치엔한국사이버결제": 1}            # 승인번호 없는 KCP 건은 뺀다
+
+
+def test_sheet_rows_need_approval_so_kcp_stays_manual():
+    rows = [_row("a.xlsx#3", "엔에이치엔케이씨피(주)", "44000"), _row("a.xlsx#4", "토스페이먼츠", "55000")]
+    assert [t.driver for t in targets_from_sheet(rows)] == ["toss"]        # 위하고 자료엔 승인번호가 없다
+
+
+def test_assist_driver_tries_one_card_and_tells_what_to_type(tmp_path, fast):
+    cards.add_card("가나상사", CARD_A)
+    cards.add_card("가나상사", CARD_B)
+
+    class Assist(FakeDriver):
+        assist = True
+        needs_approval = True
+
+    drv = Assist({}, name="welcome", auto=False)
+    seen = []
+    t = _t(driver="welcome")
+    t.approval = "30054321"
+    job = LookupJob(base=tmp_path, targets=[t], drivers={"welcome": drv}, session_factory=FakeSession)
+    orig = job._set
+
+    def spy(key, **kw):
+        if kw.get("status") == pg_auto.HUMAN:
+            seen.append(kw.get("note"))
+        orig(key, **kw)
+
+    job._set = spy
+    job.run()
+    assert len(drv.filled) == 1                                              # 사람이 넣는 곳은 카드 한 장만
+    assert seen == [f"창에 넣을 것 — 카드 앞 6 · 뒤 4: {CARD_A[:6]}…{CARD_A[-4:]} / 승인번호 30054321 / 날짜 2026-03-15 / 금액 55,000원"]
+
+
+def test_one_lookup_asks_for_the_approval_number_where_needed(tmp_path):
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    with pytest.raises(a.ActionError) as e:
+        a.pg_one_start(ctx, "엔에이치엔한국사이버결제", "2026-11-20", "44000", number=CARD_A)
+    assert "승인번호" in str(e.value)
+    sites = {s["name"]: s for s in a.pg_sites(ctx)["sites"]}
+    assert sites["엔에이치엔한국사이버결제"]["approval"] and not sites["토스페이먼츠"]["approval"]
