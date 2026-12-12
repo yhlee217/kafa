@@ -268,7 +268,10 @@ class VoucherStore:
                   (load_rules(config_dir).get("vat_type_codes") or {}).items()}
         # 원본 유형 칸(원유형)이 담당자 판단이다. 유형코드는 적재 당시 kafa 판정이라 예전 기준
         # (국세청 칸)으로 들어간 행은 다르다(2026-11-26 실측). 원유형이 없는 행만 유형코드로.
-        sql = ("SELECT 거래처, 사업자번호, 유형코드, 원유형 FROM vouchers "
+        # 세액 없는 행은 빼고 — 그 유형은 가맹점이 아니라 그 건의 세액이 정한다(DED-008). 규칙이 일반으로 바꾼 건을
+        # 아버님이 계정만 골라 확정해도 '일반'이 담당자 판단으로 쌓여, 같은 가맹점의 세액 있는 건까지 일반으로 번지면 안 된다.
+        from kafa.rules.deductibility import no_vat_amounts
+        sql = ("SELECT 거래처, 사업자번호, 유형코드, 원유형, 공급가액, 세액, 비과세, 합계 FROM vouchers "
                "WHERE (유형코드 IS NOT NULL OR COALESCE(원유형,'') <> '') AND skipped=0 "
                "AND 확정출처 IN (?,?)")
         params: list = list(FATHER_SOURCES)
@@ -280,7 +283,8 @@ class VoucherStore:
             params.append(exclude_source)
         return [(r[0] or "", r[1] or "",
                  (r[3] or "").strip() or (labels.get(int(r[2]), "") if r[2] is not None else ""))
-                for r in self._conn.execute(sql, params)]
+                for r in self._conn.execute(sql, params)
+                if not no_vat_amounts(r[4], r[5], r[6], r[7])]
 
     def account_records(self, *, config_dir: str | None = None,
                         father_only: bool = False) -> list[tuple]:

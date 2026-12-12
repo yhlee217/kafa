@@ -116,3 +116,37 @@ def test_switch_off_in_config(tmp_path):
                                   "  no_vat:\n    non_deductible: false"), encoding="utf-8")
     c = _one(_row(), config_dir=str(cfg))
     assert c.공제여부 == Deduct.DEDUCTIBLE and c.유형코드 == 57
+
+
+def test_type_history_note_comes_before_the_no_vat_note():
+    """이력이 카과라도 이 건은 세액이 없어 일반 — 근거 문장의 마지막 말이 최종 유형."""
+    done = [_row(세액=1000, 전표상태="전표확정") for _ in range(2)]
+    new = _row(차변계정="", 전표상태="미추천", 유형="일반", 국세청="불공제")
+    out, _ = classify_rows(done + [new], client_type="corporate")
+    c = out[-1]
+    assert "TYPE-HIST" in c.판정근거 and "DED-008" in c.판정근거
+    assert c.유형코드 == 3
+    assert c.추천근거.rstrip().endswith("불공제(간이과세자 등)")
+
+
+def test_no_vat_rows_are_not_learned_as_the_vendors_type():
+    """규칙이 일반으로 바꾼 세액 없는 건을 아버님이 확정해도 같은 가맹점의 세액 있는 건으로 번지지 않는다."""
+    from kafa.recommend.type_seed import build_type_index_from_inputrows
+    decided = [_row(유형="일반", 국세청="불공제", 전표상태="담당자확정") for _ in range(2)]
+    assert build_type_index_from_inputrows(decided).empty
+    new = _row(세액=1000, 차변계정="", 전표상태="미추천")
+    out, _ = classify_rows(decided + [new], client_type="corporate")
+    c = out[-1]
+    assert "TYPE-HIST" not in c.판정근거
+    assert c.공제여부 == Deduct.DEDUCTIBLE and c.유형코드 == 57
+
+
+def test_store_type_records_skip_no_vat_rows(tmp_path):
+    from kafa.store.db import VoucherStore
+    rows = [_row(유형="일반", 국세청="불공제", 전표상태="담당자확정", 거래처="간이가게", bizno="222-22-22222"),
+            _row(세액=1000, 전표상태="담당자확정", 거래처="일반가게", bizno="333-33-33333")]
+    out, _ = classify_rows(rows, client_type="corporate")
+    store = VoucherStore(tmp_path / "v.db")
+    store.upsert_vouchers("합성수임처", "2026-03", out, source_file="a.xlsx")
+    recs = store.type_records("합성수임처")
+    assert [r[0] for r in recs] == ["일반가게"]

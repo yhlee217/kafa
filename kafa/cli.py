@@ -174,12 +174,13 @@ def classify_rows(rows: list[InputRow], *,
         apply_type_policy(c, profile, config_dir=config_dir)
         # 추천으로 계정이 정해졌으면 계정 규칙(접대비 → 불공제)을 건다 — 환불 swap 전에.
         apply_account_rule(c, config_dir=config_dir)
-        # 세액이 없는 카과 행 → 불공제 · 유형 일반(간이과세자 등 — 담당자 확인). 위의 유형이 다 정해진 뒤에.
-        apply_no_vat_rule(c, profile, config_dir=config_dir)
         if type_hint:
             note = (f"유형 {type_hint.label}: 같은 가맹점 이력({type_hint.basis}) "
                     f"{type_hint.support}건 중 {type_hint.share:.0%}")
             c.추천근거 = f"{c.추천근거} · {note}" if c.추천근거 else note
+        # 세액이 없는 카과 행 → 불공제 · 유형 일반(간이과세자 등 — 담당자 확인). 위의 유형이 다 정해진 뒤에 —
+        # 근거 문장도 이력 다음에 붙어 마지막 말이 최종 유형이 된다.
+        apply_no_vat_rule(c, profile, config_dir=config_dir)
         finalize_reversal(c)
         classified.append(c)
 

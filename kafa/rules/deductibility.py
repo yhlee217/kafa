@@ -173,15 +173,21 @@ def _dec(v) -> Decimal:
     return d if d.is_finite() else Decimal(0)
 
 
-def no_vat_row(src) -> bool:
-    """세액이 정말 없는 행인가 — 세액 0 이고 공급가액 + 비과세 = 합계(0원 행 제외).
+def no_vat_amounts(공급가액, 세액, 비과세, 합계) -> bool:
+    """세액이 정말 없는 금액인가 — 세액 0 이고 공급가액 + 비과세 = 합계(0원 제외).
 
     세액 칸이 없는 파일은 세액이 모두 0 으로 읽히지만 공급가액이 합계와 맞지 않아 걸리지 않는다.
     """
-    total = _dec(src.합계)
-    if _dec(src.세액) != 0 or total == 0:
+    total = _dec(합계)
+    if _dec(세액) != 0 or total == 0:
         return False
-    return _dec(src.공급가액) + _dec(src.비과세) == total
+    return _dec(공급가액) + _dec(비과세) == total
+
+
+def no_vat_row(src) -> bool:
+    """InputRow 판 no_vat_amounts. 유형 추천도 이 행들은 배우지 않는다(type_seed · store.type_records) —
+    세액 없는 행의 '일반'은 이 규칙이 정한 것이라, 같은 가맹점의 세액 있는 건으로 번지면 안 된다."""
+    return no_vat_amounts(src.공급가액, src.세액, src.비과세, src.합계)
 
 
 def apply_no_vat_rule(c, profile: dict | None = None, *, config_dir: str | None = None) -> bool:
