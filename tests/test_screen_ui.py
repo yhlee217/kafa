@@ -439,7 +439,7 @@ def test_pg_client_request_bundle(screen):
     p.get_by_role("button", name="수임처에 확인 요청으로").click()
     _settled(screen)
     card = p.locator("section[data-ask='가나상사']")
-    expect(card).to_contain_text("네이버파이낸셜")
+    expect(card).to_contain_text("네이버페이")                              # 회사 이름(네이버파이낸셜)이 아니라 앱 이름
     expect(card).to_contain_text("39,000")
     assert p.locator("section[data-ask]").count() == 1                      # 다온인쇄의 토스 · 이니시스는 카드번호로 조회
     msg = card.locator("textarea").input_value()
@@ -500,7 +500,7 @@ def test_review_app_order_row_goes_to_client_request(screen):
     p.locator("tbody tr", has_text="네이버파이낸셜").click()
     p.locator("#pg-box").get_by_role("button", name="수임처에 확인 요청 →").click()
     _settled(screen)
-    expect(p.locator("section[data-ask='가나상사']")).to_contain_text("네이버파이낸셜")
+    expect(p.locator("section[data-ask='가나상사']")).to_contain_text("네이버페이")
     assert not screen.errors, screen.errors
 
 
@@ -619,8 +619,8 @@ def test_client_answers_are_put_back_into_the_review(screen, tmp_path):
     expect(p.locator("#view")).to_contain_text("답을 받은 1건은 목록에서 뺐습니다")
     _go(screen, "dapji")
     p.locator("tbody tr", has_text="네이버파이낸셜").click()
-    expect(p.locator("#pg-box")).to_contain_text("수임처 답(네이버파이낸셜): 합성문구 · 복사용지")
-    assert "[수임처 답 네이버파이낸셜] 합성문구 · 복사용지" in _sheet_cells(screen, "메모")
+    expect(p.locator("#pg-box")).to_contain_text("수임처 답(네이버페이): 합성문구 · 복사용지")
+    assert "[수임처 답 네이버페이] 합성문구 · 복사용지" in _sheet_cells(screen, "메모")
     assert not screen.errors, screen.errors
 
 

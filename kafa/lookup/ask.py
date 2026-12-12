@@ -35,6 +35,7 @@ class Ask:
     창구: str = ""
     안내: str = ""
     대행사: str = ""
+    이름: str = ""          # 수임처에게 보일 이름(네이버파이낸셜 → 네이버페이) — pg_sites.yaml app_order 이름
 
     @property
     def 구분(self) -> str:
@@ -67,6 +68,12 @@ def _safe(name: str) -> str:
     return _UNSAFE.sub("_", (name or "수임처").strip()) or "수임처"
 
 
+def display_name(창구: str, *, config_dir: str | None = None) -> str:
+    """창구 → 수임처에게 보일 이름(앱 이름). 표에 없으면 그대로. 보일 이름을 넣어도 그대로 돌려준다(되받은 답 맞추기)."""
+    names = ((load_pg_sites(config_dir) or {}).get("routes", {}).get(APP_ORDER, {}).get("이름") or {})
+    return str(names.get(창구) or 창구 or "")
+
+
 def collect(source_csv: str | Path, *, config_dir: str | None = None) -> list[ClientAsk]:
     """의뢰 목록(또는 1단계 결과)에서 '수임처에게 물어야 하는 건'만 모은다."""
     with Path(source_csv).open(encoding="utf-8-sig", newline="") as fh:
@@ -92,7 +99,8 @@ def collect_rows(rows, *, config_dir: str | None = None) -> list[ClientAsk]:
         골라낸.append((key, row.get("번호", ""), row.get("수임처", ""), Ask(
             거래일자=row.get("거래일자", ""),
             금액=normalize_amount(row.get("합계", "")),
-            창구=창구, 안내=str(안내표.get(창구, "")), 대행사=대행사)))
+            창구=창구, 안내=str(안내표.get(창구, "")), 대행사=대행사,
+            이름=display_name(창구, config_dir=config_dir))))
 
     # 결제와 취소가 짝을 이뤄 순액이 0인 건은 묻지 않는다 — 물어봐야 살 게 없다.
     def 짝(key: str, a: Ask) -> tuple:
@@ -168,11 +176,12 @@ def link_answers(sheet_rows: list[dict], answers: list[dict], *, config_dir: str
         if 경로 != APP_ORDER:
             continue
         key = (row.get("client", ""), normalize_date(row.get("date")), int(normalize_amount(row.get("total", ""))),
-               site.get("창구", ""))
+               display_name(site.get("창구", ""), config_dir=config_dir))
         by.setdefault(key, []).append(row)
     out: dict[str, dict] = {}
     for a in answers:
-        cands = by.get((a.get("client", ""), a.get("date", ""), int(a.get("amount") or 0), a.get("site", "")), [])
+        cands = by.get((a.get("client", ""), a.get("date", ""), int(a.get("amount") or 0),
+                        display_name(a.get("site", ""), config_dir=config_dir)), [])
         if len(cands) == 1 and cands[0]["key"] not in out:
             out[cands[0]["key"]] = a
     return out
@@ -199,10 +208,10 @@ def _write_xlsx(client: ClientAsk, path: Path) -> None:
     안내문 = [
         f"기간 {client.기간} / {client.건수}건 / 합계 {int(client.금액합):,}원",
         "",
-        "아래 결제 건은 카드 내역에 결제대행사 이름만 남아 실제로 어디서 무엇을 사셨는지",
-        "저희 쪽에서 확인할 수 없습니다. 각 앱의 주문내역에서 찾아 오른쪽 두 칸만 채워 주세요.",
-        "정확한 계정 처리를 위해 필요하며, 금액이 큰 건부터 채우셔도 됩니다.",
-        "(구분이 '환불'인 줄은 결제 취소 건입니다. 무엇을 취소하셨는지 적어 주세요.)",
+        "카드 사용 내역에 결제처가 '네이버페이', '쿠팡' 같은 결제 서비스 이름으로만 표시되어,",
+        "실제로 어디서 무엇을 사셨는지 저희가 알 수 없는 결제입니다.",
+        "각 앱의 주문 · 결제 내역에서 아래 날짜 · 금액의 결제를 찾아 노란 칸 두 개만 채워 보내 주세요.",
+        "금액이 큰 건부터 채우셔도 되고, 찾지 못한 건은 비워 두셔도 됩니다. 구분이 '환불'인 줄은 결제를 취소한 건입니다.",
     ]
     for i, line in enumerate(안내문, start=2):
         cell = ws.cell(row=i, column=1, value=line)
@@ -231,7 +240,7 @@ def _write_xlsx(client: ClientAsk, path: Path) -> None:
             구분.font = Font(color="B03A2E", bold=True)
         금액 = ws.cell(row=r, column=3, value=int(item.금액))
         금액.number_format = "#,##0;[Red]-#,##0"
-        ws.cell(row=r, column=4, value=item.창구)
+        ws.cell(row=r, column=4, value=item.이름 or item.창구)
         ws.cell(row=r, column=5, value=item.안내)
         for col in (6, 7):
             blank = ws.cell(row=r, column=col, value="")
