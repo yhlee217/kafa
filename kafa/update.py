@@ -52,8 +52,9 @@ def repo_root() -> Path:
 
 
 def _git(root: Path, *args, timeout: float = 30) -> str:
+    from kafa.quiet import hidden
     out = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
-                         encoding="utf-8", errors="replace", timeout=timeout, check=True)
+                         encoding="utf-8", errors="replace", timeout=timeout, check=True, **hidden())
     return out.stdout.strip()
 
 
@@ -65,14 +66,39 @@ def _deps(text: str) -> list[str]:
         return []
 
 
+_VERSION_CACHE: dict[str, tuple] = {}
+
+
+def _head_stamp(root: Path):
+    """지금 커밋을 가리키는 것(.git/HEAD 와 그 ref 의 내용) — 같으면 버전도 같다. 읽을 수 없으면 None."""
+    g = Path(root) / ".git"
+    try:
+        head = (g / "HEAD").read_text(encoding="utf-8").strip()
+        if head.startswith("ref: "):
+            ref = g / head[5:]
+            tip = ref.read_text(encoding="utf-8").strip() if ref.exists() else (g / "packed-refs").stat().st_mtime_ns
+            return head, tip
+        return head, ""
+    except OSError:
+        return None
+
+
 def version(root: Path | None = None) -> dict:
-    """화면에 보일 버전 — 커밋 앞 7자리와 날짜. git 설치가 아니면 빈 값."""
+    """화면에 보일 버전 — 커밋 앞 7자리와 날짜. git 설치가 아니면 빈 값.
+    화면이 몇 분마다 묻는다 — 커밋이 그대로면 git 을 다시 부르지 않는다(부를 때마다 Windows 에서 창이 깜박였다)."""
     root = root or repo_root()
+    stamp = _head_stamp(root)
+    hit = _VERSION_CACHE.get(str(root))
+    if stamp is not None and hit is not None and hit[0] == stamp:
+        return dict(hit[1])
     try:
         sha, date = _git(root, "log", "-1", "--format=%h|%cs", timeout=10).split("|")
-        return {"commit": sha, "date": date}
+        out = {"commit": sha, "date": date}
     except (OSError, subprocess.SubprocessError, ValueError):
         return {"commit": "", "date": ""}
+    if stamp is not None:
+        _VERSION_CACHE[str(root)] = (stamp, out)
+    return dict(out)
 
 
 def check(root: Path | None = None, *, config_dir: str | None = None) -> UpdateInfo:
@@ -137,8 +163,9 @@ def apply(root: Path | None = None, *, config_dir: str | None = None, pip=None) 
 
 
 def _pip_install(packages: list[str]) -> None:
+    from kafa.quiet import hidden
     subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", *packages],
-                   capture_output=True, text=True, timeout=600, check=True)
+                   capture_output=True, text=True, timeout=600, check=True, **hidden())
 
 
 def record(base: Path, info: UpdateInfo) -> None:

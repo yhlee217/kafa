@@ -303,8 +303,9 @@ def run_powershell(body: str) -> str:
     ])
     enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     try:
+        from kafa.quiet import hidden
         proc = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
-                              capture_output=True, text=True, errors="replace", check=False)
+                              capture_output=True, text=True, errors="replace", check=False, **hidden())
         text = Path(out).read_text(encoding="utf-8").replace("\ufeff", "").strip()
     finally:
         Path(out).unlink(missing_ok=True)
