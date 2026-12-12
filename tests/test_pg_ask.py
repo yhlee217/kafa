@@ -75,4 +75,76 @@ def test_export_writes_one_file_per_client_without_others_rows(tmp_path):
 def test_no_sheet_yet(tmp_path):
     b = tmp_path / "kafa"
     Paths(b).ensure()
-    assert a.pg_requests(Ctx(base=b)) == {"sheet": False, "clients": []}
+    assert a.pg_requests(Ctx(base=b)) == {"sheet": False, "clients": [], "answered": 0}
+
+
+# ── 수임처가 채워 보낸 자료요청서 되받기 ──
+
+def _answered_file(b, ctx, client="고객A", fill=None, title=True, rename=None):
+    """보낸 자료요청서에 수임처가 '실제 구입처 · 무엇을 구입'을 채운 것처럼(합성)."""
+    import base64
+    r = a.pg_request_export(ctx, client)
+    path = b / "5_대행사조회" / "자료요청" / r["file"]
+    wb = openpyxl.load_workbook(path)
+    ws = wb.active
+    head = next(i for i, row in enumerate(ws.iter_rows(values_only=True), start=1) if row and row[0] == "결제일")
+    for i, row in enumerate(ws.iter_rows(min_row=head + 1, values_only=True), start=head + 1):
+        ans = (fill or {}).get(row[3])                       # 결제수단으로 고른다
+        if ans:
+            ws.cell(row=i, column=6, value=ans[0])
+            ws.cell(row=i, column=7, value=ans[1])
+            if len(ans) > 2:
+                ws.cell(row=i, column=3, value=ans[2])       # 금액을 바꿔 보낸 경우
+    if not title:
+        ws.unmerge_cells("A1:G1")
+        ws["A1"].value = None
+    out = path.with_name(rename or path.name)
+    wb.save(out)
+    return out.name, base64.b64encode(out.read_bytes()).decode()
+
+
+def test_read_answers_takes_only_filled_rows(tmp_path):
+    from kafa.lookup.ask import read_answers
+    b, ctx = _base(tmp_path)
+    name, _ = _answered_file(b, ctx, fill={"네이버파이낸셜": ("합성마트", "사무용품")})
+    client, got = read_answers(b / "5_대행사조회" / "자료요청" / name)
+    assert client == "고객A"
+    assert got == [{"date": "2026-03-03", "amount": 32000, "site": "네이버파이낸셜", "merchant": "합성마트", "product": "사무용품"}]
+
+
+def test_answers_land_on_the_review_row_and_leave_the_request_list(tmp_path):
+    b, ctx = _base(tmp_path)
+    name, data = _answered_file(b, ctx, fill={"네이버파이낸셜": ("합성마트", "사무용품"), "카카오페이": ("합성카페", "환불", -9900)})
+    r = a.pg_answers_import(ctx, name, data)
+    assert (r["client"], r["filled"], r["attached"], r["memo"], r["unmatched"]) == ("고객A", 2, 1, 1, 1)  # 금액이 다른 건은 못 잇는다
+    naver = _row(ctx, "네이버파이낸셜(주)")
+    assert naver["memo"] == "[수임처 답 네이버파이낸셜] 합성마트 · 사무용품"
+    assert a.pg_results(ctx)["answers"][naver["key"]]["merchant"] == "합성마트"
+    req = a.pg_requests(ctx)
+    assert req["answered"] == 1 and [(c["client"], c["count"]) for c in req["clients"]] == [("고객A", 1), ("고객B", 1)]
+    assert list((b / "5_대행사조회" / "자료요청" / "받은답").glob("*.xlsx"))      # 받은 파일도 남긴다
+    # 다시 넣어도(고쳐 보낸 답) 겹쳐 쌓이지 않고, 아버님이 쓴 메모는 덮지 않는다
+    assert save_changes(ctx, [{"file": naver["file"], "row": naver["row"], "memo": "아버님 메모"}])["ok"]
+    name, data = _answered_file(b, ctx, fill={"카카오페이": ("합성카페", "음료 환불")})
+    r = a.pg_answers_import(ctx, name, data)
+    assert (r["attached"], r["memo"]) == (1, 1)
+    assert _row(ctx, "네이버파이낸셜(주)")["memo"] == "아버님 메모"
+    assert len(json_answers(b)) == 3
+
+
+def json_answers(b):
+    import json
+    return json.loads((b / "_내부" / "client_answers.json").read_text(encoding="utf-8"))["answers"]
+
+
+def test_client_from_file_name_when_the_title_was_removed(tmp_path):
+    b, ctx = _base(tmp_path)
+    name, data = _answered_file(b, ctx, fill={"네이버파이낸셜": ("합성마트", "사무용품")}, title=False,
+                                rename="자료요청_고객A_20261212 (1).xlsx")
+    assert a.pg_answers_import(ctx, name, data)["client"] == "고객A"
+    name, data = _answered_file(b, ctx, fill={"카카오페이": ("합성카페", "음료 환불")}, title=False, rename="답장.xlsx")
+    with pytest.raises(a.ActionError) as e:
+        a.pg_answers_import(ctx, name, data)
+    assert "어느 수임처" in str(e.value)
+    with pytest.raises(a.ActionError):
+        a.pg_answers_import(ctx, "다른표.csv", data)

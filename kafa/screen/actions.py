@@ -612,8 +612,10 @@ def pg_results(ctx) -> dict:
             asks.append(r["key"])
         elif route == PG_PAGE and _is_manual(site):
             manual[r["key"]] = _manual_site(site)            # 조회기가 없거나 승인번호가 필요한 곳 — 사람이(또는 카드사 이용내역으로)
+    answers = {k: {x: a.get(x, "") for x in ("site", "merchant", "product", "file")}
+               for k, a in _answers_linked(ctx, st["rows"]).items()}
     job = ctx.pg_job
-    return {"results": results, "rows": rows, "asks": asks, "manual": manual, "todo": len(todo),
+    return {"results": results, "rows": rows, "asks": asks, "manual": manual, "answers": answers, "todo": len(todo),
             "todo_missing_cards": sorted({t.client for t in todo if not counts.get(t.client)}),
             "running": bool(job and job.running), "kind": ctx.pg_kind if job else "",
             "message": _pg_message(ctx, "sheet"), "ready": importlib.util.find_spec("playwright") is not None}
@@ -1332,13 +1334,80 @@ def _vat_cycle_now(prof: dict, ctx) -> str:
 
 PG_ASK_FOLDER = "자료요청"            # 5_대행사조회/자료요청 — 수임처마다 한 파일
 
+ANSWERS_FILE = "client_answers.json"   # _내부/ — 수임처가 채워 보낸 자료요청서의 답(수임처 · 날짜 · 금액 · 결제수단 · 구입처 · 품목)
+
+
+def _load_answers(ctx) -> list[dict]:
+    p = _paths(ctx).internal / ANSWERS_FILE
+    try:
+        return list(json.loads(p.read_text(encoding="utf-8")).get("answers") or [])
+    except (OSError, ValueError):
+        return []
+
+
+def _answers_linked(ctx, sheet_rows) -> dict:
+    from kafa.lookup.ask import link_answers
+    answers = _load_answers(ctx)
+    return link_answers(sheet_rows, answers, config_dir=ctx.config_dir) if answers else {}
+
+
+def pg_answers_import(ctx, filename: str, data_b64: str, client: str = "") -> dict:
+    """수임처가 '실제 구입처 · 무엇을 구입'을 채워 보낸 자료요청서를 넣는다 — 답을 쌓고, 전표 검토의 같은 건 메모(비어 있을 때만)에 적는다."""
+    from datetime import datetime as _dt
+
+    from kafa.lookup.ask import answer_line, link_answers, read_answers
+    from kafa.lookup.pg_file import FOLDER as PG_FOLDER
+    from kafa.screen.server import sheet_state
+    name = Path(str(filename or "").replace("\\", "/")).name
+    if Path(name).suffix.lower() != ".xlsx":
+        raise ActionError("보내 드린 자료요청서 엑셀(.xlsx)을 넣어 주세요.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    dest = _paths(ctx).base / PG_FOLDER / PG_ASK_FOLDER / "받은답" / name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(raw)
+    try:
+        who, got = read_answers(dest)
+    except ValueError as e:
+        raise ActionError(str(e)) from e
+    except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일
+        raise ActionError(f"파일을 읽지 못했습니다({type(e).__name__}).") from e
+    if not who:                                   # 제목 줄을 지웠으면 파일 이름(자료요청_<수임처>_<날짜>.xlsx)에서
+        m = re.match(r"자료요청_(?:\d{3}_)?(.+?)(?:_\d{8})?(?: \(\d+\))?\.xlsx$", name)
+        who = m.group(1) if m else ""
+    who = who or str(client or "").strip()
+    if not who:
+        raise ActionError("어느 수임처의 답인지 모르겠습니다 — 첫 줄 제목이 지워졌으면 수임처를 골라 다시 넣어 주세요.")
+    if not got:
+        raise ActionError(f"{who}: 채워진 줄이 없습니다('실제 구입처' · '무엇을 구입' 칸).")
+    stamp = _dt.now().strftime("%Y-%m-%d %H:%M")
+    new = [{**a, "client": who, "file": name, "at": stamp} for a in got]
+    keys = {(a["client"], a["date"], a["amount"], a["site"]) for a in new}
+    kept = [a for a in _load_answers(ctx) if (a.get("client"), a.get("date"), a.get("amount"), a.get("site")) not in keys]
+    p = _paths(ctx).internal / ANSWERS_FILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"answers": kept + new}, ensure_ascii=False, indent=1), encoding="utf-8")
+    rows = sheet_state(ctx)["rows"]
+    hit = link_answers(rows, new, config_dir=ctx.config_dir)
+    memo = {r["key"]: str(r.get("memo") or "").strip() for r in rows}
+    written = [k for k in hit if not memo.get(k)]
+    for k in written:
+        file, _, row = k.rpartition("#")
+        _memo_to_row(ctx, file, int(row), answer_line(hit[k]))
+    return {"ok": True, "client": who, "filled": len(new), "attached": len(hit), "memo": len(written),
+            "memo_kept": len(hit) - len(written), "unmatched": len(new) - len(hit)}
+
+
 def _asks_from_rows(ctx, sheet_rows, include_chosen: bool = False):
     """전표 검토 행 중 카드번호로 조회할 수 없는 대행사 건(네이버페이 · 카카오페이 · 쿠팡 …)을 수임처별로.
-    업로드 제외 건은 빼고, 기본은 계정을 아직 안 고른 건만."""
+    업로드 제외 건은 빼고, 기본은 계정을 아직 안 고른 건만. 수임처가 이미 답한 건도 뺀다."""
     from kafa.lookup.ask import collect_rows
+    answered = _answers_linked(ctx, sheet_rows)
     rows = []
     for r in sheet_rows:
-        if r.get("exclude") or (r.get("chosen") and not include_chosen):
+        if r.get("exclude") or (r.get("chosen") and not include_chosen) or r["key"] in answered:
             continue
         rows.append({"client_id": r["client"], "수임처": r["client"], "거래일자": r.get("date", ""),
                      "합계": r.get("total", ""), "대행사": r.get("vendor", "")})
@@ -1353,13 +1422,17 @@ def _ask_clients(ctx, include_chosen: bool = False):
 
 def pg_requests(ctx, include_chosen: bool = False) -> dict:
     """대행사 조회 › 수임처에 확인 요청 — 수임처마다 물어볼 결제(날짜 · 금액 · 결제수단 · 어디서 찾나)."""
-    clients, has_sheet = _ask_clients(ctx, include_chosen)
+    from kafa.screen.server import sheet_state
+    st = sheet_state(ctx)
+    clients = _asks_from_rows(ctx, st["rows"], include_chosen)
+    has_sheet = st["sheet"] is not None
+    answered = len(_answers_linked(ctx, st["rows"]))
     out = []
     for c in clients:
         out.append({"client": c.수임처, "count": c.건수, "total": int(c.금액합), "period": c.기간,
                     "items": [{"date": a.거래일자, "kind": a.구분, "amount": int(a.금액), "site": a.창구, "guide": a.안내}
                               for a in c.항목]})
-    return {"sheet": has_sheet, "clients": out}
+    return {"sheet": has_sheet, "clients": out, "answered": answered}
 
 
 def pg_request_export(ctx, client: str, include_chosen: bool = False) -> dict:

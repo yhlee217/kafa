@@ -594,3 +594,31 @@ def test_review_shows_a_result_found_by_file(screen):
     p.locator("tbody tr", has_text="엔에이치엔케이씨피").click()
     expect(p.locator("#pg-box")).to_contain_text("대행사 조회(엔에이치엔한국사이버결제 · 파일로 찾음): 합성상점 · 합성상품")
     assert not screen.errors, screen.errors
+
+
+def test_client_answers_are_put_back_into_the_review(screen, tmp_path):
+    """수임처가 채워 보낸 자료요청서 → '수임처 답 넣기' → 전표 검토의 그 건에 답이 보인다."""
+    from kafa.screen import actions as a
+    _prepare(screen)
+    r = a.pg_request_export(screen.ctx, "가나상사")
+    path = screen.base / "5_대행사조회" / "자료요청" / r["file"]
+    wb = openpyxl.load_workbook(path)
+    ws = wb.active
+    head = next(i for i, row in enumerate(ws.iter_rows(values_only=True), start=1) if row and row[0] == "결제일")
+    ws.cell(row=head + 1, column=6, value="합성문구")
+    ws.cell(row=head + 1, column=7, value="복사용지")
+    answered = tmp_path / r["file"]
+    wb.save(answered)
+    _open(screen, "pg")
+    p = screen.page
+    p.get_by_role("button", name="수임처에 확인 요청").first.click()
+    _settled(screen)
+    p.locator("#vh input[type=file]").set_input_files(str(answered))
+    expect(p.locator("#banner-wrap")).to_contain_text("수임처 답 1건을 받았습니다 — 전표 검토의 같은 건에 1건을 붙였습니다(메모 1건)")
+    _settled(screen)
+    expect(p.locator("#view")).to_contain_text("답을 받은 1건은 목록에서 뺐습니다")
+    _go(screen, "dapji")
+    p.locator("tbody tr", has_text="네이버파이낸셜").click()
+    expect(p.locator("#pg-box")).to_contain_text("수임처 답(네이버파이낸셜): 합성문구 · 복사용지")
+    assert "[수임처 답 네이버파이낸셜] 합성문구 · 복사용지" in _sheet_cells(screen, "메모")
+    assert not screen.errors, screen.errors

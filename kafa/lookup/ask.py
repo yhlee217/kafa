@@ -117,6 +117,72 @@ def collect_rows(rows, *, config_dir: str | None = None) -> list[ClientAsk]:
     return out
 
 
+TITLE_TAIL = " — 카드 결제 내역 확인 요청"      # 요청서 첫 줄 '<수임처> — …' — 되받을 때 수임처를 여기서 읽는다
+
+
+def read_answers(path: str | Path) -> tuple[str, list[dict]]:
+    """수임처가 채워 보낸 자료요청서 → (수임처, [{date, amount, site, merchant, product}]).
+
+    우리가 보낸 양식(_write_xlsx)을 그대로 읽는다 — 첫 줄 제목의 수임처, '결제일 … 실제 구입처 · 무엇을 구입' 머리줄 아래 줄들.
+    두 칸이 다 빈 줄(아직 안 채운 건)은 뺀다. 양식이 아니면 ValueError."""
+    from openpyxl import load_workbook
+
+    from kafa.lookup.statements import normalize_date
+    wb = load_workbook(path, data_only=True, read_only=True)
+    ws = wb["자료요청"] if "자료요청" in wb.sheetnames else wb.active
+    rows = [list(r) for r in ws.iter_rows(values_only=True)]
+    wb.close()
+    first = str((rows[0][0] if rows and rows[0] else "") or "")
+    client = first.split(TITLE_TAIL)[0].strip() if TITLE_TAIL in first else ""
+    head = next((i for i, r in enumerate(rows)
+                 if "결제일" in [str(c or "").strip() for c in r] and "실제 구입처" in [str(c or "").strip() for c in r]), None)
+    if head is None:
+        raise ValueError("자료요청서 양식이 아닙니다('결제일 … 실제 구입처 · 무엇을 구입' 머리줄이 없음)")
+    col = {str(c or "").strip(): i for i, c in enumerate(rows[head])}
+
+    def cell(r, name):
+        i = col.get(name)
+        return r[i] if i is not None and i < len(r) else None
+
+    out = []
+    for r in rows[head + 1:]:
+        merchant = str(cell(r, "실제 구입처") or "").strip()
+        product = str(cell(r, "무엇을 구입") or "").strip()
+        date = normalize_date(cell(r, "결제일"))
+        if not (merchant or product) or not date:
+            continue
+        out.append({"date": date, "amount": int(normalize_amount(cell(r, "금액"))),
+                    "site": str(cell(r, "결제수단") or "").strip(), "merchant": merchant[:60], "product": product[:60]})
+    return client, out
+
+
+def link_answers(sheet_rows: list[dict], answers: list[dict], *, config_dir: str | None = None) -> dict:
+    """받은 답을 전표 검토의 같은 건에 잇는다 → {전표 검토 행 키: 답}. 같은 수임처 · 날짜 · 금액(환불은 음수) · 결제수단(창구)인
+    간편결제 건이 **딱 하나**일 때만(둘 이상이면 어느 건인지 몰라 두지 않는다). 올리지 않기로 한 건은 뺀다."""
+    from kafa.lookup.statements import normalize_date
+    by: dict[tuple, list[dict]] = {}
+    for row in sheet_rows:
+        if row.get("exclude"):
+            continue
+        경로, site = route_for(row.get("vendor", ""), config_dir=config_dir)
+        if 경로 != APP_ORDER:
+            continue
+        key = (row.get("client", ""), normalize_date(row.get("date")), int(normalize_amount(row.get("total", ""))),
+               site.get("창구", ""))
+        by.setdefault(key, []).append(row)
+    out: dict[str, dict] = {}
+    for a in answers:
+        cands = by.get((a.get("client", ""), a.get("date", ""), int(a.get("amount") or 0), a.get("site", "")), [])
+        if len(cands) == 1 and cands[0]["key"] not in out:
+            out[cands[0]["key"]] = a
+    return out
+
+
+def answer_line(a: dict) -> str:
+    """전표 검토 메모에 적을 한 줄."""
+    return f"[수임처 답 {a.get('site', '')}] " + " · ".join(p for p in (a.get("merchant"), a.get("product")) if p)
+
+
 def _write_xlsx(client: ClientAsk, path: Path) -> None:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -126,7 +192,7 @@ def _write_xlsx(client: ClientAsk, path: Path) -> None:
     ws = wb.active
     ws.title = "자료요청"
 
-    제목 = ws.cell(row=1, column=1, value=f"{client.수임처} — 카드 결제 내역 확인 요청")
+    제목 = ws.cell(row=1, column=1, value=f"{client.수임처}{TITLE_TAIL}")
     제목.font = Font(size=14, bold=True)
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=7)
 
