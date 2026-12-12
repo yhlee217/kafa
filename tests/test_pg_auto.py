@@ -608,7 +608,7 @@ def test_card_import_from_a_table_file_skips_duplicates(tmp_path):
     ("페이레터(주)", "페이레터", "payletter"), ("갤럭시아머니트리(주)", "갤럭시아머니트리", "billgate"),
     ("엔에이치엔케이씨피(주)", "엔에이치엔한국사이버결제", "kcp"), ("웰컴페이먼츠(주)", "웰컴페이먼츠", "welcome"),
     ("주식회사 케이지모빌리언스", "케이지모빌리언스", None),
-    ("(주)다우데이타", "키움페이", None), ("헥토파이낸셜(주)", "헥토파이낸셜", None)])
+    ("(주)다우데이타", "키움페이", None), ("헥토파이낸셜(주)", "헥토파이낸셜", None), ("(주)케이에스넷", "KSNET", None)])
 def test_new_agents_route_to_their_lookup_page(vendor, site, driver):
     route, s = route_for(vendor)
     assert route == PG_PAGE and s["창구"] == site and s.get("driver") == driver
