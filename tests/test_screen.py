@@ -174,9 +174,10 @@ def test_source_tells_confirmed_from_automatic_wehago_rows(tmp_path):
     ws.append(["2026", "03-02", "A", "(주)케이지이니시스", "법인", "", 20000, 2000, 0, 22000, "공제", "서비스", "전자결제",
                "카과", "(판)도서인쇄비", "", "", "확정가능", "222-22-22227"])
     wb.save(xlsx)
-    prepare(b)
+    assert prepare(b).reference == 1
     rows = {r["vendor"]: r for r in sheet_state(Ctx(base=b))["rows"]}
-    assert rows["토스페이먼츠(주)"]["source"] == "확정" and rows["토스페이먼츠(주)"]["basis"].startswith("위하고에서 전표확정한 계정")
+    # 이미 전표확정한 건은 참고로만 읽어 전표 검토에 올리지 않는다(confirm_source.reference_confirmed) — 확인 표시(결제대행사)가 있어도
+    assert "토스페이먼츠(주)" not in rows
     assert rows["(주)케이지이니시스"]["source"] == "위하고"
 
 

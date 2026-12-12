@@ -43,7 +43,7 @@ def reconcile(rows: list[ClassifiedRow],
     new_baseline = dict(baseline)
     seen_new: set[str] = set()
     for r in rows:
-        if r.skipped or not r.source or not r.source.거래처:
+        if r.dropped or not r.source or not r.source.거래처:
             continue
         name = r.source.거래처
         key = _vendor_key(name)

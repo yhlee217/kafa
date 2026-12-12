@@ -46,7 +46,7 @@ class VatSummary:
 def build_vat_summary(rows: list[ClassifiedRow]) -> VatSummary:
     s = VatSummary()
     for r in rows:
-        if r.skipped or r.source is None:
+        if r.dropped or r.source is None:
             continue
         s.written += 1
         supply = Decimal(r.source.공급가액 or 0)

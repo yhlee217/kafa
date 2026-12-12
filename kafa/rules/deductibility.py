@@ -23,6 +23,7 @@ RULE_DEFAULT_DEDUCT = "DED-004"
 RULE_SERVICE_CHARGE = "DED-005"  # 봉사료(접대성) → 불공제 (담당자 확인 2026-08)
 RULE_FROM_TYPE = "DED-006"     # 담당자가 정한 유형을 따름 (담당자 확인 2026-11)
 RULE_BY_ACCOUNT = "DED-007"    # 계정이 공제 여부를 정함 (접대비 → 불공제, 부가세법)
+RULE_NO_VAT = "DED-008"        # 세액 없음 → 불공제 (간이과세자 등, 담당자 확인 2026-11-26)
 
 _NTS_NON = {"불공제", "불공", "0"}
 _NTS_DEDUCT = {"공제", "1"}
@@ -161,4 +162,65 @@ def apply_account_rule(c, *, config_dir: str | None = None) -> bool:
             return False
         c.공제여부 = target
     c.add_rule(RULE_BY_ACCOUNT)
+    return True
+
+
+def _dec(v) -> Decimal:
+    try:
+        d = Decimal(str(v if v is not None else 0))
+    except (InvalidOperation, ValueError):
+        return Decimal(0)
+    return d if d.is_finite() else Decimal(0)
+
+
+def no_vat_amounts(공급가액, 세액, 비과세, 합계) -> bool:
+    """세액이 정말 없는 금액인가 — 세액 0 이고 공급가액 + 비과세 = 합계(0원 제외).
+
+    세액 칸이 없는 파일은 세액이 모두 0 으로 읽히지만 공급가액이 합계와 맞지 않아 걸리지 않는다.
+    """
+    total = _dec(합계)
+    if _dec(세액) != 0 or total == 0:
+        return False
+    return _dec(공급가액) + _dec(비과세) == total
+
+
+def no_vat_row(src) -> bool:
+    """InputRow 판 no_vat_amounts. 유형 추천도 이 행들은 배우지 않는다(type_seed · store.type_records) —
+    세액 없는 행의 '일반'은 이 규칙이 정한 것이라, 같은 가맹점의 세액 있는 건으로 번지면 안 된다."""
+    return no_vat_amounts(src.공급가액, src.세액, src.비과세, src.합계)
+
+
+def apply_no_vat_rule(c, profile: dict | None = None, *, config_dir: str | None = None) -> bool:
+    """세액이 없는 카과 행을 불공제 · 유형 일반으로 (config `non_deductible.no_vat`). 바꿨으면 True.
+
+    간이과세자도 세액이 있으면 공제, 없으면 불공제(담당자 확인 — docs/domain_notes.md). 간이과세자를
+    알아볼 식별자가 없어 행의 세액으로 가른다. 공제로 판정된 행만 본다 — 봉사료 · 의심 업종 · 자동 불공제 ·
+    접대비가 이미 정한 공제 여부는 그대로. 담당자가 정한 행(전표확정 · 전표 검토)도 그대로 둔다.
+    """
+    from kafa.store.db import status_settings
+
+    cfg = (load_rules(config_dir).get("non_deductible") or {}).get("no_vat") or {}
+    if not cfg.get("non_deductible") or c.skipped or c.source is None:
+        return False
+    if c.공제여부 != Deduct.DEDUCTIBLE:
+        return False
+    vat_codes = load_rules(config_dir).get("vat_type_codes") or {}
+    targets = {vat_codes.get(str(t)) for t in (cfg.get("from_types") or [])} - {None}
+    if c.유형코드 not in targets:
+        return False
+    confirmed, desk = status_settings(config_dir)
+    if (c.source.전표상태 or "").strip() in confirmed | {desk}:
+        return False
+    if not no_vat_row(c.source):
+        return False
+    c.공제여부 = Deduct.NON_DEDUCTIBLE
+    c.유형코드 = vat_codes.get("일반")
+    c.의제대상여부 = False
+    c.면세매입액 = Decimal(0)
+    c.add_rule(RULE_NO_VAT)
+    note = "유형 일반: 세액 없음 → 불공제(간이과세자 등)"
+    c.추천근거 = f"{c.추천근거} · {note}" if c.추천근거 else note
+    if cfg.get("restaurant_review") and (profile or {}).get("restaurant"):
+        c.needs_review = True
+        c.review_reasons.append("세액 없음 — 면세 식재료면 유형을 카면(의제매입)으로")
     return True

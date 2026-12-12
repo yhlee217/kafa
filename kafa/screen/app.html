@@ -201,6 +201,19 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .field > span, .field > label, legend { font-size: .85em; color: var(--fg3); font-weight: 600; padding: 0; }
 fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .big-in { padding: 9px 12px; border: 2px solid var(--accent); border-radius: 10px; background: var(--white); font-size: 1em; }
+/* 확정 계정 찾기 목록 — 숫자는 코드 앞자리, 글자는 이름 일부 */
+.acpop { position: fixed; z-index: 30; max-height: 262px; overflow-y: auto; background: var(--white); border: 1px solid var(--input);
+  border-radius: 8px; box-shadow: 0 6px 18px rgba(31, 42, 38, .16); font-size: 13.5px; line-height: 1.35; padding: 2px 0; }
+.acpop[hidden] { display: none; }
+.acpop .ao { display: flex; align-items: baseline; gap: 10px; padding: 5px 10px; border-bottom: 1px solid var(--line2); cursor: pointer; white-space: nowrap; }
+.acpop .ao:last-child { border-bottom: 0; }
+.acpop .ao:hover { background: #f1f5f3; }
+.acpop .ao[aria-selected="true"] { background: var(--sel); }
+.acpop .ac { flex: 0 0 auto; min-width: 3.2em; font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--fg3); letter-spacing: 0; }
+.acpop .an { overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
+.acpop .ao b { font-weight: 700; color: var(--accent-dk); }
+.acpop .amore { padding: 5px 10px; color: var(--fg3); font-size: 12.5px; background: var(--head); border-top: 1px solid var(--line2); }
+.acpop .anone { padding: 7px 10px; color: var(--fg3); }
 .seg { display: flex; border: 1px solid var(--input); border-radius: 10px; overflow: hidden; }
 .seg button { flex: 1; padding: 10px 6px; border: 0; border-right: 1px solid var(--input); background: var(--white); font-size: .95em; white-space: nowrap; }
 .hint { font-size: .8em; color: var(--fg3); }
@@ -662,6 +675,7 @@ async function doPrepare(btn) {
       if (r.ai_filled) items.push(`클로드 답으로 채운 건 ${r.ai_filled}건`);
       if (r.kept) items.push(`이미 고치신 칸 ${r.kept}건은 그대로 두었습니다`);
       if (r.dup_skipped) items.push(`이미 업로드본을 만들었거나 다른 파일과 겹치는 거래 ${r.dup_skipped}건은 한 번만 두고 뺐습니다`);
+      if (r.reference) items.push(`위하고에서 이미 전표확정한 ${r.reference}건은 참고로만 읽었습니다(전표 검토 · 업로드본에서 빼고, 계정 · 유형 추천에는 씁니다)`);
       if (r.auto && r.auto.error) items.push("클로드 자동 묻기를 못 했습니다: " + r.auto.error);
       else if (r.auto) items.push(r.auto.line);
       for (const n of r.claude_notes || []) items.push("클로드 답 반영: " + n);
@@ -1352,7 +1366,8 @@ async function viewClients() {
   } });
   const pick = el("button", { class: "btn btn-sec", type: "button", text: "조사표 가져오기", onclick: () => input.click() });
   const add = el("button", { class: "btn btn-pri", type: "button", text: "새 수임처", onclick: () => newClientDialog() });
-  header("수임처 관리", "수임처를 누르면 상세 화면에서 속성 · 클로드 지시 · 카드 · 이번 달 파일을 봅니다", input, pick, add);
+  const wehago = el("button", { class: "btn btn-sec", type: "button", text: "위하고에서 가져오기", title: "위하고 수임처관리의 수임처 정보를 한꺼번에", onclick: () => wehagoClientsDialog() });
+  header("수임처 관리", "수임처를 누르면 상세 화면에서 속성 · 클로드 지시 · 카드 · 이번 달 파일을 봅니다", input, pick, wehago, add);
   const q = el("input", { type: "search", placeholder: "수임처 찾기", value: S.cq || "", "aria-label": "수임처 찾기", style: "padding:9px 12px;border:1px solid var(--input);border-radius:10px;background:var(--white);min-width:260px",
     oninput: (e) => { S.cq = e.target.value; drawList(); } });
   const tbody = el("tbody", {});
@@ -1376,6 +1391,91 @@ async function viewClients() {
     el("div", { class: "toolbar" }, q, el("span", { class: "note", text: `수임처 ${clients.length}곳` })),
     el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, ["수임처", "사업자등록번호", "구분", "직원", "카드", "처리 전 파일", "수임", ""].map((h) => el("th", { text: h })))), tbody))));
+}
+function wehagoClientsDialog() {
+  // 위하고 '수임처정보 : 수임처관리' → 콘솔 조각이 목록을 차례로 눌러 읽고 파일로 내려받는다 → 그 파일을 여기서 고른다.
+  // 값(사업자번호 · 주민번호 · 주소)은 이 PC 안에서만 오간다 — 이 창에는 수임처 이름과 건수만 보인다.
+  const copyBtn = el("button", { class: "btn btn-pri", type: "button", text: "콘솔에 붙여넣을 글 복사", onclick: async () => {
+    try {
+      const { script } = await api("/api/wehago-clients-script");
+      await navigator.clipboard.writeText(script);
+      copyBtn.textContent = "복사했습니다 ✓";
+    } catch (e) { banner("bad", "복사하지 못했습니다: " + e.message); }
+  } });
+  const promptBtn = el("button", { class: "btn btn-sec", type: "button", text: "크롬 확장 클로드에게 시킬 글 복사",
+    title: "Claude in Chrome 확장에 붙여넣으면 클로드가 이 조각을 대신 돌립니다(값은 읽지 말라고 적혀 있습니다)", onclick: async () => {
+    try {
+      const { prompt } = await api("/api/wehago-clients-script");
+      await navigator.clipboard.writeText(prompt);
+      promptBtn.textContent = "복사했습니다 ✓";
+    } catch (e) { banner("bad", "복사하지 못했습니다: " + e.message); }
+  } });
+  const result = el("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  let file = null;
+  const input = el("input", { type: "file", accept: ".json", style: "display:none", onchange: async (e) => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    await busy(pickBtn, "읽는 중…", async () => {
+      try {
+        const data = await readB64(f);
+        const r = await api("/api/wehago-clients-preview", { filename: f.name, data });
+        file = { filename: f.name, data };
+        showPlan(r);
+      } catch (err) { result.replaceChildren(el("p", { class: "warnbox", role: "alert", text: err.message })); }
+    });
+  } });
+  const pickBtn = el("button", { class: "btn btn-sec", type: "button", text: "내려받은 파일 고르기", onclick: () => input.click() });
+  function showPlan(r) {
+    const closed = r.new.filter((x) => x.closed).length;
+    const addNew = el("input", { type: "checkbox", checked: r.new.length > 0, disabled: !r.new.length });
+    const withClosed = el("input", { type: "checkbox", disabled: !closed });
+    const names = (list, f) => el("details", {}, el("summary", { text: "이름 보기" }),
+      el("p", { class: "note", style: "margin-top:6px;line-height:1.7", text: list.map(f).join(" · ") || "없음" }));
+    const go = el("button", { class: "btn btn-pri", type: "button", text: "가져오기", onclick: async () => {
+      await busy(go, "가져오는 중…", async () => {
+        try {
+          const x = await api("/api/wehago-clients-import", { ...file, add_new: addNew.checked, include_closed: withClosed.checked });
+          v.remove();
+          banner(x.failed.length ? "warn" : "info", `위하고 수임처 정보를 가져왔습니다 — 있던 수임처 ${x.filled}곳 기본 정보 채움 · 새 수임처 ${x.added}곳 추가`,
+            [x.kind_set ? `개인 · 법인을 처음 정한 곳 ${x.kind_set}곳` : "",
+              x.closed_left ? `해지된 ${x.closed_left}곳은 더하지 않았습니다` : "",
+              x.differ.length ? `개인 · 법인이 위하고와 다른 곳(바꾸지 않음 — 확인): ${x.differ.join(", ")}` : "",
+              ...x.failed.map((t) => "못 한 것: " + t),
+              "가져오기 전 기본 정보는 ~/.kafa 에 client_info.before-wehago-날짜.yaml 로 남겨 두었습니다.",
+              "내려받은 파일(위하고_수임처정보_….json)에는 주민등록번호가 들어 있습니다 — 가져왔으면 지워 주세요."].filter(Boolean));
+          await viewClients();
+        } catch (err) { banner("bad", err.message); }
+      });
+    } });
+    result.replaceChildren(
+      r.stopped || (r.expected && r.read < r.expected) ? el("p", { class: "warnbox", text: `위하고 목록 ${r.expected || "?"}곳 중 ${r.read}곳만 읽었습니다${r.stopped ? "(멈춤)" : ""}. 나머지는 다시 읽어 가져오면 됩니다.` }) : null,
+      el("p", { text: `읽은 수임처 ${r.read}곳${r.expected ? ` (위하고 목록 ${r.expected}곳)` : ""}` +
+        (r.unnamed ? ` · 이름을 못 읽은 ${r.unnamed}곳` : "") + (r.duplicate ? ` · 겹친 ${r.duplicate}곳` : "") }),
+      el("div", {}, el("strong", { text: `kafa 에 있는 수임처 ${r.matched.length}곳` }), el("span", { class: "note", text: " — 기본 정보를 위하고 값으로 채웁니다(위하고에 값이 있는 칸만)" }),
+        names(r.matched, (x) => x.name + (x.how === "사업자번호" && x.wehago !== x.name ? ` (위하고: ${x.wehago})` : ""))),
+      el("div", {}, el("strong", { text: `kafa 에 없는 수임처 ${r.new.length}곳` }), closed ? el("span", { class: "note", text: ` (그중 해지 ${closed}곳)` }) : null,
+        names(r.new, (x) => x.name + (x.closed ? "(해지)" : ""))),
+      el("label", { style: "display:flex;align-items:center;gap:8px" }, addNew, "없는 수임처는 새 수임처로 더하기"),
+      closed ? el("label", { style: "display:flex;align-items:center;gap:8px" }, withClosed, `해지된 ${closed}곳도 더하기`) : null,
+      Object.keys(r.filled).length ? el("p", { class: "note", text: "읽은 칸: " + Object.entries(r.filled).map(([k, n]) => `${k} ${n}`).join(" · ") }) : null,
+      Object.keys(r.unused).length ? el("p", { class: "note", text: "kafa 에 넣을 자리가 없는 칸(가져오지 않음): " + Object.keys(r.unused).join(" · ") }) : null,
+      r.warnings ? el("p", { class: "note", text: `형식이 이상한 값 ${r.warnings}개 — kafa 에 값이 없는 칸에만 넣습니다(상세에서 경고로 보입니다)` }) : null,
+      r.masked ? el("p", { class: "note", text: `위하고가 *** 로 가려 보여 준 값 ${r.masked}개는 가져오지 않습니다` }) : null,
+      r.missed ? el("p", { class: "note", text: `위하고에서 눌렀지만 상세를 못 읽은 ${r.missed}곳은 빠졌습니다 — 다시 읽어 가져오면 됩니다` }) : null,
+      r.ambiguous.length ? el("p", { class: "warnbox", text: `이름이 같은 위하고 수임처가 여럿이라 가져오지 않은 곳(사업자번호를 kafa 에 먼저 넣으면 맞춥니다): ${r.ambiguous.join(", ")}` }) : null,
+      el("p", { class: "warnbox", text: "고른 파일(위하고_수임처정보_….json)에는 주민등록번호가 들어 있습니다 — 가져온 뒤(가져오지 않더라도) 내려받기 폴더에서 지워 주세요." }),
+      el("div", { class: "row" }, go));
+  }
+  const v = veil(el("h2", { text: "위하고에서 수임처 정보 가져오기" }),
+    el("ol", { style: "margin:0;padding-left:20px;line-height:1.8" },
+      el("li", {}, "위하고에서 ", el("strong", { text: "수임처정보 › 수임처관리" }), "를 열고, 왼쪽 목록에서 아무 수임처나 하나 눌러 가운데에 상세가 보이게 합니다."),
+      el("li", {}, "아래 ", el("strong", { text: "콘솔에 붙여넣을 글 복사" }), "를 누르고, 위하고 화면에서 ", el("strong", { text: "F12 › Console" }),
+        "에 붙여넣고 Enter(처음이면 ", el("code", { text: "allow pasting" }), " 을 먼저 치고 Enter). 목록을 차례로 눌러 읽습니다 — 몇 분 걸립니다. 다 읽으면 파일이 내려받기 폴더에 저장됩니다."),
+      el("li", {}, el("strong", { text: "내려받은 파일 고르기" }), "로 그 파일(위하고_수임처정보_….json)을 고릅니다.")),
+    el("p", { class: "note", text: "위하고에서는 목록을 누르기만 합니다(저장 · 수정 단추는 누르지 않음). 읽은 값은 이 PC 에만 저장되고 어디로도 보내지 않습니다." }),
+    el("p", { class: "note", text: "2번을 크롬 확장 클로드(Claude in Chrome)에게 맡기려면 '크롬 확장 클로드에게 시킬 글 복사'를 눌러 확장 대화창에 붙여넣으세요. 다만 확장은 화면을 찍어 보므로 화면에 보이는 이름 · 번호가 클로드에게 갈 수 있습니다." }),
+    el("div", { class: "row", style: "justify-content:flex-start" }, copyBtn, promptBtn, pickBtn, input),
+    result,
+    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() })));
 }
 function newClientDialog() {
   const nm = el("input", { type: "text", class: "big-in", placeholder: "수임처 이름 (위하고에 등록된 이름 그대로)", "aria-label": "수임처 이름" });
@@ -1846,18 +1946,135 @@ async function viewDapji() {
   for (const r of S.rows) if (r.problem && !S.errs.has(r.key)) S.errs.set(r.key, Object.assign({ key: r.key }, r.problem));
   if (S.client && !S.clients.some((c) => c.name === S.client)) S.client = "";
   $("acctlist").replaceChildren(...S.accounts.map((a) => el("option", { value: a })));
-  for (const dl of document.querySelectorAll("datalist.acct-dl")) dl.remove();
   S.acctLists = {};
-  Object.entries(d.client_accounts || {}).forEach(([client, names], i) => {
-    S.acctLists[client] = { id: "acctlist-" + i, names };
-    document.body.append(el("datalist", { id: "acctlist-" + i, class: "acct-dl" }, names.map((a) => el("option", { value: a }))));
-  });
+  for (const [client, names] of Object.entries(d.client_accounts || {})) S.acctLists[client] = { names };
   renderDapji();
   if (S.pgInfo.running) pgReviewPoll();             // 대행사 조회 화면에서 시작한 조회도 끝나면 메모를 다시 읽는다
 }
 // 그 건의 수임처가 계정표를 따로 가졌으면 그 목록, 아니면 기본 목록
-function listFor(client) { const l = (S.acctLists || {})[client]; return l ? l.id : "acctlist"; }
 function namesFor(client) { const l = (S.acctLists || {})[client]; return l ? l.names : S.accounts; }
+// 확정 계정 찾기 — [{code, name, rank}] (rank = 이 사무실이 많이 쓴 순서). 수임처 계정표가 있으면 그것으로
+const _acctEntries = new WeakMap();
+function acctEntries(client) {
+  const codes = (S.clientCodes || {})[client] || S.codes || {};
+  let hit = _acctEntries.get(codes);
+  if (!hit) {
+    const order = new Map(namesFor(client).map((n, i) => [n, i]));
+    hit = Object.entries(codes).map(([code, name]) => ({ code, name, rank: order.has(name) ? order.get(name) : 1e6 }));
+    _acctEntries.set(codes, hit);
+  }
+  return hit;
+}
+const bare = (s) => String(s || "").replace(/\s+/g, "");
+const unprefixed = (s) => bare(s).replace(/^\([^)]*\)/, "");
+// 숫자만 치면 코드가 그 숫자로 시작하는 계정(코드 순), 글자면 이름에 그 말이 든 계정(앞머리에 맞는 것 먼저, 그다음 많이 쓴 순)
+function acctMatches(client, text) {
+  const q = bare(text);
+  const all = acctEntries(client);
+  if (!q) return [...all].sort((a, b) => a.rank - b.rank || a.code.localeCompare(b.code, "ko", { numeric: true }));
+  if (/^\d+$/.test(q)) return all.filter((a) => a.code.startsWith(q)).sort((a, b) => a.code.localeCompare(b.code, "ko", { numeric: true }));
+  const out = [];
+  for (const a of all) {
+    const full = bare(a.name), core = unprefixed(a.name);
+    const head = core.startsWith(q) || full.startsWith(q);
+    if (head || full.includes(q)) out.push({ a, head });
+  }
+  return out.sort((x, y) => (y.head - x.head) || x.a.rank - y.a.rank).map((x) => x.a);
+}
+const AC_MAX = 120;
+function acPop() {
+  let pop = $("acpop");
+  if (!pop) {
+    pop = el("div", { id: "acpop", class: "acpop", role: "listbox", hidden: true, "aria-label": "계정 목록" });
+    pop.addEventListener("mousedown", (e) => e.preventDefault());       // 칸의 포커스를 지킨다
+    document.body.append(pop);
+    window.addEventListener("scroll", (e) => { if (!pop.hidden && !pop.contains(e.target)) acClose(); }, true);
+    window.addEventListener("resize", () => acClose());
+  }
+  return pop;
+}
+function acClose() { const pop = $("acpop"); if (pop && !pop.hidden) { pop.hidden = true; pop.replaceChildren(); pop._input = null; } }
+function acMark(text, q) {
+  // 맞은 부분만 굵게 — 숫자는 코드 앞자리, 글자는 이름 안에서
+  if (!q) return [text];
+  const i = text.indexOf(q);
+  if (i < 0) return [text];
+  return [text.slice(0, i), el("b", { text: text.slice(i, i + q.length) }), text.slice(i + q.length)];
+}
+function acOpen(input, client) {
+  const pop = acPop();
+  const q = bare(input.value);
+  const hits = acctMatches(client, input.value);
+  const digits = /^\d+$/.test(q);
+  pop._input = input; pop._hits = hits; pop._active = -1;
+  input.setAttribute("aria-expanded", "true");
+  const items = hits.slice(0, AC_MAX).map((a, i) => el("div", { class: "ao", role: "option", id: "ao-" + i, "aria-selected": "false",
+    onclick: () => acChoose(input, a) },
+    el("span", { class: "ac" }, digits ? acMark(a.code, q) : a.code), el("span", { class: "an" }, digits ? a.name : acMark(a.name, q))));
+  pop.replaceChildren(...(items.length ? items : [el("div", { class: "anone", text: digits ? `코드가 ${q}(으)로 시작하는 계정이 없습니다` : "맞는 계정이 없습니다 — F2 코드도움" })]),
+    ...(hits.length > AC_MAX ? [el("div", { class: "amore", text: `${hits.length}개 중 ${AC_MAX}개 — 더 치면 좁혀집니다` })] : []));
+  pop.hidden = false;
+  const r = input.getBoundingClientRect();
+  const w = Math.min(Math.max(r.width, 260), 420);
+  pop.style.width = w + "px";
+  pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + "px";
+  const below = window.innerHeight - r.bottom - 8, h = Math.min(pop.scrollHeight, 262);
+  if (below < h && r.top > below) { pop.style.top = ""; pop.style.bottom = (window.innerHeight - r.top + 3) + "px"; }
+  else { pop.style.bottom = ""; pop.style.top = (r.bottom + 3) + "px"; }
+  pop.scrollTop = 0;
+}
+function acMove(step) {
+  const pop = $("acpop");
+  const opts = pop.querySelectorAll(".ao");
+  if (!opts.length) return;
+  pop._active = Math.max(0, Math.min(opts.length - 1, pop._active + step));
+  opts.forEach((o, i) => o.setAttribute("aria-selected", String(i === pop._active)));
+  opts[pop._active].scrollIntoView({ block: "nearest" });
+  pop._input.setAttribute("aria-activedescendant", opts[pop._active].id);
+}
+function acChoose(input, a) {
+  input.value = a.name;
+  acClose();
+  input.removeAttribute("aria-activedescendant");
+  input.setAttribute("aria-expanded", "false");
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  input.focus();
+}
+function acctFind(input, client) {
+  // 확정 계정 칸: 치는 대로 아래에 목록(코드 · 이름). ↑↓ 로 고르고 Enter(또는 누르기)로 넣는다.
+  // 목록에서 고르지 않은 Enter 는 예전 그대로(코드 세 자리 + Enter → 다음 줄 · 확정). 목록이 닫혀 있으면 ↑↓ 는 건 이동 그대로.
+  input.setAttribute("autocomplete", "off");
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-controls", "acpop");
+  input.setAttribute("aria-expanded", "false");
+  const open = () => $("acpop") && !$("acpop").hidden && $("acpop")._input === input;
+  input.addEventListener("input", () => { if (bare(input.value)) acOpen(input, client); else acClose(); });
+  input.addEventListener("mousedown", () => { if (document.activeElement === input && !input.disabled) setTimeout(() => open() ? acClose() : acOpen(input, client)); });
+  input.addEventListener("blur", () => { if (open()) acClose(); input.setAttribute("aria-expanded", "false"); });
+  input.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (!open()) {
+      if (e.key === "ArrowDown" && e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); acOpen(input, client); }
+      return;
+    }
+    const pop = $("acpop");
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); e.stopImmediatePropagation();
+      acMove(e.key === "ArrowDown" ? 1 : -1);
+    } else if (e.key === "Enter") {
+      if (pop._active >= 0) { e.preventDefault(); e.stopImmediatePropagation(); acChoose(input, pop._hits[pop._active]); return; }
+      // 고르지 않았는데 맞는 게 딱 하나면 그것으로 — 그다음은 칸의 Enter 그대로(다음 줄 · 확정)
+      if (pop._hits.length === 1 && !nameOfCode(client, input.value)) input.value = pop._hits[0].name;
+      acClose();
+    } else if (e.key === "Escape") {
+      e.preventDefault(); e.stopImmediatePropagation(); acClose();
+    } else if (e.key === "Tab") {
+      acClose();
+    }
+  }, true);
+  return input;
+}
 // 확정 계정 칸에 코드(세 자리 숫자)를 치면 그 수임처 계정표의 이름으로 — 없는 코드면 null
 function nameOfCode(client, text) {
   const t = String(text || "").trim();
@@ -2136,8 +2353,8 @@ function rowEl(r) {
   const tr = el("tr", { class: (S.sel === r.key ? "sel" : "") + (err ? " bad" : ""), "data-key": r.key,
     onclick: (e) => { if (e.target.closest("input,select")) return; select(r.key); } });
   const acct = el("input", { class: "acct" + (!r.chosen && !r.exclude ? " empty" : "") + (err && err.field === "chosen" ? " err" : ""),
-    list: listFor(r.client), value: r.exclude ? "" : r.chosen, placeholder: r.exclude ? "업로드 제외" : "계정 고르기", disabled: r.exclude,
-    "aria-label": `${r.vendor} 확정 계정 (코드 + Enter · F2 코드도움)`, title: err ? err.message : "계정 이름이나 코드(예: 830)를 치고 Enter — 다음 줄로. F2 코드도움",
+    value: r.exclude ? "" : r.chosen, placeholder: r.exclude ? "업로드 제외" : "계정 고르기", disabled: r.exclude,
+    "aria-label": `${r.vendor} 확정 계정 (코드 + Enter · F2 코드도움)`, title: err ? err.message : "계정 이름 일부나 코드(5 · 52 · 830)를 치면 목록 — Enter 로 다음 줄. F2 코드도움",
     onfocus: () => select(r.key, true), onchange: (e) => {
       const name = nameOfCode(r.client, e.target.value);
       if (name) e.target.value = name;
@@ -2154,7 +2371,7 @@ function rowEl(r) {
       e.target.dispatchEvent(new Event("change"));               // 이름으로 바꾸고 저장
       nextAcct(e.target);
     } });
-  withCodeHelp(acct, r.client);
+  withCodeHelp(acctFind(acct, r.client), r.client);
   const typeSel = S.hasType ? el("select", { class: "ty" + (r.type_chosen && r.type_chosen !== r.type_suggested ? " chg" : ""),
     "aria-label": `${r.vendor} 확정 유형`, onfocus: () => select(r.key, true), onchange: (e) => setField(r, "type_chosen", e.target.value) },
     el("option", { value: "", text: "—" }), S.types.map((t) => el("option", { value: t, text: t, selected: r.type_chosen === t }))) : null;
@@ -2178,7 +2395,7 @@ function detailPane() {
   if (!r) { box.append(el("p", { style: "margin:0;color:var(--fg3)", text: "표에서 한 건을 누르면 여기서 자세히 보고 확정할 수 있습니다." }), keys()); return box; }
   const same = S.rows.filter((x) => x.client === r.client && x.vendor === r.vendor && x.key !== r.key);
   const tag = el("span", { class: SRC[r.source] || "badge b-mute", text: SRC_NAME[r.source] || r.source, title: (CONF_NA[r.source] || [])[1] || "" });
-  const acct = el("input", { id: "d-acct", class: "big-in", list: listFor(r.client), value: r.exclude ? "" : r.chosen, placeholder: "계정 고르기", disabled: r.exclude });
+  const acct = acctFind(el("input", { id: "d-acct", class: "big-in", value: r.exclude ? "" : r.chosen, placeholder: "계정 고르기 — 코드(5 · 52 · 830)나 이름 일부", disabled: r.exclude }), r.client);
   let ty = r.type_chosen;
   const seg = S.hasType ? el("div", { class: "seg", role: "group", "aria-label": "확정 유형" },
     S.types.map((t) => el("button", { type: "button", "aria-pressed": String(ty === t), "data-t": t,
@@ -2462,7 +2679,7 @@ function bulkSet(rows, field) {
   const confirmed = targets.filter((r) => S.reviewed.has(r.key)).length;
   let picked = "";
   const one = new Set(targets.map((r) => r.client)).size === 1 ? targets[0].client : "";
-  const input = acctMode ? el("input", { id: "bulk-acct", class: "big-in", list: listFor(one), placeholder: "계정 고르기 (이름 일부도 됩니다)" }) : null;
+  const input = acctMode ? acctFind(el("input", { id: "bulk-acct", class: "big-in", placeholder: "계정 고르기 — 코드(5 · 52 · 830)나 이름 일부" }), one) : null;
   const seg = acctMode ? null : el("div", { class: "seg", role: "group", "aria-label": "바꿀 확정 유형" },
     S.types.map((t) => el("button", { type: "button", "aria-pressed": "false", "data-t": t, onclick: () => {
       picked = t; for (const b of seg.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.t === t)); } }, t)));

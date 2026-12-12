@@ -474,6 +474,82 @@ def import_survey(ctx, filename: str, data_b64: str) -> dict:
             "issues": len(issues)}
 
 
+# ── 위하고 수임처관리에서 가져오기 ──
+
+def wehago_clients_script(ctx) -> dict:
+    """위하고 화면 F12 › Console 에 붙여넣을 조각 — 목록을 차례로 눌러 상세 칸을 읽고 파일로 내려받는다(kafa/wehago_clients.py)."""
+    from kafa.screen import wehago_clients
+    return {"script": wehago_clients.script(ctx.config_dir), "prompt": wehago_clients.prompt(ctx.config_dir)}
+
+
+def _wehago_plan(ctx, filename: str, data_b64: str):
+    from kafa.screen import wehago_clients
+    if Path(str(filename or "")).suffix.lower() != ".json":
+        raise ActionError("위하고에서 내려받은 파일(위하고_수임처정보_….json)을 골라 주세요.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+        data = wehago_clients.parse(raw)
+    except (ValueError, TypeError) as e:
+        raise ActionError(str(e) if isinstance(e, wehago_clients.ImportError_) else "파일을 읽지 못했습니다.") from e
+    known = {c["name"]: c.get("bizno", "") for c in clients_overview(ctx)}
+    return wehago_clients.plan(data, known, config_dir=ctx.config_dir)
+
+
+def wehago_clients_preview(ctx, filename: str, data_b64: str) -> dict:
+    from kafa.screen import wehago_clients
+    return {"ok": True, **wehago_clients.summary(_wehago_plan(ctx, filename, data_b64))}
+
+
+def wehago_clients_import(ctx, filename: str, data_b64: str, *, add_new: bool = True,
+                          include_closed: bool = False) -> dict:
+    """kafa 에 있는 수임처는 기본 정보를 채우고(위하고 값이 있는 칸만 바꾼다), 없는 곳은 새 수임처로 더한다(고르면).
+    개인 · 법인(처리에 쓰인다)은 아직 정하지 않은 수임처에만 넣고, 이미 정한 값과 다르면 알리기만 한다."""
+    from kafa.client_info import get, info_path, save
+    p = _wehago_plan(ctx, filename, data_b64)
+    src = info_path()
+    if src.exists():                                       # 가져오기 전 기본 정보 — 잘못 덮었을 때 되돌릴 수 있게(이 PC 에만)
+        bak = src.with_name(f"client_info.before-wehago-{datetime.now().strftime('%Y%m%d-%H%M%S')}.yaml")
+        shutil.copy2(src, bak)
+        try:
+            os.chmod(bak, 0o600)
+        except OSError:
+            pass
+    _, _, profiles = _client_store()
+    filled, added, closed_left, kind_set = 0, 0, 0, 0
+    differ: list[str] = []
+    failed: list[str] = []
+    for e in p.matched:
+        if e.fields:
+            have = get(e.match)
+            # 형식이 이상한 위하고 값은 kafa 에 값이 없을 때만 넣는다
+            save(e.match, {**have, **{k: v for k, v in e.fields.items() if not (k in e.shaky and have.get(k))}})
+            filled += 1
+        cur = (profiles.get(e.match) or {}).get("client_type")
+        if e.kind and not cur:
+            try:
+                client_save(ctx, e.match, {"client_type": e.kind})
+                kind_set += 1
+            except ActionError as err:
+                failed.append(f"{e.match}: 개인 · 법인을 넣지 못함({err})")
+        elif e.kind and cur != e.kind:
+            differ.append(e.match)
+    if add_new:
+        for e in p.new:
+            if e.closed and not include_closed:
+                closed_left += 1
+                continue
+            try:
+                client_save(ctx, e.wehago_name, {"client_type": e.kind} if e.kind else {}, new=True)
+            except ActionError as err:
+                failed.append(f"{e.wehago_name}: {err}")
+                continue
+            if e.fields:
+                save(e.wehago_name, e.fields)
+            added += 1
+    return {"ok": True, "filled": filled, "added": added, "kind_set": kind_set, "closed_left": closed_left,
+            "not_added": 0 if add_new else len(p.new), "differ": differ, "failed": failed}
+
+
 # ── 대행사 조회 · 카드번호 ──
 
 def _card_counts() -> dict:

@@ -90,6 +90,7 @@ class ClassifiedRow:
 
     skipped: bool = False             # 중복전표 등 스킵
     skip_reason: str = ""
+    reference: bool = False           # 이미 위하고에서 전표확정한 행 — 올리지 않고 참고로만(skipped 와 함께 켜진다)
     is_reversal: bool = False         # 환불/취소(음수)로 방향 반전 대상
     reversal_applied: bool = False    # 실제 차·대변 swap 적용 완료 여부(중복 방지)
     needs_review: bool = False        # review 플래그(담당자 확인)
@@ -99,6 +100,12 @@ class ClassifiedRow:
 
     # 추적용 원본 입력(리포트에서만 사용; LLM 컨텍스트로 보내지 않음)
     source: Optional[InputRow] = None
+
+    @property
+    def dropped(self) -> bool:
+        """버린 행(중복 · 담당자 제외 …). 참고 행(전표확정)은 업로드에서만 빠질 뿐 그 달의 진짜 거래라
+        처리 이력 · 부가세 집계 · 증빙 점검에는 든다."""
+        return self.skipped and not self.reference
 
     def add_rule(self, rule_id: str) -> None:
         if rule_id and rule_id not in self.판정근거:

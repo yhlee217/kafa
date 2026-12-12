@@ -15,6 +15,8 @@ _RULES = {
     "DED-002": lambda r: f"국세청 컬럼('{r.source.국세청}')을 따라 공제여부 판정",
     "DED-003": lambda r: "업종/품명 키워드로 비영업용 승용차·접대성 의심 → 검토",
     "DED-004": lambda r: "국세청 값 미상 → 공제 기본",
+    "DED-007": lambda r: "접대비 계정 → 불공제(유형 일반)",
+    "DED-008": lambda r: "세액 없음(간이과세자 등) → 불공제(유형 일반)",
     "ACC-001": lambda r: f"계정명 '{r.source.차변계정}' → 코드 매핑(정확)",
     "ACC-002": lambda r: f"계정명 '{r.source.차변계정}' → 코드 매핑(표기 정규화)",
     "ACC-099": lambda r: f"계정명 '{r.source.차변계정}' 미매핑 → 담당자 확인",
@@ -26,6 +28,7 @@ _RULES = {
     "DEEM-090": lambda r: "고객사 음식점 여부 미확정 → 의제 후보(검토)",
     "NEG-001": lambda r: "음수(환불/취소) → 차·대변 방향 반전",
     "SKIP-001": lambda r: f"전표상태 '{r.skip_reason}' → 스킵",
+    "REF-001": lambda r: "위하고에서 이미 전표확정한 건 → 올리지 않고 참고로만(처리 이력 · 추천 재료)",
     "RECO-001": lambda r: None,   # 추천근거로 대체
     "CLIENT-MEAL": lambda r: "이 수임처는 식대를 따로 처리(담당자 지정) → 복리후생비 대신 그 계정",
 }

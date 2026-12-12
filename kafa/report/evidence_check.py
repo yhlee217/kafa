@@ -55,7 +55,7 @@ def build_evidence_check(rows: list[ClassifiedRow], *, mask: bool = True) -> Evi
         s = r.source
         date, desc, amount, vendor = row_identifier(r, mask=mask)
 
-        if r.skipped:
+        if r.dropped:
             if (r.skip_reason or "").strip() == "중복전표":
                 rep.flags.append(RiskFlag(CAT_중복, date, desc, amount, vendor,
                                           "위하고 중복전표 — 재반영 방지로 제외"))

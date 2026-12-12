@@ -31,6 +31,7 @@ kafa/
     models.py         InputRow / ClassifiedRow / Verdict / Deduct
     vat_type.py       1.1 유형 라벨↔코드, 도출
     deductibility.py  1.3 불공제 — 계정(접대비→불공제) > 담당자가 정한 유형(카과/일반) > 국세청 / 자동 / 검토
+                      세액 없는 카과 행 → 불공제·일반(간이과세자 등, DED-008 apply_no_vat_rule — 처리 마지막에)
     type_policy.py    유형 기준표(계정 × 수임처 속성 × 세액) — 담당자 확인 전이라 config 에서 꺼 둠
     accounts.py       1.7 계정명→코드 ((제)/(판) 접두 정규화)
     counterparty.py   1.2 대변(법인 미지급비용 262 / 개인 인출금 338 — 2026-11 확정)
@@ -65,6 +66,8 @@ kafa/
                       config_loader.using_client(수임처) 안에서 load_account_codes · load_credit_side_codes 가 기본표에 겹친다
   client_info.py      수임처 기본 정보(사업자번호 · 대표자 · 주민번호 · 주소 · 연락처 · 세무서 · 수임 여부) — ~/.kafa/client_info.yaml(0600).
                       화면만 읽는다(처리 · 추천 · 클로드는 안 읽음). 주민번호는 상세에서 가림
+                      위하고 수임처관리에서 한꺼번에: screen/wehago_export.js(위하고 화면 콘솔에서 목록을 눌러 읽고 파일로) →
+                      screen/wehago_clients.py(맞춰 보고 채움, 칸 이름 config/fetch/wehago_clients.yaml)
   office.py           사무실 이름(보내는 사람) — ~/.kafa/office.yaml(레포 밖). 수임처에 보내는 글 · 자료요청서에만 쓴다
   progress.py         홈의 수임처 진행표(그 달 단계 · '위하고 올림' 표시 _내부/progress.json) · 다가오는 신고(config/calendar.yaml)
   run_cli.py          kafa-run — 수집→속성→처리를 한 명령으로(설정은 ~/.kafa/run.json)
@@ -93,6 +96,7 @@ kafa/
                       type_check.py: 유형 기준표를 담당자가 정한 행과 맞춰 보기(건수만)
   store/              베이스 데이터 SQLite 누적(VoucherStore, 멱등 upsert) — 로컬 단일 원본.
                       행마다 확정출처(담당자 전표 검토/전표확정/위하고 자동/추천) — 받은 자료는 대부분 위하고 자동 분류.
+                      받은 자료의 '전표확정' 행은 참고 행(REF-001) — 업로드본 · 전표 검토에서 빠지고 이력에는 정상 행으로 쌓인다
                       backfill.py: 보관함 원본으로 기존 행의 전표상태·확정출처 되살리기
   pipeline/           inbox 일괄 처리(runner)·폴더 감시(watch)·알림(notify)·진행 보드(summary) + CLI(kafa-pipeline/kafa-watch/kafa-board)
                       ask.py: 처리 전 '물을 것' 정리(처리와 같은 준비로 분류만) → 질문지
@@ -183,8 +187,9 @@ Claude Desktop: `claude_desktop_config.json` 에 `{"mcpServers":{"kafa":{"comman
    정해짐, 2026-11-26 담당자 통화). 개인 업무무관 건은 인출금·유형 일반으로 올린다(빼지 않는다).
 2. ✅ 봉사료 — 담당자 확인: 접대성 경비 → 불공제(DED-005). 단 '비과세=봉사료' 동일성은
    미확인이라 검토 플래그 유지(`service_charge.confirmed_identity`).
-3. ⏸️ 간이과세자 자동 불공제 식별자 — 실샘플 확인 결과 '구분'은 법인/일반뿐이라 **식별 불가**.
-   담당자: 간이과세자도 세액이 있으면 공제 가능, 없으면 불가(2026-11-26) — 규칙화는 다음 결정
+3. ✅ 간이과세자 — '구분'은 법인/일반뿐이라 식별은 불가. 담당자: 간이과세자도 세액이 있으면 공제 가능,
+   없으면 불가(2026-11-26) → **행의 세액으로 가른다**(DED-008: 세액 0 · 금액 맞는 카과 행 → 불공제 · 일반,
+   담당자가 정한 행 · 카면 · 카영 제외, 음식점은 확인 표시)
 4. ⏸️ 카면(58) 실제 처리·식당 의제 검증 — 실샘플에 면세 행 없음. 의제 율은 매출 규모별이라
    신고 단계 이관(설계 확인됨)
 5. ✅ 계정과목 코드표 — 위하고 SmartA 추출본(정본)에서 **388종 + 차대구분** 확보

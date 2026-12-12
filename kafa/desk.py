@@ -525,6 +525,7 @@ class PrepareReport:
     claude_notes: list = field(default_factory=list)
     sheet: Path | None = None
     dup_skipped: int = 0       # 이미 업로드본을 만들었거나 다른 파일과 겹쳐서 전표 검토에서 뺀 행
+    reference: int = 0         # 이미 위하고에서 전표확정한 행 — 참고로만 읽고 전표 검토 · 업로드본에서 뺐다
 
 
 def prepare(base=None, *, config_dir: str | None = None) -> PrepareReport:
@@ -540,6 +541,7 @@ def prepare(base=None, *, config_dir: str | None = None) -> PrepareReport:
     def on_file(file_rel, ctx, classified):
         from kafa.dup_guard import SKIP_REASON
         rep.dup_skipped += sum(1 for c in classified if c.skip_reason == SKIP_REASON)
+        rep.reference += sum(1 for c in classified if c.reference)
         # 계정 이름은 그 수임처 계정표로(처리하기가 그 수임처를 처리 중일 때 불린다)
         names = names_of.setdefault(ctx.client, _names(config_dir))
         for c in classified:

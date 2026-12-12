@@ -13,13 +13,14 @@ from pathlib import Path
 from kafa.agent.recon import VendorBaseline
 from kafa.config_loader import load_credit_side_codes
 from kafa.dup_guard import SKIP_REASON, DupGuard, make_key
-from kafa.rules.deductibility import apply_account_rule
+from kafa.rules.deductibility import apply_account_rule, apply_no_vat_rule
 from kafa.recommend.host_picks import HINT_PREFIX
 from kafa.recommend.recommender import Recommender, SeedRecommender
 from kafa.recommend.seed import SeedIndex, build_seed_from_inputrows
 from kafa.rules.engine import classify_row, finalize_reversal
 from kafa.rules.models import InputRow, Verdict
 from kafa.rules.type_policy import apply_type_policy
+from kafa.store.db import REFERENCE_REASON, RULE_REFERENCE, reference_statuses
 
 
 def _needs_welfare_review(profile: dict | None, code, config_dir) -> bool:
@@ -106,6 +107,7 @@ def classify_rows(rows: list[InputRow], *,
     classified = []
     skipped = 0
     in_batch: dict[str, int] = {}
+    reference = reference_statuses(config_dir)
     for row in rows:
         # 유형 추천 — 아직 처리 전인 행의 유형을 같은 가맹점 이력으로 채운다. 공제 여부는
         # 유형이 가르므로(담당자 확인 2026-11-23) 분류 전에 바꿔야 공제 판정이 따라온다.
@@ -124,6 +126,13 @@ def classify_rows(rows: list[InputRow], *,
         if type_hint:
             c.add_rule(RULE_TYPE_HIST)
         if c.skipped:                       # 1.8 중복전표 등 — 집계용으로 보존
+            skipped += 1
+            classified.append(c)
+            continue
+        if (row.전표상태 or "").strip() in reference:
+            # 이미 위하고에서 전표확정한 행 — 다시 올리지 않고 참고로만(처리 이력 · 추천 재료로는 쓴다)
+            c.skipped, c.reference, c.skip_reason = True, True, REFERENCE_REASON
+            c.add_rule(RULE_REFERENCE)
             skipped += 1
             classified.append(c)
             continue
@@ -178,6 +187,9 @@ def classify_rows(rows: list[InputRow], *,
             note = (f"유형 {type_hint.label}: 같은 가맹점 이력({type_hint.basis}) "
                     f"{type_hint.support}건 중 {type_hint.share:.0%}")
             c.추천근거 = f"{c.추천근거} · {note}" if c.추천근거 else note
+        # 세액이 없는 카과 행 → 불공제 · 유형 일반(간이과세자 등 — 담당자 확인). 위의 유형이 다 정해진 뒤에 —
+        # 근거 문장도 이력 다음에 붙어 마지막 말이 최종 유형이 된다.
+        apply_no_vat_rule(c, profile, config_dir=config_dir)
         finalize_reversal(c)
         classified.append(c)
 

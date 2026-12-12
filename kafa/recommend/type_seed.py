@@ -87,10 +87,12 @@ def _processed(row) -> bool:
 
 
 def build_type_index_from_inputrows(rows: Iterable) -> TypeIndex:
-    """이번 파일의 처리된 행에서 배운다(자가 시딩)."""
+    """이번 파일의 처리된 행에서 배운다(자가 시딩). 세액 없는 행은 빼고 — 그 유형은 가맹점이 아니라
+    그 건의 세액이 정한다(DED-008, kafa/rules/deductibility.py)."""
+    from kafa.rules.deductibility import no_vat_row
     idx = TypeIndex()
     for r in rows:
-        if _processed(r):
+        if _processed(r) and not no_vat_row(r):
             idx.add(r.거래처, r.사업자등록번호, r.유형)
     return idx
 

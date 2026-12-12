@@ -49,7 +49,7 @@ def _sum_mismatch(rows: list[ClassifiedRow], tol: Decimal) -> int:
     """합계 검산 — EvidenceReport 에 없는 유일 항목. 스킵 행 제외, tol 허용."""
     bad = 0
     for r in rows:
-        if r.skipped or r.source is None:
+        if r.dropped or r.source is None:
             continue
         s = r.source
         diff = Decimal(s.공급가액) + Decimal(s.세액) + Decimal(s.비과세) - Decimal(s.합계)
