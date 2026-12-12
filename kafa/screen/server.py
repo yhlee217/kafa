@@ -288,7 +288,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None) -> dict:
             rep.kept = max(rep.kept, first.kept)
     return {"ok": not rep.failures, "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
-            "questions": rep.questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped,
+            "questions": rep.questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
             "failures": [{"file": k, "why": str(v)} for k, v in rep.failures.items()]}
 
 

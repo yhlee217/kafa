@@ -94,6 +94,7 @@ kafa/
                       type_check.py: 유형 기준표를 담당자가 정한 행과 맞춰 보기(건수만)
   store/              베이스 데이터 SQLite 누적(VoucherStore, 멱등 upsert) — 로컬 단일 원본.
                       행마다 확정출처(담당자 전표 검토/전표확정/위하고 자동/추천) — 받은 자료는 대부분 위하고 자동 분류.
+                      받은 자료의 '전표확정' 행은 참고 행(REF-001) — 업로드본 · 전표 검토에서 빠지고 이력에는 정상 행으로 쌓인다
                       backfill.py: 보관함 원본으로 기존 행의 전표상태·확정출처 되살리기
   pipeline/           inbox 일괄 처리(runner)·폴더 감시(watch)·알림(notify)·진행 보드(summary) + CLI(kafa-pipeline/kafa-watch/kafa-board)
                       ask.py: 처리 전 '물을 것' 정리(처리와 같은 준비로 분류만) → 질문지

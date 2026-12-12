@@ -675,6 +675,7 @@ async function doPrepare(btn) {
       if (r.ai_filled) items.push(`클로드 답으로 채운 건 ${r.ai_filled}건`);
       if (r.kept) items.push(`이미 고치신 칸 ${r.kept}건은 그대로 두었습니다`);
       if (r.dup_skipped) items.push(`이미 업로드본을 만들었거나 다른 파일과 겹치는 거래 ${r.dup_skipped}건은 한 번만 두고 뺐습니다`);
+      if (r.reference) items.push(`위하고에서 이미 전표확정한 ${r.reference}건은 참고로만 읽었습니다(전표 검토 · 업로드본에서 빼고, 계정 · 유형 추천에는 씁니다)`);
       if (r.auto && r.auto.error) items.push("클로드 자동 묻기를 못 했습니다: " + r.auto.error);
       else if (r.auto) items.push(r.auto.line);
       for (const n of r.claude_notes || []) items.push("클로드 답 반영: " + n);

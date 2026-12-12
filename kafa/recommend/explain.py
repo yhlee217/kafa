@@ -28,6 +28,7 @@ _RULES = {
     "DEEM-090": lambda r: "고객사 음식점 여부 미확정 → 의제 후보(검토)",
     "NEG-001": lambda r: "음수(환불/취소) → 차·대변 방향 반전",
     "SKIP-001": lambda r: f"전표상태 '{r.skip_reason}' → 스킵",
+    "REF-001": lambda r: "위하고에서 이미 전표확정한 건 → 올리지 않고 참고로만(처리 이력 · 추천 재료)",
     "RECO-001": lambda r: None,   # 추천근거로 대체
     "CLIENT-MEAL": lambda r: "이 수임처는 식대를 따로 처리(담당자 지정) → 복리후생비 대신 그 계정",
 }

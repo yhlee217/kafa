@@ -127,9 +127,22 @@ def status_settings(config_dir: str | None = None) -> tuple[frozenset[str], str]
             str(cfg.get("desk_status") or "담당자확정"))
 
 
+REFERENCE_REASON = "전표확정(참고)"   # 대사 · 리포트의 스킵 사유
+RULE_REFERENCE = "REF-001"
+
+
+def reference_statuses(config_dir: str | None = None) -> frozenset[str]:
+    """참고로만 읽을 위하고 전표상태 — 이미 전표확정(전송)한 행. config `confirm_source.reference_confirmed`."""
+    from kafa.config_loader import load_rules
+    cfg = load_rules(config_dir).get("confirm_source") or {}
+    if not cfg.get("reference_confirmed", True):
+        return frozenset()
+    return status_settings(config_dir)[0]
+
+
 def confirm_source(c: ClassifiedRow, config_dir: str | None = None) -> str:
-    """이 행의 계정을 누가 정했나. 계정이 없거나 스킵이면 빈 문자열."""
-    if c.skipped or c.차변계정코드 is None:
+    """이 행의 계정을 누가 정했나. 계정이 없거나 버린 행(참고 행은 아님)이면 빈 문자열."""
+    if c.dropped or c.차변계정코드 is None:
         return ""
     s = c.source
     status = (s.전표상태 or "").strip() if s is not None else ""
@@ -161,7 +174,7 @@ def _to_row(client_id: str, period: str, c: ClassifiedRow, source_file: str) -> 
         str(s.합계) if s else "0",
         c.유형코드, c.차변계정코드, c.대변계정코드,
         공제, 판정, c.신뢰도, c.추천근거,
-        1 if c.skipped else 0, c.skip_reason or "",
+        1 if c.dropped else 0, c.skip_reason if c.dropped else "",   # 참고 행(전표확정)은 처리 이력에 정상 행으로
         source_file,
         (s.전표상태 or "").strip() if s else "",
         confirm_source(c),
@@ -225,7 +238,7 @@ class VoucherStore:
                                      (key, *_to_row(client_id, period, c, source_file)))
             if cur.rowcount == 1:
                 res.inserted += 1
-            elif not c.skipped and self._is_stored_as_skipped(key):
+            elif not c.dropped and self._is_stored_as_skipped(key):
                 # first-wins 는 '좋은 분류를 지키려는' 규칙이다. 스킵된 행이 정상 행을
                 # 가리는 건 그 취지에 어긋나므로, 이 방향으로만 덮어쓴다.
                 self._conn.execute(
