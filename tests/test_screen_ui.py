@@ -812,6 +812,53 @@ def test_wehago_console_script_never_presses_buttons(browser, tmp_path):
     page.close()
 
 
+def test_wehago_console_script_reads_two_fields_per_row(browser, tmp_path):
+    """위하고처럼 한 줄에 칸이 둘(사업자등록번호 | 값 | 법인등록번호 | 값)이고, 건수가 따로 칸에 있어도(<b>12</b>건의 …)."""
+    from kafa.screen import wehago_clients as wc
+    items = "".join(f'<li class="it"><a href="#"><span>가상상사{i}</span></a></li>' for i in range(12))
+    html = f"""<html><body style="margin:0;display:flex"><div style="width:260px"><p><b>12</b>건의 수임기업이 조회되었습니다.</p>
+<ul class="lst">{items}</ul></div><div style="flex:1"><div class="grid" id="detail"></div></div>
+<script>
+const show = (i) => {{ document.getElementById('detail').innerHTML = `
+<div class="r"><div class="th"><span>사업자등록번호</span></div><div class="td"><div class="w"><input value="${{100 + i}}-22-${{10000 + i}}"></div></div>
+<div class="th"><span>법인등록번호</span></div><div class="td"><input value="110111-12345${{String(i).padStart(2, '0')}}"></div></div>
+<div class="r"><div class="th"><span>대표자명</span></div><div class="td"><span class="v">대표${{i}}</span></div>
+<div class="th"><span>업태</span></div><div class="td"><span class="v">도소매</span></div></div>`; }};
+document.querySelectorAll('.it').forEach((it, i) => it.addEventListener('click', () => setTimeout(() => show(i), 60)));
+show(0);
+</script></body></html>"""
+    page = browser.new_page(viewport={"width": 1200, "height": 700})
+    page.set_content(html)
+    with page.expect_download(timeout=60000) as dl:
+        page.evaluate(wc.script())
+    path = tmp_path / "w.json"
+    dl.value.save_as(path)
+    data = wc.parse(path.read_bytes())
+    assert data["expected"] == 12 and data["read"] == 12
+    by = {e.wehago_name: e for e in wc.plan(data, {}).entries}
+    e = by["가상상사4"]
+    assert e.fields["bizno"] == "104-22-10004" and e.fields["corp_no"] == "110111-1234504"
+    assert e.fields["ceo"] == "대표4" and e.fields["biz_type"] == "도소매"
+    page.close()
+
+
+def test_wehago_console_script_dumps_masked_structure_when_values_are_unreadable(browser):
+    """칸 이름만 있고 값을 못 읽으면 — 멈추고, 값을 가린 구조를 콘솔에 남긴다(파일은 만들지 않는다)."""
+    from kafa.screen import wehago_clients as wc
+    items = "".join(f'<li class="it"><span>가상상사{i}</span></li>' for i in range(6))
+    html = f"""<html><body style="margin:0;display:flex"><div style="width:260px"><p>6건의 수임기업이 조회되었습니다.</p><ul>{items}</ul></div>
+<div style="flex:1"><canvas></canvas><div><span>사업자등록번호</span></div><div><span>대표자명</span></div></div></body></html>"""
+    page = browser.new_page(viewport={"width": 1200, "height": 700})
+    logs = []
+    page.on("console", lambda m: logs.append(m.text))
+    page.set_content(html)
+    page.evaluate(wc.script())
+    expect(page.locator("#kafa-x")).to_contain_text("값을 하나도 읽지 못했습니다", timeout=30000)
+    dump = next(t for t in logs if "구조(값은 가림)" in t)
+    assert '"사업자등록번호"' in dump and "가상상사" not in dump
+    page.close()
+
+
 def test_wehago_console_script_says_why_it_stopped(browser):
     """목록을 못 찾으면 오른쪽 아래 상자에 까닭을 남기고, 닫기를 누를 때까지 둔다."""
     from kafa.screen import wehago_clients as wc

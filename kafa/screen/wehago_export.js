@@ -55,25 +55,41 @@
     if (x.matches("select")) return ((x.selectedOptions[0] || {}).textContent || "").trim();
     return String(x.value || "").trim();
   };
-  const valueNear = (label) => {
-    // 칸 이름에서 위로 올라가며, 다른 칸 이름이 섞이지 않는 가장 큰 묶음 안의 입력 칸(없으면 글자)
-    let best = null;
-    for (let node = label.parentElement, hops = 0; node && hops < 5 && node.tagName !== "BODY"; node = node.parentElement, hops++) {
-      if (labelsIn(node) > 1) break;
-      best = node;
-      const radios = [...node.querySelectorAll("input[type=radio]")];
-      if (radios.length) { const on = radios.find((r) => r.checked); return on ? radioText(on) : ""; }
-      const inputs = [...node.querySelectorAll("input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=button]), select, textarea")].filter(shown);
-      if (inputs.length) {
-        const vals = inputs.map(valOf).filter(Boolean);
-        return vals.every((v) => /^[\d-]+$/.test(v)) ? vals.join("-") : vals.join(" ");
-      }
+  const INPUTS = "input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=button]):not([type=submit]), select, textarea";
+  // 묶음들 안의 값 — 고른 라디오 > 입력 칸 > 글자(칸 이름 · 단추 글자는 뺀다). 없으면 null
+  const fromNodes = (nodes, withText) => {
+    const radios = nodes.flatMap((n) => [...(n.matches("input[type=radio]") ? [n] : n.querySelectorAll("input[type=radio]"))]);
+    if (radios.length) { const on = radios.find((r) => r.checked); return on ? radioText(on) : ""; }
+    const inputs = nodes.flatMap((n) => [...(n.matches(INPUTS) ? [n] : n.querySelectorAll(INPUTS))]).filter(shown);
+    if (inputs.length) {
+      const vals = inputs.map(valOf).filter(Boolean);
+      return vals.length && vals.every((v) => /^[\d-]+$/.test(v)) ? vals.join("-") : vals.join(" ");
     }
-    if (!best) return null;
-    const copy = best.cloneNode(true);
-    copy.querySelectorAll("button, script, style").forEach((x) => x.remove());
-    for (const x of copy.querySelectorAll("*")) if (isLabel(x)) x.remove();
-    return (copy.textContent || "").replace(/\s+/g, " ").trim();
+    if (!withText) return null;
+    const text = nodes.map((n) => {
+      const copy = n.cloneNode(true);
+      copy.querySelectorAll("button, script, style").forEach((x) => x.remove());
+      for (const x of copy.querySelectorAll("*")) if (isLabel(x)) x.remove();
+      return isLabel(copy) ? "" : (copy.textContent || "");
+    }).join(" ").replace(/\s+/g, " ").trim();
+    return text;
+  };
+  const valueNear = (label) => {
+    // 칸 이름에서 위로 올라간다. 다른 칸 이름이 섞이지 않는 묶음에 입력 칸이 있으면 그 값.
+    // 칸 이름이 여럿 든 줄(사업자등록번호 | 값 | 법인등록번호 | 값)에 닿으면 — 내 칸 다음 형제들 중 다음 칸 이름 전까지가 내 값.
+    let cell = label, best = null;
+    for (let node = label.parentElement, hops = 0; node && hops < 6 && node.tagName !== "BODY"; cell = node, node = node.parentElement, hops++) {
+      if (labelsIn(node) > 1) {
+        const sibs = [];
+        for (let x = cell.nextElementSibling; x && labelsIn(x) === 0; x = x.nextElementSibling) sibs.push(x);
+        if (sibs.length) return fromNodes(sibs, true);
+        break;
+      }
+      best = node;
+      const v = fromNodes([node], false);
+      if (v !== null) return v;
+    }
+    return best ? fromNodes([best], true) : null;
   };
   const readDetail = () => {
     const got = {};
@@ -90,6 +106,27 @@
     return got;
   };
   const sig = (d) => JSON.stringify(d);
+  // 못 읽었을 때 붙여 보낼 구조 — 태그 · 클래스 · 칸 이름만, 값은 가린다(한글 → 가, 영문 → a, 숫자 → 9)
+  const maskT = (t) => String(t || "").replace(/[가-힣]/g, "가").replace(/[A-Za-z]/g, "a").replace(/\d/g, "9").replace(/\s+/g, " ").trim().slice(0, 20);
+  const skeleton = (n, depth = 0) => {
+    if (depth > 6) return "…";
+    const name = n.tagName.toLowerCase() + (cls(n) ? "." + cls(n).split(/\s+/).slice(0, 2).join(".") : "");
+    if (n.matches("input, select, textarea")) return `<${name} type=${n.type || ""} len=${String(valOf(n)).length}>`;
+    const t = clean(own(n));
+    const text = t ? (LABELS.has(t) ? ` "${t}"` : ` [${maskT(own(n))}]`) : "";
+    const kids = [...n.children].slice(0, 8).map((k) => skeleton(k, depth + 1)).join(" ");
+    return `<${name}${text}${kids ? " " + kids : ""}>`;
+  };
+  const dumpStructure = () => {
+    const out = [];
+    for (const doc of docs()) for (const e of doc.querySelectorAll("th, label, dt, span, div, td, p, strong, li, em, b")) {
+      if (out.length >= 3 || e.closest("#kafa-x") || !isLabel(e) || !shown(e)) continue;
+      let row = e;
+      for (let i = 0; i < 3 && row.parentElement && row.parentElement.tagName !== "BODY"; i++) row = row.parentElement;
+      out.push(skeleton(row));
+    }
+    (console.warn || console.log).call(console, "[kafa] 구조(값은 가림) — 이 줄을 복사해 보내 주세요:\n" + out.join("\n"));
+  };
   // 읽지 않는 칸의 이름만(값 아님) — kafa 화면에 '가져오지 않은 칸'으로 보여 칸 이름 표(config)를 늘릴 때 쓴다
   const others = new Set();
   const noteOthers = () => {
@@ -102,10 +139,15 @@
   // ── 왼쪽 목록: 같은 모양으로 되풀이되는 줄(화면 왼쪽) ──
   let countEl = null;
   const expected = (() => {
+    // '139건의 수임기업이 조회되었습니다' — 숫자가 따로 칸에 있어도(<b>139</b>건의 …) 찾게, 짧은 글 중 가장 안쪽 것
+    let hit = null;
     for (const doc of docs()) for (const e of doc.querySelectorAll("body *")) {
-      const m = own(e).match(/([\d,]+)\s*건.*조회/);
-      if (m) { countEl = e; return Number(m[1].replace(/,/g, "")); }
+      const t = (e.textContent || "").replace(/\s+/g, " ").trim();
+      if (t.length > 60) continue;
+      const m = t.match(/([\d,]+)\s*건.*조회/);
+      if (m && (!hit || hit.e.contains(e))) hit = { e, n: Number(m[1].replace(/,/g, "")) };
     }
+    if (hit) { countEl = hit.e; return hit.n; }
     return 0;
   })();
   // 단추 · 입력 칸이 든 줄, '저장' · '삭제' 같은 글자의 줄은 목록으로 보지 않는다 — 누르면 안 되는 것
@@ -202,7 +244,13 @@
       if (!press(next)) { say("목록 줄에 단추가 들어 있어 누르지 않았습니다 — 멈췄습니다."); break; }
       const { d, changed } = await waitChange(before);
       if (!changed && done.size > 0) still++; else still = 0;
-      if (still >= 3) { say("목록을 눌러도 가운데 상세가 바뀌지 않습니다 — 멈췄습니다. 화면을 확인해 주세요."); break; }
+      if (still >= 3) {
+        const empty = [...done.values()].every((r) => !Object.values(r.labels).some(Boolean));
+        say(empty ? "칸 이름은 찾았는데 값을 하나도 읽지 못했습니다 — 멈췄습니다. 콘솔의 '구조' 줄을 복사해 보내 주세요."
+                  : "목록을 눌러도 가운데 상세가 바뀌지 않습니다 — 멈췄습니다. 화면을 확인해 주세요.");
+        if (empty) dumpStructure();
+        break;
+      }
       if (!Object.keys(d).length && done.size === 0) { say("가운데 상세에서 아는 칸 이름을 하나도 찾지 못했습니다 — 멈췄습니다."); break; }
       done.set(keyOf(next), { item: keyOf(next).slice(0, 160), labels: d });
       if (done.size <= 3) noteOthers();
@@ -210,7 +258,8 @@
     }
   } finally {
     window.__kafaRun = false;
-    if (done.size) {
+    const anyValue = [...done.values()].some((r) => Object.values(r.labels).some(Boolean));
+    if (done.size && anyValue) {
       const now = new Date();
       const ymd = now.getFullYear() + String(now.getMonth() + 1).padStart(2, "0") + String(now.getDate()).padStart(2, "0");
       const data = { source: "kafa-wehago-clients", version: 1, expected, read: done.size, stopped: !!window.__kafaStop,
