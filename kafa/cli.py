@@ -13,7 +13,7 @@ from pathlib import Path
 from kafa.agent.recon import VendorBaseline
 from kafa.config_loader import load_credit_side_codes
 from kafa.dup_guard import SKIP_REASON, DupGuard, make_key
-from kafa.rules.deductibility import apply_account_rule
+from kafa.rules.deductibility import apply_account_rule, apply_no_vat_rule
 from kafa.recommend.host_picks import HINT_PREFIX
 from kafa.recommend.recommender import Recommender, SeedRecommender
 from kafa.recommend.seed import SeedIndex, build_seed_from_inputrows
@@ -174,6 +174,8 @@ def classify_rows(rows: list[InputRow], *,
         apply_type_policy(c, profile, config_dir=config_dir)
         # 추천으로 계정이 정해졌으면 계정 규칙(접대비 → 불공제)을 건다 — 환불 swap 전에.
         apply_account_rule(c, config_dir=config_dir)
+        # 세액이 없는 카과 행 → 불공제 · 유형 일반(간이과세자 등 — 담당자 확인). 위의 유형이 다 정해진 뒤에.
+        apply_no_vat_rule(c, profile, config_dir=config_dir)
         if type_hint:
             note = (f"유형 {type_hint.label}: 같은 가맹점 이력({type_hint.basis}) "
                     f"{type_hint.support}건 중 {type_hint.share:.0%}")
