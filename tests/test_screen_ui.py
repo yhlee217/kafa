@@ -919,6 +919,20 @@ def test_wehago_console_script_skips_a_client_that_never_loads(browser, tmp_path
     page.close()
 
 
+def test_wehago_console_script_finds_a_list_whose_rows_repeat_a_label(browser, tmp_path):
+    """목록 줄마다 '대표자' · '구분' 같은 글이 되풀이돼도 목록이다(상세 표는 줄마다 칸 이름이 다르다)."""
+    from kafa.screen import wehago_clients as wc
+    html = _fake_wehago(8).replace('<span class="cd">', '<span class="k">대표자</span><span class="k">구분</span><span class="cd">')
+    page = browser.new_page(viewport={"width": 1200, "height": 700})
+    page.set_content(html)
+    with page.expect_download(timeout=60000) as dl:
+        page.evaluate(wc.script())
+    path = tmp_path / "w.json"
+    dl.value.save_as(path)
+    assert wc.parse(path.read_bytes())["read"] == 8
+    page.close()
+
+
 def test_wehago_console_script_says_why_it_stopped(browser):
     """목록을 못 찾으면 오른쪽 아래 상자에 까닭을 남기고, 닫기를 누를 때까지 둔다."""
     from kafa.screen import wehago_clients as wc

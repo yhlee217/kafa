@@ -194,7 +194,10 @@
         const sig0 = signature(kids[0]);
         const same = kids.filter((k) => signature(k) === sig0 && (k.innerText || "").trim());
         // 단추 · 입력 칸이 든 줄, 칸 이름(사업자등록번호 …)이 든 줄(상세 표), 선택 상자 안은 목록이 아니다
-        if (same.length < minItems || same.some(unsafe) || e.closest("select, datalist") || same.some((k) => [k, ...k.querySelectorAll("*")].some(isLabel))) continue;
+        if (same.length < minItems || same.some(unsafe) || e.closest("select, datalist")) continue;
+        // 상세 표는 줄마다 칸 이름이 다르다(사업자등록번호 · 대표자명 …). 목록은 같은 글(대표자 · 구분 …)이 줄마다 되풀이될 뿐이다
+        const labs = same.map((k) => [k, ...k.querySelectorAll("*")].filter(isLabel).map((x) => clean(own(x))).join("|")).filter(Boolean);
+        if (labs.length >= 3 && new Set(labs).size >= labs.length / 2) continue;
         const score = [near(e), same.length];
         if (!best || score[0] > best.score[0] || (score[0] === best.score[0] && score[1] > best.score[1])) best = { el: e, items: same, score };
       }
@@ -261,6 +264,11 @@
       say(blocked && !countEl
         ? "위하고 화면이 다른 주소의 틀 안에 있어 이 콘솔에서는 목록이 안 보입니다. 콘솔 위쪽의 'top' 을 눌러 위하고 화면(wehago 가 들어간 이름)을 고른 뒤 다시 붙여넣으세요."
         : `왼쪽 수임처 목록을 찾지 못했습니다(${countEl ? "'…건 조회' 글은 찾음" : "'…건 조회' 글도 못 찾음"}). 수임처관리 화면이 열려 있는지 확인해 주세요.`);
+      if (countEl) {                             // '…건 조회' 글 둘레의 구조(값은 가림) — 보내 주면 목록 찾기를 맞춘다
+        let up = countEl;
+        for (let i = 0; i < 4 && up.parentElement && up.parentElement.tagName !== "BODY"; i++) up = up.parentElement;
+        (console.warn || console.log).call(console, "[kafa] 목록 둘레 구조(값은 가림) — 이 줄을 복사해 보내 주세요:\n" + skeleton(up).slice(0, 4000));
+      }
       return;
     }
     if (!Object.keys(readDetail()).length) say("가운데 상세의 칸 이름을 아직 못 찾았습니다 — 첫 수임처를 눌러 보고 다시 봅니다…");
