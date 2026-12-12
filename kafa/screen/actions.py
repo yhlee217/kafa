@@ -501,9 +501,46 @@ def pg_state(ctx) -> dict:
     asks = _asks_from_rows(ctx, st["rows"])
     return {"sheet": st["sheet"] is not None, "targets": rows,
             "asks": {"clients": len(asks), "count": sum(c.건수 for c in asks)},
+            "manual": pg_manual_counts(ctx, st["rows"]),
             "missing_cards": sorted({t.client for t in targets if not counts.get(t.client)}),
             "running": bool(job and job.running), "message": _pg_message(ctx, "sheet"),
             "ready": importlib.util.find_spec("playwright") is not None}
+
+
+def _manual_site(site: dict) -> dict:
+    return {"site": site.get("창구", ""), "inputs": [str(x) for x in site.get("입력") or []],
+            "gates": [str(x) for x in site.get("관문") or []]}
+
+
+def pg_manual_counts(ctx, sheet_rows) -> list[dict]:
+    """조회기가 없는 대행사(KCP · 모빌리언스 …)별 건수 · 금액 — 어느 대행사부터 조회기를 붙일지 정하는 데 쓴다."""
+    from kafa.lookup.pg_auto import _amount
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    by: dict[str, dict] = {}
+    for r in sheet_rows:
+        if r.get("exclude"):
+            continue
+        route, site = route_for(r.get("vendor", ""), config_dir=ctx.config_dir)
+        if route == PG_PAGE and not site.get("driver"):
+            x = by.setdefault(site.get("창구", ""), {"site": site.get("창구", ""), "count": 0, "amount": 0})
+            x["count"] += 1
+            x["amount"] += abs(_amount(r.get("total")))
+    return sorted(by.values(), key=lambda x: (-x["amount"], x["site"]))
+
+
+def pg_open_site(ctx, site: str) -> dict:
+    """config/lookup/pg_sites.yaml 에 적힌 대행사 조회 화면만 기본 브라우저로 연다(조회는 사람이)."""
+    from kafa.config_loader import load_pg_sites
+    sites = ((load_pg_sites(ctx.config_dir) or {}).get("routes", {}).get("pg_page", {}).get("sites") or {})
+    url = str((sites.get(str(site or "")) or {}).get("주소") or "")
+    if not url.startswith("https://"):
+        raise ActionError("열 수 없는 주소입니다.")
+    if ctx.opener:
+        ctx.opener(url)
+    else:
+        import webbrowser
+        webbrowser.open(url)
+    return {"ok": True}
 
 
 def pg_results(ctx) -> dict:
@@ -518,7 +555,7 @@ def pg_results(ctx) -> dict:
     import importlib.util
 
     from kafa.lookup.pg_auto import FOUND, load_results, target_dicts, targets_from_sheet
-    from kafa.lookup.stage2 import APP_ORDER, route_for
+    from kafa.lookup.stage2 import APP_ORDER, PG_PAGE, route_for
     every, st = _pg_targets(ctx, every=True)
     results = load_results(_paths(ctx).base)
     counts = _card_counts()
@@ -526,10 +563,17 @@ def pg_results(ctx) -> dict:
     rows = {d["key"]: {k: d.get(k) for k in keep} for d in target_dicts(every, results, ctx.pg_job, counts)}
     todo = [t for t in targets_from_sheet(st["rows"], config_dir=ctx.config_dir)
             if rows.get(t.key, {}).get("status") != FOUND]
-    asks = [r["key"] for r in st["rows"]
-            if not r.get("exclude") and route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[0] == APP_ORDER]
+    asks, manual = [], {}
+    for r in st["rows"]:
+        if r.get("exclude"):
+            continue
+        route, site = route_for(r.get("vendor", ""), config_dir=ctx.config_dir)
+        if route == APP_ORDER:
+            asks.append(r["key"])
+        elif route == PG_PAGE and not site.get("driver") and site.get("주소"):
+            manual[r["key"]] = _manual_site(site)            # 조회 화면은 있지만 프로그램이 칸을 못 채우는 곳
     job = ctx.pg_job
-    return {"results": results, "rows": rows, "asks": asks, "todo": len(todo),
+    return {"results": results, "rows": rows, "asks": asks, "manual": manual, "todo": len(todo),
             "todo_missing_cards": sorted({t.client for t in todo if not counts.get(t.client)}),
             "running": bool(job and job.running), "kind": ctx.pg_kind if job else "",
             "message": _pg_message(ctx, "sheet"), "ready": importlib.util.find_spec("playwright") is not None}

@@ -463,7 +463,8 @@ def test_screen_file_batch_and_single_lookup(tmp_path, fast):
     ctx = srv.kafa_ctx
     try:
         code, sites = _call(url + "/api/pg-sites")
-        assert {s["name"] for s in sites["sites"]} == {"토스페이먼츠", "케이지이니시스", "나이스페이먼츠", "다날"}
+        assert {s["name"] for s in sites["sites"]} == {"토스페이먼츠", "케이지이니시스", "나이스페이먼츠", "다날",
+                                                       "스마트로", "한국신용카드결제", "페이레터", "갤럭시아머니트리"}
         assert _call(url + "/api/pg-file")[1]["file"] is None
         code, r = _call(url + "/api/pg-file-start", {"client": "고객A"})
         assert code == 400 and "파일을 넣어" in r["error"]
@@ -597,3 +598,112 @@ def test_card_import_from_a_table_file_skips_duplicates(tmp_path):
     r = a.card_add_many(ctx, "고객B", "9410-0000-0000-4444 신한\n9410-0000-0000-4444 신한")
     assert r["added"] == ["9410-****-****-4444"] and r["duplicates"] == 1
     assert CARD_A not in json.dumps(r)                                    # 화면에 가는 것엔 번호가 없다
+
+
+# ── 2026-12-12 대행사 늘리기 — 스마트로 · KOCES · 페이레터 · 빌게이트, 조회기 없는 곳은 '조회 화면 열기' ──
+
+@pytest.mark.parametrize("vendor, site, driver", [
+    ("(주)스마트로", "스마트로", "smartro"), ("한국신용카드결제(주)", "한국신용카드결제", "koces"),
+    ("페이레터(주)", "페이레터", "payletter"), ("갤럭시아머니트리(주)", "갤럭시아머니트리", "billgate"),
+    ("엔에이치엔케이씨피(주)", "엔에이치엔한국사이버결제", None), ("주식회사 케이지모빌리언스", "케이지모빌리언스", None),
+    ("(주)다우데이타", "키움페이", None), ("헥토파이낸셜(주)", "헥토파이낸셜", None)])
+def test_new_agents_route_to_their_lookup_page(vendor, site, driver):
+    route, s = route_for(vendor)
+    assert route == PG_PAGE and s["창구"] == site and s.get("driver") == driver
+    assert driver is None or driver in pg_auto.DRIVERS
+    assert s["주소"].startswith("https://")
+
+
+def test_drivers_say_whether_a_person_is_needed():
+    d = pg_auto.DRIVERS
+    assert d["smartro"].auto and d["koces"].auto                         # 보안문자 없음 — 끝까지 프로그램이
+    assert not d["payletter"].auto and not d["billgate"].auto            # 보안문자 — 사람이
+
+
+def test_sites_without_a_driver_are_opened_for_a_person(tmp_path):
+    from kafa.desk import Paths, prepare
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx, sheet_state
+    from tests.test_desk import _todo, _xlsx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [
+        _todo(vendor="엔에이치엔케이씨피(주)", bizno="333-33-33336", 일자="03-03", 합계=44000),
+        _todo(vendor="(주)다우데이타", bizno="333-33-33337", 일자="03-04", 합계=11000),
+        _todo(vendor="(주)스마트로", bizno="333-33-33338", 일자="03-05", 합계=33000)])
+    prepare(b)
+    opened = []
+    ctx = Ctx(base=b, opener=opened.append)
+    keys = {r["vendor"]: r["key"] for r in sheet_state(ctx)["rows"]}
+    info = a.pg_results(ctx)
+    assert set(info["manual"]) == {keys["엔에이치엔케이씨피(주)"], keys["(주)다우데이타"]}
+    kcp = info["manual"][keys["엔에이치엔케이씨피(주)"]]
+    assert kcp["site"] == "엔에이치엔한국사이버결제" and "승인번호" in " ".join(kcp["inputs"])
+    assert info["rows"][keys["(주)스마트로"]]["site"] == "스마트로"     # 조회기가 있는 곳은 '이 건 대행사 조회'
+    counts = a.pg_state(ctx)["manual"]
+    assert [(x["site"], x["count"], x["amount"]) for x in counts] == [("엔에이치엔한국사이버결제", 1, 44000), ("키움페이", 1, 11000)]
+    a.pg_open_site(ctx, "키움페이")
+    assert opened == ["https://www.kiwoompay.co.kr/main/payment_history"]
+    with pytest.raises(a.ActionError):
+        a.pg_open_site(ctx, "없는대행사")
+
+
+def test_all_text_reads_result_frames_too():
+    class F:
+        def __init__(self, t):
+            self.t = t
+
+        def inner_text(self, sel):
+            return self.t
+
+    class P(F):
+        def __init__(self):
+            super().__init__("조회 화면")
+            self.frames = [self, F("상점명 합성상점")]
+            self.context = self
+            self.pages = [self]
+
+    assert pg_auto._all_text(P()) == "조회 화면\n상점명 합성상점"
+
+
+def test_probe_saves_field_shapes_only(tmp_path):
+    from types import SimpleNamespace
+
+    from kafa.lookup.pg_try import main_probe
+
+    class Frame:
+        url = "https://www.kiwoompay.co.kr/main/payment_history"
+
+        def evaluate(self, js):
+            return [{"tag": "input", "type": "text", "id": "cardNo", "name": "", "visible": True, "maxlength": 16}]
+
+    class Page:
+        url = Frame.url
+
+        def __init__(self):
+            self.main_frame = Frame()
+            self.frames = [self.main_frame]
+            self.context = SimpleNamespace(pages=[self])
+
+        def goto(self, url, **kw):
+            self.went = url
+
+        def title(self):
+            return "결제내역 조회"
+
+    class Sess:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def new_page(self):
+            return Page()
+
+    args = SimpleNamespace(site="키움페이", base=str(tmp_path), config_dir=None)
+    assert main_probe(args, session_factory=Sess, wait=lambda: "") == 0
+    saved = list((tmp_path / "_내부" / "pg_debug").glob("구조_키움페이_*.json"))
+    data = json.loads(saved[0].read_text(encoding="utf-8"))
+    assert data["pages"][0]["fields"] == [{"tag": "input", "type": "text", "id": "cardNo", "visible": True, "maxlength": 16}]
+    assert main_probe(SimpleNamespace(site="처음보는회사", base=str(tmp_path), config_dir=None), session_factory=Sess) == 2

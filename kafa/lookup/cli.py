@@ -5,6 +5,7 @@
     kafa-lookup stage2 <resolved.csv> [-o 조회목록.csv] [--min-amount N] [--top N]
     kafa-lookup ask    <targets.csv|resolved.csv> <낼 폴더>
     kafa-lookup try    <대행사> <결제일> <금액> [--show]      대행사 조회 한 건 시험(카드번호는 가려서 입력)
+    kafa-lookup probe  <대행사> [--base 폴더]               조회 화면의 칸 구조만 저장(조회기를 만들 때)
 
 `plan` 은 무엇을 받아와야 하는지 의뢰서를 만들고, `merge` 는 받아온 이용내역을
 로컬에서 붙인다. 사이의 '카드사에서 받아오기'는 사람이 로그인하고 조수가 화면을
@@ -64,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     ask.add_argument("--config-dir")
 
     one = sub.add_parser("try", help="대행사 조회 한 건 시험 — 본인 카드의 실제 결제로(Edge 창이 뜬다)")
-    one.add_argument("site", help="대행사 이름(토스페이먼츠 · 다날 · KG이니시스 · 나이스페이 …)")
+    one.add_argument("site", help="대행사 이름(토스페이먼츠 · 다날 · KG이니시스 · 나이스페이 · 스마트로 · 페이레터 …)")
     one.add_argument("date", help="결제일 2026-12-01 또는 20261201")
     one.add_argument("amount", type=int, help="결제 금액(원)")
     one.add_argument("--client", help="카드번호를 입력하지 않고 이 수임처에 넣어 둔 카드로")
@@ -72,7 +73,16 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--base", help="kafa 폴더(가린 화면 구조를 _내부/pg_debug 에 남긴다)")
     one.add_argument("--config-dir")
 
+    probe = sub.add_parser("probe", help="대행사 조회 화면의 칸 구조만 저장(조회기 만들 때 — 값은 넣지 않는다)")
+    probe.add_argument("site", help="대행사 이름(KCP · 모빌리언스 · 키움페이 · KISPG · 이지페이 · 헥토파이낸셜 …)")
+    probe.add_argument("--base", help="kafa 폴더(_내부/pg_debug 에 남긴다). 없으면 지금 폴더")
+    probe.add_argument("--config-dir")
+
     args = ap.parse_args(argv)
+
+    if args.cmd == "probe":
+        from kafa.lookup.pg_try import main_probe
+        return main_probe(args)
 
     if args.cmd == "try":
         from kafa.lookup.pg_try import main_try

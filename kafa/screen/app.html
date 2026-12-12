@@ -1095,7 +1095,8 @@ function skelBtn(t) {
       pre, el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() }), copy));
   } });
 }
-const PG_HOW = "토스페이먼츠 · 다날은 프로그램이 끝까지 조회합니다. KG이니시스 · 나이스페이는 프로그램이 칸을 채운 뒤 기다립니다 — 새로 뜬 창에서 '로봇이 아닙니다'를 누르거나 보안문자를 입력하고 조회를 눌러 주세요.";
+const PG_HOW = "토스페이먼츠 · 다날 · 스마트로 · 한국신용카드결제는 프로그램이 끝까지 조회합니다. KG이니시스 · 나이스페이 · 페이레터 · 빌게이트(갤럭시아머니트리)는 프로그램이 칸을 채운 뒤 기다립니다 — 새로 뜬 창에서 '로봇이 아닙니다'를 누르거나 보안문자를 입력하고 조회를 눌러 주세요.";
+const PG_SITES_TXT = "토스 · 다날 · 이니시스 · 나이스 · 스마트로 · 한국신용카드결제 · 페이레터 · 빌게이트";
 
 async function viewPgSheet() {
   const st = await api("/api/pg");
@@ -1121,13 +1122,16 @@ async function viewPgSheet() {
     el("strong", { text: `수임처에 물어볼 결제 ${st.asks.count}건(${st.asks.clients}곳)` }),
     " — 네이버페이 · 카카오페이 · 쿠팡 등은 카드번호로 조회할 수 없어 수임처에 물어봅니다. ",
     el("button", { class: "link", type: "button", text: "수임처에 확인 요청으로", onclick: () => { S.pgTab = "ask"; viewPg(); } })));
+  if (st.manual && st.manual.length) notes.push(el("div", { class: "banner info", style: "margin:0 0 12px" },
+    el("strong", { text: `프로그램이 조회하지 못하는 대행사 건 ${st.manual.reduce((n, x) => n + x.count, 0)}건` }),
+    " — " + st.manual.map((x) => `${x.site} ${x.count}건(${won(x.amount)}원)`).join(" · ") + ". 전표 검토에서 그 건을 고르면 '조회 화면 열기'로 직접 찾을 수 있습니다."));
   $("view").replaceChildren(pgTabs(), ...notes,
     el("div", { class: "card", style: "padding:14px 18px" }, el("p", { style: "margin:0", text: PG_HOW }),
       el("p", { class: "note", text: "찾은 가게 · 상품은 전표 검토의 그 건 메모와 근거에 붙습니다. 카드번호와 결과는 이 PC 밖으로 나가지 않습니다." })),
     el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, ["상태", "수임처", "날짜", "대행사", "금액", "카드", "찾은 것", ""].map((h) => el("th", { text: h })))),
       el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 8, class: "note", style: "padding:24px;text-align:center",
-        text: st.sheet ? "이번 달 전표에는 조회할 결제대행사 건(토스 · 다날 · 이니시스 · 나이스, 3만원 이상)이 없습니다. 네이버페이 · 카카오페이 · 쿠팡 등은 '수임처에 확인 요청'에서 봅니다." : "전표 검토가 아직 없습니다. 먼저 '처리하기'를 하거나 '파일로 한꺼번에'를 쓰세요." })))))));
+        text: st.sheet ? `이번 달 전표에는 조회할 결제대행사 건(${PG_SITES_TXT}, 3만원 이상)이 없습니다. 네이버페이 · 카카오페이 · 쿠팡 등은 '수임처에 확인 요청'에서 봅니다.` : "전표 검토가 아직 없습니다. 먼저 '처리하기'를 하거나 '파일로 한꺼번에'를 쓰세요." })))))));
   if (st.running) pgPoll();
 }
 
@@ -1200,7 +1204,7 @@ async function viewPgFile() {
     st.file ? el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, ["상태", "결제일", "카드 내역의 이름", "대행사", "금액", "찾은 것"].map((h) => el("th", { text: h })))),
       el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 6, class: "note", style: "padding:24px;text-align:center",
-        text: "이 파일에는 조회할 결제대행사 건(토스 · 다날 · 이니시스 · 나이스)이 없습니다." })))))) : null);
+        text: `이 파일에는 조회할 결제대행사 건(${PG_SITES_TXT})이 없습니다.` })))))) : null);
   if (st.running) pgPoll();
 }
 
@@ -2170,6 +2174,14 @@ function pgBox(r) {
         : !g.cards ? el("span", { class: "note", text: `${r.client}에 등록된 사업용 카드가 없습니다.` }) : null,
       btn ? el("span", {}, btn) : null);
   }
+  const m = (p.manual || {})[r.key];
+  if (m) {
+    return box("",
+      el("span", {}, el("strong", { text: `결제대행사(${m.site}) 건` }), " — 조회 화면은 있지만 프로그램이 칸을 채우지 못하는 곳입니다. 화면을 열어 직접 찾아 주세요."),
+      m.inputs.length ? el("span", { class: "note", text: "넣을 것: " + m.inputs.join(" / ") }) : null,
+      el("span", {}, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "조회 화면 열기 ↗",
+        onclick: async () => { try { await api("/api/pg-open-site", { site: m.site }); } catch (e) { banner("bad", e.message); } } })));
+  }
   if (S.pgAsk && S.pgAsk.has(r.key)) {
     return box("",
       el("span", {}, el("strong", { text: "간편결제 건" }), " — 네이버페이 · 카카오페이 · 쿠팡 등은 카드번호로 조회할 수 없습니다. 실제 판매자 · 상품은 수임처 대표의 앱 주문내역에만 있어 수임처에 물어봅니다."),
@@ -2206,7 +2218,7 @@ function pgStartDialog() {
   const startBtn = el("button", { class: "btn btn-pri", type: "button", text: "조회 시작", disabled: !p.ready,
     onclick: () => { v.remove(); pgReviewStart(); } });
   const v = veil(el("h2", { text: `대행사 조회 ${p.todo}건` }),
-    el("p", { text: "카드 내역에 결제대행사 이름(토스페이먼츠 · 다날 · KG이니시스 · 나이스페이)만 찍힌 건을 금액 큰 순으로 그 대행사 조회 화면에서 찾습니다(3만원 이상). 찾은 가게 · 상품은 그 건의 메모와 근거에 붙습니다." }),
+    el("p", { text: `카드 내역에 결제대행사 이름(${PG_SITES_TXT})만 찍힌 건을 금액 큰 순으로 그 대행사 조회 화면에서 찾습니다(3만원 이상). 찾은 가게 · 상품은 그 건의 메모와 근거에 붙습니다.` }),
     el("p", { class: "note", text: PG_HOW }),
     missing.length ? el("div", { class: "warnbox", style: "display:flex;flex-direction:column;gap:8px" },
       el("span", { text: `카드번호가 없는 수임처 ${missing.length}곳 — 그 수임처 건은 '카드번호 필요'로 남습니다. 지금 등록해도 됩니다.` }),

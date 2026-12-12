@@ -546,3 +546,22 @@ def test_cards_dialog_takes_many_numbers_at_once(screen):
     _settled(screen)
     assert "카드번호가 없는 수임처" not in p.locator("#view").inner_text()
     assert not screen.errors, screen.errors
+
+
+def test_agent_without_a_driver_offers_its_lookup_page(screen):
+    """조회기가 없는 대행사(KCP — 승인번호가 필요) — 대행사 조회에 건수, 전표 검토 상세에 '조회 화면 열기'."""
+    _prepare(screen)
+    opened = []
+    screen.ctx.opener = opened.append
+    _open(screen, "pg")
+    p = screen.page
+    expect(p.locator("#view")).to_contain_text("프로그램이 조회하지 못하는 대행사 건 1건")
+    _go(screen, "dapji")
+    p.locator("tbody tr", has_text="엔에이치엔케이씨피").click()
+    box = p.locator("#pg-box")
+    expect(box).to_contain_text("결제대행사(엔에이치엔한국사이버결제) 건")
+    expect(box).to_contain_text("승인번호")
+    box.get_by_role("button", name="조회 화면 열기 ↗").click()
+    p.wait_for_timeout(300)
+    assert opened == ["https://www.kcp.co.kr/viewPaymentParent/viewPayment/"]
+    assert not screen.errors, screen.errors
