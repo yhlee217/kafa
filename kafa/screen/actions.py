@@ -582,6 +582,54 @@ def pg_open_site(ctx, site: str) -> dict:
     return {"ok": True}
 
 
+def _merchant_hints(ctx, sheet_rows, found: dict) -> dict:
+    """찾은 실제 가게(대행사 조회 · 수임처 답) → 이 수임처가 그 가게를 처리해 온 계정 {전표 검토 행 키: 추천}.
+
+    이 PC 의 처리 이력(_내부/kafa.db)에서 그 수임처의 건만 본다 — 사업자번호가 있으면 사업자번호로, 없으면 가게 이름(법인 표기 · 띄어쓰기를
+    뗀 것)으로. 가장 많이 쓴 계정을 건수와 함께 돌려준다(자동으로 고르지 않는다 — 전표 검토에서 '이 계정으로'). 대변 쪽 계정 · 계정표에 없는
+    계정은 추천하지 않는다. 클로드에게 보내지 않는다(가게 이름 · 사업자번호는 이 PC 안에서만)."""
+    from collections import Counter
+
+    from kafa.config_loader import using_client
+    from kafa.desk import _names
+    from kafa.recommend.seed import bizno_key
+    from kafa.rules.agents import normalize
+    from kafa.store.db import VoucherStore
+    db = _paths(ctx).internal / "kafa.db"
+    by_row = {r["key"]: r for r in sheet_rows}
+    found = {k: f for k, f in found.items() if k in by_row}
+    if not found or not db.exists():
+        return {}
+    hist: dict[str, tuple[dict, dict]] = {}
+    with VoucherStore(db) as store:
+        for client in {by_row[k].get("client", "") for k in found}:
+            byb: dict[str, Counter] = {}
+            byn: dict[str, Counter] = {}
+            for rec in store.seed_records(client):
+                vendor, bizno, code = rec[0], rec[1], int(rec[2])
+                if bizno_key(bizno):
+                    byb.setdefault(bizno_key(bizno), Counter())[code] += 1
+                if normalize(vendor):
+                    byn.setdefault(normalize(vendor), Counter())[code] += 1
+            hist[client] = (byb, byn)
+    out: dict[str, dict] = {}
+    for k, f in found.items():
+        client = by_row[k].get("client", "")
+        byb, byn = hist.get(client, ({}, {}))
+        bk, nk = bizno_key(f.get("bizno", "")), normalize(f.get("merchant", ""))
+        cnt, by = (byb.get(bk), "사업자번호") if bk and byb.get(bk) else (byn.get(nk), "가게 이름") if nk else (None, "")
+        if not cnt:
+            continue
+        with using_client(client):
+            names = _names(ctx.config_dir)
+        best = next(((c, n) for c, n in cnt.most_common() if c in names), None)
+        if best is None:
+            continue
+        out[k] = {"code": best[0], "name": names[best[0]], "count": best[1], "total": sum(cnt.values()), "by": by,
+                  "merchant": f.get("merchant", "")}
+    return out
+
+
 def pg_results(ctx) -> dict:
     """전표 검토 화면에 붙일 대행사 조회 정보.
 
@@ -614,8 +662,16 @@ def pg_results(ctx) -> dict:
             manual[r["key"]] = _manual_site(site)            # 조회기가 없거나 승인번호가 필요한 곳 — 사람이(또는 카드사 이용내역으로)
     answers = {k: {x: a.get(x, "") for x in ("site", "merchant", "product", "file")}
                for k, a in _answers_linked(ctx, st["rows"]).items()}
+    # 찾은 실제 가게 — 이 수임처가 처리해 온 계정을 추천(전표 검토 '이 계정으로')
+    day = {r["key"]: str(r.get("date") or "")[:10] for r in st["rows"]}
+    found = {k: {"merchant": rec.get("merchant", ""), "bizno": rec.get("bizno", "")} for k, rec in results.items()
+             if k in day and rec.get("status") == FOUND and rec.get("date") == day[k] and rec.get("merchant")}
+    for k, a in answers.items():
+        found.setdefault(k, {"merchant": a.get("merchant", ""), "bizno": ""})
+    hints = _merchant_hints(ctx, st["rows"], found)
     job = ctx.pg_job
-    return {"results": results, "rows": rows, "asks": asks, "manual": manual, "answers": answers, "todo": len(todo),
+    return {"results": results, "rows": rows, "asks": asks, "manual": manual, "answers": answers, "hints": hints,
+            "todo": len(todo),
             "todo_missing_cards": sorted({t.client for t in todo if not counts.get(t.client)}),
             "running": bool(job and job.running), "kind": ctx.pg_kind if job else "",
             "message": _pg_message(ctx, "sheet"), "ready": importlib.util.find_spec("playwright") is not None}

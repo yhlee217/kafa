@@ -622,3 +622,30 @@ def test_client_answers_are_put_back_into_the_review(screen, tmp_path):
     expect(p.locator("#pg-box")).to_contain_text("수임처 답(네이버파이낸셜): 합성문구 · 복사용지")
     assert "[수임처 답 네이버파이낸셜] 합성문구 · 복사용지" in _sheet_cells(screen, "메모")
     assert not screen.errors, screen.errors
+
+
+def test_found_merchant_offers_the_account_from_history(screen, monkeypatch):
+    """대행사 조회로 찾은 가게 → '이력: … (판)소모품비' → '이 계정으로' 누르면 확정 계정 칸에, Enter 로 확정."""
+    import json
+
+    from kafa.screen import actions as a
+    _prepare(screen)
+    store = screen.base / "_내부" / "pg_lookup.json"
+    from kafa.screen.server import sheet_state
+    toss = next(r for r in sheet_state(screen.ctx)["rows"] if r["vendor"] == "토스페이먼츠(주)")
+    store.write_text(json.dumps({toss["key"]: {"status": "찾음", "site": "토스페이먼츠", "date": "2026-11-24", "amount": 55000,
+                                                "merchant": "합성상점", "bizno": "555-55-55556"}}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(a, "_merchant_hints", lambda ctx, rows, found: {
+        k: {"code": 830, "name": "(판)소모품비", "count": 3, "total": 3, "by": "사업자번호", "merchant": f["merchant"]}
+        for k, f in found.items()})
+    _open(screen, "dapji")
+    p = screen.page
+    p.locator("tbody tr", has_text="토스페이먼츠").click()
+    box = p.locator("#pg-box")
+    expect(box).to_contain_text("이력: 이 수임처는 이 가게(사업자번호로 찾음)를 '(판)소모품비'(으)로 처리했습니다 — 3건 중 3건")
+    box.get_by_role("button", name="이 계정으로").click()
+    expect(p.locator("#d-acct")).to_have_value("(판)소모품비")
+    p.locator("#d-acct").press("Enter")
+    p.wait_for_timeout(1500)
+    assert "(판)소모품비" in _sheet_cells(screen, "확정 계정")
+    assert not screen.errors, screen.errors

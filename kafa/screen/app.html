@@ -2189,7 +2189,7 @@ function pgBox(r) {
   if (hit) {
     return box("border-color:var(--ok-line);background:var(--ok-bg)",
       el("span", {}, el("strong", { text: `대행사 조회(${hit.site}${(g && g.linked) || hit.from ? " · 파일로 찾음" : ""}): ` }),
-        [hit.merchant, hit.product].filter(Boolean).join(" · ") || "찾음"));
+        [hit.merchant, hit.product].filter(Boolean).join(" · ") || "찾음"), hintLine(r));
   }
   if (g) {
     const running = !!p.running;
@@ -2220,7 +2220,7 @@ function pgBox(r) {
   const ans = (p.answers || {})[r.key];
   if (ans) {
     return box("border-color:var(--ok-line);background:var(--ok-bg)",
-      el("span", {}, el("strong", { text: `수임처 답(${ans.site}): ` }), [ans.merchant, ans.product].filter(Boolean).join(" · ")));
+      el("span", {}, el("strong", { text: `수임처 답(${ans.site}): ` }), [ans.merchant, ans.product].filter(Boolean).join(" · ")), hintLine(r));
   }
   if (S.pgAsk && S.pgAsk.has(r.key)) {
     return box("",
@@ -2229,6 +2229,18 @@ function pgBox(r) {
         onclick: async () => { await saveNow(); S.pgTab = "ask"; go("pg"); } })));
   }
   return null;
+}
+// 찾은 실제 가게 → 이 수임처가 그 가게를 처리해 온 계정(처리 이력). 누르면 확정 계정 칸에 넣는다 — 확정은 아버님이(Enter)
+function hintLine(r) {
+  const h = ((S.pgInfo || {}).hints || {})[r.key];
+  if (!h) return null;
+  const same = (r.chosen || "").replace(/\s/g, "") === h.name.replace(/\s/g, "");
+  return el("span", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
+    el("span", { text: `이력: 이 수임처는 이 가게(${h.by === "사업자번호" ? "사업자번호로 찾음" : "이름으로 찾음"})를 '${h.name}'(으)로 처리했습니다 — ${h.total}건 중 ${h.count}건` }),
+    same ? el("span", { class: "note", text: "(지금 고른 계정과 같음)" })
+      : el("button", { class: "btn btn-sec btn-sm", type: "button", text: "이 계정으로", onclick: () => {
+        const a = $("d-acct"); if (!a || a.disabled) return;
+        a.value = h.name; a.focus(); a.select(); banner("info", `'${h.name}' 을(를) 넣었습니다 — 맞으면 Enter(확정).`); } }));
 }
 function pgChip() {
   const p = S.pgInfo || {};
