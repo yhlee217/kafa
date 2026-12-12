@@ -324,7 +324,7 @@ def _get_routes(ctx: Ctx, query: dict):
     q = {k: v[0] for k, v in query.items()}
     return {"/api/state": lambda: sheet_state(ctx),
             "/api/overview": lambda: a.overview(ctx),
-            "/api/clients": lambda: {"clients": a.clients_overview(ctx)},
+            "/api/clients": lambda: {"clients": a.clients_overview(ctx), "undo": a.import_undo_state()},
             "/api/wehago-clients-script": lambda: a.wehago_clients_script(ctx),
             "/api/files": lambda: {"files": a.waiting_files(ctx, q.get("client", ""))},
             "/api/claude": lambda: a.claude_state(ctx),
@@ -368,6 +368,8 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/remove-upload": lambda: a.remove_upload(ctx, body.get("client", ""), body.get("period", ""),
                                                           body.get("name", "")),
              "/api/remove-client": lambda: a.remove_client(ctx, body.get("client", "")),
+             "/api/remove-clients": lambda: a.remove_clients(ctx, body.get("clients") or []),
+             "/api/import-undo": lambda: a.import_undo(ctx),
              "/api/client-save": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}),
              "/api/client-accounts-import": lambda: a.client_accounts_import(ctx, body.get("client", ""), body.get("filename", ""),
                                                                             body.get("data", "")),

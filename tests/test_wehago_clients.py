@@ -116,7 +116,7 @@ def test_masked_and_shaky_values_do_not_overwrite(tmp_path):
     a.wehago_clients_import(ctx, "w.json", b64)
     got = ci.get("가상상사")
     assert got["ceo_rrn"] == "900101-1234567" and got["opened"] == "2020-01-01" and got["bizno"] == "222-22-22227"
-    assert list(ci.info_path().parent.glob("client_info.before-wehago-*.yaml"))       # 가져오기 전 것을 남긴다
+    assert a.import_undo_state()["kind"] == "위하고"                                  # 가져오기 전 것을 남긴다
 
 
 def test_name_from_list_row_skips_marks_and_status_words():

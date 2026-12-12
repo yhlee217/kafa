@@ -460,10 +460,13 @@ def import_survey(ctx, filename: str, data_b64: str) -> dict:
         raise ActionError("조사표에서 읽은 수임처가 없습니다(이름 칸이 비어 있는지 확인).")
     dest = _out_path(None)
     defaults, existing = _existing(dest)
-    _save(dest, merge_profiles(existing, profiles), defaults)
+    undo = _undo_start("조사표")                            # '가져오기 되돌리기'로 돌릴 수 있게
     paths = _paths(ctx)
+    new = [name for name in profiles if name not in existing and not (paths.inbox / name).is_dir()]
+    _save(dest, merge_profiles(existing, profiles), defaults)
     for name in profiles:
         (paths.inbox / name).mkdir(parents=True, exist_ok=True)
+    _undo_added(undo, new)
 
     def n(key, val):
         return sum(1 for p in profiles.values() if p.get(key) == val)
@@ -504,16 +507,9 @@ def wehago_clients_import(ctx, filename: str, data_b64: str, *, add_new: bool = 
                           include_closed: bool = False) -> dict:
     """kafa 에 있는 수임처는 기본 정보를 채우고(위하고 값이 있는 칸만 바꾼다), 없는 곳은 새 수임처로 더한다(고르면).
     개인 · 법인(처리에 쓰인다)은 아직 정하지 않은 수임처에만 넣고, 이미 정한 값과 다르면 알리기만 한다."""
-    from kafa.client_info import get, info_path, save
+    from kafa.client_info import get, save
     p = _wehago_plan(ctx, filename, data_b64)
-    src = info_path()
-    if src.exists():                                       # 가져오기 전 기본 정보 — 잘못 덮었을 때 되돌릴 수 있게(이 PC 에만)
-        bak = src.with_name(f"client_info.before-wehago-{datetime.now().strftime('%Y%m%d-%H%M%S')}.yaml")
-        shutil.copy2(src, bak)
-        try:
-            os.chmod(bak, 0o600)
-        except OSError:
-            pass
+    undo = _undo_start("위하고")                            # 가져오기 전 수임처 속성 · 기본 정보 — '가져오기 되돌리기'로 돌릴 수 있게(이 PC 에만)
     _, _, profiles = _client_store()
     filled, added, closed_left, kind_set = 0, 0, 0, 0
     differ: list[str] = []
@@ -545,6 +541,7 @@ def wehago_clients_import(ctx, filename: str, data_b64: str, *, add_new: bool = 
                 continue
             if e.fields:
                 save(e.wehago_name, e.fields)
+            _undo_added(undo, [e.wehago_name])
             added += 1
     return {"ok": True, "filled": filled, "added": added, "kind_set": kind_set, "closed_left": closed_left,
             "not_added": 0 if add_new else len(p.new), "differ": differ, "failed": failed}
@@ -1138,6 +1135,99 @@ def remove_client(ctx, name: str) -> dict:
             removed.append("수임처 목록에서")
     load_clients.cache_clear()
     return {"ok": True, "removed": removed}
+
+
+def remove_clients(ctx, names: list) -> dict:
+    """여러 수임처를 한꺼번에 삭제 — 한 곳씩 remove_client 와 같다. 못 지운 곳은 까닭과 함께 돌려준다(나머지는 계속)."""
+    done, failed = [], []
+    for name in [str(n or "").strip() for n in (names or [])]:
+        if not name:
+            continue
+        try:
+            remove_client(ctx, name)
+            done.append(name)
+        except ActionError as e:
+            failed.append(f"{name}: {e}")
+    if not done and failed:
+        raise ActionError("삭제하지 못했습니다 — " + "; ".join(failed[:5]))
+    return {"ok": True, "removed": done, "failed": failed}
+
+
+# ── 가져오기 되돌리기(위하고 · 조사표) ──
+# 가져오기 직전의 수임처 속성(clients.yaml) · 기본 정보(client_info.yaml)를 ~/.kafa/import-undo/ 에 남기고, 새로 더한 수임처를 적어 둔다.
+# '되돌리기'는 마지막 가져오기 하나만 — 두 파일을 그때로 돌리고, 그때 새로 생긴 수임처의 받은자료 폴더는 휴지통으로 옮긴다.
+
+def _undo_dir() -> Path:
+    from kafa.config_loader import local_clients_path
+    return local_clients_path().parent / "import-undo"
+
+
+def _undo_files() -> dict:
+    from kafa.client_info import info_path
+    from kafa.clients_cli import _out_path
+    return {"clients.yaml": _out_path(None), "client_info.yaml": info_path()}
+
+
+def _undo_start(kind: str) -> Path:
+    d = _undo_dir()
+    if d.exists():
+        shutil.rmtree(d, ignore_errors=True)               # 되돌리기는 마지막 한 번만
+    d.mkdir(parents=True, exist_ok=True)
+    had = {}
+    for name, src in _undo_files().items():
+        had[name] = src.exists()
+        if src.exists():
+            shutil.copy2(src, d / name)
+            try:
+                os.chmod(d / name, 0o600)                 # 주민등록번호가 들어 있을 수 있다
+            except OSError:
+                pass
+    (d / "undo.json").write_text(json.dumps({"kind": kind, "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                                              "had": had, "added": []}, ensure_ascii=False), encoding="utf-8")
+    return d
+
+
+def _undo_added(d: Path, names: list) -> None:
+    meta = json.loads((d / "undo.json").read_text(encoding="utf-8"))
+    meta["added"] = sorted(set(meta.get("added", [])) | {str(n) for n in names})
+    (d / "undo.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+
+def import_undo_state() -> dict | None:
+    p = _undo_dir() / "undo.json"
+    if not p.exists():
+        return None
+    try:
+        meta = json.loads(p.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    return {"kind": meta.get("kind", ""), "at": meta.get("at", ""), "added": len(meta.get("added") or [])}
+
+
+def import_undo(ctx) -> dict:
+    """마지막 가져오기를 되돌린다 — 그 뒤에 고친 수임처 속성 · 기본 정보도 그때로 돌아간다(화면이 미리 알린다)."""
+    from kafa.config_loader import load_clients
+    d = _undo_dir()
+    p = d / "undo.json"
+    if not p.exists():
+        raise ActionError("되돌릴 가져오기가 없습니다.")
+    meta = json.loads(p.read_text(encoding="utf-8"))
+    for name, dest in _undo_files().items():
+        if (d / name).exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(d / name, dest)
+        elif not (meta.get("had") or {}).get(name) and dest.exists():
+            _to_trash(ctx, dest, "가져오기_되돌리기")       # 가져오기 전에는 없던 파일
+    moved = 0
+    inbox = _paths(ctx).inbox
+    for name in meta.get("added") or []:
+        folder = inbox / _client_dir_name(name)
+        if folder.is_dir():
+            _to_trash(ctx, folder, "수임처")
+            moved += 1
+    shutil.rmtree(d, ignore_errors=True)
+    load_clients.cache_clear()
+    return {"ok": True, "kind": meta.get("kind", ""), "removed": len(meta.get("added") or []), "folders": moved}
 
 
 def rename_client(ctx, old: str, new: str) -> dict:
