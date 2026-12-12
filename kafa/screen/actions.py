@@ -508,12 +508,23 @@ def wehago_clients_import(ctx, filename: str, data_b64: str, *, add_new: bool = 
     """kafa 에 있는 수임처는 기본 정보를 채우고(위하고 값이 있는 칸만 바꾼다), 없는 곳은 새 수임처로 더한다(고르면).
     개인 · 법인(처리에 쓰인다)은 아직 정하지 않은 수임처에만 넣고, 이미 정한 값과 다르면 알리기만 한다."""
     from kafa.client_info import get, save
+    from kafa.screen import wehago_clients
     p = _wehago_plan(ctx, filename, data_b64)
     undo = _undo_start("위하고")                            # 가져오기 전 수임처 속성 · 기본 정보 — '가져오기 되돌리기'로 돌릴 수 있게(이 PC 에만)
     _, _, profiles = _client_store()
     filled, added, closed_left, kind_set = 0, 0, 0, 0
     differ: list[str] = []
     failed: list[str] = []
+    links: dict[str, dict] = {}
+
+    def annual(name: str, e) -> None:
+        # 간이과세자는 부가세 신고가 연 1회 — 신고 주기를 아직 정하지 않은 수임처에만(docs/domain_notes.md)
+        prof = _client_store()[2].get(name) or {}
+        if str(e.fields.get("tax_type", "")).startswith("간이") and not prof.get("vat_cycle"):
+            try:
+                client_save(ctx, name, {"vat_cycle": "연"})
+            except ActionError:
+                pass
     for e in p.matched:
         if e.fields:
             have = get(e.match)
@@ -529,6 +540,9 @@ def wehago_clients_import(ctx, filename: str, data_b64: str, *, add_new: bool = 
                 failed.append(f"{e.match}: 개인 · 법인을 넣지 못함({err})")
         elif e.kind and cur != e.kind:
             differ.append(e.match)
+        if e.links:
+            links[e.match] = e.links
+        annual(e.match, e)
     if add_new:
         for e in p.new:
             if e.closed and not include_closed:
@@ -541,8 +555,13 @@ def wehago_clients_import(ctx, filename: str, data_b64: str, *, add_new: bool = 
                 continue
             if e.fields:
                 save(e.wehago_name, e.fields)
+            if e.links:
+                links[e.wehago_name] = e.links
+            annual(e.wehago_name, e)
             _undo_added(undo, [e.wehago_name])
             added += 1
+    if links:
+        wehago_clients.save_links(links)
     return {"ok": True, "filled": filled, "added": added, "kind_set": kind_set, "closed_left": closed_left,
             "not_added": 0 if add_new else len(p.new), "differ": differ, "failed": failed}
 
@@ -1121,6 +1140,10 @@ def remove_client(ctx, name: str) -> dict:
     if cards.pop(name, None) is not None:
         save_cards(cards)
         removed.append("카드번호")
+    from kafa.screen import wehago_clients
+    wl = wehago_clients.load_links()
+    if wl.pop(name, None) is not None:                         # 위하고 바로가기 번호
+        wehago_clients.write_links(wl)
     if folder.is_dir():
         n = len(_waiting(folder))
         _to_trash(ctx, folder, "수임처")
@@ -1165,7 +1188,8 @@ def _undo_dir() -> Path:
 def _undo_files() -> dict:
     from kafa.client_info import info_path
     from kafa.clients_cli import _out_path
-    return {"clients.yaml": _out_path(None), "client_info.yaml": info_path()}
+    from kafa.screen.wehago_clients import links_path
+    return {"clients.yaml": _out_path(None), "client_info.yaml": info_path(), "wehago_links.yaml": links_path()}
 
 
 def _undo_start(kind: str) -> Path:
@@ -1317,6 +1341,11 @@ def rename_client(ctx, old: str, new: str) -> dict:
     rename_info(old, new)
     from kafa import client_accounts
     client_accounts.rename(old, new)
+    from kafa.screen import wehago_clients
+    wl = wehago_clients.load_links()
+    if old in wl:                                               # 위하고 바로가기 번호
+        wl[new] = wl.pop(old)
+        wehago_clients.write_links(wl)
     load_clients.cache_clear()
     return {"ok": True, "name": new, "folders": len(moved), "history": history, "sheet_rows": sheet_rows}
 

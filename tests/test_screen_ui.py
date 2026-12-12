@@ -744,307 +744,80 @@ def test_update_state_shows_only_on_the_button(screen):
 
 
 
-def _fake_wehago(n=30):
-    """위하고 수임처관리 비슷한 가짜 화면 — 왼쪽 목록(스크롤) · 누르면 잠시 뒤 가운데 상세가 바뀐다. 저장 단추는 눌리면 안 된다."""
-    items = "".join(f'<div class="it" data-i="{i}"><span class="nm">가상상사{i}</span><span class="cd">{1000 + i}</span></div>' for i in range(n))
+def _fake_wehago_react(n=30, *, page_size=12):
+    """위하고 수임처관리 모양(카드 목록) + 화면 부품 상태(React 15 처럼 카드 요소에 붙은 _currentElement._owner._instance.state).
+    목록은 page_size 씩 보이고 스크롤을 끝까지 내리면 더 불러온다(cardInfoData 가 늘어난다). 값은 모두 가짜."""
     return f"""<html><body style="margin:0;display:flex">
-<div style="width:260px"><p class="cnt">{n}건의 수임기업이 조회되었습니다.</p>
-<div class="lst" style="height:300px;overflow:auto">{items}</div></div>
-<div id="detail" style="flex:1;padding:10px"></div>
+<div style="width:300px"><div><em class="point_color">{n}<span>건</span></em><span>의 수임기업이 조회되었습니다.</span></div>
+<div id="scroll" style="height:300px;overflow-y:auto"><ul class="acceptance_list" id="ul"></ul></div></div>
+<div style="flex:1"></div>
 <script>
-window.saved = false;
-const body = (i) => `<table>
-<tr><th>사업자등록번호</th><td><input value="${{100 + i}}"><input value="22"><input value="${{String(10000 + i)}}"></td></tr>
-<tr><th>대표자명</th><td><input value="대표${{i}}"></td></tr>
-<tr><th>주민등록번호</th><td><input value="900101-12345${{String(i).padStart(2, '0')}}"></td></tr>
-<tr><th>회사구분</th><td><select><option ${{i % 2 ? '' : 'selected'}}>법인</option><option ${{i % 2 ? 'selected' : ''}}>개인</option></select></td></tr>
-<tr><th>업태</th><td>도소매 ${{i}}</td></tr>
-<tr><th>수임여부</th><td><label><input type="radio" name="e${{i}}" ${{i === 3 ? '' : 'checked'}}>수임</label><label><input type="radio" name="e${{i}}" ${{i === 3 ? 'checked' : ''}}>해지</label></td></tr>
-<tr><th>특이칸</th><td>값</td></tr>
-</table><button onclick="window.saved = true">저장</button>`;
-const show = (i) => {{ document.getElementById('detail').innerHTML = body(i); }};
-document.querySelectorAll('.it').forEach((it) => it.addEventListener('click', () => setTimeout(() => show(+it.dataset.i), 80)));
-show(0);
+window.pressed = [];
+const all = Array.from({{length: {n}}}, (_, i) => ({{
+  cno: 1000000 + i, code: 2000000 + i, cno_ent: String(30000000 + i), project_no: 1000000 + i,
+  nm_krcom: (i % 3 === 0 ? '(주) ' : '') + '가상상사' + i, no_biz: String(1002210000 + i), nm_ceo: '대표' + i,
+  no_ceosoc: '900101-1******', cd_biztyp: '921304', nm_bizcond: '서비스외', nm_item: '영상물제작외',
+  tel_com1: '070', tel_com2: '1234', tel_com3: String(5600 + i), zip_com: '00000', add_com1: '가상시 가상로', add_com2: String(i) + '층',
+  ty_addtax: i % 5 === 0 ? 2 : 1, yn_private: i % 2, secret_other: 'x' }}));
+const owner = {{ _instance: {{ state: {{ cardInfoData: [], total: {n} }} }} }};
+let shown = 0;
+const more = () => {{
+  const ul = document.getElementById('ul');
+  const next = all.slice(shown, shown + {page_size});
+  owner._instance.state = {{ ...owner._instance.state, cardInfoData: all.slice(0, shown + next.length) }};
+  next.forEach((d, k) => {{
+    const i = shown + k;
+    const li = document.createElement('li'); li.className = 'is_linkbtn';
+    li.innerHTML = `<a id="${{i}}" class="acceptance_card"><div class="acceptance_box"><span class="company_name_text">${{d.nm_krcom}}</span></div>
+      <div class="date_box"><dd class="company_kind${{d.yn_private ? 2 : 1}}">${{d.yn_private ? '개인' : '법인'}}</dd></div>
+      <button class="right_full_btn" onclick="window.pressed.push('join')">가입요청</button></a>`;
+    const a = li.querySelector('a');
+    a.addEventListener('click', () => window.pressed.push('card'));
+    a.__reactInternalInstance$x = {{ _currentElement: {{ props: {{ id: i }}, _owner: owner }} }};
+    ul.appendChild(li);
+  }});
+  shown += next.length;
+}};
+more();
+document.getElementById('scroll').addEventListener('scroll', (e) => {{
+  const s = e.target; if (s.scrollTop + s.clientHeight >= s.scrollHeight - 2) setTimeout(more, 100);
+}});
 </script></body></html>"""
 
 
-def test_wehago_console_script_reads_every_client(browser, tmp_path):
-    """콘솔 조각: 목록을 차례로 눌러(스크롤 포함) 상세 칸을 읽고 파일로 내려받는다 — 저장 단추는 누르지 않는다."""
+def test_wehago_console_reads_the_whole_list_in_one_go(browser, tmp_path):
+    """콘솔 한 번에 읽기: 카드를 누르지 않고(가입요청도) 화면 데이터에서 — 목록이 덜 불려 있으면 스크롤만 내려 다 불러온다.
+    config 에 적힌 칸만 담는다(그 밖의 칸은 파일에 없다)."""
     import json
     from kafa.screen import wehago_clients as wc
     page = browser.new_page(viewport={"width": 1200, "height": 700})
-    page.set_content(_fake_wehago(30))
-    with page.expect_download(timeout=60000) as dl:
-        page.evaluate(wc.script())
-    path = tmp_path / "out.json"
-    dl.value.save_as(path)
-    assert dl.value.suggested_filename.startswith("위하고_수임처정보_")
-    data = wc.parse(path.read_bytes())
-    assert data["expected"] == 30 and data["read"] == 30 and not data["stopped"]
-    assert not page.evaluate("window.saved")
-    p = wc.plan(data, {"가상상사5": "", "다른곳": ""})
-    by = {e.wehago_name: e for e in p.entries}
-    assert len(by) == 30 and by["가상상사5"].match == "가상상사5"
-    e = by["가상상사7"]
-    assert e.fields["bizno"] == "107-22-10007" and e.fields["ceo"] == "대표7" and e.fields["ceo_rrn"] == "900101-1234507"
-    assert e.kind == "individual" and by["가상상사8"].kind == "corporate"
-    assert e.fields["biz_type"] == "도소매 7" and e.fields["engaged"] == "수임" and by["가상상사3"].closed
-    assert "특이칸" in p.unused_labels and "값" not in json.dumps(data["other_labels"], ensure_ascii=False)
-    page.close()
-
-
-def test_wehago_console_script_never_presses_buttons(browser, tmp_path):
-    """왼쪽에 단추 줄(신규 · 저장 · 삭제 …)이 있고, 고른 줄에 'on' 이 붙어도 — 수임처 목록만 누른다."""
-    from kafa.screen import wehago_clients as wc
-    page = browser.new_page(viewport={"width": 1200, "height": 700})
-    html = _fake_wehago(8).replace('<div style="width:260px">', '<div style="width:260px"><div class="tb">' + "".join(
-        f'<button class="b" onclick="window.pressed.push(\'{t}\')">{t}</button>' for t in ["신규", "저장", "삭제", "엑셀", "인쇄", "새로고침", "권한"]) + "</div>")
-    html = html.replace("window.saved = false;", "window.saved = false; window.pressed = [];").replace(
-        "it.addEventListener('click', () => setTimeout(() => show(+it.dataset.i), 80))",
-        "it.addEventListener('click', () => { document.querySelectorAll('.it').forEach((x) => x.className = 'it'); it.className = 'it on'; setTimeout(() => show(+it.dataset.i), 80); })")
-    page.set_content(html)
-    with page.expect_download(timeout=60000) as dl:
-        page.evaluate(wc.script())
-    path = tmp_path / "o.json"
-    dl.value.save_as(path)
-    assert wc.parse(path.read_bytes())["read"] == 8
-    assert page.evaluate("window.pressed") == [] and not page.evaluate("window.saved")
-    page.close()
-
-
-def test_wehago_console_script_reads_two_fields_per_row(browser, tmp_path):
-    """위하고처럼 한 줄에 칸이 둘(사업자등록번호 | 값 | 법인등록번호 | 값)이고, 건수가 따로 칸에 있어도(<b>12</b>건의 …)."""
-    from kafa.screen import wehago_clients as wc
-    items = "".join(f'<li class="it"><a href="#"><span>가상상사{i}</span></a></li>' for i in range(12))
-    html = f"""<html><body style="margin:0;display:flex"><div style="width:260px"><p><b>12</b>건의 수임기업이 조회되었습니다.</p>
-<ul class="lst">{items}</ul></div><div style="flex:1"><div class="grid" id="detail"></div></div>
-<script>
-const show = (i) => {{ document.getElementById('detail').innerHTML = `
-<div class="r"><div class="th"><span>사업자등록번호</span></div><div class="td"><div class="w"><input value="${{100 + i}}-22-${{10000 + i}}"></div></div>
-<div class="th"><span>법인등록번호</span></div><div class="td"><input value="110111-12345${{String(i).padStart(2, '0')}}"></div></div>
-<div class="r"><div class="th"><span>대표자명</span></div><div class="td"><span class="v">대표${{i}}</span></div>
-<div class="th"><span>업태</span></div><div class="td"><span class="v">도소매</span></div></div>`; }};
-document.querySelectorAll('.it').forEach((it, i) => it.addEventListener('click', () => setTimeout(() => show(i), 60)));
-show(0);
-</script></body></html>"""
-    page = browser.new_page(viewport={"width": 1200, "height": 700})
-    page.set_content(html)
+    page.set_content(_fake_wehago_react(30))
     with page.expect_download(timeout=60000) as dl:
         page.evaluate(wc.script())
     path = tmp_path / "w.json"
     dl.value.save_as(path)
     data = wc.parse(path.read_bytes())
-    assert data["expected"] == 12 and data["read"] == 12
-    by = {e.wehago_name: e for e in wc.plan(data, {}).entries}
-    e = by["가상상사4"]
-    assert e.fields["bizno"] == "104-22-10004" and e.fields["corp_no"] == "110111-1234504"
-    assert e.fields["ceo"] == "대표4" and e.fields["biz_type"] == "도소매"
-    page.close()
-
-
-def test_wehago_console_script_dumps_masked_structure_when_values_are_unreadable(browser):
-    """칸 이름만 있고 값을 못 읽으면 — 멈추고, 값을 가린 구조를 콘솔에 남긴다(파일은 만들지 않는다)."""
-    from kafa.screen import wehago_clients as wc
-    items = "".join(f'<li class="it"><span>가상상사{i}</span></li>' for i in range(6))
-    html = f"""<html><body style="margin:0;display:flex"><div style="width:260px"><p>6건의 수임기업이 조회되었습니다.</p><ul>{items}</ul></div>
-<div style="flex:1"><canvas></canvas><div><span>사업자등록번호</span></div><div><span>대표자명</span></div></div></body></html>"""
-    page = browser.new_page(viewport={"width": 1200, "height": 700})
-    logs = []
-    page.on("console", lambda m: logs.append(m.text))
-    page.set_content(html)
-    page.evaluate(wc.script())
-    expect(page.locator("#kafa-x")).to_contain_text("값을 하나도 읽지 못했습니다", timeout=30000)
-    dump = next(t for t in logs if "구조(값은 가림)" in t)
-    assert '"사업자등록번호"' in dump and "가상상사" not in dump
-    page.close()
-
-
-def _fake_tricky(n, *, mode):
-    """mode=reload: 누르면 상세를 비웠다가 0.7초 뒤 채운다 / slow3: 3번째만 11초 걸린다 / coords: 좌표로 줄을 고르는 그리드."""
-    items = "".join(f'<div class="row"><span>가상상사{i}</span></div>' for i in range(n))
-    return f"""<html><body style="margin:0;display:flex"><div style="width:260px"><p>{n}건의 수임기업이 조회되었습니다.</p>
-<div class="grid" style="position:relative">{items}</div></div><div style="flex:1"><table id="d"></table></div>
-<script>
-const fill = (i) => {{ document.getElementById('d').innerHTML = `<tr><th>회사명</th><td><input value="가상상사${{i}}"></td><th>홈페이지</th><td><input value="www.x${{i}}.kr"></td></tr>
-<tr><th>사업자등록번호</th><td><input value="${{100 + i}}-22-${{10000 + i}}"></td><th>성별</th><td><label><input type="radio" name="g" checked>남</label></td></tr>`; }};
-const clear = () => {{ document.querySelectorAll('#d input:not([type=radio])').forEach((x) => x.value = ''); }};
-const pick = (i) => {{
-  if ('{mode}' === 'reload') {{ clear(); setTimeout(() => fill(i), 700); }}
-  else if ('{mode}' === 'slow3' && i === 3) setTimeout(() => fill(i), 11000);
-  else setTimeout(() => fill(i), 50);
-}};
-const rows = [...document.querySelectorAll('.row')];
-if ('{mode}' === 'coords') {{
-  document.querySelector('.grid').addEventListener('mousedown', (e) => {{
-    if (!e.clientY) return;                         // 좌표 없는 클릭은 무시하는 그리드
-    const i = rows.findIndex((r) => {{ const b = r.getBoundingClientRect(); return e.clientY >= b.top && e.clientY < b.bottom; }});
-    if (i >= 0) pick(i);
-  }});
-}} else rows.forEach((r, i) => r.addEventListener('click', () => pick(i)));
-fill(0);
-</script></body></html>"""
-
-
-@pytest.mark.parametrize("mode", ["reload", "coords"])
-def test_wehago_console_script_waits_for_the_right_client(browser, tmp_path, mode):
-    """상세를 비웠다 채우는 화면 · 좌표로 고르는 그리드에서도 — 수임처마다 제 값(앞 수임처 값이 섞이지 않게).
-    옆 칸 이름(홈페이지 · 성별)이 config 에 없어도 그 값을 가져오지 않는다."""
-    from kafa.screen import wehago_clients as wc
-    page = browser.new_page(viewport={"width": 1200, "height": 700})
-    page.set_content(_fake_tricky(6, mode=mode))
-    with page.expect_download(timeout=90000) as dl:
-        page.evaluate(wc.script())
-    path = tmp_path / "w.json"
-    dl.value.save_as(path)
-    data = wc.parse(path.read_bytes())
-    assert data["read"] == 6 and not data.get("missed")
-    for r in data["records"]:
-        i = r["item"].replace("가상상사", "")
-        assert r["labels"]["회사명"] == f"가상상사{i}" and r["labels"]["사업자등록번호"] == f"{100 + int(i)}-22-{10000 + int(i)}"
-    page.close()
-
-
-def test_wehago_console_script_skips_a_client_that_never_loads(browser, tmp_path):
-    from kafa.screen import wehago_clients as wc
-    page = browser.new_page(viewport={"width": 1200, "height": 700})
-    page.set_content(_fake_tricky(6, mode="slow3"))
-    with page.expect_download(timeout=90000) as dl:
-        page.evaluate(wc.script())
-    path = tmp_path / "w.json"
-    dl.value.save_as(path)
-    data = wc.parse(path.read_bytes())
-    names = {r["labels"]["회사명"] for r in data["records"]}
-    assert data["missed"] >= 1 and all(r["item"].replace("가상상사", "") == r["labels"]["회사명"].replace("가상상사", "") for r in data["records"])
-    assert "가상상사2" in names and len(names) == data["read"]
-    page.close()
-
-
-def test_wehago_console_script_finds_a_list_whose_rows_repeat_a_label(browser, tmp_path):
-    """목록 줄마다 '대표자' · '구분' 같은 글이 되풀이돼도 목록이다(상세 표는 줄마다 칸 이름이 다르다)."""
-    from kafa.screen import wehago_clients as wc
-    html = _fake_wehago(8).replace('<span class="cd">', '<span class="k">대표자</span><span class="k">구분</span><span class="cd">')
-    page = browser.new_page(viewport={"width": 1200, "height": 700})
-    page.set_content(html)
-    with page.expect_download(timeout=60000) as dl:
-        page.evaluate(wc.script())
-    path = tmp_path / "w.json"
-    dl.value.save_as(path)
-    assert wc.parse(path.read_bytes())["read"] == 8
-    page.close()
-
-
-def test_wehago_console_script_reads_card_list_with_buttons_inside(browser, tmp_path):
-    """실제 위하고 모양(2026-12-12 사용자가 보낸 가린 구조): 위쪽 단추 묶음(LUX_basic_btn) · 빈 ul.acceptance_list ·
-    '…건 조회' 글 · ul.acceptance_list > li.is_linkbtn(고르면 selected) > a.acceptance_card, 카드 안에 작은 단추 — 그 단추는 누르지 않는다."""
-    from kafa.screen import wehago_clients as wc
-    cards = "".join(f'<li class="is_linkbtn"><a class="acceptance_card"><div class="acceptance_box"><strong>가상상사{i}</strong>'
-                    f'<button class="fav" onclick="event.stopPropagation(); window.pressed.push(\'fav{i}\')">★</button></div>'
-                    f'<div class="date_box"><span>2020.01.01</span></div><div><span>대표자</span><span>대표{i}</span></div></a></li>' for i in range(10))
-    tops = "".join(f'<button class="LUX_basic_btn SAOverConfirm" onclick="window.pressed.push(\'top{i}\')"><span>전체</span><em>{i}</em></button>' for i in range(4))
-    html = f"""<html><body style="margin:0;display:flex"><div class="cl_lnb v3" style="width:300px">
-<div class="cl_lnb_top"><div class="LUX_basic_btngruop type4">{tops}</div><div class="LUX_basic_btngruop type4">{tops}</div></div>
-<div class="cl_lnb_bottom"><ul class="acceptance_list"></ul><p class="search_result_text"><div><em class="point_color">10<span>건</span></em><span>의 수임기업이 조회되었습니다.</span></div></p>
-<ul class="acceptance_list" style="height:300px;overflow:auto">{cards}</ul></div></div>
-<div style="flex:1"><table id="d"></table></div>
-<script>
-window.pressed = [];
-const fill = (i) => {{ document.getElementById('d').innerHTML = `<tr><th>회사명</th><td>가상상사${{i}}</td><th>사업자등록번호</th><td>${{100 + i}}-22-${{10000 + i}}</td></tr>`; }};
-document.querySelectorAll('li.is_linkbtn').forEach((li, i) => li.querySelector('a').addEventListener('click', () => {{
-  document.querySelectorAll('li.is_linkbtn').forEach((x) => x.className = 'is_linkbtn'); li.className = 'is_linkbtn selected';
-  setTimeout(() => fill(i), 80); }}));
-document.querySelector('li.is_linkbtn').className = 'is_linkbtn selected'; fill(0);
-</script></body></html>"""
-    page = browser.new_page(viewport={"width": 1200, "height": 700})
-    page.set_content(html)
-    with page.expect_download(timeout=90000) as dl:
-        page.evaluate(wc.script())
-    path = tmp_path / "w.json"
-    dl.value.save_as(path)
-    data = wc.parse(path.read_bytes())
-    assert data["expected"] == 10 and data["read"] == 10 and page.evaluate("window.pressed") == []
-    by = {e.wehago_name: e for e in wc.plan(data, {}).entries}
-    assert by["가상상사7"].fields["bizno"] == "107-22-10007"
-    page.close()
-
-
-def _fake_wehago_real(n=24):
-    """위하고 수임처관리 실화면 모양(2026-12-12 구조만 본뜸, 값은 모두 가짜): 왼쪽 위 단추 묶음 · 거르기(구분 select) ·
-    '…건의 수임기업이 조회' · 스크롤 카드 목록(카드 안에 'T edge 가입요청' 단추와 태그 단추) · 가운데 제목(strong) ·
-    기본정보 표(th > div.inbx 칸 이름 / td > div.inbx > span 값, 한 칸에 값 둘)."""
-    cards = "".join(
-        f'<li id="card{i}" class="{"is_linkbtn selected" if i == 0 else " is_linkbtn"}"><a id="{i}" class="acceptance_card" style="cursor:pointer">'
-        f'<div class="acceptance_box"><dl><dt class="blind"></dt><dd class="company_name"><div class="WSC_LUXTooltip"><div>'
-        f'<span class="company_name_text">{"(주) " if i % 3 == 0 else ""}가상상사{i}</span></div></div></dd></dl></div>'
-        f'<div class="date_box"><dl class="clearfix"><dt class="blind">사업자종류</dt><dd class="company_kind1">{"법인" if i % 2 == 0 else "개인"}</dd>'
-        f'<dt class="blind">기간</dt><dd>2026.01.01~2026.12.31</dd></dl></div>'
-        f'<div><button id="{i}" type="button" class="right_full_btn" onclick="event.stopPropagation(); window.pressed.push(\'join{i}\')">'
-        f'<span class="tedge_logo">T edge</span>가입요청</button><div class="tag_bx is_tag"><button type="button" class="LUX_basic_btn btn_tag"'
-        f' onclick="event.stopPropagation(); window.pressed.push(\'tag{i}\')"><span>[109]</span></button></div></div></a></li>' for i in range(n))
-    tops = "".join(f'<button type="button" class="LUX_basic_btn SAOverConfirm basic" onclick="window.pressed.push(\'top\')"><span>전체</span><em>{n}</em></button>' for _ in range(4))
-    return f"""<html><body style="margin:0"><div class="sao_grid_wrap" style="display:flex">
-<div class="sao_fill_box" style="width:307px"><div id="mainCard" class="cl_lnb v3"><div class="cl_lnb_top"><div class="LUX_basic_btngruop type4">{tops}</div>
-<div class="select_box"><dl class="select_box_dl"><dt class="blind">구분</dt><dd><select id="gubun"><option>0.전체</option><option>1.법인</option></select></dd></dl></div></div>
-<div id="scroll" class="cl_lnb_bottom" style="height:420px;overflow-y:auto"><ul class="acceptance_list"></ul>
-<p class="search_result_text"></p><div><em class="point_color">{n}<span>건</span></em><span>의 수임기업이 조회되었습니다.</span></div>
-<ul class="acceptance_list">{cards}</ul></div></div></div>
-<div id="mainbox" class="sao_fill_box" style="flex:1;padding-left:20px"><div class="company_top_box"><div class="left_text"><strong id="head"></strong></div></div>
-<table class="tblarea2"><tbody id="d"></tbody></table></div></div>
-<script>
-window.pressed = [];
-const row = (label, value) => `<tr><th scope="row"><div class="inbx">${{label}}</div></th><td><div class="inbx"><span>${{value}}</span></div></td></tr>`;
-const show = (i) => {{
-  document.getElementById('head').textContent = (i % 3 === 0 ? '(주) ' : '') + '가상상사' + i;
-  document.getElementById('d').innerHTML =
-    row('회사구분', i % 2 === 0 ? '법인사업자' : '개인사업자') +
-    row('사업자등록번호 <em> / 종사업장번호 </em>', `${{100 + i}}-22-${{10000 + i}}  `) +
-    row('대표자이름 /주민등록번호', `대표${{i}} / 900101-12345${{String(i).padStart(2, '0')}}`) +
-    row('업태/업종', '서비스외 / 영상물제작외') + row('전화번호', '070 - 1234 - 56' + String(i).padStart(2, '0')) +
-    row('휴대전화 번호', '') + row('사업장 주소', '00000 가상시 가상로 ' + i) + row('대표자 주소', '  ') +
-    row('개업/폐업 년월일', '2012년 05월 22일') + row('수임기업 담당세무서', '가상 세무서') + row('수임여부', i === 5 ? '해지' : '수임') +
-    row('수임 일자', '');
-}};
-document.querySelectorAll('li.is_linkbtn').forEach((li, i) => li.querySelector('a').addEventListener('click', () => {{
-  document.querySelectorAll('li.is_linkbtn').forEach((x) => x.className = ' is_linkbtn'); li.className = 'is_linkbtn selected';
-  document.getElementById('d').innerHTML = ''; setTimeout(() => show(i), 300); }}));
-show(0);
-</script></body></html>"""
-
-
-def test_wehago_console_script_on_the_real_layout(browser, tmp_path):
-    """실화면 모양에서 — 모든 카드를 읽고, '가입요청' · 태그 · 위 단추는 누르지 않고, 한 칸의 두 값을 나눈다."""
-    from kafa.screen import wehago_clients as wc
-    page = browser.new_page(viewport={"width": 1400, "height": 800})
-    page.set_content(_fake_wehago_real(24))
-    with page.expect_download(timeout=120000) as dl:
-        page.evaluate(wc.script())
-    path = tmp_path / "w.json"
-    dl.value.save_as(path)
-    data = wc.parse(path.read_bytes())
-    assert data["expected"] == 24 and data["read"] == 24 and not data.get("missed")
+    assert data["version"] == 2 and data["expected"] == 30 and data["read"] == 30
     assert page.evaluate("window.pressed") == []
+    assert "secret_other" not in json.dumps(data)
     p = wc.plan(data, {"가상상사4": ""})
     by = {e.wehago_name: e for e in p.entries}
     e = by["가상상사4"]
-    assert e.match == "가상상사4" and e.kind == "corporate"
-    assert e.fields["bizno"] == "104-22-10004" and e.fields["ceo"] == "대표4" and e.fields["ceo_rrn"] == "900101-1234504"
-    assert e.fields["biz_type"] == "서비스외" and e.fields["biz_item"] == "영상물제작외" and e.fields["tel"] == "070-1234-5604"
-    assert e.fields["biz_addr"] == "00000 가상시 가상로 4" and e.fields["opened"] == "2012-05-22" and e.fields["tax_office"] == "가상 세무서"
-    assert "ceo_addr" not in e.fields and by["(주) 가상상사3"].fields["bizno"] == "103-22-10003" and by["가상상사5"].closed
-    assert by["가상상사7"].kind == "individual"
+    assert e.match == "가상상사4" and e.kind == "corporate" and e.fields["bizno"] == "100-22-10004"
+    assert e.fields["tel"] == "070-1234-5604" and e.fields["tax_type"] == "일반과세" and e.links["cno_ent"] == "30000004"
+    assert by["가상상사7"].kind == "individual" and by["(주) 가상상사15"].fields["tax_type"] == "간이과세"
+    expect(page.locator("#kafa-x")).to_contain_text("30 / 30곳을 읽어")
     page.close()
 
 
-def test_wehago_console_script_says_why_it_stopped(browser):
-    """목록을 못 찾으면 오른쪽 아래 상자에 까닭을 남기고, 닫기를 누를 때까지 둔다."""
+def test_wehago_console_says_so_outside_the_client_screen(browser):
     from kafa.screen import wehago_clients as wc
     page = browser.new_page()
     page.set_content("<html><body><p>다른 화면</p></body></html>")
     page.evaluate(wc.script())
-    box = page.locator("#kafa-x")
-    expect(box).to_contain_text("목록을 찾지 못했습니다")
-    page.wait_for_timeout(300)
-    box.get_by_role("button", name="닫기").click()
-    expect(box).to_have_count(0)
+    expect(page.locator("#kafa-x")).to_contain_text("화면 데이터를 찾지 못했습니다")
+    page.locator("#kafa-x").get_by_role("button", name="닫기").click()
+    expect(page.locator("#kafa-x")).to_have_count(0)
     page.close()
 
 

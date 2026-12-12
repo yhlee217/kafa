@@ -42,9 +42,56 @@ def labels(config_dir: str | None = None) -> list[str]:
     return sorted({_clean(x) for x in out if _clean(x)})
 
 
+def data_keys(config_dir: str | None = None) -> list[str]:
+    """콘솔 조각이 화면 데이터에서 파일에 담을 칸 — config 에 적힌 것만(그 밖의 칸은 담지 않는다)."""
+    cfg = settings(config_dir)
+    keys = set((cfg.get("data_fields") or {}).keys())
+    for spec in (cfg.get("data_join") or {}).values():
+        keys |= set((spec or {}).get("keys") or [])
+    keys |= {str(cfg.get("data_name") or "nm_krcom"), str(cfg.get("data_tax_type") or "ty_addtax"), "yn_private"}
+    keys |= set(cfg.get("data_link_keys") or [])
+    return sorted(k for k in keys if k)
+
+
 def script(config_dir: str | None = None) -> str:
     return SCRIPT.read_text(encoding="utf-8").replace(
-        "/*__LABELS__*/[]", json.dumps(labels(config_dir), ensure_ascii=False))
+        "/*__DATA_KEYS__*/[]", json.dumps(data_keys(config_dir), ensure_ascii=False))
+
+
+# 위하고 자동전표처리 바로가기 번호 — 수임처마다(이 PC 에만, 화면만 읽는다)
+def links_path() -> Path:
+    from kafa.config_loader import local_clients_path
+    return local_clients_path().with_name("wehago_links.yaml")
+
+
+def load_links() -> dict[str, dict]:
+    import yaml
+    p = links_path()
+    if not p.exists():
+        return {}
+    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    return {str(k): {str(a): str(b) for a, b in (v or {}).items()} for k, v in (data.get("clients") or {}).items()}
+
+
+def save_links(updates: dict[str, dict]) -> None:
+    data = load_links()
+    for name, ids in updates.items():
+        if ids:
+            data[str(name)] = {str(k): str(v) for k, v in ids.items() if str(v).strip()}
+    write_links(data)
+
+
+def write_links(data: dict[str, dict]) -> None:
+    import yaml
+    p = links_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("# 위하고 자동전표처리 바로가기 번호(수임처별) — 이 PC 에만. kafa 화면이 바로가기 주소를 만들 때 쓴다.\n"
+                 + yaml.safe_dump({"clients": data}, allow_unicode=True, sort_keys=True), encoding="utf-8")
+    try:
+        import os
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
 
 
 def prompt(config_dir: str | None = None) -> str:
@@ -112,6 +159,7 @@ class Entry:
     how: str = ""                  # 사업자번호 · 이름
     warnings: list = field(default_factory=list)
     shaky: set = field(default_factory=set)    # 형식이 이상한 칸 — kafa 에 값이 있으면 덮어쓰지 않는다
+    links: dict = field(default_factory=dict)  # 위하고 자동전표처리 바로가기 번호(cno · code …)
 
     @property
     def closed(self) -> bool:
@@ -171,8 +219,14 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
             or _name_from_item(rec.get("item", ""))
         if nm:
             name_count[norm_name(nm)] = name_count.get(norm_name(nm), 0) + 1
+    dfields = {str(k): str(v) for k, v in (cfg.get("data_fields") or {}).items()}
+    djoin = cfg.get("data_join") or {}
+    dtax = str(cfg.get("data_tax_type") or "ty_addtax")
+    tax_types = {str(k): str(v) for k, v in (cfg.get("tax_types") or {}).items()}
+    dlink = [str(k) for k in cfg.get("data_link_keys") or []]
     for rec in data["records"]:
         raw = {_clean(k): " ".join(str(v or "").split()) for k, v in (rec.get("labels") or {}).items()}
+        rdata = {str(k): " ".join(str(v or "").split()) for k, v in (rec.get("data") or {}).items()}
         name = next((raw[k] for k in name_labels if raw.get(k)), "") or " ".join(str(rec.get("name") or "").split()) \
             or _name_from_item(rec.get("item", ""))
         name = name.strip()[:60]
@@ -204,6 +258,21 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
                 p.masked += 1
                 continue
             fields[key] = value
+        # 화면 데이터(콘솔 한 번에 읽기) — 칸 이름 표 data_fields · 이어 붙이기 data_join
+        for dk, key in dfields.items():
+            value = rdata.get(dk, "")
+            if not value or key in fields:
+                continue
+            if "*" in value:
+                p.masked += 1
+                continue
+            fields[key] = value
+        for key, spec in djoin.items():
+            parts = [rdata.get(k, "") for k in (spec or {}).get("keys") or []]
+            if key not in fields and any(parts):
+                fields[key] = str((spec or {}).get("sep", " ")).join(x for x in parts if x)
+        if rdata.get(dtax) and tax_types.get(rdata[dtax]):
+            fields["tax_type"] = tax_types[rdata[dtax]]
         for key in ("tel", "mobile", "fax", "tax_officer_tel"):      # '070 - 1234 - 5678' → '070-1234-5678'
             if key in fields:
                 fields[key] = re.sub(r"\s*-\s*", "-", fields[key])
@@ -215,8 +284,10 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
                 fields.pop("engaged")
         values, warnings = clean(fields)
         shaky = {k for k in values if clean({k: fields[k]})[1]}
-        kind = next((kind_values.get(_clean(raw[k]), "") for k in kind_labels if raw.get(k)), "")
-        ent = Entry(wehago_name=name, fields=values, kind=kind, warnings=warnings, shaky=shaky)
+        kind = next((kind_values.get(_clean(raw[k]), "") for k in kind_labels if raw.get(k)), "") \
+            or kind_values.get(_clean(rdata.get("__kind", "")), "")
+        ent = Entry(wehago_name=name, fields=values, kind=kind, warnings=warnings, shaky=shaky,
+                    links={k: rdata[k] for k in dlink if rdata.get(k)})
         b = _digits(values.get("bizno"))
         if len(b) == 10 and b in by_bizno:
             ent.match, ent.how = by_bizno[b], "사업자번호"

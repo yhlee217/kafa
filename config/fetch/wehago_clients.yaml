@@ -73,3 +73,23 @@ kind_values:
   법인사업자: corporate
   개인: individual
   개인사업자: individual
+
+# ── 콘솔 한 번에 읽기(2026-12-12~) — 수임처관리 화면이 들고 있는 목록 데이터(cardInfoData)의 칸 이름 → kafa 칸 ──
+# 칸 이름은 사용자가 보낸 칸 이름 조사(값은 가림)로 확인했다. 콘솔 조각은 여기 적힌 칸만 파일에 담는다.
+data_fields:
+  no_biz: bizno
+  no_corpor: corp_no
+  nm_ceo: ceo
+  no_ceosoc: ceo_rrn        # 위하고가 목록 데이터에서는 가려 둔다(******) → 가져오지 않는다
+  cd_biztyp: industry_code
+  nm_bizcond: biz_type
+  nm_item: biz_item
+data_join:                  # 여러 칸을 이어 한 칸으로
+  tel: {keys: [tel_com1, tel_com2, tel_com3], sep: "-"}
+  biz_addr: {keys: [zip_com, add_com1, add_com2], sep: " "}
+data_name: nm_krcom
+# 과세유형 — 같은 화면의 '과세유형' 거르기 칸 값 표(0.전체 1.일반과세 2.간이과세 3.면세 4.간이(세금계산서발급))
+data_tax_type: ty_addtax
+tax_types: {"1": 일반과세, "2": 간이과세, "3": 면세, "4": 간이(세금계산서발급)}
+# 위하고 자동전표처리 바로가기에 쓸 번호들 — ~/.kafa/wehago_links.yaml 에 따로 둔다(이 PC 에만)
+data_link_keys: [cno, code, cno_ent, project_no]

@@ -22,12 +22,6 @@ def _data(*recs, expected=None, stopped=False):
             "stopped": stopped, "records": list(recs)}
 
 
-def test_script_carries_the_labels_from_config():
-    s = wc.script()
-    assert "/*__LABELS__*/" not in s and '"사업자등록번호"' in s and '"회사구분"' in s
-    assert "fetch(" not in s and "XMLHttpRequest" not in s           # 읽은 값을 어디로도 보내지 않는다
-
-
 def test_parse_rejects_other_files():
     with pytest.raises(wc.ImportError_):
         wc.parse(b"not json")
@@ -137,3 +131,58 @@ def test_same_name_twice_without_bizno_match_is_left_out():
     p = wc.plan(_data(*recs), {"새식당": ""})
     assert not p.matched and p.ambiguous == ["새식당", "새식당"]
     assert wc.summary(p)["ambiguous"] == ["새식당"]
+
+
+def _v2(*recs, expected=None):
+    return {"source": wc.SOURCE, "version": 2, "expected": expected or len(recs), "read": len(recs), "records": list(recs)}
+
+
+def _drec(name, bizno, *, kind="법인", tax="1", **extra):
+    data = {"no_biz": bizno, "nm_ceo": "가대표", "no_ceosoc": "900101-1******", "cd_biztyp": "921304",
+            "nm_bizcond": "서비스외", "nm_item": "영상물제작외", "tel_com1": "070", "tel_com2": "1234", "tel_com3": "5678",
+            "zip_com": "00000", "add_com1": "가상시 가상로", "add_com2": "1층", "ty_addtax": tax, "__kind": kind,
+            "cno": "1000001", "code": "2000002", "cno_ent": "30000003", "project_no": "1000001", "nm_krcom": name}
+    data.update(extra)
+    return {"name": name, "data": data}
+
+
+def test_one_shot_data_records_map_to_client_info_and_links():
+    p = wc.plan(_v2(_drec("(주) 가상상사", "2222222227"), _drec("가상식당", "3333333336", kind="개인", tax="2")),
+                {"가상상사": ""})
+    by = {e.wehago_name: e for e in p.entries}
+    e = by["(주) 가상상사"]
+    assert e.match == "가상상사" and e.kind == "corporate"
+    f = e.fields
+    assert f["bizno"] == "222-22-22227" and f["ceo"] == "가대표" and "ceo_rrn" not in f      # 가려진 주민번호는 가져오지 않는다
+    assert f["tel"] == "070-1234-5678" and f["biz_addr"] == "00000 가상시 가상로 1층" and f["tax_type"] == "일반과세"
+    assert f["biz_type"] == "서비스외" and f["industry_code"] == "921304"
+    assert e.links == {"cno": "1000001", "code": "2000002", "cno_ent": "30000003", "project_no": "1000001"}
+    assert by["가상식당"].kind == "individual" and by["가상식당"].fields["tax_type"] == "간이과세"
+    assert p.masked == 2
+
+
+def test_one_shot_import_saves_links_and_sets_annual_vat_for_simplified(tmp_path):
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    ctx = Ctx(base=base)
+    data = _v2(_drec("가상식당", "3333333336", kind="개인", tax="2"))
+    b64 = base64.b64encode(json.dumps(data, ensure_ascii=False).encode()).decode()
+    r = a.wehago_clients_import(ctx, "w.json", b64)
+    assert r["added"] == 1
+    assert wc.load_links()["가상식당"]["cno_ent"] == "30000003"
+    from kafa.config_loader import client_profile
+    assert client_profile("가상식당").get("vat_cycle") == "연"
+    a.rename_client(ctx, "가상식당", "가상식당2")
+    assert "가상식당2" in wc.load_links() and "가상식당" not in wc.load_links()
+    a.remove_client(ctx, "가상식당2")
+    assert wc.load_links() == {}
+
+
+def test_script_carries_data_keys():
+    s = wc.script()
+    assert "/*__DATA_KEYS__*/" not in s and '"no_biz"' in s and '"cno_ent"' in s and '"ty_addtax"' in s
+    assert '"no_ceosoc"' in s                 # 담기는 하지만(가려져 있음) kafa 가 가져오지 않는다
+    assert "fetch(" not in s and "XMLHttpRequest" not in s and "sendBeacon" not in s     # 어디로도 보내지 않는다
