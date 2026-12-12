@@ -1490,7 +1490,14 @@ def pg_requests(ctx, include_chosen: bool = False) -> dict:
                     "ceo": str(client_info.get(c.수임처).get("ceo") or "").strip(),   # 보낼 글 인사(이 PC 화면에만)
                     "items": [{"date": a.거래일자, "kind": a.구분, "amount": int(a.금액), "site": a.창구,
                                "name": a.이름 or a.창구, "guide": a.안내} for a in c.항목]})
-    return {"sheet": has_sheet, "clients": out, "answered": answered}
+    from kafa.office import load_name
+    return {"sheet": has_sheet, "clients": out, "answered": answered, "office": load_name()}
+
+
+def office_save(ctx, name: str) -> dict:
+    """사무실 이름(보내는 사람) — 수임처에 보내는 글 · 자료요청서에 넣는다. 이 PC 에만(~/.kafa/office.yaml)."""
+    from kafa.office import save_name
+    return {"ok": True, "office": save_name(name)}
 
 
 def pg_request_export(ctx, client: str, include_chosen: bool = False) -> dict:
@@ -1502,7 +1509,8 @@ def pg_request_export(ctx, client: str, include_chosen: bool = False) -> dict:
         raise ActionError("그 수임처에 물어볼 건이 없습니다.")
     path = _paths(ctx).base / PG_FOLDER / PG_ASK_FOLDER / f"자료요청_{_safe(c.수임처)}_{datetime.now().strftime('%Y%m%d')}.xlsx"
     try:
-        _write_xlsx(c, path)
+        from kafa.office import load_name
+        _write_xlsx(c, path, load_name())
     except PermissionError as e:
         raise ActionError(f"'{path.name}' 이(가) 엑셀에서 열려 있습니다. 닫고 다시 눌러 주세요.") from e
     return {"ok": True, "file": path.name, "folder": str(path.parent)}

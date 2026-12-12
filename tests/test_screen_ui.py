@@ -649,3 +649,18 @@ def test_found_merchant_offers_the_account_from_history(screen, monkeypatch):
     p.wait_for_timeout(1500)
     assert "(판)소모품비" in _sheet_cells(screen, "확정 계정")
     assert not screen.errors, screen.errors
+
+
+def test_office_name_is_saved_and_used_in_the_message(screen):
+    _prepare(screen)
+    _open(screen, "pg")
+    p = screen.page
+    p.get_by_role("button", name="수임처에 확인 요청").first.click()
+    _settled(screen)
+    p.get_by_label("사무실 이름").fill("합성 세무회계")
+    p.get_by_label("사무실 이름").press("Enter")
+    expect(p.locator("#banner-wrap")).to_contain_text("사무실 이름을 '합성 세무회계'(으)로 저장했습니다")
+    _settled(screen)
+    msg = p.locator("section[data-ask='가나상사'] textarea").input_value()
+    assert msg.startswith("안녕하세요. 합성 세무회계입니다.")
+    assert not screen.errors, screen.errors

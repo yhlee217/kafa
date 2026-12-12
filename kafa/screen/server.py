@@ -371,6 +371,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/client-accounts-remove": lambda: a.client_accounts_remove_custom(ctx, body.get("client", ""), body.get("name", "")),
              "/api/client-accounts-reset": lambda: a.client_accounts_reset(ctx, body.get("client", "")),
              "/api/pg-open-site": lambda: a.pg_open_site(ctx, body.get("site", "")),
+             "/api/office": lambda: a.office_save(ctx, body.get("name", "")),
              "/api/pg-answers-import": lambda: a.pg_answers_import(ctx, body.get("filename", ""), body.get("data", ""),
                                                                    body.get("client", "")),
              "/api/pg-request-export": lambda: a.pg_request_export(ctx, body.get("client", ""), bool(body.get("all"))),

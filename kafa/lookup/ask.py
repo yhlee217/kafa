@@ -192,7 +192,7 @@ def answer_line(a: dict) -> str:
     return f"[수임처 답 {a.get('site', '')}] " + " · ".join(p for p in (a.get("merchant"), a.get("product")) if p)
 
 
-def _write_xlsx(client: ClientAsk, path: Path) -> None:
+def _write_xlsx(client: ClientAsk, path: Path, office: str = "") -> None:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
@@ -212,7 +212,7 @@ def _write_xlsx(client: ClientAsk, path: Path) -> None:
         "실제로 어디서 무엇을 사셨는지 저희가 알 수 없는 결제입니다.",
         "각 앱의 주문 · 결제 내역에서 아래 날짜 · 금액의 결제를 찾아 노란 칸 두 개만 채워 보내 주세요.",
         "금액이 큰 건부터 채우셔도 되고, 찾지 못한 건은 비워 두셔도 됩니다. 구분이 '환불'인 줄은 결제를 취소한 건입니다.",
-    ]
+    ] + ([f"보낸 곳: {office}"] if office else [])
     for i, line in enumerate(안내문, start=2):
         cell = ws.cell(row=i, column=1, value=line)
         if i == 2:
@@ -257,7 +257,9 @@ def _write_xlsx(client: ClientAsk, path: Path) -> None:
 
 def build_requests(source_csv: str | Path, out_dir: str | Path, *,
                    config_dir: str | None = None) -> list[ClientAsk]:
-    """수임처마다 자료요청서 한 부씩 + 담당자용 발송 목록."""
+    """수임처마다 자료요청서 한 부씩 + 담당자용 발송 목록. 사무실 이름(이 PC 의 ~/.kafa/office.yaml)이 있으면 '보낸 곳'에."""
+    from kafa.office import load_name
+    office = load_name()
     clients = collect(source_csv, config_dir=config_dir)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -266,7 +268,7 @@ def build_requests(source_csv: str | Path, out_dir: str | Path, *,
         번호 = (c.번호 or str(i)).strip() or str(i)
         name = f"자료요청_{번호.zfill(3)}_{_safe(c.수임처)}.xlsx"
         c.파일 = out / name
-        _write_xlsx(c, c.파일)
+        _write_xlsx(c, c.파일, office)
 
     with (out / "발송목록.csv").open("w", encoding="utf-8-sig", newline="") as fh:
         w = csv.writer(fh)
