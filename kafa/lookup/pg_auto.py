@@ -535,7 +535,7 @@ def load_results(base: Path) -> dict:
 
 def save_result(base: Path, t: Target, out: Outcome, card_masked: str) -> dict:
     data = load_results(base)
-    rec = {"status": out.status, "site": t.site, "date": t.date, "amount": t.amount,
+    rec = {"status": out.status, "site": t.site, "date": t.date, "amount": t.amount, "client": t.client,
            "merchant": out.merchant, "product": out.product, "bizno": out.bizno,
            "note": out.note, "card": card_masked, "excerpt": out.excerpt,
            "at": datetime.now().strftime("%Y-%m-%d %H:%M")}

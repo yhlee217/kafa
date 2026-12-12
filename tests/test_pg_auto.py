@@ -770,3 +770,71 @@ def test_one_lookup_asks_for_the_approval_number_where_needed(tmp_path):
     assert "승인번호" in str(e.value)
     sites = {s["name"]: s for s in a.pg_sites(ctx)["sites"]}
     assert sites["엔에이치엔한국사이버결제"]["approval"] and not sites["토스페이먼츠"]["approval"]
+
+
+# ── 파일로 한꺼번에 찾은 결과 → 전표 검토의 같은 건 ──
+
+def _srow(key, vendor, total, client="고객A", date="2026-03-03", exclude=False):
+    f, r = key.split("#")
+    return {"key": key, "file": f, "row": int(r), "client": client, "date": date, "vendor": vendor,
+            "total": total, "exclude": exclude}
+
+
+def _frec(site="엔에이치엔한국사이버결제", amount=44000, date="2026-03-03", client="고객A", status=FOUND):
+    return {"status": status, "site": site, "date": date, "amount": amount, "client": client,
+            "merchant": "합성상점", "product": "합성상품"}
+
+
+def test_link_file_results_only_to_a_single_matching_row():
+    from kafa.lookup.pg_file import link_file_results
+    rows = [_srow("a.xlsx#1", "엔에이치엔케이씨피(주)", "44000"),                 # 표기가 달라도 창구(KCP)로 맞춘다
+            _srow("a.xlsx#2", "엔에이치엔케이씨피(주)", "44000", client="고객B"),
+            _srow("a.xlsx#3", "토스페이먼츠(주)", "44000"),                        # 다른 대행사
+            _srow("a.xlsx#4", "엔에이치엔케이씨피(주)", "12000", date="2026-03-05"),
+            _srow("a.xlsx#5", "엔에이치엔케이씨피(주)", "12000", date="2026-03-05")]  # 같은 건이 둘 — 잇지 않는다
+    res = {"파일:이용내역.csv#1": _frec(), "파일:이용내역.csv#2": _frec(amount=12000, date="2026-03-05"),
+           "파일:이용내역.csv#3": _frec(status=NONE), "a.xlsx#9": _frec()}
+    got = link_file_results(rows, res)
+    assert list(got) == ["a.xlsx#1"] and got["a.xlsx#1"]["from"] == "파일:이용내역.csv#1"
+    any_client = link_file_results(rows, {"파일:x#1": _frec(client="")})
+    assert any_client == {}                                                # 수임처를 모르면 고객A · 고객B 둘 — 잇지 않는다
+    rows[1]["exclude"] = True
+    assert list(link_file_results(rows, {"파일:x#1": _frec(client="")})) == ["a.xlsx#1"]
+
+
+def test_file_lookup_result_lands_on_the_review_row(tmp_path, fast):
+    from kafa.desk import Paths, prepare
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx, sheet_state
+    from tests.test_desk import _todo, _xlsx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [
+        _todo(vendor="엔에이치엔케이씨피(주)", bizno="333-33-33336", 일자="03-03", 합계=44000),
+        _todo(vendor="토스페이먼츠(주)", bizno="333-33-33331", 일자="03-04", 합계=55000)])
+    prepare(b)
+    ctx = Ctx(base=b)
+    keys = {r["vendor"]: r["key"] for r in sheet_state(ctx)["rows"]}
+    cards.add_card("고객A", CARD_A)
+    csv_text = ("카드 이용내역\n이용일자,이용카드,가맹점명,이용금액,승인번호\n"
+                "2026.03.03,9410-****-****-1111,NHN KCP,44000,30012345\n"
+                "2026.03.04,9410-****-****-1111,토스페이먼츠,55000,30054321\n")
+    a.pg_file_load(ctx, "이용내역.csv", base64.b64encode(csv_text.encode("utf-8-sig")).decode())
+    ctx.pg_session = FakeSession
+    ctx.pg_drivers = {"kcp": FakeDriver({CARD_A: HIT.replace("55,000", "44,000")}, name="kcp", auto=False),
+                      "toss": FakeDriver({CARD_A: HIT})}
+    assert a.pg_file_start(ctx, client="고객A")["count"] == 2
+    for _ in range(200):
+        if not ctx.pg_job.running:
+            break
+        time.sleep(0.05)
+    memo = {r["vendor"]: r["memo"] for r in sheet_state(ctx)["rows"]}
+    assert memo["엔에이치엔케이씨피(주)"] == "[대행사 조회 엔에이치엔한국사이버결제] 합성상점 · 합성상품"
+    assert memo["토스페이먼츠(주)"] == "[대행사 조회 토스페이먼츠] 합성상점 · 합성상품"
+    info = a.pg_results(ctx)
+    assert info["results"][keys["엔에이치엔케이씨피(주)"]]["merchant"] == "합성상점"   # KCP(이번 달 전표로는 못 하는 곳)도
+    assert info["rows"][keys["토스페이먼츠(주)"]]["status"] == FOUND and info["rows"][keys["토스페이먼츠(주)"]]["linked"]
+    assert info["todo"] == 0                                               # 파일로 찾은 건은 다시 조회하지 않는다
+    assert a.pg_file_state(ctx)["linked"] == 2
+    with pytest.raises(a.ActionError):
+        a.pg_start(ctx)

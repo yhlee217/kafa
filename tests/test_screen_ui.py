@@ -578,3 +578,19 @@ def test_one_lookup_shows_the_approval_field_only_where_needed(screen):
     p.get_by_label("대행사").select_option("토스페이먼츠")
     expect(p.get_by_label("승인번호")).to_be_hidden()
     assert not screen.errors, screen.errors
+
+
+def test_review_shows_a_result_found_by_file(screen):
+    """'파일로 한꺼번에'(카드사 이용내역)로 찾은 KCP 결과가 전표 검토의 같은 건(수임처 · 날짜 · 금액 · 대행사)에 보인다."""
+    import json
+    _prepare(screen)
+    store = screen.base / "_내부" / "pg_lookup.json"
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_text(json.dumps({"파일:이용내역.csv#1": {
+        "status": "찾음", "site": "엔에이치엔한국사이버결제", "date": "2026-11-26", "amount": 44000, "client": "다온인쇄",
+        "merchant": "합성상점", "product": "합성상품"}}, ensure_ascii=False), encoding="utf-8")
+    _open(screen, "dapji")
+    p = screen.page
+    p.locator("tbody tr", has_text="엔에이치엔케이씨피").click()
+    expect(p.locator("#pg-box")).to_contain_text("대행사 조회(엔에이치엔한국사이버결제 · 파일로 찾음): 합성상점 · 합성상품")
+    assert not screen.errors, screen.errors

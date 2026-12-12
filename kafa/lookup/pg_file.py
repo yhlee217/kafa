@@ -90,11 +90,46 @@ def _split(rows, name, *, client="", config_dir=None):
         if driver is not None and driver.needs_approval and not r.approval:
             skipped[site["창구"]] = skipped.get(site["창구"], 0) + 1
             continue
-        out.append(Target(key=f"파일:{name}#{r.row}", file=name, row=r.row, client=client, date=r.date,
+        out.append(Target(key=f"{FILE_KEY}{name}#{r.row}", file=name, row=r.row, client=client, date=r.date,
                           amount=r.amount, vendor=r.vendor, site=site["창구"], driver=str(site["driver"]),
                           auto=bool(site.get("자동")), card_hint=r.card_hint, approval=r.approval))
     out.sort(key=lambda t: -t.amount)
     return out, skipped
+
+
+FILE_KEY = "파일:"
+
+
+def link_file_results(sheet_rows: list[dict], results: dict, *, config_dir: str | None = None) -> dict:
+    """파일로 한꺼번에 찾은 결과를 전표 검토의 같은 건에 잇는다 → {전표 검토 행 키: 결과(+ from = 파일 결과 키)}.
+
+    같은 건 = 같은 날짜 · 같은 금액 · 같은 대행사 창구(카드 내역의 이름과 위하고 거래처 이름은 표기가 달라도 창구로 맞춘다) ·
+    같은 수임처(파일을 조회할 때 수임처를 골랐으면). 그런 건이 **딱 하나**일 때만 잇는다 — 둘 이상이면 어느 건인지 모르니 두지 않는다
+    (실측: 수임처 + 날짜 + 금액 유일 99.7%, domain_notes). 올리지 않기로 한 건은 뺀다."""
+    from kafa.lookup.pg_auto import FOUND, _amount, _norm_date
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    found = [(k, r) for k, r in results.items() if str(k).startswith(FILE_KEY) and r.get("status") == FOUND]
+    if not found:
+        return {}
+    by_day: dict[tuple, list[dict]] = {}
+    for row in sheet_rows:
+        if row.get("exclude"):
+            continue
+        route, site = route_for(row.get("vendor", ""), config_dir=config_dir)
+        if route != PG_PAGE:
+            continue
+        by_day.setdefault((_norm_date(row.get("date")), abs(_amount(row.get("total"))), site.get("창구", "")), []).append(row)
+    out: dict[str, dict] = {}
+    taken: set[str] = set()
+    for k, rec in found:
+        cands = by_day.get((str(rec.get("date") or ""), abs(int(rec.get("amount") or 0)), str(rec.get("site") or "")), [])
+        if rec.get("client"):
+            cands = [c for c in cands if c.get("client") == rec["client"]]
+        if len(cands) != 1 or cands[0]["key"] in taken:
+            continue
+        taken.add(cands[0]["key"])
+        out[cands[0]["key"]] = {**rec, "from": k}
+    return out
 
 
 def result_path(base: Path, name: str) -> Path:
