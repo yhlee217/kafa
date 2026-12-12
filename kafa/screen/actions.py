@@ -490,14 +490,45 @@ def _pg_targets(ctx, every: bool = False):
     return targets_from_sheet(st["rows"], config_dir=ctx.config_dir, **extra), st
 
 
+def _results_linked(ctx, sheet_rows) -> tuple[dict, dict]:
+    """저장된 조회 결과 + 파일로 한꺼번에 찾은 결과를 전표 검토의 같은 건에 이은 것 → (합친 결과, 이은 것).
+    전표 검토 행 키로 이미 찾은 결과가 있으면 그것이 먼저다."""
+    from kafa.lookup.pg_auto import FOUND, load_results
+    from kafa.lookup.pg_file import link_file_results
+    results = load_results(_paths(ctx).base)
+    linked = link_file_results(sheet_rows, results, config_dir=ctx.config_dir)
+    merged = dict(results)
+    for k, rec in linked.items():
+        if (merged.get(k) or {}).get("status") != FOUND or merged[k].get("date") != rec.get("date"):
+            merged[k] = rec
+    return merged, linked
+
+
+def _memo_to_row(ctx, file: str, row: int, line: str) -> None:
+    """전표 검토의 그 건 메모에 조회 결과 한 줄 — 비어 있을 때만(아버님이 쓴 메모는 덮지 않는다)."""
+    if not line or not ctx.lock.acquire(timeout=20):
+        return
+    try:
+        from kafa.screen.server import save_changes, sheet_state
+        now = next((r for r in sheet_state(ctx)["rows"] if r.get("file") == file and r.get("row") == row), None)
+        if now is None or str(now.get("memo") or "").strip():
+            return                        # 조회하는 사이에 메모를 쓰셨으면 그대로
+        save_changes(ctx, [{"file": file, "row": row, "memo": line}])
+    except Exception:  # noqa: BLE001 — 전표 검토가 엑셀에 열려 있으면 메모만 못 적는다
+        pass
+    finally:
+        ctx.lock.release()
+
+
 def pg_state(ctx) -> dict:
     """대행사 조회 화면 — 이번 전표 검토의 결제대행사 건(금액 큰 순)과 조회 결과."""
     import importlib.util
 
-    from kafa.lookup.pg_auto import load_results, target_dicts
+    from kafa.lookup.pg_auto import target_dicts
     targets, st = _pg_targets(ctx)
     counts = _card_counts()
-    rows = target_dicts(targets, load_results(_paths(ctx).base), ctx.pg_job, counts)
+    results, _ = _results_linked(ctx, st["rows"])              # 파일로 찾은 건도 '찾음'으로
+    rows = target_dicts(targets, results, ctx.pg_job, counts)
     job = ctx.pg_job
     asks = _asks_from_rows(ctx, st["rows"])
     return {"sheet": st["sheet"] is not None, "targets": rows,
@@ -562,13 +593,14 @@ def pg_results(ctx) -> dict:
     """
     import importlib.util
 
-    from kafa.lookup.pg_auto import FOUND, load_results, target_dicts, targets_from_sheet
+    from kafa.lookup.pg_auto import FOUND, target_dicts, targets_from_sheet
     from kafa.lookup.stage2 import APP_ORDER, PG_PAGE, route_for
     every, st = _pg_targets(ctx, every=True)
-    results = load_results(_paths(ctx).base)
+    results, linked = _results_linked(ctx, st["rows"])        # 파일로 한꺼번에 찾은 것도 같은 건에
     counts = _card_counts()
     keep = ("site", "auto", "status", "merchant", "product", "note", "cards", "client")
-    rows = {d["key"]: {k: d.get(k) for k in keep} for d in target_dicts(every, results, ctx.pg_job, counts)}
+    rows = {d["key"]: {k: d.get(k) for k in keep} | ({"linked": True} if d["key"] in linked else {})
+            for d in target_dicts(every, results, ctx.pg_job, counts)}
     todo = [t for t in targets_from_sheet(st["rows"], config_dir=ctx.config_dir)
             if rows.get(t.key, {}).get("status") != FOUND]
     asks, manual = [], {}
@@ -588,18 +620,11 @@ def pg_results(ctx) -> dict:
 
 
 def pg_start(ctx, keys: list | None = None) -> dict:
-    from kafa.lookup.pg_auto import (
-        DRIVERS,
-        FOUND,
-        BrowserSession,
-        LookupJob,
-        load_results,
-        memo_line,
-    )
+    from kafa.lookup.pg_auto import DRIVERS, FOUND, BrowserSession, LookupJob, memo_line
     if ctx.pg_job and ctx.pg_job.running:
         raise ActionError("이미 조회하고 있습니다.")
-    targets, _ = _pg_targets(ctx, every=bool(keys))     # 골라서 조회하는 건은 금액이 작아도 한다
-    done = load_results(_paths(ctx).base)
+    targets, st = _pg_targets(ctx, every=bool(keys))    # 골라서 조회하는 건은 금액이 작아도 한다
+    done, _ = _results_linked(ctx, st["rows"])          # 파일로 한꺼번에 찾은 건도 찾은 것으로
     if keys:
         targets = [t for t in targets if t.key in set(keys)]
     else:                                         # 이미 찾은 건은 다시 하지 않는다
@@ -609,21 +634,8 @@ def pg_start(ctx, keys: list | None = None) -> dict:
         raise ActionError("조회할 건이 없습니다.")
 
     def on_found(t, rec):
-        line = memo_line(rec)
-        if t.memo or not line:
-            return                                # 아버님이 쓴 메모는 덮지 않는다
-        if ctx.lock.acquire(timeout=20):
-            try:
-                from kafa.screen.server import save_changes, sheet_state
-                now = next((r for r in sheet_state(ctx)["rows"]
-                            if r.get("file") == t.file and r.get("row") == t.row), None)
-                if now is None or str(now.get("memo") or "").strip():
-                    return                        # 조회하는 사이에 메모를 쓰셨으면 그대로
-                save_changes(ctx, [{"file": t.file, "row": t.row, "memo": line}])
-            except Exception:  # noqa: BLE001 — 전표 검토가 엑셀에 열려 있으면 메모만 못 적는다
-                pass
-            finally:
-                ctx.lock.release()
+        if not t.memo:                            # 아버님이 쓴 메모는 덮지 않는다
+            _memo_to_row(ctx, t.file, t.row, memo_line(rec))
 
     job = LookupJob(base=_paths(ctx).base, targets=targets, drivers=ctx.pg_drivers or dict(DRIVERS),
                     session_factory=ctx.pg_session or BrowserSession, on_found=on_found,
@@ -768,6 +780,13 @@ def pg_file_state(ctx) -> dict:
         return {"file": None, "targets": [], **base}
     rows = target_dicts(f["targets"], load_results(_paths(ctx).base), job, _card_counts())
     out = result_path(_paths(ctx).base, f["name"])
+    try:
+        from kafa.screen.server import sheet_state
+        _, linked = _results_linked(ctx, sheet_state(ctx)["rows"])
+    except Exception:  # noqa: BLE001
+        linked = {}
+    mine = {t.key for t in f["targets"]}
+    base["linked"] = sum(1 for rec in linked.values() if rec.get("from") in mine)
     return {"file": f["name"], "kind": f["kind"], "rows": f["rows"], "client": f["client"], "targets": rows,
             "no_approval": [{"site": k, "count": v} for k, v in (f.get("no_approval") or {}).items()],
             "result": out.name if out.exists() else "", **base}
@@ -804,9 +823,22 @@ def pg_file_start(ctx, client: str = "", number: str = "") -> dict:
     def finished(job):
         write_results(base, f["name"], f["targets"], load_results(base), job.snapshot())
 
+    def on_found(t, rec):
+        """전표 검토에 같은 건(날짜 · 금액 · 대행사 · 수임처)이 딱 하나면 그 건 메모에도 적는다."""
+        from kafa.lookup.pg_auto import memo_line
+        from kafa.lookup.pg_file import link_file_results
+        from kafa.screen.server import sheet_state
+        try:
+            hit = link_file_results(sheet_state(ctx)["rows"], {t.key: rec}, config_dir=ctx.config_dir)
+        except Exception:  # noqa: BLE001 — 전표 검토가 없거나 못 읽으면 결과 엑셀에만
+            return
+        for key in hit:
+            file, _, row = key.rpartition("#")
+            _memo_to_row(ctx, file, int(row), memo_line(rec))
+
     job = LookupJob(base=base, targets=todo, drivers=ctx.pg_drivers or dict(DRIVERS),
                     session_factory=ctx.pg_session or BrowserSession, config_dir=ctx.config_dir,
-                    cards=cards, on_done=finished)
+                    cards=cards, on_done=finished, on_found=on_found)
     ctx.pg_job, ctx.pg_kind = job, "file"
     job.start()
     return {"ok": True, "count": len(todo)}

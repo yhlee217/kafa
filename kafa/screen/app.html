@@ -1204,7 +1204,10 @@ async function viewPgFile() {
   const noAppr = (st.no_approval || []).length ? el("div", { class: "banner info", style: "margin:0 0 12px" },
     el("strong", { text: `승인번호가 없어 뺀 건 ${st.no_approval.reduce((n, x) => n + x.count, 0)}건` }),
     ` — ${st.no_approval.map((x) => `${x.site} ${x.count}건`).join(" · ")}. 이 대행사는 승인번호가 꼭 필요합니다 — 승인번호 칸이 있는 카드사 이용내역 파일로 넣으면 조회합니다.`) : null;
-  $("view").replaceChildren(pgTabs(), ...pgNotes(st), noAppr, drop, info || el("p", { class: "note", text: PG_HOW }),
+  const linkedNote = st.linked ? el("div", { class: "banner info", style: "margin:0 0 12px" },
+    el("strong", { text: `찾은 것 중 ${st.linked}건을 전표 검토의 같은 건에 붙였습니다` }),
+    " — 날짜 · 금액 · 대행사(와 고른 수임처)가 같은 건이 하나뿐일 때만 붙입니다. 메모가 비어 있던 건은 메모에도 적었습니다.") : null;
+  $("view").replaceChildren(pgTabs(), ...pgNotes(st), linkedNote, noAppr, drop, info || el("p", { class: "note", text: PG_HOW }),
     st.file ? el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, ["상태", "결제일", "카드 내역의 이름", "대행사", "금액", "찾은 것"].map((h) => el("th", { text: h })))),
       el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 6, class: "note", style: "padding:24px;text-align:center",
@@ -2164,9 +2167,13 @@ function pgBox(r) {
   const p = S.pgInfo || {};
   const g = (p.rows || {})[r.key];
   const box = (style, ...kids) => el("div", { id: "pg-box", class: "why", style: "display:flex;flex-direction:column;gap:6px;" + style }, ...kids);
-  if (g && g.status === "찾음") {
+  // 찾은 것 — 이번 달 전표 조회, 또는 파일로 한꺼번에(카드사 이용내역)로 찾아 같은 건에 이은 것
+  const fr = (S.pg || {})[r.key];
+  const hit = g && g.status === "찾음" ? g : fr && fr.status === "찾음" && fr.date === (r.date || "").slice(0, 10) ? fr : null;
+  if (hit) {
     return box("border-color:var(--ok-line);background:var(--ok-bg)",
-      el("span", {}, el("strong", { text: `대행사 조회(${g.site}): ` }), [g.merchant, g.product].filter(Boolean).join(" · ") || "찾음"));
+      el("span", {}, el("strong", { text: `대행사 조회(${hit.site}${(g && g.linked) || hit.from ? " · 파일로 찾음" : ""}): ` }),
+        [hit.merchant, hit.product].filter(Boolean).join(" · ") || "찾음"));
   }
   if (g) {
     const running = !!p.running;
