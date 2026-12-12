@@ -138,6 +138,21 @@ def has_info(feats: dict) -> bool:
                 or item)
 
 
+def question_features(row) -> tuple[dict, bool]:
+    """클로드에게 물을 특징 → (특징, 찾은 상품으로 묻나).
+
+    결제대행사 건은 업태 · 종목이 대행사 것이라 물어도 답이 없어 묻지 않는다. 대행사 조회 · 수임처 답으로 **실제 상품**을 찾은
+    건만 그 상품을 품명 자리에 넣어 묻는다 — 업태 · 종목은 비우고(대행사 것이니까), 품명은 찾은 가게 이름으로 가린다
+    (가게 이름 · 사업자번호는 보내지 않는다 — 보안 제0원칙). 같은 상품이면 같은 질문 하나로 묶인다."""
+    product = str(getattr(row, "실제품목", "") or "").strip()
+    if product:
+        feats = make_features(품명=product, 유형=row.유형, 거래처=getattr(row, "실제가맹점", "") or row.거래처)
+        # 상품에 섞인 가게 이름은 가린 자리 표시만 남는다 — 상품만 보고 묻는 것이니 지워서 같은 상품을 한 질문으로 묶는다
+        feats["품명"] = " ".join(feats["품명"].replace("(가맹점)", " ").split())
+        return feats, True
+    return make_features(업태=row.업태, 종목=row.종목, 품명=row.품명, 유형=row.유형, 거래처=row.거래처), False
+
+
 def _is_agent(거래처: str, 업태: str, 종목: str, config_dir) -> bool:
     """결제대행사 행 — 업태·종목이 대행사의 것이라 물어봐야 소용없다(되찾기 흐름으로 간다)."""
     from kafa.rules.agents import agent_of
@@ -313,9 +328,8 @@ class HostPickRecommender(Recommender):
         self.applied = 0
 
     def _pick(self, row: InputRow) -> dict | None:
-        feats = make_features(업태=row.업태, 종목=row.종목, 품명=row.품명, 유형=row.유형,
-                              거래처=row.거래처)
-        if not has_info(feats) or _is_agent(row.거래처, row.업태, row.종목, self.config_dir):
+        feats, found = question_features(row)
+        if not has_info(feats) or (not found and _is_agent(row.거래처, row.업태, row.종목, self.config_dir)):
             return None
         return self.picks.get(scoped_key(pick_signature(feats, config_dir=self.config_dir), self.scope))
 
@@ -381,11 +395,10 @@ class QuestionSet:
                 continue
             row = c.source
             self.unresolved_rows += 1
-            if c.is_agent or _is_agent(row.거래처, row.업태, row.종목, config_dir):
+            feats, found = question_features(row)
+            if not found and (c.is_agent or _is_agent(row.거래처, row.업태, row.종목, config_dir)):
                 self.agent_rows += 1
                 continue
-            feats = make_features(업태=row.업태, 종목=row.종목, 품명=row.품명,
-                                  유형=row.유형, 거래처=row.거래처)
             if not has_info(feats):
                 self.no_info_rows += 1
                 continue

@@ -67,6 +67,11 @@ class InputRow:
     # 원본 추적용(마스킹 전 식별). 디버그/리포트에서만.
     raw_index: Optional[int] = None
 
+    # 결제대행사 건에서 찾은 실제 가게 · 상품(대행사 조회 · 수임처 답 — 이 PC 안에서만). 처리하기가 채운다(desk._found_hook).
+    # 상품은 클로드 질문의 품명 자리에(가게 이름으로 가린 뒤) 들어가고, 가게 이름은 가리는 데만 쓴다. 업로드본에는 나가지 않는다.
+    실제가맹점: str = ""
+    실제품목: str = ""
+
 
 @dataclass
 class ClassifiedRow:
