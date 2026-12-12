@@ -246,10 +246,52 @@ def test_client_account_is_added_and_offered_only_for_that_client(screen):
     expect(p.locator("section.card", has_text="직접 추가한 계정")).to_contain_text("810 · (판)촬영비")
     _go(screen, "dapji")
     p.locator("button.chip", has_text="전체").click()
-    lists = p.evaluate("Object.fromEntries(S.rows.map(r => [r.client, document.querySelector(`tbody tr[data-key=\"${r.key}\"] input.acct`).getAttribute('list')]))")
-    assert lists["가나상사"] != "acctlist" and lists["다온인쇄"] == "acctlist"
-    assert p.evaluate(f"[...document.getElementById({lists['가나상사']!r}).options].some(o => o.value === '(판)촬영비')")
-    assert not p.evaluate("[...document.getElementById('acctlist').options].some(o => o.value === '(판)촬영비')")
+    for client, has in (("가나상사", True), ("다온인쇄", False)):
+        key = p.evaluate(f"S.rows.find(r => r.client === {client!r}).key")
+        box = p.locator(f'tbody tr[data-key="{key}"] input.acct')
+        box.fill("촬영")
+        expect(p.locator("#acpop")).to_be_visible()
+        if has:
+            expect(p.locator("#acpop .ao").first).to_contain_text("810")
+            expect(p.locator("#acpop .ao").first).to_contain_text("(판)촬영비")
+        else:
+            expect(p.locator("#acpop")).to_contain_text("맞는 계정이 없습니다")
+        box.press("Escape")
+        expect(p.locator("#acpop")).to_be_hidden()
+
+
+def test_account_box_finds_by_code_prefix_and_name(screen):
+    """확정 계정 칸: 5 → 5로 시작하는 코드, 52 → 52로 시작하는 코드(코드 순). 글자면 이름 일부. ↑↓ · Enter 로 넣는다."""
+    _prepare(screen)
+    p = screen.page
+    _open(screen, "dapji")
+    p.locator("button.chip", has_text="전체").click()
+    box = p.locator("tbody input.acct:not([disabled])").first
+    box.click()
+    box.fill("5")
+    expect(p.locator("#acpop")).to_be_visible()
+    codes = p.locator("#acpop .ao .ac").all_inner_texts()
+    assert codes and all(c.startswith("5") for c in codes)
+    assert codes == sorted(codes, key=int)
+    box.fill("52")
+    codes = p.locator("#acpop .ao .ac").all_inner_texts()
+    assert codes and all(c.startswith("52") for c in codes)
+    # 줄 사이 구분선 · 작은 글씨 — 기본 목록처럼 크지 않게
+    look = p.evaluate("(() => { const o = document.querySelector('#acpop .ao'); const cs = getComputedStyle(o);"
+                      " return [cs.borderBottomStyle, parseFloat(cs.fontSize), o.getBoundingClientRect().height]; })()")
+    assert look[0] == "solid" and look[1] <= 14 and look[2] <= 32
+    box.fill("복리후생")
+    names = p.locator("#acpop .ao .an").all_inner_texts()
+    assert names and all("복리후생" in n for n in names)
+    box.press("ArrowDown")
+    expect(p.locator("#acpop .ao").first).to_have_attribute("aria-selected", "true")
+    picked = names[0]
+    box.press("Enter")                                   # 목록에서 고른 Enter 는 넣기만 — 다음 줄로 가지 않는다
+    expect(p.locator("#acpop")).to_be_hidden()
+    assert box.input_value() == picked
+    assert p.evaluate("document.activeElement === document.querySelector('tbody input.acct:not([disabled])')")
+    key = p.evaluate("document.querySelector('tbody input.acct:not([disabled])').closest('tr').dataset.key")
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == picked
 
 
 def _fake_updates(s):
