@@ -1,5 +1,7 @@
 """대행사 조회 › 수임처에 확인 요청 — 카드번호로 조회할 수 없는 간편결제(네이버페이 · 카카오페이 · 쿠팡 …)를
 수임처마다 묶어 보낼 글 · 엑셀을 만든다. 합성 데이터만."""
+from pathlib import Path
+
 import openpyxl
 import pytest
 
@@ -75,7 +77,7 @@ def test_export_writes_one_file_per_client_without_others_rows(tmp_path):
 def test_no_sheet_yet(tmp_path):
     b = tmp_path / "kafa"
     Paths(b).ensure()
-    assert a.pg_requests(Ctx(base=b)) == {"sheet": False, "clients": [], "answered": 0}
+    assert a.pg_requests(Ctx(base=b)) == {"sheet": False, "clients": [], "answered": 0, "office": ""}
 
 
 # ── 수임처가 채워 보낸 자료요청서 되받기 ──
@@ -164,3 +166,19 @@ def test_request_uses_app_names_and_greets_the_ceo(tmp_path):
     rows = sheet_state(ctx)["rows"]
     old = [{"client": "고객A", "date": "2026-03-03", "amount": 32000, "site": "네이버파이낸셜", "merchant": "합성마트"}]
     assert list(link_answers(rows, old)) == [_row(ctx, "네이버파이낸셜(주)")["key"]]
+
+
+def test_office_name_goes_into_the_request(tmp_path):
+    from kafa.office import load_name, office_path
+    b, ctx = _base(tmp_path)
+    assert a.pg_requests(ctx)["office"] == ""
+    assert a.office_save(ctx, "  합성 세무회계  ")["office"] == "합성 세무회계"
+    assert load_name() == "합성 세무회계" and a.pg_requests(ctx)["office"] == "합성 세무회계"
+    assert office_path().parent == Path(__import__("os").environ["KAFA_CLIENTS"]).parent     # 레포 밖, 이 PC 에만
+    r = a.pg_request_export(ctx, "고객A")
+    ws = openpyxl.load_workbook(b / "5_대행사조회" / "자료요청" / r["file"]).active
+    text = [str(c.value) for row in ws.iter_rows() for c in row if c.value]
+    assert "보낸 곳: 합성 세무회계" in text
+    from kafa.lookup.ask import read_answers
+    assert read_answers(b / "5_대행사조회" / "자료요청" / r["file"])[0] == "고객A"          # 줄이 늘어도 되읽기는 그대로
+    assert a.office_save(ctx, "")["office"] == "" and not office_path().exists()

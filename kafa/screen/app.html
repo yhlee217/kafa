@@ -1008,6 +1008,18 @@ function askDay(d) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || "");
   return m ? `${+m[2]}월 ${+m[3]}일` : (d || "");
 }
+// 보내는 사람(사무실 이름) — 보낼 글 첫 줄 '… 안녕하세요. ○○입니다.'와 요청서 엑셀 '보낸 곳'. 이 PC 에만 저장
+function officeField() {
+  const inp = el("input", { type: "text", class: "big-in", value: S.office || "", maxlength: 40, placeholder: "예: ○○세무회계",
+    "aria-label": "사무실 이름", style: "max-width:260px" });
+  const save = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "저장", onclick: async () => {
+    try { const r = await api("/api/office", { name: inp.value }); S.office = r.office;
+      banner("info", r.office ? `사무실 이름을 '${r.office}'(으)로 저장했습니다 — 보낼 글과 요청서에 들어갑니다.` : "사무실 이름을 지웠습니다."); viewPg(); }
+    catch (e) { banner("bad", e.message); } } });
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save.click(); } });
+  return el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px" },
+    el("span", { class: "note", text: "보내는 사람(사무실 이름)" }), inp, save);
+}
 function askPeriod(p) {
   const [a, b] = String(p).split(" ~ ");
   return a && a === b ? a : p;
@@ -1017,7 +1029,7 @@ function askMessage(c) {
   const names = [...new Set(c.items.map((i) => i.name || i.site))];
   const first = c.items.find((i) => i.kind !== "환불") || c.items[0];
   const lines = [
-    c.ceo ? `${c.ceo} 대표님, 안녕하세요.` : "안녕하세요.",
+    (c.ceo ? `${c.ceo} 대표님, 안녕하세요.` : "안녕하세요.") + (S.office ? ` ${S.office}입니다.` : ""),
     `카드 사용 내역 가운데 결제처가 ${names.map((n) => `'${n}'`).join(", ")}라고만 표시되어, 실제로 어디서 무엇을 사셨는지 저희가 알 수 없는 결제가 ${c.count}건 있습니다.`,
     "번거로우시겠지만 각 앱의 주문 · 결제 내역에서 아래 결제를 찾아, 어디서 무엇을 사셨는지 짧게 알려 주세요. 비용 처리에 반영하겠습니다.",
   ];
@@ -1036,6 +1048,7 @@ function askMessage(c) {
 }
 async function viewPgAsk() {
   const st = await api("/api/pg-requests" + (S.pgAskAll ? "?all=1" : ""));
+  S.office = st.office || "";
   const pickAns = el("input", { type: "file", accept: ".xlsx", multiple: true, style: "display:none", onchange: async (e) => {
     const files = [...e.target.files]; e.target.value = "";
     const items = []; let got = 0, attached = 0, memo = 0;
@@ -1058,7 +1071,8 @@ async function viewPgAsk() {
     el("p", { style: "margin:0", text: "간편결제 · 오픈마켓(네이버페이 · 카카오페이 · 쿠팡 등) 결제는 카드번호로 조회할 수 없습니다. 실제 판매자와 상품이 그 앱의 주문내역 — 수임처 대표 본인 계정 — 에만 남아서, 수임처에 날짜 · 금액을 알려 주고 물어봐야 합니다." }),
     el("p", { class: "note", text: "보낼 글과 엑셀은 수임처마다 따로 만듭니다(다른 수임처 거래가 보이지 않게). 결제와 그 취소가 같이 있는 건은 묻지 않습니다. 수임처가 엑셀을 채워 보내면 '수임처 답 넣기'로 넣으세요 — 전표 검토의 같은 건 메모와 오른쪽에 붙습니다." }),
     st.answered ? el("p", { class: "note", text: `답을 받은 ${st.answered}건은 목록에서 뺐습니다(전표 검토에서 그 건을 보세요).` }) : null,
-    el("label", { class: "note", style: "display:flex;gap:6px;align-items:center;margin:6px 0 0" }, all, "계정을 이미 고른 건도 포함"));
+    el("label", { class: "note", style: "display:flex;gap:6px;align-items:center;margin:6px 0 0" }, all, "계정을 이미 고른 건도 포함"),
+    officeField());
   if (!st.clients.length) {
     $("view").replaceChildren(pgTabs(), intro, el("div", { class: "card", style: "padding:24px;text-align:center" }, el("p", { class: "note", style: "margin:0",
       text: st.sheet ? (S.pgAskAll ? "이번 달 전표에는 수임처에 물어볼 결제(네이버페이 · 카카오페이 · 쿠팡 등)가 없습니다."
