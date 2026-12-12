@@ -1767,6 +1767,9 @@ def app_state(ctx) -> dict:
             "update": asdict(info) if info is not None else None,
             # 켜져 있는 동안 확인한 새 버전(받지는 않음) — 화면이 하던 일이 없을 때 적용한다
             "available": asdict(latest) if latest is not None and latest.state == "available" else None,
+            # 마지막 확인 결과(uptodate · available · failed …) — 메뉴의 업데이트 단추에만 보인다
+            "checked": latest.state if latest is not None else None,
+            "check_reason": getattr(latest, "reason", "") if latest is not None else "",
             "last": up.last_update(_paths(ctx).base), "can_restart": ctx.restart is not None}
 
 

@@ -79,7 +79,7 @@ def _go(s, route, before=""):
 
 
 def _settled(s):
-    s.page.wait_for_function("() => !document.getElementById('view').innerText.trim().startsWith('불러오는 중')")
+    s.page.wait_for_function("() => !document.querySelector('#view > .loading')")
     s.page.wait_for_timeout(150)
 
 
@@ -281,8 +281,10 @@ def test_updates_itself_when_idle_and_waits_while_working(screen):
     p = screen.page
     _open(screen, "home")
     expect(p.locator(".upd button")).to_contain_text("새 버전 업데이트")
-    p.evaluate("S.busy = true; S.lastTick = 0; updateTick()")                # 일하는 중 — 알림 막대만
-    expect(p.locator("#update-bar")).to_contain_text("새 버전이 있습니다")
+    p.evaluate("S.busy = true; S.lastTick = 0; updateTick()")                # 일하는 중 — 미룬다(단추에만 보임)
+    p.wait_for_timeout(500)
+    expect(p.locator(".upd button")).to_contain_text("새 버전 업데이트")
+    assert p.locator("#update-bar").count() == 0 and "새 버전" not in _banner(screen)   # 화면 위에 따로 알리지 않는다
     assert fake.applied == 0
     p.evaluate("S.busy = false; S.lastInput = 0; S.lastTick = 0; updateTick()")   # 3분 넘게 손대지 않음 — 저절로
     expect(p.locator("#banner-wrap")).to_contain_text("새 버전으로 업데이트했습니다 (2가지)", timeout=15000)
@@ -664,3 +666,37 @@ def test_office_name_is_saved_and_used_in_the_message(screen):
     msg = p.locator("section[data-ask='가나상사'] textarea").input_value()
     assert msg.startswith("안녕하세요. 합성 세무회계입니다.")
     assert not screen.errors, screen.errors
+
+
+def test_update_state_shows_only_on_the_button(screen):
+    """최신이면 단추에 '최신 버전 ✓' — 화면 위에 '최신 버전입니다'를 따로 띄우지 않는다. 확인하지 못하면 단추에."""
+    from kafa import update as up
+
+    class Fake:
+        state = "uptodate"
+
+        def version(self):
+            return {"commit": "abc1234", "date": "2026-12-12"}
+
+        def check(self):
+            return up.UpdateInfo(state=self.state, reason="네트워크 없음" if self.state == "failed" else "")
+
+        def last_update(self, base):
+            return None
+
+    fake = Fake()
+    screen.ctx.updater = fake
+    screen.ctx.code_version = {"commit": "abc1234", "date": "2026-12-12"}
+    _open(screen, "home")
+    p = screen.page
+    btn = p.locator(".upd button")
+    expect(btn).to_have_text("업데이트 확인")
+    btn.click()
+    expect(btn).to_have_text("최신 버전 ✓")
+    assert "최신 버전" not in _banner(screen)
+    fake.state = "failed"
+    btn.click()
+    expect(btn).to_have_text("확인 못 함 — 다시 확인")
+    assert "네트워크 없음" in btn.get_attribute("title") and not _banner(screen).strip()
+    assert not screen.errors, screen.errors
+
