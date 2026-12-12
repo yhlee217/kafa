@@ -897,11 +897,8 @@ async function viewIntake() {
       el("td", { style: "text-align:right;white-space:nowrap" }, input,
         el("button", { class: "btn btn-pri btn-sm", type: "button", text: "파일 넣기", onclick: () => input.click() }), " ",
         el("button", { class: "btn btn-sec btn-sm", type: "button", text: "상세", onclick: () => openClient(c.name) }), " ",
-        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "폴더 열기", onclick: () => openFolder("client", c.name) }), " ",
-        el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad)", text: "수임처 삭제", onclick: async () => {
-          if (!await askOk("수임처 삭제", `${c.name} 을(를) 삭제합니다 — 받은자료 폴더${c.waiting ? `(넣은 파일 ${c.waiting}개 포함)` : ""} · 조사표 속성${c.cards ? ` · 카드번호 ${c.cards}장` : ""}. 처리 이력은 남습니다.`)) return;
-          try { const r = await api("/api/remove-client", { client: c.name }); banner("info", `${c.name}: ${r.removed.join(" · ")}을(를) 삭제했습니다.`); refreshOverview(); await viewIntake(); }
-          catch (e) { banner("bad", e.message); } } })));
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "폴더 열기", onclick: () => openFolder("client", c.name) })));
+    // 수임처 삭제는 '수임처 관리'에서(사용자 요청 — 여러 곳을 골라 한꺼번에도)
     // 넣은 파일 목록 · 전체 삭제는 수임처 상세 화면에서(사용자 요청)
     tr.addEventListener("dragover", (e) => { e.preventDefault(); tr.classList.add("drop-on"); });
     tr.addEventListener("dragleave", () => tr.classList.remove("drop-on"));
@@ -1352,7 +1349,8 @@ function openClient(name) {
   S.cSel = name; store.set("kafa-client", name); go("client");
 }
 async function viewClients() {
-  const { clients } = await api("/api/clients");
+  const { clients, undo } = await api("/api/clients");
+  const picked = new Set();                          // 삭제하려고 고른 수임처
   const input = el("input", { type: "file", accept: ".xlsx,.xls", style: "display:none", onchange: async (e) => {
     const f = e.target.files[0]; if (!f) return;
     await busy(pick, "가져오는 중…", async () => {
@@ -1367,14 +1365,29 @@ async function viewClients() {
   const pick = el("button", { class: "btn btn-sec", type: "button", text: "조사표 가져오기", onclick: () => input.click() });
   const add = el("button", { class: "btn btn-pri", type: "button", text: "새 수임처", onclick: () => newClientDialog() });
   const wehago = el("button", { class: "btn btn-sec", type: "button", text: "위하고에서 가져오기", title: "위하고 수임처관리의 수임처 정보를 한꺼번에", onclick: () => wehagoClientsDialog() });
-  header("수임처 관리", "수임처를 누르면 상세 화면에서 속성 · 클로드 지시 · 카드 · 이번 달 파일을 봅니다", input, pick, wehago, add);
+  const undoBtn = undo ? el("button", { class: "btn btn-sec", type: "button", text: "가져오기 되돌리기",
+    title: `${undo.at} ${undo.kind} 가져오기를 되돌립니다`, onclick: () => importUndoDialog(undo) }) : null;
+  header("수임처 관리", "수임처를 누르면 상세 화면에서 속성 · 클로드 지시 · 카드 · 이번 달 파일을 봅니다", input, pick, wehago, undoBtn, add);
   const q = el("input", { type: "search", placeholder: "수임처 찾기", value: S.cq || "", "aria-label": "수임처 찾기", style: "padding:9px 12px;border:1px solid var(--input);border-radius:10px;background:var(--white);min-width:260px",
     oninput: (e) => { S.cq = e.target.value; drawList(); } });
   const tbody = el("tbody", {});
+  const allBox = el("input", { type: "checkbox", "aria-label": "보이는 수임처 모두 고르기", title: "보이는 수임처 모두 고르기",
+    onchange: (e) => { for (const c of shownNow) e.target.checked ? picked.add(c.name) : picked.delete(c.name); drawList(); } });
+  const bulkBtn = el("button", { class: "btn btn-sec", type: "button", style: "color:var(--bad);display:none", onclick: () => removeClientsDialog([...picked]) });
+  const clearBtn = el("button", { class: "btn btn-sec", type: "button", style: "display:none", text: "고르기 취소", onclick: () => { picked.clear(); drawList(); } });
+  let shownNow = [];
   function drawList() {
     const qq = (S.cq || "").trim(), qd = qq.replace(/\D/g, "");
     const shown = clients.filter((c) => !qq || c.name.includes(qq) || (qd.length >= 3 && (c.bizno || "").replace(/\D/g, "").includes(qd)));
+    shownNow = shown;
+    allBox.checked = shown.length > 0 && shown.every((c) => picked.has(c.name));
+    allBox.indeterminate = !allBox.checked && shown.some((c) => picked.has(c.name));
+    bulkBtn.style.display = picked.size ? "" : "none";
+    clearBtn.style.display = picked.size ? "" : "none";
+    bulkBtn.textContent = `고른 ${picked.size}곳 삭제`;
     tbody.replaceChildren(...(shown.length ? shown.map((c) => el("tr", { style: "cursor:pointer" + (c.engaged === "해지" ? ";opacity:.6" : ""), onclick: () => openClient(c.name) },
+      el("td", { class: "c", onclick: (e) => e.stopPropagation() }, el("input", { type: "checkbox", "aria-label": `${c.name} 고르기`, checked: picked.has(c.name),
+        onchange: (e) => { e.target.checked ? picked.add(c.name) : picked.delete(c.name); drawList(); } })),
       el("td", { class: "vend" }, c.name, c.folder === false ? el("span", { class: "badge b-warn", style: "margin-left:8px", title: "받은자료 폴더가 없습니다(탐색기에서 지웠거나 옮긴 것 같습니다). 상세에서 다시 만들 수 있습니다.", text: "폴더 없음" }) : null),
       el("td", { class: "num", text: c.bizno || "—" }),
       el("td", {}, el("span", { class: "badge b-mute", text: c.kind })), el("td", { text: c.employees }),
@@ -1382,15 +1395,48 @@ async function viewClients() {
         onclick: (e) => { e.stopPropagation(); cardsDialog({ name: c.name }, () => viewClients()); } })),
       el("td", { class: "num", text: c.waiting ? `${c.waiting}개` : "—" }),
       el("td", {}, c.engaged ? el("span", { class: c.engaged === "해지" ? "badge b-mute" : "badge b-ok", text: c.engaged }) : el("span", { class: "note", text: c.registered ? "" : "조사표 없음" })),
-      el("td", { style: "text-align:right" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "상세", onclick: (e) => { e.stopPropagation(); openClient(c.name); } }))))
-      : [el("tr", {}, el("td", { colspan: 8, class: "note", style: "padding:24px;text-align:center",
+      el("td", { style: "text-align:right;white-space:nowrap" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "상세", onclick: (e) => { e.stopPropagation(); openClient(c.name); } }), " ",
+        el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad)", text: "삭제", title: `${c.name} 삭제`,
+          onclick: (e) => { e.stopPropagation(); removeClientsDialog([c.name]); } }))))
+      : [el("tr", {}, el("td", { colspan: 9, class: "note", style: "padding:24px;text-align:center",
         text: clients.length ? "찾는 수임처가 없습니다." : "수임처가 없습니다. '새 수임처'나 '조사표 가져오기'로 넣으세요." }))]));
   }
   drawList();
   $("view").replaceChildren(
-    el("div", { class: "toolbar" }, q, el("span", { class: "note", text: `수임처 ${clients.length}곳` })),
+    el("div", { class: "toolbar" }, q, el("span", { class: "note", text: `수임처 ${clients.length}곳` }), bulkBtn, clearBtn),
     el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
-      el("thead", {}, el("tr", {}, ["수임처", "사업자등록번호", "구분", "직원", "카드", "처리 전 파일", "수임", ""].map((h) => el("th", { text: h })))), tbody))));
+      el("thead", {}, el("tr", {}, el("th", { class: "c", style: "width:36px" }, allBox),
+        ["수임처", "사업자등록번호", "구분", "직원", "카드", "처리 전 파일", "수임", ""].map((h) => el("th", { text: h })))), tbody))));
+  async function removeClientsDialog(names) {
+    const byName = new Map(clients.map((c) => [c.name, c]));
+    const files = names.reduce((n, x) => n + ((byName.get(x) || {}).waiting || 0), 0);
+    const cards = names.reduce((n, x) => n + ((byName.get(x) || {}).cards || 0), 0);
+    const one = names.length === 1;
+    const text = (one ? `${names[0]} 을(를)` : `${names.length}곳(${names.slice(0, 6).join(", ")}${names.length > 6 ? " …" : ""})을`) +
+      ` 삭제합니다 — 받은자료 폴더${files ? `(넣은 파일 ${files}개 포함)` : ""} · 조사표 속성 · 기본 정보 · 계정과목 · 클로드 지시${cards ? ` · 카드번호 ${cards}장` : ""}. 처리 이력은 남습니다.`;
+    if (!await askOk(one ? "수임처 삭제" : `수임처 ${names.length}곳 삭제`, text)) return;
+    try {
+      const r = await api("/api/remove-clients", { clients: names });
+      for (const x of r.removed) picked.delete(x);
+      banner(r.failed.length ? "bad" : "info", `수임처 ${r.removed.length}곳을 삭제했습니다.`,
+        ["처리 이력은 남겨 둡니다(목록에 다시 나타나지 않습니다).", ...r.failed.map((t) => "못 지운 곳: " + t)]);
+      if (S.cSel && r.removed.includes(S.cSel)) { S.cSel = ""; store.set("kafa-client", ""); }
+      refreshOverview();
+      await viewClients();
+    } catch (e) { banner("bad", e.message); }
+  }
+}
+async function importUndoDialog(undo) {
+  const ok = await askOk("가져오기 되돌리기",
+    `${undo.at} 에 한 ${undo.kind} 가져오기를 되돌립니다 — 그때 새로 더한 수임처 ${undo.added}곳을 지우고(받은자료 폴더는 휴지통으로), ` +
+    "수임처 속성 · 기본 정보를 가져오기 전으로 돌립니다. 가져온 뒤에 직접 고친 속성 · 기본 정보도 그때로 돌아갑니다.", "되돌리기");
+  if (!ok) return;
+  try {
+    const r = await api("/api/import-undo", {});
+    banner("info", `${r.kind} 가져오기를 되돌렸습니다 — 새로 더했던 수임처 ${r.removed}곳을 뺐습니다.`);
+    refreshOverview();
+    await viewClients();
+  } catch (e) { banner("bad", e.message); }
 }
 function wehagoClientsDialog() {
   // 위하고 '수임처정보 : 수임처관리' → 콘솔 조각이 목록을 차례로 눌러 읽고 파일로 내려받는다 → 그 파일을 여기서 고른다.
@@ -1440,7 +1486,7 @@ function wehagoClientsDialog() {
               x.closed_left ? `해지된 ${x.closed_left}곳은 더하지 않았습니다` : "",
               x.differ.length ? `개인 · 법인이 위하고와 다른 곳(바꾸지 않음 — 확인): ${x.differ.join(", ")}` : "",
               ...x.failed.map((t) => "못 한 것: " + t),
-              "가져오기 전 기본 정보는 ~/.kafa 에 client_info.before-wehago-날짜.yaml 로 남겨 두었습니다.",
+              "잘못 가져왔으면 수임처 관리 위의 '가져오기 되돌리기'로 가져오기 전으로 돌릴 수 있습니다.",
               "내려받은 파일(위하고_수임처정보_….json)에는 주민등록번호가 들어 있습니다 — 가져왔으면 지워 주세요."].filter(Boolean));
           await viewClients();
         } catch (err) { banner("bad", err.message); }

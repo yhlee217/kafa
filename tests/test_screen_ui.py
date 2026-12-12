@@ -1069,3 +1069,39 @@ def test_wehago_import_dialog(screen, tmp_path):
     expect(p.locator("#banner-wrap")).to_contain_text("있던 수임처 1곳 기본 정보 채움 · 새 수임처 1곳 추가")
     expect(p.locator("#view")).to_contain_text("새가게")
     expect(p.locator("#view")).not_to_contain_text("닫은가게")
+
+
+def test_clients_bulk_delete_and_import_undo(screen, tmp_path):
+    """수임처 삭제는 수임처 관리에서 — 골라서 한꺼번에. 자료 넣기에는 삭제 단추가 없다. 위하고 가져오기는 되돌릴 수 있다."""
+    import json
+    from kafa.screen import wehago_clients as wc
+    p = screen.page
+    _open(screen, "intake")
+    expect(p.locator("#view")).to_contain_text("가나상사")
+    assert p.locator("#view button", has_text="수임처 삭제").count() == 0
+    data = {"source": wc.SOURCE, "version": 1, "expected": 3, "read": 3, "records": [
+        {"item": n, "labels": {"수임여부": "수임"}} for n in ("새가게1", "새가게2", "새가게3")]}
+    f = tmp_path / "위하고_수임처정보_20261212.json"
+    f.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    _open(screen, "clients")
+    p.get_by_role("button", name="위하고에서 가져오기").click()
+    p.locator(".veil input[type=file]").set_input_files(str(f))
+    expect(p.locator(".veil")).to_contain_text("kafa 에 없는 수임처 3곳")
+    p.locator(".veil").get_by_role("button", name="가져오기").click()
+    expect(p.locator("#view")).to_contain_text("새가게3")
+    # 둘을 골라 한꺼번에 삭제
+    p.get_by_label("새가게1 고르기").check()
+    p.get_by_label("새가게2 고르기").check()
+    p.get_by_role("button", name="고른 2곳 삭제").click()
+    expect(p.locator(".veil")).to_contain_text("2곳")
+    p.locator(".veil").get_by_role("button", name="삭제").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("수임처 2곳을 삭제했습니다")
+    expect(p.locator("#view")).not_to_contain_text("새가게1")
+    expect(p.locator("#view")).to_contain_text("새가게3")
+    # 가져오기 되돌리기 — 남은 새가게3 도 빠진다
+    p.get_by_role("button", name="가져오기 되돌리기").click()
+    p.locator(".veil").get_by_role("button", name="되돌리기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("가져오기를 되돌렸습니다")
+    expect(p.locator("#view")).not_to_contain_text("새가게3")
+    expect(p.locator("#view")).to_contain_text("가나상사")
+    assert p.get_by_role("button", name="가져오기 되돌리기").count() == 0
