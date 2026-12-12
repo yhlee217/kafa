@@ -1032,12 +1032,28 @@ function askMessage(c) {
 }
 async function viewPgAsk() {
   const st = await api("/api/pg-requests" + (S.pgAskAll ? "?all=1" : ""));
+  const pickAns = el("input", { type: "file", accept: ".xlsx", multiple: true, style: "display:none", onchange: async (e) => {
+    const files = [...e.target.files]; e.target.value = "";
+    const items = []; let got = 0, attached = 0, memo = 0;
+    for (const f of files) {
+      try {
+        const r = await api("/api/pg-answers-import", { filename: f.name, data: await readB64(f) });
+        got += r.filled; attached += r.attached; memo += r.memo;
+        if (r.memo_kept) items.push(`${r.client}: 메모가 이미 있던 ${r.memo_kept}건은 메모를 그대로 두고 전표 검토 오른쪽에만 보입니다`);
+        if (r.unmatched) items.push(`${r.client}: 같은 건을 찾지 못한 ${r.unmatched}건 — 날짜 · 금액이 다르거나 이번 전표 검토에 없는 건입니다(답은 남겨 두어 다음에 다시 맞춰 봅니다)`);
+      } catch (x) { items.push(`${f.name}: ${x.message}`); }
+    }
+    banner(got ? "info" : "bad", got ? `수임처 답 ${got}건을 받았습니다 — 전표 검토의 같은 건에 ${attached}건을 붙였습니다(메모 ${memo}건).` : "넣지 못했습니다.", items);
+    viewPg();
+  } });
   header("대행사 조회", "네이버페이 · 카카오페이 · 쿠팡 결제는 수임처에 물어봅니다 — 수임처마다 보낼 글과 엑셀을 만듭니다",
-    el("button", { class: "btn btn-sec", type: "button", text: "요청서 폴더 열기", onclick: () => openFolder("pg_ask") }));
+    pickAns, el("button", { class: "btn btn-sec", type: "button", text: "요청서 폴더 열기", onclick: () => openFolder("pg_ask") }),
+    el("button", { class: "btn btn-pri", type: "button", text: "수임처 답 넣기", title: "수임처가 '실제 구입처 · 무엇을 구입'을 채워 보낸 자료요청서 엑셀", onclick: () => pickAns.click() }));
   const all = el("input", { type: "checkbox", checked: !!S.pgAskAll, onchange: (e) => { S.pgAskAll = e.target.checked; viewPg(); } });
   const intro = el("div", { class: "card", style: "padding:14px 18px" },
     el("p", { style: "margin:0", text: "간편결제 · 오픈마켓(네이버페이 · 카카오페이 · 쿠팡 등) 결제는 카드번호로 조회할 수 없습니다. 실제 판매자와 상품이 그 앱의 주문내역 — 수임처 대표 본인 계정 — 에만 남아서, 수임처에 날짜 · 금액을 알려 주고 물어봐야 합니다." }),
-    el("p", { class: "note", text: "보낼 글과 엑셀은 수임처마다 따로 만듭니다(다른 수임처 거래가 보이지 않게). 결제와 그 취소가 같이 있는 건은 묻지 않습니다. 답을 받으면 전표 검토에서 그 건의 계정을 고르세요." }),
+    el("p", { class: "note", text: "보낼 글과 엑셀은 수임처마다 따로 만듭니다(다른 수임처 거래가 보이지 않게). 결제와 그 취소가 같이 있는 건은 묻지 않습니다. 수임처가 엑셀을 채워 보내면 '수임처 답 넣기'로 넣으세요 — 전표 검토의 같은 건 메모와 오른쪽에 붙습니다." }),
+    st.answered ? el("p", { class: "note", text: `답을 받은 ${st.answered}건은 목록에서 뺐습니다(전표 검토에서 그 건을 보세요).` }) : null,
     el("label", { class: "note", style: "display:flex;gap:6px;align-items:center;margin:6px 0 0" }, all, "계정을 이미 고른 건도 포함"));
   if (!st.clients.length) {
     $("view").replaceChildren(pgTabs(), intro, el("div", { class: "card", style: "padding:24px;text-align:center" }, el("p", { class: "note", style: "margin:0",
@@ -2200,6 +2216,11 @@ function pgBox(r) {
       m.inputs.length ? el("span", { class: "note", text: "넣을 것: " + m.inputs.join(" / ") }) : null,
       el("span", {}, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "조회 화면 열기 ↗",
         onclick: async () => { try { await api("/api/pg-open-site", { site: m.site }); } catch (e) { banner("bad", e.message); } } })));
+  }
+  const ans = (p.answers || {})[r.key];
+  if (ans) {
+    return box("border-color:var(--ok-line);background:var(--ok-bg)",
+      el("span", {}, el("strong", { text: `수임처 답(${ans.site}): ` }), [ans.merchant, ans.product].filter(Boolean).join(" · ")));
   }
   if (S.pgAsk && S.pgAsk.has(r.key)) {
     return box("",
