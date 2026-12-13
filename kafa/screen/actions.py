@@ -955,7 +955,46 @@ def pg_file_load(ctx, filename: str, data_b64: str, client: str = "") -> dict:
     ctx.pg_file = {"name": name, "kind": kind, "rows": len(rows), "client": str(client or ""),
                    "targets": targets_from_rows(rows, name, client=str(client or ""), config_dir=ctx.config_dir),
                    "no_approval": no_approval(rows, config_dir=ctx.config_dir)}
+    _pg_file_meta(ctx, {"name": name, "client": str(client or "")})
     return pg_file_state(ctx)
+
+
+PG_FILE_META = "pg_file.json"     # _내부/ — 대행사 조회 '파일로 한꺼번에'에 마지막으로 넣은 파일(프로그램을 다시 켜도 이어서 보고 지우게)
+
+
+def _pg_file_meta(ctx, meta: dict | None) -> None:
+    p = _paths(ctx).internal / PG_FILE_META
+    if meta is None:
+        if p.exists():
+            p.unlink()
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+
+def _pg_file(ctx):
+    """넣은 파일 — 프로그램을 다시 켰으면(메모리에 없으면) 마지막에 넣은 파일을 받은파일 폴더에서 다시 읽는다."""
+    if ctx.pg_file:
+        return ctx.pg_file
+    from kafa.lookup.pg_file import PgFileError, no_approval, read_rows, targets_from_rows
+    p = _paths(ctx).internal / PG_FILE_META
+    try:
+        meta = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    name, client = str(meta.get("name") or ""), str(meta.get("client") or "")
+    src = _pg_dir(ctx) / "받은파일" / Path(name).name
+    if not name or not src.is_file():
+        _pg_file_meta(ctx, None)
+        return None
+    try:
+        rows, kind = read_rows(src, config_dir=ctx.config_dir)
+    except (PgFileError, OSError, ValueError):
+        return None
+    ctx.pg_file = {"name": src.name, "kind": kind, "rows": len(rows), "client": client,
+                   "targets": targets_from_rows(rows, src.name, client=client, config_dir=ctx.config_dir),
+                   "no_approval": no_approval(rows, config_dir=ctx.config_dir)}
+    return ctx.pg_file
 
 
 def pg_file_state(ctx) -> dict:
@@ -963,7 +1002,7 @@ def pg_file_state(ctx) -> dict:
 
     from kafa.lookup.pg_auto import load_results, target_dicts
     from kafa.lookup.pg_file import result_path
-    job, f = ctx.pg_job, ctx.pg_file
+    job, f = ctx.pg_job, _pg_file(ctx)
     base = {"running": bool(job and job.running), "message": _pg_message(ctx, "file"),
             "ready": importlib.util.find_spec("playwright") is not None}
     if not f:
@@ -991,7 +1030,7 @@ def pg_file_start(ctx, client: str = "", number: str = "") -> dict:
         load_results,
     )
     from kafa.lookup.pg_file import write_results
-    f = ctx.pg_file
+    f = _pg_file(ctx)
     if not f:
         raise ActionError("먼저 파일을 넣어 주세요.")
     if ctx.pg_job and ctx.pg_job.running:
@@ -1005,6 +1044,7 @@ def pg_file_start(ctx, client: str = "", number: str = "") -> dict:
     for t in f["targets"]:
         t.client = client
     f["client"] = client
+    _pg_file_meta(ctx, {"name": f["name"], "client": client})
     todo = [t for t in f["targets"] if (done.get(t.key) or {}).get("status") != FOUND
             or (done.get(t.key) or {}).get("date") != t.date]
     if not todo:
@@ -1037,7 +1077,7 @@ def pg_file_start(ctx, client: str = "", number: str = "") -> dict:
 def pg_file_export(ctx) -> dict:
     from kafa.lookup.pg_auto import load_results
     from kafa.lookup.pg_file import PgFileError, write_results
-    f = ctx.pg_file
+    f = _pg_file(ctx)
     if not f:
         raise ActionError("먼저 파일을 넣어 주세요.")
     try:
@@ -2051,7 +2091,7 @@ def pg_file_remove(ctx) -> dict:
     """대행사 조회에 넣은 파일과 그 결과 엑셀 · 조회 기록을 삭제한다(파일은 휴지통으로)."""
     from kafa.lookup.pg_auto import store_path
     from kafa.lookup.pg_file import result_path
-    f = ctx.pg_file
+    f = _pg_file(ctx)
     if not f:
         raise ActionError("넣은 파일이 없습니다.")
     if ctx.pg_job and ctx.pg_job.running and getattr(ctx, "pg_kind", "") == "file":
@@ -2067,9 +2107,14 @@ def pg_file_remove(ctx) -> dict:
         except ValueError:
             data = {}
         prefix = f"파일:{f['name']}#"
+        gone = {k: v for k, v in data.items() if k.startswith(prefix)}
+        if gone:                                   # 지운 조회 기록도 휴지통에 남긴다(되살릴 수 있게)
+            keep = _trash(ctx, "대행사조회") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{Path(f['name']).stem}_조회기록.json"
+            keep.write_text(json.dumps(gone, ensure_ascii=False, indent=1), encoding="utf-8")
         sp.write_text(json.dumps({k: v for k, v in data.items() if not k.startswith(prefix)},
                                  ensure_ascii=False, indent=1), encoding="utf-8")
     ctx.pg_file = None
+    _pg_file_meta(ctx, None)
     return {"ok": True}
 
 

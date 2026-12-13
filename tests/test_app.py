@@ -314,3 +314,26 @@ def test_client_management_screen(app):
     assert got["마바상회"]["kind"] == "법인" and got["마바상회"]["employees"] == "있음"
     assert _call(url + "/api/client?client=" + urllib.parse.quote("없는곳"))[0] == 400
     assert _call(url + "/api/accounts")[0] == 200
+
+
+def test_pg_file_survives_a_restart_and_can_still_be_removed(tmp_path):
+    """대행사 조회 '파일로 한꺼번에' — 프로그램을 다시 켜도 넣은 파일이 보이고 지울 수 있다(조회 기록은 휴지통에)."""
+    import json
+
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    ctx = Ctx(base=base)
+    a.pg_file_load(ctx, "11월.xlsx", base64.b64encode(_xlsx_bytes(tmp_path, [_todo(vendor="토스페이먼츠")])).decode(), "가나상사")
+    sp = base / "_내부" / "pg_lookup.json"
+    sp.write_text(json.dumps({"파일:11월.xlsx#2": {"status": "found"}, "다른#1": {}}, ensure_ascii=False), encoding="utf-8")
+    again = Ctx(base=base)                                  # 다시 켰다 — 메모리에는 없다
+    st = a.pg_file_state(again)
+    assert st["file"] == "11월.xlsx" and st["client"] == "가나상사" and st["targets"]
+    a.pg_file_remove(again)
+    assert a.pg_file_state(Ctx(base=base))["file"] is None
+    assert list(json.loads(sp.read_text(encoding="utf-8"))) == ["다른#1"]
+    kept = list((base / "_내부" / "휴지통" / "대행사조회").glob("*_조회기록.json"))
+    assert kept and "파일:11월.xlsx#2" in kept[0].read_text(encoding="utf-8")
