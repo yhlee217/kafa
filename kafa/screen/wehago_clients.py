@@ -177,6 +177,7 @@ class Plan:
     masked: int = 0                                       # 위하고가 *** 로 가려 보여 준 값 — 가져오지 않는다
     missed: int = 0                                       # 콘솔 조각이 눌렀지만 상세를 못 읽은 곳
     ambiguous: list = field(default_factory=list)         # 이름이 같은 위하고 수임처가 여럿이라 맞추지 않은 곳(가져오지 않음)
+    removed: list = field(default_factory=list)           # kafa 에서 지운 수임처 — 다시 더하지 않는다
     unused_labels: dict = field(default_factory=dict)     # 읽었지만 kafa 칸이 없는 칸 이름 → 수임처 수
     filled: dict = field(default_factory=dict)            # kafa 칸 이름 → 값이 있던 수임처 수
 
@@ -189,7 +190,7 @@ class Plan:
         return [e for e in self.entries if not e.match]
 
 
-def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) -> Plan:
+def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None, removed=()) -> Plan:
     """known: kafa 수임처 이름 → 사업자번호(없으면 빈 글자)."""
     from kafa.client_info import LABEL, clean
     cfg = settings(config_dir)
@@ -203,6 +204,7 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
     for n in known:
         by_name.setdefault(norm_name(n), n)
     known_bizno = {n: _digits(b) for n, b in known.items()}
+    gone = {norm_name(n) for n in removed}
 
     p = Plan(expected=int(data.get("expected") or 0), read=len(data["records"]), stopped=bool(data.get("stopped")),
              missed=int(data.get("missed") or 0))
@@ -299,6 +301,9 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None) ->
                 continue
             if not (len(b) == 10 and len(known_bizno.get(cand, "")) == 10 and known_bizno[cand] != b):
                 ent.match, ent.how = cand, "이름"
+        if not ent.match and norm_name(name) in gone:          # kafa 에서 지운 수임처 — 다시 더하지 않는다('새 수임처'로는 된다)
+            p.removed.append(name)
+            continue
         key = ent.match or (b if len(b) == 10 else norm_name(name))
         if key in seen:
             p.duplicate += 1
@@ -319,7 +324,7 @@ def summary(p: Plan) -> dict:
         "filled": dict(sorted(p.filled.items(), key=lambda kv: -kv[1])),
         "unused": dict(sorted(p.unused_labels.items(), key=lambda kv: -kv[1])),
         "warnings": sum(len(e.warnings) for e in p.entries), "masked": p.masked, "missed": p.missed,
-        "ambiguous": sorted(set(p.ambiguous)),
+        "ambiguous": sorted(set(p.ambiguous)), "removed": sorted(set(p.removed)),
     }
 
 

@@ -216,25 +216,60 @@ def _to_trash(ctx, src: Path, sub: str = "") -> Path:
     return dest
 
 
+def _drop_sheet_rows(ctx, match) -> int:
+    """지금 전표 검토에서 match(수임처, 파일) 이 참인 줄을 뺀다 — 지운 파일 · 수임처의 건이 전표 검토에 남지 않게.
+    엑셀에서 열려 있으면 아무것도 바꾸지 않고 멈춘다(ActionError). 옛 형식(.xls)은 손대지 않는다(다음 '처리하기'가 새로 만든다)."""
+    import openpyxl
+
+    from kafa.desk import SHEET, _txt, find_sheet
+    sheet = find_sheet(_paths(ctx))
+    if sheet is None or sheet.suffix.lower() == ".xls":
+        return 0
+    try:
+        wb = openpyxl.load_workbook(sheet)
+    except OSError as e:
+        raise ActionError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 해 주세요.") from e
+    ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
+    head = {_txt(c.value): c.column for c in ws[1] if _txt(c.value)}
+    drop = []
+    for r in range(2, ws.max_row + 1):
+        f = _txt(ws.cell(r, head["파일"]).value) if "파일" in head else ""
+        cl = _txt(ws.cell(r, head["수임처"]).value) if "수임처" in head else ""
+        if (f or cl) and match(cl, f):
+            drop.append(r)
+    for r in reversed(drop):
+        ws.delete_rows(r)
+    if drop:
+        try:
+            wb.save(sheet)
+        except OSError as e:
+            raise ActionError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 해 주세요.") from e
+    return len(drop)
+
+
 def remove_waiting(ctx, client: str, filename: str) -> dict:
-    """잘못 넣은 파일 삭제 — 아직 처리하지 않은(받은자료에 있는) 파일만. 휴지통으로 옮긴다."""
+    """잘못 넣은 파일 삭제 — 받은자료에 있는 파일. 휴지통으로 옮기고, 그 파일에서 나온 전표 검토 건도 뺀다."""
     paths = _paths(ctx)
     folder = paths.inbox / _client_dir_name(client)
     target = folder / Path(str(filename or "")).name
     if target.parent != folder or not target.is_file() or target.suffix.lower() not in DATA_EXT:
         raise ActionError("그 파일을 찾지 못했습니다.")
+    rel = f"{folder.name}/{target.name}"
+    rows = _drop_sheet_rows(ctx, lambda cl, f: f == rel)
     _to_trash(ctx, target, f"받은자료/{folder.name}")
-    return {"ok": True}
+    return {"ok": True, "sheet_rows": rows}
 
 
 def remove_all_waiting(ctx, client: str) -> dict:
-    """그 수임처에 넣은(아직 처리 안 한) 파일을 모두 삭제한다."""
+    """그 수임처에 넣은(아직 업로드본을 만들지 않은) 파일을 모두 삭제한다 — 그 파일들의 전표 검토 건도 뺀다."""
     paths = _paths(ctx)
     folder = paths.inbox / _client_dir_name(client)
     files = _waiting(folder)
+    names = {f"{folder.name}/{f.name}" for f in files}
+    rows = _drop_sheet_rows(ctx, lambda cl, f: f in names) if files else 0
     for f in files:
         _to_trash(ctx, f, f"받은자료/{folder.name}")
-    return {"ok": True, "removed": len(files)}
+    return {"ok": True, "removed": len(files), "sheet_rows": rows}
 
 
 def waiting_files(ctx, client: str) -> list[dict]:
@@ -458,6 +493,11 @@ def import_survey(ctx, filename: str, data_b64: str) -> dict:
             raise ActionError("조사표를 읽지 못했습니다. 보내 드린 조사표 양식인지 확인해 주세요.") from e
     if not profiles:
         raise ActionError("조사표에서 읽은 수임처가 없습니다(이름 칸이 비어 있는지 확인).")
+    gone = _removed_clients(ctx)
+    skipped = sorted(n for n in profiles if n in gone)     # kafa 에서 지운 수임처 — 조사표에 남아 있어도 다시 더하지 않는다
+    profiles = {n: v for n, v in profiles.items() if n not in gone}
+    if not profiles:
+        raise ActionError("조사표의 수임처가 모두 kafa 에서 지운 곳입니다. 다시 쓰려면 '새 수임처'로 더하세요.")
     dest = _out_path(None)
     defaults, existing = _existing(dest)
     undo = _undo_start("조사표")                            # '가져오기 되돌리기'로 돌릴 수 있게
@@ -474,7 +514,7 @@ def import_survey(ctx, filename: str, data_b64: str) -> dict:
     return {"ok": True, "clients": len(profiles),
             "individual": n("client_type", "individual"), "corporate": n("client_type", "corporate"),
             "employees": n("has_employees", True), "no_employees": n("has_employees", False),
-            "issues": len(issues)}
+            "issues": len(issues), "skipped_removed": skipped}
 
 
 # ── 위하고 수임처관리에서 가져오기 ──
@@ -495,7 +535,7 @@ def _wehago_plan(ctx, filename: str, data_b64: str):
     except (ValueError, TypeError) as e:
         raise ActionError(str(e) if isinstance(e, wehago_clients.ImportError_) else "파일을 읽지 못했습니다.") from e
     known = {c["name"]: c.get("bizno", "") for c in clients_overview(ctx)}
-    return wehago_clients.plan(data, known, config_dir=ctx.config_dir)
+    return wehago_clients.plan(data, known, config_dir=ctx.config_dir, removed=_removed_clients(ctx) - set(known))
 
 
 def wehago_clients_preview(ctx, filename: str, data_b64: str) -> dict:
@@ -1097,11 +1137,17 @@ def _pg_message(ctx, kind: str) -> str:
 
 def discard_sheet(ctx) -> dict:
     """지금 전표 검토를 삭제한다(휴지통으로). 넣은 파일은 그대로라 '처리하기'로 다시 만든다."""
-    from kafa.desk import find_sheet
-    sheet = find_sheet(_paths(ctx))
+    from kafa.desk import OLD_SHEET_FILE, OLD_SHEETS, find_sheet
+    paths = _paths(ctx)
+    sheet = find_sheet(paths)
     if sheet is None:
         raise ActionError("삭제할 전표 검토가 없습니다.")
     dest = _to_trash(ctx, sheet, "전표검토")
+    # 엑셀에서 다른 형식으로 저장한 것 · 옛 이름(3_답지)도 — 남아 있으면 그것이 '지금 전표 검토'로 되살아난다
+    legacy = paths.base / OLD_SHEETS / OLD_SHEET_FILE
+    for p in (paths.sheet, paths.sheet.with_suffix(".xls"), legacy, legacy.with_suffix(".xls")):
+        if p.exists():
+            _to_trash(ctx, p, "전표검토")
     return {"ok": True, "trash": dest.name}
 
 
@@ -1114,18 +1160,27 @@ def _client_store():
 
 
 def remove_client(ctx, name: str) -> dict:
-    """수임처를 삭제한다 — 받은자료 폴더(넣은 파일 · 숨은 파일까지 폴더째) · 조사표 속성은 휴지통으로,
-    카드번호는 지운다(휴지통에도 남기지 않는다). 처리 이력(kafa.db)은 남긴다."""
+    """수임처를 삭제한다 — 그 수임처의 것은 모두 휴지통으로(받은자료 폴더 · 업로드본 · 처리 중간 파일 · 자료요청서 · 받은 답 ·
+    조사표 속성 · 기본 정보 · 계정과목), 지금 전표 검토의 그 수임처 건 · '위하고 올림' 표시 · 대행사 조회 기록은 뺀다.
+    카드번호 · 주민등록번호는 휴지통에도 남기지 않는다. 처리 이력(kafa.db)과 처리한 원본 보관함(_내부/_archive)은 남긴다
+    (추천의 재료 — docs/decisions.md). 같은 이름을 위하고 · 조사표에서 다시 가져와도 되살리지 않게 삭제 기록을 남긴다."""
     import yaml
 
     from kafa.clients_cli import _save
     from kafa.config_loader import load_clients
     from kafa.lookup.cards import load_cards, save_cards
     name = str(name or "").strip()
-    folder = _paths(ctx).inbox / _client_dir_name(name)
+    paths = _paths(ctx)
+    folder = paths.inbox / _client_dir_name(name)
+    dirname = folder.name
+    traced = name in _traces(ctx)
+    # 지금 전표 검토의 그 수임처 건 — 엑셀에서 열려 있으면 여기서 멈춘다(아무것도 지우기 전에)
+    sheet_rows = _drop_sheet_rows(ctx, lambda cl, f: cl == name or f.startswith(dirname + "/"))
     from kafa.client_info import remove as remove_info
     out, defaults, profiles = _client_store()
     removed = []
+    if sheet_rows:
+        removed.append(f"전표 검토 {sheet_rows}건")
     info = remove_info(name)                                  # 주민등록번호는 휴지통에도 남기지 않는다
     from kafa import client_accounts
     chart = client_accounts.remove(name)
@@ -1148,16 +1203,90 @@ def remove_client(ctx, name: str) -> dict:
         n = len(_waiting(folder))
         _to_trash(ctx, folder, "수임처")
         removed.append(f"받은자료 폴더(넣은 파일 {n}개)" if n else "받은자료 폴더")
-    traced = name in _traces(ctx)
+    removed += _remove_client_traces(ctx, name, dirname)
     if not removed and not traced:
         raise ActionError("그 수임처를 찾지 못했습니다.")
-    if traced:
-        # 처리 이력 · 전표 검토에 이름이 남아 있다 — 목록에 되살아나지 않게 삭제 기록(kafa.db)을 남긴다
-        _set_removed(ctx, name, True)
-        if not removed:
-            removed.append("수임처 목록에서")
+    # 삭제 기록(kafa.db) — 처리 이력 · 전표 검토로 목록에 되살아나지 않게, 위하고 · 조사표 가져오기가 다시 더하지 않게
+    _set_removed(ctx, name, True)
+    if not removed:
+        removed.append("수임처 목록에서")
+    _scrub_undo(name)
     load_clients.cache_clear()
     return {"ok": True, "removed": removed}
+
+
+def _remove_client_traces(ctx, name: str, dirname: str) -> list[str]:
+    """수임처 삭제의 나머지 — 업로드본 · 처리 중간 파일(중복 기록 포함) · 위하고 올림 표시 · 자료요청서 · 받은 답 · 대행사 조회 기록."""
+    from kafa.lookup.ask import _safe
+    from kafa.lookup.pg_auto import store_path
+    from kafa.lookup.pg_file import FOLDER as PG_FOLDER
+    from kafa.progress import load_marks
+    paths = _paths(ctx)
+    done: list[str] = []
+    up = paths.uploads / dirname
+    if up.is_dir():
+        _to_trash(ctx, up, "수임처/업로드본")
+        done.append("업로드본")
+    mid = paths.internal / dirname
+    if mid.is_dir() and not dirname.startswith("_") and dirname != TRASH:
+        _to_trash(ctx, mid, "수임처/처리중간")             # 업로드본 재료 · 리포트 · 중복 기록(_state) — 다시 만들면 새로 쌓인다
+        done.append("처리 중간 파일")
+    marks = load_marks(paths.internal)
+    if any(name in m for m in marks.values()):
+        new = {k: {c: t for c, t in m.items() if c != name} for k, m in marks.items()}
+        (paths.internal / "progress.json").write_text(json.dumps({k: v for k, v in new.items() if v}, ensure_ascii=False, indent=1),
+                                                    encoding="utf-8")
+        done.append("위하고 올림 표시")
+    ask_dir = paths.base / PG_FOLDER / PG_ASK_FOLDER
+    reqs = [f for pat in (f"자료요청_{_safe(name)}_*.xlsx", f"자료요청_{_safe(name)}.xlsx", f"자료요청_???_{_safe(name)}*.xlsx")
+            for f in ask_dir.glob(pat)] if ask_dir.is_dir() else []
+    answers = _load_answers(ctx)
+    mine = [a for a in answers if a.get("client") == name]
+    if mine:
+        rest = [a for a in answers if a.get("client") != name]
+        (paths.internal / ANSWERS_FILE).write_text(json.dumps({"answers": rest}, ensure_ascii=False, indent=1), encoding="utf-8")
+        others = {a.get("file") for a in rest}
+        reqs += [ask_dir / "받은답" / f for f in {a.get("file") for a in mine} if f and f not in others]
+    moved = 0
+    for f in dict.fromkeys(reqs):
+        if f.is_file():
+            _to_trash(ctx, f, "수임처/자료요청")
+            moved += 1
+    if moved or mine:
+        done.append("자료요청서 · 받은 답")
+    sp = store_path(paths.base)
+    if sp.exists():
+        try:
+            data = json.loads(sp.read_text(encoding="utf-8"))
+        except ValueError:
+            data = {}
+        keep = {k: v for k, v in data.items() if not str(k).startswith(dirname + "/")}
+        if len(keep) != len(data):
+            sp.write_text(json.dumps(keep, ensure_ascii=False, indent=1), encoding="utf-8")
+            done.append("대행사 조회 기록")
+    return done
+
+
+def _scrub_undo(name: str) -> None:
+    """마지막 가져오기의 되돌리기 자료에서도 그 수임처를 뺀다 — 되돌리기로 지운 수임처(주민등록번호까지)가 살아나지 않게."""
+    import yaml
+    d = _undo_dir()
+    if not (d / "undo.json").exists():
+        return
+    for fname in ("clients.yaml", "client_info.yaml", "wehago_links.yaml"):
+        p = d / fname
+        if not p.exists():
+            continue
+        text = p.read_text(encoding="utf-8")
+        head = "".join(line + "\n" for line in text.splitlines() if line.startswith("#"))
+        data = yaml.safe_load(text) or {}
+        if isinstance(data.get("clients"), dict) and name in data["clients"]:
+            data["clients"].pop(name)
+            p.write_text(head + yaml.safe_dump(data, allow_unicode=True, sort_keys=True), encoding="utf-8")
+    meta = json.loads((d / "undo.json").read_text(encoding="utf-8"))
+    if name in (meta.get("added") or []):
+        meta["added"] = [n for n in meta["added"] if n != name]
+        (d / "undo.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
 
 def remove_clients(ctx, names: list) -> dict:

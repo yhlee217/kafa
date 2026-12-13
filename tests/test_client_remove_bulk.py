@@ -69,3 +69,83 @@ def test_undo_survey_import(tmp_path):
     a.import_undo(ctx)
     kinds = {c["name"]: c["kind"] for c in a.clients_overview(ctx)}
     assert kinds == {"있던곳": "법인"}
+
+
+def _prepared(tmp_path):
+    """가짜 자료로 처리하기까지 — 전표 검토 · 처리 중간 파일이 생긴다."""
+    import runpy
+    from pathlib import Path
+    from kafa.desk import prepare
+    base = tmp_path / "kafa"
+    runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools" / "make_demo.py"))["make_demo"](base)
+    prepare(base)
+    return Ctx(base=base), base
+
+
+def test_remove_client_clears_what_it_left_behind(tmp_path):
+    import json as _json
+    from kafa.desk import find_sheet, read_sheet, Paths as _P
+    from kafa.progress import load_marks, set_mark
+    ctx, base = _prepared(tmp_path)
+    p = _P(base)
+    name = "가나상사"
+    assert any(r["client"] == name for r in read_sheet(find_sheet(p)))
+    (p.uploads / name / "2026-11").mkdir(parents=True, exist_ok=True)
+    (p.uploads / name / "2026-11" / "a_upload.xls").write_bytes(b"x")
+    set_mark(p.internal, "2026-11", name, True)
+    (p.internal / "client_answers.json").write_text(_json.dumps({"answers": [{"client": name, "date": "2026-11-01", "amount": 1, "site": "x", "file": "답.xlsx"}]}, ensure_ascii=False), encoding="utf-8")
+    r = a.remove_client(ctx, name)
+    assert not any(row["client"] == name for row in read_sheet(find_sheet(p)))        # 전표 검토 건도 뺐다
+    assert not (p.uploads / name).exists() and not (p.internal / name).exists()
+    assert name not in str(load_marks(p.internal))
+    assert _json.loads((p.internal / "client_answers.json").read_text(encoding="utf-8"))["answers"] == []
+    assert any(x.startswith("전표 검토") for x in r["removed"]) and "업로드본" in r["removed"]
+    assert name not in _names(ctx)
+
+
+def test_imports_do_not_bring_back_a_removed_client(tmp_path):
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "지운곳", {}, new=True)
+    a.remove_client(ctx, "지운곳")
+    data = {"source": wc.SOURCE, "version": 2, "expected": 2, "records": [
+        {"name": "지운곳", "data": {"no_biz": "2222222227"}}, {"name": "새곳", "data": {"no_biz": "3333333336"}}]}
+    b64 = base64.b64encode(json.dumps(data, ensure_ascii=False).encode()).decode()
+    prev = a.wehago_clients_preview(ctx, "w.json", b64)
+    assert prev["removed"] == ["지운곳"] and [x["name"] for x in prev["new"]] == ["새곳"]
+    a.wehago_clients_import(ctx, "w.json", b64)
+    assert _names(ctx) == {"새곳"}
+    a.client_save(ctx, "지운곳", {}, new=True)                    # '새 수임처'로는 다시 만들 수 있다
+    assert "지운곳" in _names(ctx)
+
+
+def test_removed_client_is_scrubbed_from_the_import_undo(tmp_path):
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "있던곳", {}, new=True)
+    ci.save("있던곳", {"ceo_rrn": "9001011234567"})
+    data = {"source": wc.SOURCE, "version": 2, "expected": 1, "records": [{"name": "새곳", "data": {"no_biz": "3333333336"}}]}
+    a.wehago_clients_import(ctx, "w.json", base64.b64encode(json.dumps(data, ensure_ascii=False).encode()).decode())
+    a.remove_client(ctx, "있던곳")
+    a.import_undo(ctx)
+    assert "있던곳" not in _names(ctx) and "있던곳" not in ci.load_all()
+
+
+def test_removing_a_waiting_file_drops_its_sheet_rows(tmp_path):
+    from kafa.desk import find_sheet, read_sheet, Paths as _P
+    ctx, base = _prepared(tmp_path)
+    p = _P(base)
+    rows = read_sheet(find_sheet(p))
+    f = rows[0]["file"]
+    client, fname = f.split("/", 1)
+    n = sum(1 for r in rows if r["file"] == f)
+    r = a.remove_waiting(ctx, client, fname)
+    assert r["sheet_rows"] == n and not any(x["file"] == f for x in read_sheet(find_sheet(p)))
+
+
+def test_discard_sheet_also_trashes_other_saved_copies(tmp_path):
+    from kafa.desk import find_sheet, Paths as _P
+    ctx, base = _prepared(tmp_path)
+    p = _P(base)
+    import shutil as _sh
+    _sh.copy(p.sheet, p.sheet.with_suffix(".xls"))
+    a.discard_sheet(ctx)
+    assert find_sheet(p) is None

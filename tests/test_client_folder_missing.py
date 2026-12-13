@@ -66,12 +66,12 @@ def test_same_name_made_again_clears_the_removed_mark(base):
     assert "고객A" not in _names(base)
     a.add_client_folder(Ctx(base=base), "고객A")                      # 같은 이름으로 다시 만들었다
     assert "고객A" in _names(base)
-    shutil.rmtree(base / "1_받은자료" / "고객A")                     # 그 뒤 폴더를 손으로 지워도 이력으로 남는다
-    assert {c["name"]: c for c in a.clients_overview(Ctx(base=base))}["고객A"]["folder"] is False
+    shutil.rmtree(base / "1_받은자료" / "고객A")                     # 삭제가 전표 검토 건까지 뺐으니 남은 이력이 없다
+    assert "고객A" not in _names(base)
 
 
 def test_client_left_only_in_history_can_be_removed_from_list(base):
     prepare(base)
     shutil.rmtree(base / "1_받은자료" / "고객A")
     r = a.remove_client(Ctx(base=base), "고객A")
-    assert r["removed"] == ["수임처 목록에서"] and "고객A" not in _names(base)
+    assert r["removed"][0].startswith("전표 검토") and "고객A" not in _names(base)    # 전표 검토의 그 수임처 건도 뺀다

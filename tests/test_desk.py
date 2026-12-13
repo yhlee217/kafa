@@ -319,3 +319,32 @@ def test_vendor_written_as_null_is_read_as_empty_and_shown_by_bizno(tmp_path):
     _, _, _, rows = _sheet(b)
     assert sorted(r["거래처"] for r in rows) == ["(이름 없음 · 333-33-33336)", "(이름 없음)"]
     assert finish(b).result.ok
+
+
+def test_null_like_vendor_words_never_reach_the_sheet_upload_or_history(tmp_path):
+    """위하고가 이름 없는 거래처를 'null' 로 적는다 — 눈에 안 보이는 글자 · 괄호 · 대소문자가 섞여도 빈 값으로(전표 검토 · 업로드본 · 처리 이력)."""
+    from decimal import Decimal
+
+    from kafa.io_wehago.reader import _s, blank_word
+    from kafa.io_wehago.writer import to_output_row
+    from kafa.rules.engine import classify_row
+    from kafa.rules.models import InputRow
+    from kafa.store.db import VoucherStore
+    for w in ("null", "NULL", " null ", "​null", "null﻿", "(null)", "[null]", "'null'", "None", "nan", "undefined", "nil"):
+        assert blank_word(w) and _s(w) == "", repr(w)
+    for w in ("Nullsoft", "가나상사", "널", "0"):
+        assert not blank_word(w) and _s(w) == w
+    row = InputRow(연도="2026", 일자="03-01", 거래처="null", 합계=Decimal(1100), 공급가액=Decimal(1000), 세액=Decimal(100),
+                   유형="카과", 차변계정="(판)소모품비", 전표상태="확정가능", 사업자등록번호="111-11-11119")
+    c = classify_row(row, client_type="corporate")
+    assert to_output_row(c).거래처 == ""
+    from kafa.desk import sheet_row
+    assert sheet_row("가", "가/a.xlsx", c, {}) is None or "null" not in sheet_row("가", "가/a.xlsx", c, {}).vendor
+    # 예전에 'null' 로 쌓인 처리 이력도 열 때 빈 값으로
+    db = tmp_path / "k.db"
+    with VoucherStore(db) as st:
+        st.upsert_vouchers("가", "2026-03", [c])
+        st._conn.execute("UPDATE vouchers SET 거래처='null '")
+        st._conn.commit()
+    with VoucherStore(db) as st:
+        assert [v for (v,) in st._conn.execute("SELECT 거래처 FROM vouchers")] == [""]
