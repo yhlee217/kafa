@@ -878,3 +878,21 @@ def test_clients_bulk_delete_and_import_undo(screen, tmp_path):
     expect(p.locator("#view")).not_to_contain_text("새가게3")
     expect(p.locator("#view")).to_contain_text("가나상사")
     assert p.get_by_role("button", name="가져오기 되돌리기").count() == 0
+
+
+
+def test_confirmed_rows_open_in_their_own_list(screen):
+    """전표 검토의 '전표확정 N건' — 위하고에서 이미 확정한 건을 읽기 전용 표로."""
+    from tests.test_reference_view import make_file
+    make_file(screen.base, client="가나상사", name="참고.xlsx")
+    _prepare(screen)
+    p = screen.page
+    _open(screen, "dapji")
+    btn = p.get_by_role("button", name="전표확정 2건")
+    btn.click()
+    expect(p.locator(".veil")).to_contain_text("위하고에서 전표확정한 2건")
+    expect(p.locator(".veil")).to_contain_text("확정가게")
+    expect(p.locator(".veil")).to_contain_text("(판)소모품비")
+    assert p.locator(".veil input").count() == 0                         # 읽기 전용
+    p.locator(".veil").get_by_role("button", name="닫기").click()
+    expect(p.locator("tbody")).not_to_contain_text("확정가게")
