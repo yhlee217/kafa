@@ -70,10 +70,14 @@ def test_pdf_statement(tmp_path):
         ("2026-11-03", "GS25 Store", 11000), ("2026-11-05", "Cafe One", 4500), ("2026-11-07", "Cancel Shop", -2200)]
 
 
-def test_scanned_pdf_is_refused_with_a_reason(tmp_path):
+def test_scanned_pdf_without_ocr_is_refused_with_a_reason(tmp_path, monkeypatch):
+    from kafa import ocr
     p = tmp_path / "scan.pdf"
     p.write_bytes(simple_pdf([]))
     with pytest.raises(pc.PersonalCardError, match="글자가 없는 PDF"):
+        pc.read_pdf(p)
+    monkeypatch.setattr(ocr, "pick_engine", lambda config_dir=None: None)       # 글자 읽기를 쓸 수 없는 PC
+    with pytest.raises(pc.PersonalCardError, match="글자가 없는 스캔 · 사진.*카드사 엑셀"):
         pc.read_card_file(p)
 
 
