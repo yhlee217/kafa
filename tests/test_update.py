@@ -121,6 +121,45 @@ def test_screen_shows_version_and_restarts_after_update(tmp_path):
     assert up.last_update(tmp_path / "kafa")["subjects"] == ["수임처 상세 화면"]
 
 
+def test_update_at_start_restarts_even_though_the_commit_looks_the_same(tmp_path, monkeypatch):
+    """실행기는 켜질 때 업데이트를 받은 뒤 같은 프로그램으로 화면을 띄운다 — 커밋은 같아 보여도 먼저 불러온 kafa.desk 등은
+    옛것이다. 전에는 stale 이 아니라 전표 검토가 '처리 중 문제가 생겼습니다(ImportError)'로 막혔다
+    (2026-12-13 아버님 PC: from kafa.desk import REFERENCE_FILE). 이제 다시 시작하라고 하고, 다시 시작하면 새 프로그램이 뜬다."""
+    from kafa.app import run
+    from kafa.screen import actions
+    from tests.test_app import _call
+
+    class StartUpdater:
+        version = staticmethod(lambda root=None: {"commit": "new1234", "date": "2026-12-13"})   # 받은 뒤의 디스크
+        apply = staticmethod(lambda root=None, **kw: up.UpdateInfo(state="updated", subjects=["전표확정 건을 따로 보기"]))
+        record = staticmethod(up.record)
+        last_update = staticmethod(up.last_update)
+
+    def old_module(ctx):
+        raise ImportError("cannot import name 'REFERENCE_FILE' from 'kafa.desk'")
+    monkeypatch.setattr(actions, "overview", old_module)
+    monkeypatch.setattr(up, "version", StartUpdater.version)        # 화면을 띄울 때 적는 버전도 받은 뒤의 디스크
+    spawned, urls = [], []
+    th = threading.Thread(target=run, kwargs=dict(base=tmp_path / "kafa", port=0, window=False, ready=urls.append,
+                                                 updater=StartUpdater(), spawn=lambda b, p: spawned.append((b, p))),
+                          daemon=True)
+    th.start()
+    for _ in range(100):
+        if urls:
+            break
+        threading.Event().wait(0.05)
+    url = urls[0].rstrip("/")
+    code, a = _call(url + "/api/app")
+    assert code == 200 and a["stale"] and a["update"]["state"] == "updated" and a["can_restart"]
+    assert a["running"]["commit"] == a["version"]["commit"] == "new1234"            # 커밋만 보면 최신 — 그래서 놓쳤다
+    code, r = _call(url + "/api/overview")
+    assert r["stale"] and "다시 시작" in r["error"] and "ImportError" not in r["error"]
+    code, r = _call(url + "/api/restart", {})
+    assert code == 200 and r["restart"]
+    th.join(timeout=10)
+    assert not th.is_alive() and spawned and spawned[0][0] == tmp_path / "kafa"   # 새 프로그램(--no-update)이 새 코드로 뜬다
+
+
 def test_screen_notices_code_changed_under_a_running_program(tmp_path):
     """켜진 채로 git pull 하면 화면은 새것 · 프로그램은 옛것 — 알아채고 다시 시작하라고 한다."""
     from kafa.screen.server import make_server

@@ -311,10 +311,14 @@ def _fake_updates(s):
             Fake.applied += 1
             return up.UpdateInfo(state="updated", subjects=["가 고침", "나 고침"])
     restarted = []
+
+    def restart():                     # 다시 뜬 프로그램은 업데이트 없이 켜진다(--no-update) — 이 프로그램이 받은 기록이 없다
+        restarted.append(1)
+        s.ctx.update_info = None
     s.ctx.updater = Fake()
     s.ctx.code_version = {"commit": "abc1234", "date": "2026-12-06"}
     s.ctx.update_latest = Fake().check()
-    s.ctx.restart = lambda: restarted.append(1)
+    s.ctx.restart = restart
     return Fake, restarted
 
 
@@ -345,6 +349,18 @@ def test_stale_program_restarts_instead_of_import_error(screen, monkeypatch):
             break
         screen.page.wait_for_timeout(100)
     assert restarted
+
+
+def test_update_at_start_restarts_and_then_says_what_changed(screen):
+    """켜질 때 받은 업데이트(같은 프로그램 안) — 커밋은 같아 보여도 다시 시작하고, 다시 뜬 화면이 무엇이 바뀌었는지 알린다.
+    전에는 다시 시작하지 않아 전표 검토가 '처리 중 문제가 생겼습니다(ImportError)'로 막혔다(2026-12-13 아버님 PC)."""
+    from kafa import update as up
+    _, restarted = _fake_updates(screen)
+    screen.ctx.update_latest = None
+    screen.ctx.update_info = up.UpdateInfo(state="updated", subjects=["전표확정 건을 따로 보기"])
+    _open(screen, "home")
+    expect(screen.page.locator("#banner-wrap")).to_contain_text("새 버전으로 업데이트했습니다 (1가지)", timeout=15000)
+    assert restarted == [1]
 
 
 def test_code_help_and_registering_an_unknown_code(screen):

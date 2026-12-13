@@ -52,7 +52,7 @@ class Ctx:
     claude_client: object = None       # 테스트에서 클로드 API 대신 끼운다(실제는 등록한 키로 만든다)
     claude_last: dict = None           # 마지막 자동 묻기 결과(물은 수 · 답 · 토큰) — 화면에 보인다
     updater: object = None             # 자동 업데이트(kafa.update — 시험에서는 바꿔 끼운다)
-    update_info: object = None         # 켜질 때 업데이트 결과(UpdateInfo)
+    update_info: object = None         # 이 프로그램이 받은 업데이트(UpdateInfo, 켜질 때 · 메뉴) — 'updated' 면 다시 시작해야 한다
     update_latest: object = None       # 켜져 있는 동안 마지막으로 확인한 결과(kafa.app.watch_updates — 받지는 않음)
     restart: object = None             # 업데이트 뒤 다시 시작(kafa-app 이 넣는다 — 없으면 창을 닫았다 다시 연다)
     code_version: dict = None          # 이 프로그램이 켜질 때의 코드 버전 — 디스크의 코드가 바뀌면(git pull) 다시 시작하라고 알린다
@@ -527,6 +527,8 @@ def make_handler(ctx: Ctx):
 
 def _stale(ctx: Ctx) -> bool:
     """디스크의 코드가 켜져 있는 프로그램보다 새것인가(업데이트 · git pull 뒤 다시 시작 안 함)."""
+    if getattr(ctx.update_info, "state", "") == "updated":    # 이 프로그램이 업데이트를 받았다 — 먼저 불러온 모듈은 옛것
+        return True
     try:
         from kafa.screen.actions import app_state
         return bool(app_state(ctx)["stale"])
