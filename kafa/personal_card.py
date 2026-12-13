@@ -40,8 +40,10 @@ _YMD = re.compile(r"(?<!\d)(20\d{2})[./\-년\s]{1,2}(\d{1,2})[./\-월\s]{1,2}(\d
 _YYMD = re.compile(r"(?<!\d)(\d{2})[./\-](\d{1,2})[./\-](\d{1,2})(?![\d,])")
 _MD = re.compile(r"(?<!\d)(\d{1,2})[./\-](\d{1,2})(?![\d,./\-])")
 _MONEY = re.compile(r"(?<![\d.])-?\d{1,3}(?:,\d{3})+(?![\d])|(?<![\d.,])-?\d{3,7}(?![\d,])")
-_SKIP = ("합계", "소계", "총계", "이월", "결제하실", "청구금액", "납부", "포인트", "할인", "연회비", "이자", "수수료")
-_YEAR = re.compile(r"(?<!\d)(20\d{2})\s*(?:년|[./\-]\s*\d{1,2}(?!\d))")
+_SKIP = ("합계", "소계", "총계", "이월", "결제하실", "청구금액", "납부", "포인트", "할인", "연회비", "이자", "수수료",
+         "결제일", "결제금액", "출금", "조회기간", "이용기간")
+_YEAR = re.compile(r"(?<!\d)(20\d{2})\s*(?:년\s*(?:(\d{1,2})\s*월)?|[./\-]\s*(\d{1,2})(?![\d./\-]))")
+_LEAD = re.compile(r"\d{1,3}\.?|No\.?|취소|해외")          # 날짜 앞에 올 수 있는 것 — 순번 · 표시 하나
 _TIME = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?\s*")
 
 
@@ -76,7 +78,7 @@ def _date_at(line: str):
     if m:
         return m, line
     head, _, rest = line.partition(" ")
-    if rest and len(head) <= 3 and not re.fullmatch(r"\d{1,2}[./\-]\d{1,2}", head):
+    if rest and _LEAD.fullmatch(head):
         m = _YMD.match(rest) or _YYMD.match(rest) or _MD.match(rest)
         if m:
             return m, rest
@@ -86,13 +88,19 @@ def _date_at(line: str):
 def parse_lines(lines: list[str], source: str) -> list[StatementRow]:
     """명세서 글자 줄 → 이용 건. 줄마다 '날짜 … 가맹점 … 금액'(카드사마다 모양이 달라 넓게)."""
     years = Counter(m.group(1) for line in lines for m in _YMD.finditer(line))
+    bill_month = 0                                  # 머리에서 연도를 잡았을 때 그 달 — 그보다 늦은 달의 이용은 지난해(1월 명세서의 12월 이용)
     if not years:                                   # 날짜가 월 · 일뿐이면 머리의 '2026년 12월' · '2026.12' 에서
-        years = Counter(m.group(1) for line in lines for m in _YEAR.finditer(line))
+        heads = [(m.group(1), int(m.group(2) or m.group(3) or 0)) for line in lines for m in _YEAR.finditer(line)]
+        years = Counter(y for y, _ in heads)
+        if years:
+            top = years.most_common(1)[0][0]
+            bill_month = max((mo for y, mo in heads if y == top and 1 <= mo <= 12), default=0)
     year = years.most_common(1)[0][0] if years else ""
     out: list[StatementRow] = []
     for line in lines:
         if any(w in line for w in _SKIP):
             continue
+        full = line
         m, line = _date_at(line)
         if not m:
             continue
@@ -104,6 +112,8 @@ def parse_lines(lines: list[str], source: str) -> list[StatementRow]:
             if not year:
                 continue
             y, mo, d = year, g[0], g[1]
+            if bill_month and int(mo) > bill_month:
+                y = str(int(year) - 1)
         try:
             if not (1 <= int(mo) <= 12 and 1 <= int(d) <= 31):
                 continue
@@ -120,7 +130,7 @@ def parse_lines(lines: list[str], source: str) -> list[StatementRow]:
         amount = normalize_amount(first.group(0))
         if amount == 0:
             continue
-        if any(w in line for w in ("취소", "환불", "반품")) and amount > 0:
+        if any(w in full for w in ("취소", "환불", "반품")) and amount > 0:
             amount = -amount
         out.append(StatementRow(날짜=f"{int(y):04d}-{int(mo):02d}-{int(d):02d}", 금액=amount, 가맹점=merchant[:60], 출처=source))
     return out
@@ -158,10 +168,17 @@ def read_card(path: str | Path, *, config_dir: str | None = None) -> ReadResult:
         res = read_scan(file, config_dir=config_dir)
     elif ext == ".pdf":
         lines = _pdf_lines(file)
-        if "".join(lines).strip():
-            res = ReadResult(rows=parse_lines(lines, file.name), how="글자")
-        else:                                       # 글자가 없는 PDF — 스캔본
+        rows = parse_lines(lines, file.name) if "".join(lines).strip() else []
+        if rows:
+            res = ReadResult(rows=rows, how="글자")
+        elif not "".join(lines).strip():            # 글자가 없는 PDF — 스캔본
             res = read_scan(file, config_dir=config_dir)
+        else:                                       # 글자가 조금 있는 스캔본(스캐너 앱의 표시 · 쪽 번호) — 글자 읽기로 다시
+            try:
+                res = read_scan(file, config_dir=config_dir)
+            except PersonalCardError as e:
+                raise PersonalCardError(f"{file.name}: 이용 건을 하나도 찾지 못했습니다 — 날짜 · 가맹점 · 금액이 보이는 이용내역인지 "
+                                        f"확인해 주세요. (스캔본이라 글자 읽기도 해 봤지만: {e})") from e
     else:
         try:
             res = ReadResult(rows=read_statement(file, config_dir=config_dir))

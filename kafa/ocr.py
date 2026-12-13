@@ -96,15 +96,21 @@ def _hangul(ch: str) -> bool:
 
 
 def _join(words: list[Word], h: float) -> str:
-    """엔진이 준 차례 그대로 잇는다. 한글 글자를 낱자마다 따로 주는 엔진이 있어(tesseract) 한글 · 숫자끼리 거의 붙어 있으면
-    띄우지 않는다('가 상 편의점' → '가상편의점'). 영문은 늘 띄운다."""
+    """엔진이 준 차례 그대로 잇는다. 한글 글자를 낱자마다 따로 주는 엔진이 있어(tesseract) 한글끼리 거의 붙어 있으면
+    띄우지 않는다('가 상 편의점' → '가상편의점'). 금액의 천 단위가 바로 옆에 따로 읽히면('33' '000') 쉼표로 잇는다 —
+    상자 사이가 좁을 때만(칸이 다른 숫자 '33,000  330' 은 멀리 떨어져 있어 잇지 않는다). 영문은 늘 띄운다."""
     out = words[0].text.strip()
     for prev, w in zip(words, words[1:]):
         t = w.text.strip()
         gap = w.x - (prev.x + prev.w)
         a, b = out[-1:], t[:1]
-        tight = gap < h * 0.4 and _hangul(b) and (_hangul(a) or a.isdigit())          # '가 상' · '2026 년'(숫자끼리는 fix_digits 가)
-        out += ("" if tight else " ") + t
+        if gap < h * 0.4 and _hangul(b) and (_hangul(a) or a.isdigit()):          # '가 상' · '2026 년'
+            out += t
+        elif gap < h * 0.6 and re.fullmatch(r"-?\d{1,3}", prev.text.strip()) and re.fullmatch(r"\d{3}원?", t) \
+                and not re.search(r"[\d,.]", out[:-len(prev.text.strip())][-1:] or " "):
+            out += "," + t                                                         # '33' '000' → '33,000'
+        else:
+            out += " " + t
     return out
 
 
@@ -113,12 +119,9 @@ _DIGITISH = re.compile(r"^[\dOoIl|.,\-/:₩원]+$")
 
 def fix_digits(line: str) -> str:
     """글자 읽기가 숫자에서 흔히 틀리는 것만 — 숫자 칸(숫자 · 구분 기호뿐인 덩어리)에서 O→0, l·I·|→1,
-    '12.000'(천 단위 점) → '12,000', '12, 000' · '12 000'(띄어 읽음) → '12,000', 점이 빠진 날짜 '2026.1105' → '2026.11.05',
-    ₩ 떼기. 가맹점 글자는 건드리지 않는다."""
+    '12.000'(천 단위 점) → '12,000', '12, 000'(쉼표 뒤 띄어 읽음) → '12,000', 점이 빠진 날짜 '2026.1105' → '2026.11.05',
+    ₩ 떼기. 가맹점 글자는 건드리지 않는다. 쉼표 없이 띄어 읽은 '33 000' 은 상자 사이를 아는 _join 이 잇는다."""
     line = re.sub(r"(\d),\s+(\d{3})(?!\d)", r"\1,\2", line)
-    spaced = re.compile(r"(?<![\d.,:\-/])(-?\d{1,3}(?:,\d{3})*) (\d{3})(?![\d.,:\-/])")      # '33 000' → '33,000'
-    while (joined := spaced.sub(r"\1,\2", line)) != line:
-        line = joined
     out = []
     for tok in line.split():
         if _DIGITISH.match(tok) and sum(c.isdigit() for c in tok) >= 2:
@@ -132,7 +135,16 @@ def fix_digits(line: str) -> str:
     return " ".join(out)
 
 
-# ── 그림 준비(PDF 쪽 → 그림, 사진 돌림 · 흑백 · 크기) ──
+# ── 그림 준비(PDF 쪽 → 그림, 사진 돌림 · 흑백 · 크기 · 조각) ──
+@dataclass
+class Shot:
+    """엔진에 줄 그림 한 장 — 쪽(page)의 한 조각. 조각의 단어 좌표 + dy = 쪽 좌표, 가운데가 keep 안에 드는 단어만 쓴다."""
+    path: Path
+    page: int
+    dy: float = 0.0
+    keep: tuple = (float("-inf"), float("inf"))
+
+
 def _pil():
     try:
         from PIL import Image, ImageOps
@@ -141,8 +153,17 @@ def _pil():
     return Image, ImageOps
 
 
-def _pdf_images(path: Path, dpi: int, max_pages: int) -> list:
-    Image, _ = _pil()
+def _too_many(path: Path, n: int, max_pages: int):
+    if n > max_pages:
+        raise OcrError(f"{path.name}: {n}쪽 — 한 번에 {max_pages}쪽까지 읽습니다. 나눠서 넣어 주세요.")
+
+
+def _broken(path: Path) -> OcrError:
+    return OcrError(f"{path.name}: 그림을 읽지 못했습니다(깨졌거나 덜 받은 파일). 다시 받아 넣어 주세요.")
+
+
+def _pdf_pages(path: Path, dpi: int, max_pages: int, max_px: int):
+    """PDF 쪽을 하나씩 그림으로(메모리에 한 쪽만). 긴 변은 max_px 를 넘지 않게."""
     try:
         import pypdfium2 as pdfium
     except ImportError:
@@ -153,61 +174,127 @@ def _pdf_images(path: Path, dpi: int, max_pages: int) -> list:
         except Exception as e:  # noqa: BLE001 — 깨진 · 암호 걸린 PDF
             raise OcrError(f"{path.name}: PDF 를 열지 못했습니다(암호가 걸렸거나 깨진 파일).") from e
         try:
-            if len(doc) > max_pages:
-                raise OcrError(f"{path.name}: {len(doc)}쪽 — 한 번에 {max_pages}쪽까지 읽습니다. 나눠서 넣어 주세요.")
-            return [doc[i].render(scale=dpi / 72).to_pil() for i in range(len(doc))]
+            _too_many(path, len(doc), max_pages)
+            for i in range(len(doc)):
+                try:
+                    page = doc[i]
+                    w, h = page.get_size()
+                    scale = min(dpi / 72, max_px / max(w, h, 1))
+                    yield page.render(scale=scale).to_pil()
+                except OcrError:
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    raise _broken(path) from e
         finally:
             doc.close()
+        return
     from pypdf import PdfReader                       # 그리는 부품이 없으면 쪽마다 가장 큰 그림을 꺼낸다(스캔 PDF 는 쪽 = 그림 하나)
     try:
         reader = PdfReader(str(path))
+        _too_many(path, len(reader.pages), max_pages)
+        for p in reader.pages:
+            imgs = []
+            for im in p.images:
+                try:
+                    imgs.append(im.image)
+                except Exception:  # noqa: BLE001 — 못 푸는 압축(JBIG2 등)
+                    continue
+            if imgs:
+                yield max(imgs, key=lambda i: i.size[0] * i.size[1])
+    except OcrError:
+        raise
     except Exception as e:  # noqa: BLE001
         raise OcrError(f"{path.name}: PDF 를 열지 못했습니다(암호가 걸렸거나 깨진 파일).") from e
-    if len(reader.pages) > max_pages:
-        raise OcrError(f"{path.name}: {len(reader.pages)}쪽 — 한 번에 {max_pages}쪽까지 읽습니다. 나눠서 넣어 주세요.")
-    out = []
-    for p in reader.pages:
-        imgs = []
-        for im in p.images:
-            try:
-                imgs.append(im.image)
-            except Exception:  # noqa: BLE001 — 못 푸는 압축(JBIG2 등)
-                continue
-        if imgs:
-            out.append(max(imgs, key=lambda i: i.size[0] * i.size[1]))
-    return out
 
 
-def _image_frames(path: Path, max_pages: int) -> list:
+def _image_frames(path: Path, max_pages: int):
+    """그림 파일 → 쪽. 여러 쪽은 TIFF 만(휴대폰 JPG 안의 보조 그림 · 미리보기는 쪽이 아니다)."""
     Image, ImageOps = _pil()
     try:
         im = Image.open(path)
-    except Exception as e:  # noqa: BLE001
-        raise OcrError(f"{path.name}: 그림 파일을 열지 못했습니다.") from e
-    frames = []
-    for i in range(getattr(im, "n_frames", 1)):      # 여러 쪽 TIFF
-        if i >= max_pages:
-            raise OcrError(f"{path.name}: 쪽이 너무 많습니다 — 한 번에 {max_pages}쪽까지 읽습니다.")
-        im.seek(i)
-        frames.append(ImageOps.exif_transpose(im.copy()))   # 휴대폰 사진의 돌림 정보
-    return frames
+        n = getattr(im, "n_frames", 1) if (im.format or "").upper() == "TIFF" else 1
+        _too_many(path, n, max_pages)
+        for i in range(n):
+            im.seek(i)
+            yield ImageOps.exif_transpose(im.copy())     # 휴대폰 사진의 돌림 정보
+    except OcrError:
+        raise
+    except Exception as e:  # noqa: BLE001 — 열리지 않거나 덜 받은 그림
+        raise _broken(path) from e
 
 
-def prepare(path: str | Path, out_dir: Path, *, dpi: int = 300, max_side: int = 0, max_pages: int = 30) -> list[Path]:
-    """PDF 쪽 · 그림 파일 → 흑백 PNG(쪽마다). max_side 가 있으면 긴 변을 그만큼으로 줄인다(Windows 글자 읽기의 한도)."""
+def _gray(im):
+    """흑백(L)으로 — 16비트 흑백은 눈금을 줄이고, 투명한 바탕은 흰 바탕으로(그대로 바꾸면 새하얗거나 새까매진다)."""
+    Image, _ = _pil()
+    if im.mode in ("I;16", "I;16B", "I;16L", "I"):
+        lo, hi = im.getextrema()
+        span = max(hi - lo, 1)
+        return im.point(lambda v: (v - lo) * 255 / span).convert("L") if im.mode == "I" else \
+            im.convert("I").point(lambda v: (v - lo) * 255 / span).convert("L")
+    if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info):
+        rgba = im.convert("RGBA")
+        bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        bg.alpha_composite(rgba)
+        return bg.convert("L")
+    return im.convert("L")
+
+
+TILE_OVERLAP = 200
+
+
+def prepare(path: str | Path, out_dir: Path, *, dpi: int = 300, max_side: int = 0, max_pages: int = 30,
+            max_px: int = 6000) -> list[Shot]:
+    """PDF 쪽 · 그림 파일 → 흑백 PNG 조각들. max_side(Windows 글자 읽기의 한도)가 있으면 너비는 그만큼으로 줄이고,
+    더 긴 세로는 줄이지 않고 겹치게 잘라 읽는다(긴 휴대폰 캡처의 글자가 뭉개지지 않게). 쪽은 하나씩 그려 메모리를 아낀다."""
     src = Path(path)
     Image, _ = _pil()
-    frames = _pdf_images(src, dpi, max_pages) if src.suffix.lower() == ".pdf" else _image_frames(src, max_pages)
-    out = []
-    for i, im in enumerate(frames, 1):
-        im = im.convert("L")
-        if max_side and max(im.size) > max_side:
-            k = max_side / max(im.size)
-            im = im.resize((max(1, int(im.size[0] * k)), max(1, int(im.size[1] * k))), Image.LANCZOS)
-        p = out_dir / f"page_{i:03d}.png"
-        im.save(p)
-        out.append(p)
-    return out
+    frames = _pdf_pages(src, dpi, max_pages, max_px) if src.suffix.lower() == ".pdf" else _image_frames(src, max_pages)
+    shots: list[Shot] = []
+    for no, im in enumerate(frames, 1):
+        try:
+            im = _gray(im)
+            if max(im.size) > max_px:                   # 아주 큰 그림은 먼저 줄인다
+                k = max_px / max(im.size)
+                im = im.resize((max(1, int(im.size[0] * k)), max(1, int(im.size[1] * k))), Image.LANCZOS)
+            if max_side and im.size[0] > max_side:
+                k = max_side / im.size[0]
+                im = im.resize((max_side, max(1, int(im.size[1] * k))), Image.LANCZOS)
+            height = im.size[1]
+            if not max_side or height <= max_side:
+                p = out_dir / f"page_{no:03d}_01.png"
+                im.save(p)
+                shots.append(Shot(p, no))
+                continue
+            step = max_side - TILE_OVERLAP
+            tops = list(range(0, max(height - max_side, 0) + 1, step))
+            if tops[-1] + max_side < height:
+                tops.append(height - max_side)
+            for t, top in enumerate(tops):
+                lo = float("-inf") if t == 0 else top + TILE_OVERLAP / 2
+                hi = float("inf") if t == len(tops) - 1 else tops[t + 1] + TILE_OVERLAP / 2
+                p = out_dir / f"page_{no:03d}_{t + 1:02d}.png"
+                im.crop((0, top, im.size[0], top + max_side)).save(p)
+                shots.append(Shot(p, no, dy=float(top), keep=(lo, hi)))
+        except OcrError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise _broken(src) from e
+    return shots
+
+
+def merge_shots(shots: list[Shot], pages: list[Page]) -> list[Page]:
+    """조각마다 읽은 것 → 쪽마다 하나로(겹친 곳은 가운데가 그 조각 몫인 단어만)."""
+    if len(pages) != len(shots):
+        raise OcrError(f"글자 읽기 결과가 그림 수와 맞지 않습니다({len(pages)}/{len(shots)}).")
+    out: dict[int, Page] = {}
+    for shot, pg in zip(shots, pages):
+        page = out.setdefault(shot.page, Page(angle=pg.angle))
+        for line in pg.lines:
+            kept = [Word(w.text, w.x, w.y + shot.dy, w.w, w.h) for w in line
+                    if shot.keep[0] <= w.y + shot.dy + w.h / 2 < shot.keep[1]]
+            if kept:
+                page.lines.append(kept)
+    return [out[k] for k in sorted(out)]
 
 
 # ── 엔진: Windows 내장 글자 읽기 ──
@@ -337,6 +424,7 @@ def tesseract_ok() -> bool:
 
 
 def run_tesseract(images: list[Path], *, timeout: int = 300) -> list[Page]:
+    """그림마다 Page 하나(차례 그대로)."""
     langs = tesseract_langs()
     lang = "+".join(x for x in ("kor", "eng") if x in langs) or "eng"
     pages = []
@@ -380,12 +468,13 @@ def read(path: str | Path, *, config_dir: str | None = None) -> Result:
     max_side = int(cfg.get("windows_max_side") or 2600) if engine == "windows" else 0
     with tempfile.TemporaryDirectory(prefix="kafa-ocr-") as d:
         folder = Path(d)
-        images = prepare(src, folder, dpi=dpi, max_side=max_side, max_pages=max_pages)
-        if not images:
+        shots = prepare(src, folder, dpi=dpi, max_side=max_side, max_pages=max_pages, max_px=int(cfg.get("max_pixels") or 6000))
+        if not shots:
             raise OcrError(f"{src.name}: 읽을 그림이 없습니다.")
         if engine == "windows":
-            pages = run_windows(folder, language=str(cfg.get("language") or "ko"))
+            raw = run_windows(folder, language=str(cfg.get("language") or "ko"))
         else:
-            pages = run_tesseract(images)
+            raw = run_tesseract([x.path for x in shots])
+    pages = merge_shots(shots, raw)
     lines = [fix_digits(ln) for pg in pages for ln in group_lines(pg)]
-    return Result(lines=[ln for ln in lines if ln.strip()], engine=engine, pages=len(images))
+    return Result(lines=[ln for ln in lines if ln.strip()], engine=engine, pages=len(pages))

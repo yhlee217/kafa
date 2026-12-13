@@ -70,6 +70,15 @@ def test_hangul_split_per_syllable_is_joined_but_latin_keeps_spaces():
     assert ocr.group_lines(ocr.Page(lines=[line])) == ["가상편의점 GS25 Store"]
 
 
+def test_thousands_read_apart_are_joined_only_when_the_boxes_touch():
+    near = [W("11.05", 0, 0, 80), W("가상", 120, 0, 50), W("33", 300, 0, 30), W("000", 336, 0, 45)]
+    assert ocr.group_lines(ocr.Page(lines=[near])) == ["11.05 가상 33,000"]
+    far = [W("11.05", 0, 0, 80), W("가상", 120, 0, 50), W("33,000", 300, 0, 80), W("330", 420, 0, 45), W("500", 600, 0, 45)]
+    assert ocr.group_lines(ocr.Page(lines=[far])) == ["11.05 가상 33,000 330 500"]
+    chained = [W("1,234", 0, 0, 70), W("000", 74, 0, 45)]                  # 이미 천 단위가 있는 금액 뒤에는 잇지 않는다
+    assert ocr.group_lines(ocr.Page(lines=[chained])) == ["1,234 000"]
+
+
 @pytest.mark.parametrize("raw,want", [
     ("2026.11.05 가상 12.000", "2026.11.05 가상 12,000"),        # 천 단위 점
     ("2026.1105 가상 1,000", "2026.11.05 가상 1,000"),           # 점 빠진 날짜
@@ -77,8 +86,7 @@ def test_hangul_split_per_syllable_is_joined_but_latin_keeps_spaces():
     ("11.05 가상 12, 000원", "11.05 가상 12,000원"),              # 쉼표 뒤 띄어 읽음
     ("11.05 IKEA Olleh 3,500", "11.05 IKEA Olleh 3,500"),        # 가맹점 글자는 그대로
     ("₩12,000 가상", "12,000 가상"),
-    ("11.05 가상 33 000", "11.05 가상 33,000"),                  # 천 단위에서 띄어 읽음
-    ("11.05 14:22 가상 1 234 000", "11.05 14:22 가상 1,234,000"),  # 시각은 그대로
+    ("11.05 가상식당 33,000 330 32,670", "11.05 가상식당 33,000 330 32,670"),   # 다른 칸의 숫자는 붙이지 않는다
 ])
 def test_fix_digits(raw, want):
     assert ocr.fix_digits(raw) == want
@@ -136,7 +144,7 @@ def test_prepare_pdf_and_photo(tmp_path):
     out = tmp_path / "o1"
     out.mkdir()
     pages = ocr.prepare(tmp_path / "s.pdf", out, dpi=150)
-    assert len(pages) == 1 and Image.open(pages[0]).mode == "L"
+    assert len(pages) == 1 and Image.open(pages[0].path).mode == "L"
     big = Image.new("RGB", (4000, 3000), "white")
     exif = big.getexif()
     exif[0x0112] = 6                                       # 휴대폰 사진 — 90도 돌려 찍음
@@ -144,7 +152,8 @@ def test_prepare_pdf_and_photo(tmp_path):
     out2 = tmp_path / "o2"
     out2.mkdir()
     p = ocr.prepare(tmp_path / "photo.jpg", out2, max_side=2600)
-    assert Image.open(p[0]).size == (1950, 2600)            # 돌려 세우고 긴 변 2600 으로
+    assert [Image.open(x.path).size for x in p] == [(2600, 2600), (2600, 2600)]   # 돌려 세우고(3000x4000) 너비 2600 → 세로 3466 은 두 조각
+    assert p[1].dy == 866 and p[0].keep[1] == p[1].keep[0]
     Image.open(img).convert("RGB").save(tmp_path / "two.pdf", save_all=True, append_images=[Image.open(img).convert("RGB")])
     with pytest.raises(ocr.OcrError, match="2쪽.*1쪽까지"):
         ocr.prepare(tmp_path / "two.pdf", out2, max_pages=1)
@@ -249,3 +258,72 @@ def test_real_windows_ocr_reads_a_synthetic_scan(tmp_path):
     lines = [ocr.fix_digits(x) for x in ocr.group_lines(pages[0])]
     got = pc.parse_lines(lines, "s.png")
     assert [(r.날짜, int(r.금액)) for r in got] == [("2026-11-03", 11000), ("2026-11-05", 33000)], lines
+
+
+# ── 긴 캡처 · 여러 모양의 그림 · 깨진 그림 ──
+def test_tall_capture_is_cut_into_overlapping_pieces_without_shrinking(tmp_path):
+    from PIL import Image
+    Image.new("L", (1080, 6000), 255).save(tmp_path / "cap.png")
+    shots = ocr.prepare(tmp_path / "cap.png", tmp_path, max_side=2600)
+    assert [Image.open(x.path).size for x in shots] == [(1080, 2600)] * 3 and [x.dy for x in shots] == [0, 2400, 3400]
+    # 겹친 곳의 같은 줄은 한 번만 — 가운데가 그 조각 몫인 것만
+    pages = [ocr.Page(lines=[[W("11.03", 0, 2450), W("1,000", 600, 2450)]]),          # 쪽 좌표 2465 — 첫 조각 몫(2500 전)
+             ocr.Page(lines=[[W("11.03", 0, 50), W("1,000", 600, 50)], [W("11.04", 0, 400), W("2,000", 600, 400)]]),
+             ocr.Page(lines=[[W("11.04", 0, -600), W("2,000", 600, -600)], [W("11.05", 0, 2000), W("3,000", 600, 2000)]])]
+    merged = ocr.merge_shots(shots, pages)
+    assert len(merged) == 1
+    assert ocr.group_lines(merged[0]) == ["11.03 1,000", "11.04 2,000", "11.05 3,000"]
+    with pytest.raises(ocr.OcrError, match="맞지 않습니다"):
+        ocr.merge_shots(shots, pages[:2])
+
+
+def test_image_modes_and_extra_frames(tmp_path):
+    from PIL import Image
+    g16 = Image.new("I;16", (200, 100), 65535)
+    g16.paste(8000, (50, 40, 150, 60))
+    g16.save(tmp_path / "g16.png")
+    rgba = Image.new("RGBA", (200, 100), (0, 0, 0, 0))
+    rgba.paste((0, 0, 0, 255), (50, 40, 150, 60))
+    rgba.save(tmp_path / "t.png")
+    for name in ("g16.png", "t.png"):
+        out = tmp_path / name.split(".")[0]
+        out.mkdir()
+        im = Image.open(ocr.prepare(tmp_path / name, out)[0].path)
+        assert im.getpixel((5, 5)) > 200 and im.getpixel((100, 50)) < 60, name     # 흰 바탕 · 검은 글자 그대로
+    main, extra = Image.new("RGB", (800, 600), "white"), Image.new("RGB", (200, 150), "white")
+    main.save(tmp_path / "phone.jpg", format="MPO", save_all=True, append_images=[extra])      # 휴대폰 JPG 안의 보조 그림(MPO)
+    out = tmp_path / "mpo"
+    out.mkdir()
+    assert len(ocr.prepare(tmp_path / "phone.jpg", out)) == 1
+
+
+def test_broken_image_says_so(tmp_path, monkeypatch):
+    from PIL import Image
+    Image.new("RGB", (800, 600), "white").save(tmp_path / "ok.jpg", quality=95)
+    raw = (tmp_path / "ok.jpg").read_bytes()
+    (tmp_path / "cut.jpg").write_bytes(raw[: len(raw) // 2])                    # 덜 받은 사진
+    fake_engine(monkeypatch, [])
+    with pytest.raises(pc.PersonalCardError, match="그림을 읽지 못했습니다"):
+        pc.read_card(tmp_path / "cut.jpg")
+
+
+def test_scan_with_a_little_text_still_goes_through_ocr(tmp_path, monkeypatch):
+    from tests.test_personal_card import simple_pdf
+    (tmp_path / "s.pdf").write_bytes(simple_pdf(["Scanned with ScanApp", "page 1"]))
+    fake_engine(monkeypatch, [ocr.Page(lines=[[W("2026.11.03", 0, 0, 100), W("가상", 150, 0), W("1,000", 400, 0)]])])
+    got = pc.read_card(tmp_path / "s.pdf")
+    assert got.ocr and [(r.날짜, int(r.금액)) for r in got.rows] == [("2026-11-03", 1000)]
+    monkeypatch.setattr(ocr, "pick_engine", lambda config_dir=None: None)
+    with pytest.raises(pc.PersonalCardError, match="이용 건을 하나도.*글자 읽기도 해 봤지만"):
+        pc.read_card(tmp_path / "s.pdf")
+
+
+def test_statement_lines_that_are_not_purchases():
+    rows = pc.parse_lines(["결제일 2026.12.25 결제금액 1,234,567", "출금일 2026.12.25 가상은행 1,234,567", "기간 2026.11.01 ~ 2026.11.30",
+                           "3 2026.11.03 가상가게 1,000", "취소 2026.11.04 가상가게 1,000"], "x")
+    assert [(r.날짜, r.가맹점, int(r.금액)) for r in rows] == [("2026-11-03", "가상가게", 1000), ("2026-11-04", "가상가게", -1000)]
+
+
+def test_january_statement_keeps_december_in_the_year_before():
+    rows = pc.parse_lines(["가상카드 2027년 1월 이용대금 명세서", "12.28 가상식당 33,000", "01.03 가상문구 5,000"], "x")
+    assert [r.날짜 for r in rows] == ["2026-12-28", "2027-01-03"]

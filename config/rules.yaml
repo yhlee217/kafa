@@ -419,7 +419,8 @@ personal_card:
     engine: auto              # auto(Windows 내장 → tesseract) · windows · tesseract · off
     language: ko              # Windows 글자 읽기 언어 — 한국어 Windows 면 이미 깔려 있다
     dpi: 300                  # PDF 쪽을 그림으로 바꿀 때의 세밀함
-    windows_max_side: 2600    # Windows 글자 읽기가 받는 그림의 긴 변 한도(넘으면 줄여서)
+    windows_max_side: 2600    # Windows 글자 읽기가 받는 그림 한도 — 너비는 줄이고, 더 긴 세로는 겹치게 잘라 읽는다
+    max_pixels: 6000          # 아주 큰 그림 · PDF 쪽은 긴 변을 여기까지 줄여서(메모리)
     max_pages: 30             # 한 번에 읽는 쪽 수 — 넘으면 나눠 넣으라고 알린다
     marker: 대표자 개인카드(글자 읽기)
     review_note: "스캔 · 사진을 글자 읽기로 읽은 건 — 날짜 · 가맹점 · 금액을 원본과 맞춰 보세요(숫자를 틀릴 수 있습니다)"
