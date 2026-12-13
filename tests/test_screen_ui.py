@@ -929,3 +929,26 @@ def test_personal_card_from_intake(screen, tmp_path):
     p.locator(".veil").get_by_role("button", name="넣기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("대표자 개인카드 3건을 넣었습니다")
     assert (screen.base / "1_받은자료" / "다온인쇄" / "개인카드_11월 이용내역.xlsx").exists()
+
+
+def test_clients_cleanup_marks_and_filters(screen):
+    """수임처 관리 — 해지한 곳은 '신고 ~까지', 같은 대표 · 지점은 '묶음 N곳', 칩으로 거른다."""
+    from kafa import client_info as ci
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    ctx = Ctx(base=screen.base)
+    for n in ("가상식당 1호점", "가상식당 2호점"):
+        a.client_save(ctx, n, {}, new=True)
+    ci.save("다라식당", {"engaged": "해지", "terminated_on": "2026-08-20"})
+    p = screen.page
+    _open(screen, "clients")
+    expect(p.locator("tr", has_text="가상식당 1호점")).to_contain_text("묶음 2곳")
+    expect(p.locator("tr", has_text="다라식당")).to_contain_text("해지")
+    p.locator("button.chip", has_text="같은 대표 묶음").click()
+    expect(p.locator("tbody")).not_to_contain_text("다라식당")
+    expect(p.locator("tbody")).to_contain_text("가상식당 2호점")
+    p.locator("button.chip", has_text="해지 · 폐업").click()
+    expect(p.locator("tbody")).to_contain_text("다라식당")
+    expect(p.locator("tbody")).not_to_contain_text("가상식당")
+    p.locator("tbody tr", has_text="다라식당").locator("td.vend").click()
+    expect(p.locator("#vh")).to_contain_text("까지는 신고해 줘야 합니다")

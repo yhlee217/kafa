@@ -38,6 +38,7 @@ FIELDS = [
     ("tax_officer_tel", "세무서 담당자 전화번호", "세무서", "text"),
     ("engaged", "수임 여부", "수임", "choice"),
     ("engaged_on", "수임 일자", "수임", "date"),
+    ("terminated_on", "해지 일자", "수임", "date"),
 ]
 KEYS = {k for k, *_ in FIELDS}
 LABEL = {k: label for k, label, *_ in FIELDS}
