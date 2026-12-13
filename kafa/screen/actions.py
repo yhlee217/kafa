@@ -147,6 +147,43 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
     return {"ok": True, "client": folder.name, "file": dest.name}
 
 
+def personal_card_add(ctx, client: str, filename: str, data_b64: str, *, preview: bool = False, force: bool = False) -> dict:
+    """대표자 개인카드 이용내역(카드사 엑셀 · CSV · PDF) → 위하고 다운로드본 모양으로 바꿔 받은자료에(kafa/personal_card.py).
+    preview 면 바꾸기 전에 건수 · 합계 · 앞 몇 건만(이 PC 화면). 원본은 _내부/개인카드원본/<수임처>/ 에 남긴다."""
+    from kafa.personal_card import FILE_EXT, PersonalCardError, convert, read_card_file
+    name = Path(str(filename or "").replace("\\", "/")).name
+    if not name or Path(name).suffix.lower() not in FILE_EXT:
+        raise ActionError("카드사 이용내역 엑셀(.xlsx · .xls) · .csv · PDF 를 넣어 주세요.")
+    folder_name = _client_dir_name(client)
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    if not raw or len(raw) > MAX_FILE:
+        raise ActionError("빈 파일이거나 너무 큽니다(40MB 넘음).")
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / name
+        src.write_bytes(raw)
+        try:
+            rows = read_card_file(src, config_dir=ctx.config_dir)
+        except PersonalCardError as e:
+            raise ActionError(str(e)) from e
+        if preview:
+            total = sum(r.금액 for r in rows)
+            return {"ok": True, "rows": len(rows), "cancels": sum(1 for r in rows if r.금액 < 0), "total": str(total),
+                    "months": sorted({r.날짜[:7] for r in rows}),
+                    "sample": [{"date": r.날짜, "vendor": r.가맹점, "amount": str(r.금액)} for r in rows[:5]]}
+        out = convert(rows, Path(d) / f"개인카드_{Path(name).stem}.xlsx", config_dir=ctx.config_dir)
+        data = base64.b64encode(out.path.read_bytes()).decode()
+    res = save_upload(ctx, folder_name, out.path.name, data, force=force)
+    if res.get("ok"):
+        keep = _paths(ctx).internal / "개인카드원본" / folder_name
+        keep.mkdir(parents=True, exist_ok=True)
+        (keep / name).write_bytes(raw)                    # 바꾸기 전 원본(이 PC 에만)
+        res.update({"rows": out.rows, "cancels": out.cancels, "total": str(out.total), "months": out.months})
+    return res
+
+
 def _keys_of(path: Path) -> list[str]:
     from kafa.dup_guard import file_keys
     from kafa.io_wehago.reader import read_download_xlsx

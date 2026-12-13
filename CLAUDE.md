@@ -68,6 +68,8 @@ kafa/
                       화면만 읽는다(처리 · 추천 · 클로드는 안 읽음). 주민번호는 상세에서 가림
                       위하고 수임처관리에서 한꺼번에: screen/wehago_export.js(위하고 화면 콘솔에서 목록을 눌러 읽고 파일로) →
                       screen/wehago_clients.py(맞춰 보고 채움, 칸 이름 config/fetch/wehago_clients.yaml)
+  personal_card.py    대표자 개인카드(홈택스에 안 뜸) — 카드사 이용내역(엑셀 · CSV · 글자가 든 PDF)을 위하고 다운로드본 모양으로 바꿔
+                      받은자료에(자료 넣기 '개인카드 넣기'). 세액은 합계 10/110 · 유형 카과, 전표 검토에 확인 표시. 법인 대변은 [보류]
   office.py           사무실 이름(보내는 사람) — ~/.kafa/office.yaml(레포 밖). 수임처에 보내는 글 · 자료요청서에만 쓴다
   progress.py         홈의 수임처 진행표(그 달 단계 · '위하고 올림' 표시 _내부/progress.json) · 다가오는 신고(config/calendar.yaml)
   run_cli.py          kafa-run — 수집→속성→처리를 한 명령으로(설정은 ~/.kafa/run.json)

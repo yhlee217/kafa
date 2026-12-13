@@ -896,3 +896,20 @@ def test_confirmed_rows_open_in_their_own_list(screen):
     assert p.locator(".veil input").count() == 0                         # 읽기 전용
     p.locator(".veil").get_by_role("button", name="닫기").click()
     expect(p.locator("tbody")).not_to_contain_text("확정가게")
+
+
+def test_personal_card_from_intake(screen, tmp_path):
+    """자료 넣기의 '개인카드 넣기' — 건수 · 합계를 먼저 보이고, 넣으면 처리 전 파일이 하나 는다."""
+    from tests.test_personal_card import statement_xlsx
+    p = screen.page
+    f = statement_xlsx(tmp_path / "11월 이용내역.xlsx")
+    _open(screen, "intake")
+    row = p.locator("tr", has_text="다온인쇄")
+    with p.expect_file_chooser() as fc:
+        row.get_by_role("button", name="개인카드 넣기").click()
+    fc.value.set_files(str(f))
+    expect(p.locator(".veil")).to_contain_text("이용 3건(취소 1건)")
+    expect(p.locator(".veil")).to_contain_text("가상편의점")
+    p.locator(".veil").get_by_role("button", name="넣기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("대표자 개인카드 3건을 넣었습니다")
+    assert (screen.base / "1_받은자료" / "다온인쇄" / "개인카드_11월 이용내역.xlsx").exists()
