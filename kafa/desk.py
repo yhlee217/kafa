@@ -530,6 +530,23 @@ class PrepareReport:
     reference: int = 0         # 이미 위하고에서 전표확정한 행 — 참고로만 읽고 전표 검토 · 업로드본에서 뺐다
 
 
+REFERENCE_FILE = "reference_rows.json"   # _내부/ — 처리하기가 참고로만 읽은 위하고 '전표확정' 건(전표 검토 화면의 '전표확정 N건')
+
+
+def reference_row(client: str, file_rel: str, c, names: dict[int, str]) -> dict:
+    """참고 행(위하고 전표확정) 한 건 — 화면에서 따로 보는 데만 쓴다(이 PC 화면에만)."""
+    from kafa.io_wehago.reader import blank_word
+    r = c.source
+    code = c.대변계정코드 if c.reversal_applied else c.차변계정코드
+    name = "" if blank_word(r.거래처) else r.거래처
+    return {"client": client, "file": file_rel, "row": int(r.raw_index) if r.raw_index is not None else -1,
+            "date": f"{r.연도}-{r.일자}".strip("-"),
+            "vendor": name or (f"(이름 없음 · {r.사업자등록번호})" if r.사업자등록번호 else "(이름 없음)"),
+            "total": str(r.합계), "업태": r.업태 or "", "종목": r.종목 or "", "품명": r.품명 or "",
+            "account": names.get(code, str(code)) if code else (r.차변계정 or ""),
+            "type": _type_labels().get(c.유형코드, r.유형 or "") if c.유형코드 is not None else (r.유형 or "")}
+
+
 def prepare(base=None, *, config_dir: str | None = None) -> PrepareReport:
     from kafa.pipeline.ask import prepare_questions
     from kafa.recommend.host_picks import BASIS_PREFIX
@@ -538,6 +555,7 @@ def prepare(base=None, *, config_dir: str | None = None) -> PrepareReport:
     paths = Paths(base_dir(base)).ensure()
     rep = PrepareReport(claude_notes=ingest_claude_answers(paths, config_dir=config_dir))
     rows: list[SheetRow] = []
+    refs: list[dict] = []
     names_of: dict[str, dict] = {}
 
     def on_file(file_rel, ctx, classified):
@@ -547,6 +565,9 @@ def prepare(base=None, *, config_dir: str | None = None) -> PrepareReport:
         # 계정 이름은 그 수임처 계정표로(처리하기가 그 수임처를 처리 중일 때 불린다)
         names = names_of.setdefault(ctx.client, _names(config_dir))
         for c in classified:
+            if c.reference and c.source is not None:
+                refs.append(reference_row(ctx.client, file_rel, c, names))
+                continue
             r = sheet_row(ctx.client, file_rel, c, names)
             if r is not None:
                 rows.append(r)
@@ -579,6 +600,9 @@ def prepare(base=None, *, config_dir: str | None = None) -> PrepareReport:
             old.unlink()                           # .xls · 옛 이름으로 있던 것 — 새 전표 검토로 대신한다
         except OSError:
             pass                                   # 엑셀에서 열려 있으면 남겨 둔다(새 파일이 더 최근이라 그것을 쓴다)
+    import json
+    refs.sort(key=lambda r: (r["client"], r["date"], r["vendor"]))
+    (paths.internal / REFERENCE_FILE).write_text(json.dumps({"rows": refs}, ensure_ascii=False), encoding="utf-8")
     rep.rows = len(rows)
     rep.unresolved = sum(1 for r in rows if not r.chosen and not r.exclude)
     rep.ai_filled = sum(1 for r in rows if r.basis.startswith(BASIS_PREFIX))

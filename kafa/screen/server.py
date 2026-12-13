@@ -89,6 +89,19 @@ def _source_of(basis: str, suggested: str, conf: str = "") -> str:
     return "이력"
 
 
+def _reference_rows(paths) -> list[dict]:
+    """처리하기가 참고로만 읽은 위하고 '전표확정' 건 — 아직 받은자료에 있는 파일의 것만(지운 파일 · 수임처의 것은 뺀다)."""
+    import json
+
+    from kafa.desk import REFERENCE_FILE
+    p = paths.internal / REFERENCE_FILE
+    try:
+        rows = json.loads(p.read_text(encoding="utf-8")).get("rows") or []
+    except (OSError, ValueError):
+        return []
+    return [r for r in rows if (paths.inbox / str(r.get("file") or "")).is_file()]
+
+
 def _vendor(text: str) -> str:
     """전표 검토의 거래처 — 예전에 만든 전표 검토에 'null' 같은 글자로 남아 있어도 '(이름 없음)'으로."""
     from kafa.io_wehago.reader import blank_word
@@ -103,7 +116,7 @@ def sheet_state(ctx: Ctx) -> dict:
     paths = _paths(ctx)
     sheet = find_sheet(paths)
     out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES),
-           "clients": [], "has_type": False, "legacy": False}
+           "clients": [], "has_type": False, "legacy": False, "reference": _reference_rows(paths)}
     if sheet is None:
         return out
     cells = _cells(sheet)

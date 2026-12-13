@@ -1996,7 +1996,7 @@ async function viewDapji() {
   const d = await api("/api/state");
   await pgRefresh();
   Object.assign(S, { rows: d.rows, accounts: d.accounts, types: d.types, clients: d.clients, sheet: d.sheet, hasType: d.has_type, legacy: d.legacy,
-    codes: d.codes || {}, clientCodes: d.client_codes || {} });
+    codes: d.codes || {}, clientCodes: d.client_codes || {}, reference: d.reference || [] });
   S.reviewed = new Set(store.get(reviewKey(), []));
   S.errs = new Map([...S.errs].filter(([k]) => S.dirty.has(k)));          // 아직 못 보낸 고침의 오류만 남기고
   for (const r of S.rows) if (r.problem && !S.errs.has(r.key)) S.errs.set(r.key, Object.assign({ key: r.key }, r.problem));
@@ -2256,12 +2256,36 @@ function period() {
   const top = Object.entries(m).sort((a, b) => b[1] - a[1])[0];
   return top ? `${top[0].slice(0, 4)}년 ${Number(top[0].slice(5, 7))}월분` : "";
 }
+// 위하고에서 이미 전표확정한 건(처리하기가 참고로만 읽은 것) — 따로 읽기 전용으로 본다. 업로드본 · 전표 검토에는 들어가지 않는다
+function referenceBtn() {
+  const refs = (S.reference || []).filter((r) => !S.client || r.client === S.client);
+  if (!refs.length) return null;
+  return el("button", { class: "btn btn-sec", type: "button", text: `전표확정 ${refs.length}건`,
+    title: "위하고에서 이미 전표확정한 건 — 참고로만 읽어 전표 검토 · 업로드본에는 넣지 않았습니다", onclick: () => referenceDialog(refs) });
+}
+function referenceDialog(refs) {
+  const all = !S.client;
+  const v = veil(el("h2", { text: `위하고에서 전표확정한 ${refs.length}건${S.client ? " — " + S.client : ""}` }),
+    el("p", { class: "note", text: "이미 위하고에서 확정(전송)한 건이라 다시 올리지 않습니다(업로드본 · 전표 검토에서 뺌). 이 계정 · 유형은 같은 가맹점의 추천에 씁니다." }),
+    el("div", { class: "scroll", style: "max-height:60vh;overflow:auto" }, el("table", {},
+      el("thead", {}, el("tr", {}, [...(all ? ["수임처"] : []), "날짜", "거래처", "합계", "업종", "계정", "유형"].map((h) => el("th", { text: h })))),
+      el("tbody", {}, refs.map((r) => el("tr", {},
+        all ? el("td", { style: "color:var(--fg2)", text: r.client }) : null,
+        el("td", { class: "num", text: (r.date || "").slice(5) }),
+        el("td", { class: "vend", text: r.vendor }),
+        el("td", { class: "num r", text: won(r.total) }),
+        el("td", { style: "font-size:.9em;color:var(--fg2)", text: [r["업태"], r["종목"]].filter(Boolean).join(" · ") }),
+        el("td", { text: r.account || "—" }),
+        el("td", { text: r.type || "—" })))))),
+    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() })));
+  v.querySelector(".box").classList.add("wide");
+}
 function renderDapji() {
   const v = $("view");
   const fin = el("button", { class: "btn btn-pri", type: "button", text: "업로드본 만들기" });
   fin.addEventListener("click", () => doFinish(fin));
   if (!S.sheet) {
-    header("전표 검토", "검토할 전표가 아직 없습니다", prepBtn());
+    header("전표 검토", "검토할 전표가 아직 없습니다", referenceBtn(), prepBtn());
     v.replaceChildren(el("div", { class: "card empty-state" },
       el("h2", { text: "검토할 전표가 아직 없습니다" }),
       el("p", { text: "'자료 넣기'에서 위하고 신용카드 파일을 넣고 '처리하기'를 누르세요." }),
@@ -2277,7 +2301,7 @@ function renderDapji() {
     try { await api("/api/discard-sheet", {}); S.sheet = null; banner("info", "전표 검토를 삭제했습니다. 파일을 고친 뒤 '처리하기'를 다시 누르세요."); refreshOverview(); go("home"); }
     catch (e) { banner("bad", e.message); } } });
   header("전표 검토", (period() ? period() + " · " : "") + "계정과 유형을 확인하고 틀린 것만 고르세요",
-    el("span", { class: "save", id: "save", "aria-live": "polite" }), discard, prepBtn(), fin);
+    el("span", { class: "save", id: "save", "aria-live": "polite" }), referenceBtn(), discard, prepBtn(), fin);
   pickChip();
   const shown = S.rows.filter(inClient);
   const done = shown.filter((r) => ["done", "excl"].includes(rowState(r))).length;   // 확정했거나 올리지 않기로 한 건
