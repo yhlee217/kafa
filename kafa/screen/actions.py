@@ -2130,7 +2130,11 @@ def app_state(ctx) -> dict:
     up = _updater(ctx)
     info = ctx.update_info
     disk, running = up.version(), (ctx.code_version or {})
-    stale = bool(running.get("commit") and disk.get("commit") and running["commit"] != disk["commit"])
+    # 디스크 커밋이 켜질 때와 다르거나(켜진 채 git pull) 이 프로그램이 업데이트를 받았으면 다시 시작해야 한다.
+    # 실행기는 켜질 때 업데이트를 받은 뒤 같은 프로그램으로 화면을 띄운다 — 커밋은 같아 보여도 먼저 불러온 kafa.desk 등은
+    # 옛것이라, 새 화면 코드가 새 이름을 찾으면 ImportError 가 났다(2026-12-13 아버님 PC, decisions.md)
+    stale = bool(running.get("commit") and disk.get("commit") and running["commit"] != disk["commit"]) \
+        or getattr(info, "state", "") == "updated"
     latest = getattr(ctx, "update_latest", None)
     return {"version": disk, "running": running, "stale": stale,     # stale: 코드를 받았는데 다시 시작 안 함
             "update": asdict(info) if info is not None else None,
