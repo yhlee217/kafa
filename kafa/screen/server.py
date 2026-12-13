@@ -89,6 +89,12 @@ def _source_of(basis: str, suggested: str, conf: str = "") -> str:
     return "이력"
 
 
+def _vendor(text: str) -> str:
+    """전표 검토의 거래처 — 예전에 만든 전표 검토에 'null' 같은 글자로 남아 있어도 '(이름 없음)'으로."""
+    from kafa.io_wehago.reader import blank_word
+    return "(이름 없음)" if blank_word(text) or not str(text).strip() else text
+
+
 def sheet_state(ctx: Ctx) -> dict:
     """화면에 그릴 것 — 전표 검토의 행, 계정 목록, 수임처별 남은 건수."""
     from kafa.clients import resolve_account_text
@@ -124,7 +130,7 @@ def sheet_state(ctx: Ctx) -> dict:
         suggested, basis = get(row, "추천 계정"), get(row, "근거")
         out["rows"].append({
             "key": f"{f}#{ri}", "file": f, "row": ri, "sheet_row": n, "client": get(row, "수임처"),
-            "date": get(row, "거래일자"), "vendor": get(row, "거래처"), "total": get(row, "합계"),
+            "date": get(row, "거래일자"), "vendor": _vendor(get(row, "거래처")), "total": get(row, "합계"),
             "업태": get(row, "업태"), "종목": get(row, "종목"), "품명": get(row, "품명"),
             "suggested": suggested, "basis": basis, "conf": get(row, "확신"),
             "source": _source_of(basis, suggested, get(row, "확신")),

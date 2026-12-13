@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kafa.config_loader import load_rules
+from kafa.io_wehago.reader import blank_word
 from kafa.io_wehago.schema import OUTPUT_COLUMNS, OUTPUT_HEADERS, REQUIRED_OUTPUT
 from kafa.rules.models import ClassifiedRow, Deduct
 
@@ -58,7 +59,7 @@ def to_output_row(cls: ClassifiedRow, *, config_dir: str | None = None) -> Outpu
     거래일자 = f"{src.연도}-{src.일자}".strip("-") if src else ""
     return OutputRow(
         거래일자=거래일자,
-        거래처=src.거래처 if src else "",
+        거래처=src.거래처 if src and not blank_word(src.거래처) else "",
         사업자번호=src.사업자등록번호 if src else "",
         품명=src.품명 if src else "",
         유형=cls.유형코드 if cls.유형코드 is not None else "",

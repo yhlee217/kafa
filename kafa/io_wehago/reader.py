@@ -48,14 +48,25 @@ def _to_decimal(value) -> Decimal:
 
 
 # 값이 없는 칸을 웹 화면이 글자로 내보낸 것 — 위하고 '엑셀변환'이 이름 없는 거래처를 'null' 로 적는 일이 있다
-_EMPTY_WORDS = {"nan", "null", "none", "undefined"}
+_EMPTY_WORDS = {"nan", "null", "none", "undefined", "nil"}
+# 눈에 안 보이는 글자(폭 없는 빈칸 · BOM) — 'null' 에 붙어 와도 걸러지게
+_INVISIBLE = re.compile(r"[\u200b-\u200f\u2060\ufeff]")
+_WRAP = re.compile(r"[\s()\[\]{}<>'\"`.\-_]")
+
+
+def blank_word(value) -> bool:
+    """'null' · 'NULL' · '(null)' · ' null ' · 'None' · 'nan' · 'undefined' 처럼 값이 없다는 글자인가(눈에 안 보이는 글자 · 괄호 · 따옴표는 떼고 본다)."""
+    if value is None:
+        return True
+    core = _WRAP.sub("", _INVISIBLE.sub("", str(value))).lower()
+    return core in _EMPTY_WORDS
 
 
 def _s(value) -> str:
     if value is None:
         return ""
-    s = str(value).strip()
-    return "" if s.lower() in _EMPTY_WORDS else s
+    s = _INVISIBLE.sub("", str(value)).strip()
+    return "" if blank_word(s) else s
 
 
 _COUNT_RE = re.compile(r"\d+\s*건")     # "… : 82건" 같은 집계 문구

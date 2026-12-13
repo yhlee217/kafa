@@ -314,7 +314,9 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
     conf = f"{c.신뢰도:.0%}" if c.신뢰도 is not None and c.판정유형 == Verdict.RECOMMENDED else ""
     vat = _type_labels().get(c.유형코드, r.유형 or "") if c.유형코드 is not None else (r.유형 or "")
     # 거래처 이름이 없는 행(위하고에 등록 안 된 가맹점 등) — 사업자번호로 알아보게(이 PC 화면 · 엑셀에만, 클로드로는 가지 않는다)
-    vendor = r.거래처 or (f"(이름 없음 · {r.사업자등록번호})" if r.사업자등록번호 else "(이름 없음)")
+    from kafa.io_wehago.reader import blank_word
+    name = "" if blank_word(r.거래처) else r.거래처
+    vendor = name or (f"(이름 없음 · {r.사업자등록번호})" if r.사업자등록번호 else "(이름 없음)")
     return SheetRow(
         client=client, date=f"{r.연도}-{r.일자}".strip("-"), vendor=vendor,
         total=str(r.합계), 업태=r.업태 or "", 종목=r.종목 or "", 품명=r.품명 or "",

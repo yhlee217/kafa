@@ -201,6 +201,14 @@ class VoucherStore:
                 self._conn.execute(f"ALTER TABLE vouchers ADD COLUMN {col} TEXT")
         # 확정출처가 생기기 전 행: 계정이 채워져 들어온 처리 행은 위하고 자동 분류로 본다
         # (그때는 kafa-desk 를 쓰기 전이었다). 전표확정은 원본으로 되살린다(kafa.store.backfill).
+        # 예전에 'null' 같은 '값 없음' 글자가 거래처 · 품명 등으로 들어간 행 — 빈 값으로(2026-12 고침 전 적재분)
+        from kafa.io_wehago.reader import blank_word
+        for col in ("거래처", "품명", "업태", "종목", "사업자번호"):
+            if col not in have and col in ("업태", "종목"):
+                continue
+            bad = [v for (v,) in self._conn.execute(f"SELECT DISTINCT {col} FROM vouchers") if v and blank_word(v)]
+            for v in bad:
+                self._conn.execute(f"UPDATE vouchers SET {col}='' WHERE {col}=?", (v,))
         if "확정출처" not in have:
             self._conn.execute(
                 "UPDATE vouchers SET 확정출처=CASE WHEN 판정유형='rule_confirmed' THEN ? "
