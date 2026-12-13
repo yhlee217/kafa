@@ -440,6 +440,30 @@ async function putFile(client, f) {
   await api("/api/upload", { client, filename: f.name, data, force: true });
   return true;
 }
+// 대표자 개인카드 — 카드사 이용내역(엑셀 · CSV · PDF)을 위하고 자료 모양으로 바꿔 넣는다. 먼저 건수 · 합계를 보여 주고 넣는다
+async function putPersonalCard(client, f) {
+  const data = await readB64(f);
+  const pv = await api("/api/personal-card", { client, filename: f.name, data, preview: true });
+  const ok = await new Promise((done) => {
+    const close = (v) => { box.remove(); done(v); };
+    const box = veil(el("h2", { text: `대표자 개인카드 넣기 — ${client}` }),
+      el("p", { text: `'${f.name}'에서 이용 ${pv.rows}건(취소 ${pv.cancels}건) · 합계 ${won(pv.total)}원 · ${pv.months.join(", ")}` }),
+      el("table", {}, el("tbody", {}, pv.sample.map((x) => el("tr", {}, el("td", { class: "num", text: x.date }), el("td", { text: x.vendor }),
+        el("td", { class: "num r", text: won(x.amount) }))))),
+      el("p", { class: "note", text: "위하고 자료 모양으로 바꿔 넣습니다. 이용내역에는 세액이 없어 합계를 10/110 으로 나눠 '카과'로 두고, 전표 검토에서 건마다 확인 표시가 붙습니다(카과 · 일반 · 카면을 골라 주세요)." }),
+      el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => close(false) }),
+        el("button", { class: "btn btn-pri", type: "button", text: "넣기", onclick: () => close(true) })));
+    box.querySelector(".btn-pri").focus();
+  });
+  if (!ok) return false;
+  let r = await api("/api/personal-card", { client, filename: f.name, data });
+  if (r.duplicate) {
+    if (!(await askDuplicate(r.file, r.duplicate))) return false;
+    r = await api("/api/personal-card", { client, filename: f.name, data, force: true });
+  }
+  banner("info", `${client}: 대표자 개인카드 ${r.rows}건을 넣었습니다(${r.file}). 다 넣었으면 '처리하기'를 누르세요.`);
+  return true;
+}
 function askDuplicate(name, dup) {
   const lines = dup.found.map((x) => x.kind === "done"
     ? `${x.client}에서 이미 업로드본을 만든 거래 ${x.rows}건`
@@ -900,12 +924,18 @@ async function viewIntake() {
     const filesBox = el("div", {});
     const input = el("input", { type: "file", accept: ".xlsx,.xls", multiple: true, style: "display:none",
       onchange: (e) => upload(c, [...e.target.files], status) });
+    const pcard = el("input", { type: "file", accept: ".xlsx,.xls,.csv,.pdf", style: "display:none", onchange: async (e) => {
+      const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+      try { if (await putPersonalCard(c.name, f)) { c.waiting += 1; status.className = "badge b-ok"; status.textContent = `${c.waiting}개`; refreshOverview(); } }
+      catch (err) { banner("bad", err.message); }
+    } });
     const tr = el("tr", {},
       el("td", { class: "vend" }, el("button", { class: "link", type: "button", style: "font-weight:600;color:var(--fg);font-size:1em", text: c.name, title: "수임처 상세", onclick: () => openClient(c.name) })),
       el("td", {}, el("span", { class: "badge b-mute", text: c.profile }), c.registered ? null : el("span", { class: "note", text: " 조사표 없음" })),
       el("td", {}, status, filesBox),
-      el("td", { style: "text-align:right;white-space:nowrap" }, input,
+      el("td", { style: "text-align:right;white-space:nowrap" }, input, pcard,
         el("button", { class: "btn btn-pri btn-sm", type: "button", text: "파일 넣기", onclick: () => input.click() }), " ",
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "개인카드 넣기", title: "대표자 개인카드 이용내역(카드사 엑셀 · PDF) — 위하고 자료 모양으로 바꿔 넣습니다", onclick: () => pcard.click() }), " ",
         el("button", { class: "btn btn-sec btn-sm", type: "button", text: "상세", onclick: () => openClient(c.name) }), " ",
         el("button", { class: "btn btn-sec btn-sm", type: "button", text: "폴더 열기", onclick: () => openFolder("client", c.name) })));
     // 수임처 삭제는 '수임처 관리'에서(사용자 요청 — 여러 곳을 골라 한꺼번에도)

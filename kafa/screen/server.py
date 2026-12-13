@@ -371,6 +371,8 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/prepare": lambda: run_prepare(ctx),
              "/api/finish": lambda: run_finish(ctx),
              "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", "")),
+             "/api/personal-card": lambda: a.personal_card_add(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", ""),
+                                                               preview=bool(body.get("preview")), force=bool(body.get("force"))),
              "/api/wehago-clients-preview": lambda: a.wehago_clients_preview(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/wehago-clients-import": lambda: a.wehago_clients_import(ctx, body.get("filename", ""), body.get("data", ""),
                                                                          add_new=bool(body.get("add_new", True)),

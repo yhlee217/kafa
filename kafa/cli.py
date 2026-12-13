@@ -79,6 +79,19 @@ def _settle_agent_review(c, confidence, config_dir) -> None:
     c.needs_review = bool(keep)
 
 
+def _personal_card(row: InputRow, client_type: str | None, config_dir: str | None) -> list[str]:
+    """대표자 개인카드로 넣은 건이면 확인할 것(문구) — 아니면 빈 목록. 설정 rules.yaml personal_card."""
+    from kafa.config_loader import load_rules
+    cfg = load_rules(config_dir).get("personal_card") or {}
+    if not cfg or (row.관리 or "").strip() != str(cfg.get("marker") or "대표자 개인카드"):
+        return []
+    out = [str(cfg.get("review_note") or "대표자 개인카드 — 세액 · 유형을 확인하세요")]
+    corp = (client_type or load_rules(config_dir).get("counterparty", {}).get("default_client_type")) == "corporate"
+    if corp and not cfg.get("credit_account"):
+        out.append(str(cfg.get("credit_note") or "법인 대표 개인카드 — 대변(상대계정)을 확인하세요"))
+    return out
+
+
 def classify_rows(rows: list[InputRow], *,
                   client_type: str | None = None,
                   seed: SeedIndex | None = None,
@@ -129,6 +142,10 @@ def classify_rows(rows: list[InputRow], *,
             skipped += 1
             classified.append(c)
             continue
+        pcard = _personal_card(row, client_type, config_dir)
+        if pcard:                           # 대표자 개인카드 건 — 세액(10/110 으로 나눈 값) · 유형 · (법인이면) 대변을 담당자가 확인
+            c.needs_review = True
+            c.review_reasons.extend(pcard)
         if (row.전표상태 or "").strip() in reference:
             # 이미 위하고에서 전표확정한 행 — 다시 올리지 않고 참고로만(처리 이력 · 추천 재료로는 쓴다)
             c.skipped, c.reference, c.skip_reason = True, True, REFERENCE_REASON
