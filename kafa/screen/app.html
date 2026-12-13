@@ -1412,6 +1412,21 @@ async function viewClients() {
   const q = el("input", { type: "search", placeholder: "수임처 찾기", value: S.cq || "", "aria-label": "수임처 찾기", style: "padding:9px 12px;border:1px solid var(--input);border-radius:10px;background:var(--white);min-width:260px",
     oninput: (e) => { S.cq = e.target.value; drawList(); } });
   const tbody = el("tbody", {});
+  // 정리 표시로 거르기 — 수임 중 · 해지 · 폐업(신고 남음/끝남) · 같은 대표 묶음
+  const ended = (c) => !!c.final;
+  const KINDS = [["all", "전체", () => true], ["live", "수임 중", (c) => !ended(c)], ["ended", "해지 · 폐업", ended],
+    ["done", "정리해도 되는 곳", (c) => c.final && c.final.past], ["group", "같은 대표 묶음", (c) => c.group && c.group.length]];
+  const kindChips = el("div", { class: "chips", role: "group", "aria-label": "수임처 거르기" });
+  function drawChips() {
+    kindChips.replaceChildren(...KINDS.map(([id, name, f]) => el("button", { class: "chip", type: "button", "aria-pressed": String((S.ckind || "all") === id),
+      onclick: () => { S.ckind = id; drawChips(); drawList(); } }, name, " ", el("span", { class: "n", text: String(clients.filter(f).length) }))));
+  }
+  const finalBadge = (c) => !c.final ? null : el("span", { class: c.final.past ? "badge b-mute" : "badge b-warn", style: "margin-left:8px",
+    title: `${c.final.why} — ${c.final.until.slice(0, 4) - 1}년 것까지 신고(${c.final.what} ${c.final.until})` + (c.final.guessed ? " · 해지 일자가 없어 올해 해지로 봤습니다(기본 정보에 해지 일자를 넣으면 맞춥니다)" : ""),
+    text: c.final.past ? `${c.final.why} · 정리 가능` : `${c.final.why} · ${c.final.what} ${c.final.until.slice(2).replace(/-/g, ".")}까지` });
+  const groupBadge = (c) => !(c.group && c.group.length) ? null : el("span", { class: "badge b-ai", style: "margin-left:8px",
+    title: "같은 대표(또는 같은 이름의 지점)로 보이는 곳: " + c.group.join(", ") + " — 내년부터 주사업자로 한꺼번에 부가세 신고할 수 있습니다",
+    text: `묶음 ${c.group.length + 1}곳` });
   const allBox = el("input", { type: "checkbox", "aria-label": "보이는 수임처 모두 고르기", title: "보이는 수임처 모두 고르기",
     onchange: (e) => { for (const c of shownNow) e.target.checked ? picked.add(c.name) : picked.delete(c.name); drawList(); } });
   const bulkBtn = el("button", { class: "btn btn-sec", type: "button", style: "color:var(--bad);display:none", onclick: () => removeClientsDialog([...picked]) });
@@ -1419,7 +1434,12 @@ async function viewClients() {
   let shownNow = [];
   function drawList() {
     const qq = (S.cq || "").trim(), qd = qq.replace(/\D/g, "");
-    const shown = clients.filter((c) => !qq || c.name.includes(qq) || (qd.length >= 3 && (c.bizno || "").replace(/\D/g, "").includes(qd)));
+    const kindF = (KINDS.find(([id]) => id === (S.ckind || "all")) || KINDS[0])[2];
+    let shown = clients.filter((c) => kindF(c) && (!qq || c.name.includes(qq) || (qd.length >= 3 && (c.bizno || "").replace(/\D/g, "").includes(qd))));
+    if ((S.ckind || "all") === "group") {          // 묶음끼리 붙여서
+      const key = (c) => [c.name, ...c.group].sort()[0];
+      shown = [...shown].sort((a, b) => key(a).localeCompare(key(b), "ko") || a.name.localeCompare(b.name, "ko"));
+    }
     shownNow = shown;
     allBox.checked = shown.length > 0 && shown.every((c) => picked.has(c.name));
     allBox.indeterminate = !allBox.checked && shown.some((c) => picked.has(c.name));
@@ -1429,7 +1449,7 @@ async function viewClients() {
     tbody.replaceChildren(...(shown.length ? shown.map((c) => el("tr", { style: "cursor:pointer" + (c.engaged === "해지" ? ";opacity:.6" : ""), onclick: () => openClient(c.name) },
       el("td", { class: "c", onclick: (e) => e.stopPropagation() }, el("input", { type: "checkbox", "aria-label": `${c.name} 고르기`, checked: picked.has(c.name),
         onchange: (e) => { e.target.checked ? picked.add(c.name) : picked.delete(c.name); drawList(); } })),
-      el("td", { class: "vend" }, c.name, c.folder === false ? el("span", { class: "badge b-warn", style: "margin-left:8px", title: "받은자료 폴더가 없습니다(탐색기에서 지웠거나 옮긴 것 같습니다). 상세에서 다시 만들 수 있습니다.", text: "폴더 없음" }) : null),
+      el("td", { class: "vend" }, c.name, groupBadge(c), finalBadge(c), c.folder === false ? el("span", { class: "badge b-warn", style: "margin-left:8px", title: "받은자료 폴더가 없습니다(탐색기에서 지웠거나 옮긴 것 같습니다). 상세에서 다시 만들 수 있습니다.", text: "폴더 없음" }) : null),
       el("td", { class: "num", text: c.bizno || "—" }),
       el("td", {}, el("span", { class: "badge b-mute", text: c.kind })), el("td", { text: c.employees }),
       el("td", { class: "num" }, c.cards ? `${c.cards}장` : el("button", { class: "link", type: "button", text: "등록", title: "사업용 카드 등록 — 대행사 조회에 씁니다",
@@ -1442,9 +1462,11 @@ async function viewClients() {
       : [el("tr", {}, el("td", { colspan: 9, class: "note", style: "padding:24px;text-align:center",
         text: clients.length ? "찾는 수임처가 없습니다." : "수임처가 없습니다. '새 수임처'나 '조사표 가져오기'로 넣으세요." }))]));
   }
+  drawChips();
   drawList();
   $("view").replaceChildren(
     el("div", { class: "toolbar" }, q, el("span", { class: "note", text: `수임처 ${clients.length}곳` }), bulkBtn, clearBtn),
+    kindChips,
     el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, el("th", { class: "c", style: "width:36px" }, allBox),
         ["수임처", "사업자등록번호", "구분", "직원", "카드", "처리 전 파일", "수임", ""].map((h) => el("th", { text: h })))), tbody))));
@@ -1596,7 +1618,13 @@ async function viewClient() {
   $("acctlist").replaceChildren(...(acc.accounts || []).map((a) => el("option", { value: a })));
   const back = el("button", { class: "link", type: "button", style: "display:block;margin-bottom:2px;color:var(--fg3);text-decoration:none", text: "← 수임처 목록", onclick: () => go("clients") });
   $("vh").replaceChildren(
-    el("div", {}, back, el("h1", { text: d.name }), el("p", { class: "sub", text: "수임처 상세" + (d.registered ? "" : " · 조사표 없음") })),
+    el("div", {}, back, el("h1", { text: d.name }), el("p", { class: "sub", text: "수임처 상세" + (d.registered ? "" : " · 조사표 없음") }),
+      d.final ? el("p", { class: d.final.past ? "note" : "warnbox", style: "margin:6px 0 0",
+        text: d.final.past ? `${d.final.why}한 곳 — ${d.final.until.slice(0, 4) - 1}년 것 신고 기한(${d.final.what} ${d.final.until})이 지났습니다. 정리(삭제)해도 됩니다.`
+          : `${d.final.why}한 곳 — ${d.final.until.slice(0, 4) - 1}년 것까지는 신고해 줘야 합니다(${d.final.what} ${d.final.until}까지).` + (d.final.guessed ? " 해지 일자가 없어 올해 해지로 봤습니다 — 기본 정보에 넣으면 맞춥니다." : "") }) : null,
+      d.group && d.group.length ? el("p", { class: "note", style: "margin:4px 0 0" }, "같은 대표(또는 지점)로 보이는 곳: ",
+        ...d.group.flatMap((n, i) => [i ? " · " : "", el("button", { class: "link", type: "button", text: n, onclick: () => openClient(n) })]),
+        " — 내년부터 주사업자로 한꺼번에 부가세 신고할 수 있습니다.") : null),
     el("div", { class: "tools" },
       el("button", { class: "btn btn-sec", type: "button", text: "폴더 열기", onclick: () => openFolder("client", d.name) }),
       el("button", { class: "btn btn-pri", type: "button", text: "전표 검토에서 보기", disabled: !d.sheet.rows,

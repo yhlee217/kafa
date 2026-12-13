@@ -62,6 +62,8 @@ def clients_overview(ctx) -> list[dict]:
     folders = {p.name for p in paths.inbox.iterdir() if p.is_dir()}
     cards = _card_counts()
     from kafa.client_info import load_all as load_info
+    from kafa.screen.cleanup import final_filing
+    from kafa.screen.cleanup import groups as cleanup_groups
     infos = load_info()
     out = []
     active = registered | folders | set(infos)
@@ -76,7 +78,11 @@ def clients_overview(ctx) -> list[dict]:
                     "kind": kind, "employees": emp.replace("직원 ", ""), "note": str(prof.get("note") or ""),
                     "bizno": (infos.get(name) or {}).get("bizno", ""), "engaged": (infos.get(name) or {}).get("engaged", ""),
                     "waiting": len(_waiting(paths.inbox / name)), "cards": cards.get(name, 0),
-                    "folder": name in folders})
+                    "folder": name in folders,
+                    "final": final_filing(infos.get(name) or {}, prof.get("client_type") == "corporate", config_dir=ctx.config_dir)})
+    together = cleanup_groups(out, infos, config_dir=ctx.config_dir)    # 같은 대표 · 같은 이름 줄기(1호점 · 2호점)
+    for c in out:
+        c["group"] = together.get(c["name"], [])
     return out
 
 
@@ -1581,7 +1587,11 @@ def client_detail(ctx, name: str) -> dict:
     from kafa.client_info import get as get_info
     from kafa.client_info import masked as mask_info
     from kafa.client_info import FIELDS as INFO_FIELDS
+    from kafa.screen.cleanup import final_filing
+    mine = next((c for c in clients_overview(ctx) if c["name"] == name), {})
     return {"name": name, "registered": name in registered, "info": mask_info(get_info(name)),
+            "final": final_filing(get_info(name), (prof.get("client_type") or "corporate") == "corporate", config_dir=ctx.config_dir),
+            "group": mine.get("group", []),
             "info_fields": [[k, label, g] for k, label, g, _ in INFO_FIELDS],
             "prompt": str(prof.get("prompt") or ""), "prompt_summary": str(prof.get("prompt_summary") or ""),
             "files": files, "sheet": _client_sheet_stats(ctx, name),
