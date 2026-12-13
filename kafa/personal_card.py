@@ -7,7 +7,8 @@
   전표 검토에 확인 표시가 붙어 담당자가 건마다 카과 · 일반 · 카면을 고른다(담당자 확인 — 2026-12-13 사용자).
 - 관리 칸에 표시(`personal_card.marker`)를 적어 처리하기가 개인카드 건인 줄 안다(업로드본에는 나가지 않는 칸).
 - 법인 대표 개인카드의 대변(상대계정)은 [보류] — 담당자 확인 전이라 비워 두고 확인 표시(`personal_card.credit_account`).
-사진 · 스캔(글자 없는 PDF)은 아직 못 읽는다(글자 읽기가 필요).
+- 사진 · 스캔(글자 없는 PDF · 그림 파일)은 이 PC 의 글자 읽기(kafa/ocr.py — Windows 내장, 밖으로 안 보냄)로 읽는다.
+  글자 읽기는 숫자를 틀릴 수 있어 관리 칸 표시를 따로(`personal_card.ocr.marker`) 두고 전표 검토에 '원본과 맞춰 보세요' 확인 표시.
 """
 from __future__ import annotations
 
@@ -19,10 +20,11 @@ from pathlib import Path
 
 from kafa.config_loader import load_rules
 from kafa.lookup.statements import StatementRow, normalize_amount, read_statement
+from kafa.ocr import IMAGE_EXT, OcrError
 
 DOWNLOAD_HEAD = ["연도", "일자", "Code", "거래처", "구분", "품명", "공급가액", "세액", "비과세", "합계", "국세청", "업태",
                  "종목", "유형", "차변계정", "대변계정", "관리", "전표상태", "사업자등록번호"]
-FILE_EXT = {".xlsx", ".xls", ".xlsm", ".csv", ".pdf"}
+FILE_EXT = {".xlsx", ".xls", ".xlsm", ".csv", ".pdf"} | IMAGE_EXT
 
 
 class PersonalCardError(ValueError):
@@ -39,6 +41,20 @@ _YYMD = re.compile(r"(?<!\d)(\d{2})[./\-](\d{1,2})[./\-](\d{1,2})(?![\d,])")
 _MD = re.compile(r"(?<!\d)(\d{1,2})[./\-](\d{1,2})(?![\d,./\-])")
 _MONEY = re.compile(r"(?<![\d.])-?\d{1,3}(?:,\d{3})+(?![\d])|(?<![\d.,])-?\d{3,7}(?![\d,])")
 _SKIP = ("합계", "소계", "총계", "이월", "결제하실", "청구금액", "납부", "포인트", "할인", "연회비", "이자", "수수료")
+_YEAR = re.compile(r"(?<!\d)(20\d{2})\s*(?:년|[./\-]\s*\d{1,2}(?!\d))")
+_TIME = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?\s*")
+
+
+@dataclass
+class ReadResult:
+    rows: list
+    how: str = "표"            # 표(엑셀 · CSV) · 글자(PDF 글자) · 글자 읽기(스캔 · 사진)
+    engine: str = ""
+    pages: int = 0
+
+    @property
+    def ocr(self) -> bool:
+        return self.how == "글자 읽기"
 
 
 def _pdf_lines(path: Path) -> list[str]:
@@ -54,19 +70,30 @@ def _pdf_lines(path: Path) -> list[str]:
     return [" ".join(line.split()) for line in text.splitlines() if line.strip()]
 
 
-def read_pdf(path: str | Path) -> list[StatementRow]:
-    """카드 명세서 PDF — 줄마다 '날짜 … 가맹점 … 금액' 을 찾는다(카드사마다 모양이 달라 넓게). 글자가 없으면(스캔) 빈 목록."""
-    file = Path(path)
-    lines = _pdf_lines(file)
-    if not "".join(lines).strip():
-        raise PersonalCardError(f"{file.name}: 글자가 없는 PDF(사진 · 스캔)입니다 — 아직 읽지 못합니다. 카드사 엑셀로 받아 주세요.")
+def _date_at(line: str):
+    """줄 맨 앞(또는 앞의 짧은 순번 · 표시 하나 뒤)의 날짜."""
+    m = _YMD.match(line) or _YYMD.match(line) or _MD.match(line)
+    if m:
+        return m, line
+    head, _, rest = line.partition(" ")
+    if rest and len(head) <= 3 and not re.fullmatch(r"\d{1,2}[./\-]\d{1,2}", head):
+        m = _YMD.match(rest) or _YYMD.match(rest) or _MD.match(rest)
+        if m:
+            return m, rest
+    return None, line
+
+
+def parse_lines(lines: list[str], source: str) -> list[StatementRow]:
+    """명세서 글자 줄 → 이용 건. 줄마다 '날짜 … 가맹점 … 금액'(카드사마다 모양이 달라 넓게)."""
     years = Counter(m.group(1) for line in lines for m in _YMD.finditer(line))
+    if not years:                                   # 날짜가 월 · 일뿐이면 머리의 '2026년 12월' · '2026.12' 에서
+        years = Counter(m.group(1) for line in lines for m in _YEAR.finditer(line))
     year = years.most_common(1)[0][0] if years else ""
     out: list[StatementRow] = []
     for line in lines:
         if any(w in line for w in _SKIP):
             continue
-        m = _YMD.match(line) or _YYMD.match(line) or _MD.match(line)
+        m, line = _date_at(line)
         if not m:
             continue
         g = m.groups()
@@ -82,7 +109,7 @@ def read_pdf(path: str | Path) -> list[StatementRow]:
                 continue
         except ValueError:
             continue
-        rest = line[m.end():].strip()
+        rest = _TIME.sub("", line[m.end():].strip())
         money = list(_MONEY.finditer(rest))
         if not money:
             continue
@@ -95,24 +122,60 @@ def read_pdf(path: str | Path) -> list[StatementRow]:
             continue
         if any(w in line for w in ("취소", "환불", "반품")) and amount > 0:
             amount = -amount
-        out.append(StatementRow(날짜=f"{int(y):04d}-{int(mo):02d}-{int(d):02d}", 금액=amount, 가맹점=merchant[:60], 출처=file.name))
+        out.append(StatementRow(날짜=f"{int(y):04d}-{int(mo):02d}-{int(d):02d}", 금액=amount, 가맹점=merchant[:60], 출처=source))
     return out
 
 
-def read_card_file(path: str | Path, *, config_dir: str | None = None) -> list[StatementRow]:
+def read_pdf(path: str | Path) -> list[StatementRow]:
+    """카드 명세서 PDF(글자가 들어 있는 것). 글자가 없으면(스캔) PersonalCardError — 글자 읽기는 read_card 가."""
     file = Path(path)
-    if file.suffix.lower() not in FILE_EXT:
-        raise PersonalCardError("카드사 이용내역 엑셀(.xlsx · .xls) · .csv · PDF 를 넣어 주세요.")
-    if file.suffix.lower() == ".pdf":
-        rows = read_pdf(file)
+    lines = _pdf_lines(file)
+    if not "".join(lines).strip():
+        raise PersonalCardError(f"{file.name}: 글자가 없는 PDF(사진 · 스캔)입니다.")
+    return parse_lines(lines, file.name)
+
+
+def read_scan(path: str | Path, *, config_dir: str | None = None) -> ReadResult:
+    """스캔 PDF · 사진 → 이 PC 의 글자 읽기(kafa/ocr.py) → 이용 건."""
+    from kafa import ocr
+    file = Path(path)
+    try:
+        res = ocr.read(file, config_dir=config_dir)
+    except OcrError as e:
+        raise PersonalCardError(str(e)) from e
+    return ReadResult(rows=parse_lines(res.lines, file.name), how="글자 읽기", engine=res.engine, pages=res.pages)
+
+
+def read_card(path: str | Path, *, config_dir: str | None = None) -> ReadResult:
+    """카드사 이용내역(엑셀 · CSV · PDF · 사진) → 이용 건과 읽은 방법."""
+    file = Path(path)
+    ext = file.suffix.lower()
+    if ext in {".heic", ".heif"}:
+        raise PersonalCardError("아이폰 사진(HEIC)은 읽지 못합니다 — 사진을 JPG 로 보내거나 화면을 캡처해 넣어 주세요.")
+    if ext not in FILE_EXT:
+        raise PersonalCardError("카드사 이용내역 엑셀(.xlsx · .xls) · .csv · PDF · 사진(JPG · PNG)을 넣어 주세요.")
+    if ext in IMAGE_EXT:
+        res = read_scan(file, config_dir=config_dir)
+    elif ext == ".pdf":
+        lines = _pdf_lines(file)
+        if "".join(lines).strip():
+            res = ReadResult(rows=parse_lines(lines, file.name), how="글자")
+        else:                                       # 글자가 없는 PDF — 스캔본
+            res = read_scan(file, config_dir=config_dir)
     else:
         try:
-            rows = read_statement(file, config_dir=config_dir)
+            res = ReadResult(rows=read_statement(file, config_dir=config_dir))
         except ValueError as e:
             raise PersonalCardError(str(e)) from e
-    if not rows:
-        raise PersonalCardError(f"{file.name}: 이용 건을 하나도 찾지 못했습니다 — 날짜 · 가맹점 · 금액이 보이는 이용내역인지 확인해 주세요.")
-    return rows
+    if not res.rows:
+        hint = " 글자 읽기로 읽었는데 날짜 · 금액 줄을 찾지 못했습니다 — 더 밝고 반듯하게 찍은 사진이나 카드사 엑셀로 넣어 주세요." \
+            if res.ocr else " 날짜 · 가맹점 · 금액이 보이는 이용내역인지 확인해 주세요."
+        raise PersonalCardError(f"{file.name}: 이용 건을 하나도 찾지 못했습니다 —" + hint)
+    return res
+
+
+def read_card_file(path: str | Path, *, config_dir: str | None = None) -> list[StatementRow]:
+    return read_card(path, config_dir=config_dir).rows
 
 
 @dataclass
@@ -130,12 +193,19 @@ def split_vat(total: Decimal, rate: Decimal) -> tuple[Decimal, Decimal]:
     return supply, total - supply
 
 
-def convert(rows: list[StatementRow], dest: Path, *, config_dir: str | None = None) -> Converted:
-    """이용내역 → 위하고 다운로드본 모양 엑셀(받은자료에 둘 파일)."""
+def markers(config_dir: str | None = None) -> tuple[str, str]:
+    """(관리 칸 표시, 글자 읽기로 읽은 건의 표시)."""
+    cfg = settings(config_dir)
+    base = str(cfg.get("marker") or "대표자 개인카드")
+    return base, str((cfg.get("ocr") or {}).get("marker") or f"{base}(글자 읽기)")
+
+
+def convert(rows: list[StatementRow], dest: Path, *, config_dir: str | None = None, ocr: bool = False) -> Converted:
+    """이용내역 → 위하고 다운로드본 모양 엑셀(받은자료에 둘 파일). ocr 이면 관리 칸에 글자 읽기 표시."""
     import openpyxl
     cfg = settings(config_dir)
     rate = Decimal(str(cfg.get("vat_rate", 10)))
-    marker = str(cfg.get("marker") or "대표자 개인카드")
+    marker = markers(config_dir)[1 if ocr else 0]
     vtype = str(cfg.get("default_type") or "카과")
     credit = str(cfg.get("credit_account") or "")
     wb = openpyxl.Workbook()

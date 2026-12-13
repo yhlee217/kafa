@@ -82,10 +82,17 @@ def _settle_agent_review(c, confidence, config_dir) -> None:
 def _personal_card(row: InputRow, client_type: str | None, config_dir: str | None) -> list[str]:
     """대표자 개인카드로 넣은 건이면 확인할 것(문구) — 아니면 빈 목록. 설정 rules.yaml personal_card."""
     from kafa.config_loader import load_rules
+    from kafa.personal_card import markers
     cfg = load_rules(config_dir).get("personal_card") or {}
-    if not cfg or (row.관리 or "").strip() != str(cfg.get("marker") or "대표자 개인카드"):
+    if not cfg:
+        return []
+    base, scanned = markers(config_dir)
+    mark = (row.관리 or "").strip()
+    if mark not in (base, scanned):
         return []
     out = [str(cfg.get("review_note") or "대표자 개인카드 — 세액 · 유형을 확인하세요")]
+    if mark == scanned:                 # 스캔 · 사진을 글자 읽기로 읽은 건 — 숫자를 틀렸을 수 있다
+        out.append(str((cfg.get("ocr") or {}).get("review_note") or "스캔 · 사진을 글자 읽기로 읽은 건 — 원본과 맞춰 보세요"))
     corp = (client_type or load_rules(config_dir).get("counterparty", {}).get("default_client_type")) == "corporate"
     if corp and not cfg.get("credit_account"):
         out.append(str(cfg.get("credit_note") or "법인 대표 개인카드 — 대변(상대계정)을 확인하세요"))
