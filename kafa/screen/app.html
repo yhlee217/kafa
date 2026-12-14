@@ -955,11 +955,11 @@ function openWork(name) {
   S.cSel = name; store.set("kafa-client", name); go("work");
 }
 const BOARD = [
-  ["wait", "자료 기다림", "위하고에서 카드 파일을 받아 넣어 주세요"],
+  ["wait", "자료 대기", "위하고에서 카드 파일을 받아 넣어 주세요"],
   ["prep", "처리 전", "넣은 파일을 나눕니다"],
   ["review", "검토 중", "계정이 빈 건만 고르면 됩니다"],
-  ["ready", "올릴 준비", "업로드본을 만들어 위하고에 올립니다"],
-  ["done", "이번 달 끝", "위하고에 올렸다고 표시한 곳"],
+  ["ready", "업로드 대기", "업로드본을 만들어 위하고에 올립니다"],
+  ["done", "마감", "위하고에 올렸다고 표시한 곳"],
 ];
 function boardCol(c) {
   if (c.stage === "none") return "wait";
