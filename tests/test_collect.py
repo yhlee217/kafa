@@ -257,6 +257,7 @@ def fake_basics(pg, name, folder, **_kw):
 def test_screen_actions_collect_registers_cards_and_keeps_the_files(tmp_path, monkeypatch):
     monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
     monkeypatch.setattr("kafa.fetch.basics_script.run_basics", fake_basics)
+    monkeypatch.setattr("kafa.fetch.card_script.run_card", lambda *_a, **_k: None)      # 신용카드 매입 자료 없음
     ctx = _ctx(tmp_path)
     ctx.collect_session = Session(FakeWehago())
     a.collect_start(ctx)
@@ -320,6 +321,7 @@ def test_record_job_opens_the_client_saves_the_flow_and_registers_the_file(tmp_p
 def test_collect_start_with_one_client(tmp_path, monkeypatch):
     monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
     monkeypatch.setattr("kafa.fetch.basics_script.run_basics", fake_basics)
+    monkeypatch.setattr("kafa.fetch.card_script.run_card", lambda *_a, **_k: None)      # 신용카드 매입 자료 없음
     ctx = _ctx(tmp_path)
     a.client_save(ctx, "나상사", {"client_type": "corporate"}, new=True)
     ctx.collect_session = Session(FakeWehago())
@@ -361,6 +363,7 @@ def test_step_overrides_selector_hover_and_wait(tmp_path):
 def test_cli_show_and_run_one_client(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
     monkeypatch.setattr("kafa.fetch.basics_script.run_basics", fake_basics)
+    monkeypatch.setattr("kafa.fetch.card_script.run_card", lambda *_a, **_k: None)      # 신용카드 매입 자료 없음
     base = tmp_path / "kafa"
     ctx = _ctx(tmp_path)
     assert collect.main(["show"]) == 1
