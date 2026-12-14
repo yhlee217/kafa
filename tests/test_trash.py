@@ -79,3 +79,120 @@ def test_restore_refuses_paths_outside_the_trash(tmp_path):
     for bad in ("", "../1_받은자료", "/etc/passwd", "없는것"):
         with pytest.raises(a.ActionError):
             a.trash_restore(ctx, bad)
+
+
+# ── 2026-12-14 휴지통 검토에서 나온 것 ──
+
+def test_names_ending_in_digits_keep_their_name(tmp_path):
+    ctx, base = _ctx(tmp_path)
+    _put(ctx, "가상상사", "신한카드_202611.xlsx")
+    a.remove_waiting(ctx, "가상상사", "신한카드_202611.xlsx")
+    it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "넣은 파일")
+    assert it["name"] == "신한카드_202611.xlsx"
+    a.trash_restore(ctx, it["id"])
+    assert (base / "1_받은자료" / "가상상사" / "신한카드_202611.xlsx").exists()
+
+
+def test_same_second_collisions_keep_the_original_name(tmp_path):
+    ctx, base = _ctx(tmp_path)
+    d = tmp_path / "x"
+    d.mkdir()
+    out = []
+    for _ in range(3):
+        f = d / "11월_2.xlsx"
+        f.write_bytes(b"PK")
+        out.append(a._to_trash(ctx, f, "받은자료/가상상사", stamp="20261214-101500"))
+    assert [a._split_stamp(p.name)[1] for p in out] == ["11월_2.xlsx"] * 3
+
+
+def test_client_with_digit_suffix_is_not_merged_into_another(tmp_path):
+    ctx, base = _ctx(tmp_path)
+    for n in ("상사", "상사_2"):
+        a.client_save(ctx, n, {"client_type": "corporate"}, new=True)
+    _put(ctx, "상사_2", data=b"mine")
+    a.remove_client(ctx, "상사_2")
+    it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
+    assert it["name"] == "상사_2"
+    a.trash_restore(ctx, it["id"])
+    assert (base / "1_받은자료" / "상사_2" / "11월.xlsx").read_bytes() == b"mine"
+    assert not (base / "1_받은자료" / "상사" / "11월.xlsx").exists()
+
+
+def test_restore_does_not_overwrite_info_entered_again(tmp_path):
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상상사", {"client_type": "corporate"}, new=True)
+    ci.save("가상상사", {"bizno": "2222222227", "tel": "02-111-1111"})
+    a.remove_client(ctx, "가상상사")
+    a.client_save(ctx, "가상상사", {"client_type": "corporate"}, new=True)
+    ci.save("가상상사", {"bizno": "2222222227", "tel": "02-999-9999", "ceo_rrn": "9001011000000"})
+    it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
+    a.trash_restore(ctx, it["id"])
+    now = ci.load_all()["가상상사"]
+    assert now["tel"] == "02-999-9999" and now.get("ceo_rrn")
+
+
+def test_existing_upload_folder_is_merged_not_left_behind(tmp_path):
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상상사", {"client_type": "corporate"}, new=True)
+    up = base / "4_업로드본" / "가상상사"
+    up.mkdir(parents=True)
+    (up / "x_upload.xls").write_bytes(b"old")
+    a.remove_client(ctx, "가상상사")
+    up.mkdir(parents=True)
+    (up / "x_upload.xls").write_bytes(b"new")
+    it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
+    r = a.trash_restore(ctx, it["id"])
+    assert "업로드본" in r["what"]
+    assert (up / "x_upload.xls").read_bytes() == b"new" and (up / "x_upload (되살림).xls").read_bytes() == b"old"
+    assert not [x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처"]
+
+
+def test_requests_and_answers_come_back_to_their_places(tmp_path):
+    import json
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상상사", {"client_type": "corporate"}, new=True)
+    ask = base / "5_대행사조회" / "자료요청"
+    (ask / "받은답").mkdir(parents=True)
+    (ask / "자료요청_001_가상상사.xlsx").write_bytes(b"req")
+    (ask / "받은답" / "답변.xlsx").write_bytes(b"ans")
+    entry = {"client": "가상상사", "file": "답변.xlsx", "date": "2026-11-02", "amount": 1000}
+    (base / "_내부" / "client_answers.json").write_text(json.dumps({"answers": [entry]}, ensure_ascii=False), encoding="utf-8")
+    a.remove_client(ctx, "가상상사")
+    assert not (ask / "받은답" / "답변.xlsx").exists() and a._load_answers(ctx) == []
+    it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
+    assert "자료요청" in it["parts"]
+    a.trash_restore(ctx, it["id"])
+    assert (ask / "받은답" / "답변.xlsx").read_bytes() == b"ans"
+    assert (ask / "자료요청_001_가상상사.xlsx").read_bytes() == b"req"
+    assert a._load_answers(ctx) == [entry]
+
+
+def test_category_folders_cannot_be_restored_wholesale(tmp_path):
+    ctx, base = _ctx(tmp_path)
+    for c in ("가상상사", "나상사"):
+        _put(ctx, c)
+        a.remove_waiting(ctx, c, "11월.xlsx")
+    for bad in ("받은자료", "받은자료/가상상사", "전표검토", "수임처/업로드본", "수임처묶음"):
+        with pytest.raises(a.ActionError):
+            a.trash_restore(ctx, bad)
+    assert not (base / "1_받은자료" / "받은자료").exists()
+
+
+def test_failed_restore_can_be_retried(tmp_path, monkeypatch):
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상상사", {"client_type": "corporate"}, new=True)
+    _put(ctx, "가상상사")
+    a.remove_client(ctx, "가상상사")
+    it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
+    real = a._move
+
+    def locked(src, dest):
+        raise a.ActionError("열려 있습니다")
+    monkeypatch.setattr(a, "_move", locked)
+    with pytest.raises(a.ActionError):
+        a.trash_restore(ctx, it["id"])
+    assert "가상상사" in {c["name"] for c in a.clients_overview(ctx)}      # 삭제 표시는 먼저 지웠다
+    monkeypatch.setattr(a, "_move", real)
+    a.trash_restore(ctx, it["id"])
+    assert (base / "1_받은자료" / "가상상사" / "11월.xlsx").exists()
+    assert not [x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처"]

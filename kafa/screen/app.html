@@ -1303,7 +1303,7 @@ async function viewTrash() {
   header("휴지통", "지운 파일 · 수임처 · 업로드본 · 전표 검토를 원래 자리로 되살립니다",
     el("button", { class: "btn btn-sec", type: "button", text: "휴지통 폴더 열기", onclick: () => openFolder("trash") }));
   const rows = d.items.map((it) => {
-    const where = it.kind === "수임처" ? (it.parts || []).map((x) => ({ 폴더: "받은자료 폴더", 기록: "속성 · 기본 정보", 업로드본: "업로드본", 처리중간: "처리 중간 파일" }[x] || x)).join(" · ")
+    const where = it.kind === "수임처" ? (it.parts || []).map((x) => ({ 폴더: "받은자료 폴더", 기록: "속성 · 기본 정보", 업로드본: "업로드본", 처리중간: "처리 중간 파일", 자료요청: "자료요청서 · 받은 답" }[x] || x)).join(" · ")
       : [it.client, it.period].filter(Boolean).join(" · ");
     const btn = it.restorable ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "되살리기", onclick: async (e) => {
       const b = e.currentTarget;

@@ -265,11 +265,11 @@ def test_removing_things_goes_to_the_trash(app, tmp_path):
     (base / "1_받은자료" / "가나상사" / "Thumbs.db").write_bytes(b"x")         # Windows 숨은 파일
     code, r = _call(url + "/api/remove-client", {"client": "가나상사"})          # 넣은 파일이 있어도 폴더째 휴지통으로
     assert code == 200 and r["removed"] == ["조사표 속성", "카드번호", "받은자료 폴더(넣은 파일 1개)"]
-    moved = list((trash / "수임처").glob("*_가나상사"))
-    assert moved and (moved[0] / "7월.xlsx").exists() and (moved[0] / "Thumbs.db").exists()
+    moved = list((trash / "수임처묶음").glob("*_가나상사"))                    # 한 번 지운 것 = 한 묶음
+    assert moved and (moved[0] / "폴더" / "7월.xlsx").exists() and (moved[0] / "폴더" / "Thumbs.db").exists()
     names = [c["name"] for c in _call(url + "/api/clients")[1]["clients"]]
     assert "가나상사" not in names and "다라식당" in names
-    kept = list((trash / "수임처").glob("*.yaml"))
+    kept = list((trash / "수임처묶음").glob("*/기록.yaml"))
     assert kept and "9410" not in kept[0].read_text(encoding="utf-8")         # 카드번호는 휴지통에도 남기지 않는다
     assert _call(url + "/api/remove-client", {"client": "없는곳"})[0] == 400
 
@@ -335,5 +335,12 @@ def test_pg_file_survives_a_restart_and_can_still_be_removed(tmp_path):
     a.pg_file_remove(again)
     assert a.pg_file_state(Ctx(base=base))["file"] is None
     assert list(json.loads(sp.read_text(encoding="utf-8"))) == ["다른#1"]
-    kept = list((base / "_내부" / "휴지통" / "대행사조회").glob("*_조회기록.json"))
+    kept = list((base / "_내부" / "휴지통" / "대행사조회").glob("*.json"))
     assert kept and "파일:11월.xlsx#2" in kept[0].read_text(encoding="utf-8")
+    # 휴지통에서 되살리면 화면에 다시 보이고(어느 수임처 파일인지 · 조회 기록까지) 기록 파일은 치운다
+    it = next(x for x in a.trash_list(ctx)["items"] if x["name"] == "11월.xlsx")
+    a.trash_restore(Ctx(base=base), it["id"])
+    st = a.pg_file_state(Ctx(base=base))
+    assert st["file"] == "11월.xlsx" and st["client"] == "가나상사"
+    assert "파일:11월.xlsx#2" in json.loads(sp.read_text(encoding="utf-8"))
+    assert not list((base / "_내부" / "휴지통" / "대행사조회").glob("*.json"))

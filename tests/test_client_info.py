@@ -60,7 +60,7 @@ def test_screen_basic_info_flow(tmp_path):
         assert code == 200 and ci.get("가나상사(주)")["bizno"] == "123-45-67890"
         code, r = _call(url + "/api/remove-client", {"client": "가나상사(주)"})
         assert code == 200 and "기본 정보" in r["removed"][0] and ci.get("가나상사(주)") == {}
-        trash = list((base / "_내부" / "휴지통" / "수임처").glob("*.yaml"))
+        trash = list((base / "_내부" / "휴지통" / "수임처묶음").glob("*/기록.yaml"))
         assert trash and "1234567" not in trash[0].read_text(encoding="utf-8")          # 주민번호는 휴지통에도 없다
     finally:
         srv.shutdown()
