@@ -315,9 +315,7 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
     conf = f"{c.신뢰도:.0%}" if c.신뢰도 is not None and c.판정유형 == Verdict.RECOMMENDED else ""
     vat = _type_labels().get(c.유형코드, r.유형 or "") if c.유형코드 is not None else (r.유형 or "")
     # 거래처 이름이 없는 행(위하고에 등록 안 된 가맹점 등) — 사업자번호로 알아보게(이 PC 화면 · 엑셀에만, 클로드로는 가지 않는다)
-    from kafa.io_wehago.reader import blank_word
-    name = "" if blank_word(r.거래처) else r.거래처
-    vendor = name or (f"(이름 없음 · {r.사업자등록번호})" if r.사업자등록번호 else "(이름 없음)")
+    vendor = vendor_label(client, r)
     return SheetRow(
         client=client, date=f"{r.연도}-{r.일자}".strip("-"), vendor=vendor,
         total=str(r.합계), 업태=r.업태 or "", 종목=r.종목 or "", 품명=r.품명 or "",
@@ -590,15 +588,28 @@ class PrepareReport:
 REFERENCE_FILE = "reference_rows.json"   # _내부/ — 처리하기가 참고로만 읽은 위하고 '전표확정' 건(전표 검토 화면의 '전표확정 N건')
 
 
+def vendor_label(client: str, r) -> str:
+    """전표 검토 · 참고 행에 보일 거래처 — 이름이 비어 오면 위하고 거래처등록 › 일반(가져온 것)에서 사업자번호로 찾은 이름,
+    그것도 없으면 '(이름 없음 · 사업자번호)'. 이 PC 화면 · 엑셀에만 쓴다(클로드로는 가지 않는다)."""
+    from kafa.io_wehago.reader import blank_word
+    name = "" if blank_word(r.거래처) else r.거래처
+    if not name and r.사업자등록번호:
+        from kafa.client_basics import registered_name
+        try:
+            reg = registered_name(client, r.사업자등록번호)
+        except Exception:  # noqa: BLE001 — 기초정보 파일이 깨져도 처리는 그대로
+            reg = ""
+        name = f"{reg} (거래처등록)" if reg else ""
+    return name or (f"(이름 없음 · {r.사업자등록번호})" if r.사업자등록번호 else "(이름 없음)")
+
+
 def reference_row(client: str, file_rel: str, c, names: dict[int, str]) -> dict:
     """참고 행(위하고 전표확정) 한 건 — 화면에서 따로 보는 데만 쓴다(이 PC 화면에만)."""
-    from kafa.io_wehago.reader import blank_word
     r = c.source
     code = c.대변계정코드 if c.reversal_applied else c.차변계정코드
-    name = "" if blank_word(r.거래처) else r.거래처
     return {"client": client, "file": file_rel, "row": int(r.raw_index) if r.raw_index is not None else -1,
             "date": f"{r.연도}-{r.일자}".strip("-"),
-            "vendor": name or (f"(이름 없음 · {r.사업자등록번호})" if r.사업자등록번호 else "(이름 없음)"),
+            "vendor": vendor_label(client, r),
             "total": str(r.합계), "업태": r.업태 or "", "종목": r.종목 or "", "품명": r.품명 or "",
             "account": names.get(code, str(code)) if code else (r.차변계정 or ""),
             "type": _type_labels().get(c.유형코드, r.유형 or "") if c.유형코드 is not None else (r.유형 or "")}

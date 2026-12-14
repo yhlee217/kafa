@@ -2112,10 +2112,11 @@ async function viewClient() {
       ["표시", (d.cargo_vehicle || d.restaurant) ? el("span", {}, d.cargo_vehicle ? pill("화물차") : null, d.restaurant ? pill("음식점") : null) : "없음"],
       ["비고", d.note || "—"]]));
   const cardsSec = card("사업용 카드", small(d.cards.length ? "카드 관리" : "카드 등록", () => cardsDialog(d, refresh)),
-    d.cards.length ? el("div", {}, ...d.cards.map((c) => el("div", { class: "num", text: `${c.masked} ${c.label || ""}${c.full ? "" : " (앞 6 · 뒤 4자리만)"}` })))
+    d.cards.length ? el("div", {}, ...d.cards.map((c) => el("div", { class: "num", text: `${c.masked} ${c.label || ""}${c.kind ? ` · ${c.kind}` : ""}${c.full ? "" : " (앞 6 · 뒤 4자리만)"}` })))
       : el("p", { class: "note", style: "margin:0", text: "등록된 카드가 없습니다. 위하고 · 홈택스에 등록한 사업용 카드번호를 넣으면 '대행사 조회'가 그 카드로 결제대행사 건의 실제 가게 · 상품을 찾습니다." }),
     el("p", { class: "note", style: "margin:0", text: "카드번호는 이 PC 에만 저장되고 화면에는 가린 번호로만 보입니다." }));
   const accounts = accountsCard(d, card, small, refresh);
+  const basicsSec = basicsCard(d, card, small, refresh);
   const prompt = card("클로드 지시", small(d.prompt ? "지시 편집" : "지시 쓰기", () => promptDialog(d, refresh)),
     d.prompt_summary ? el("div", { class: "ai" }, el("b", { text: "AI 요약 · " }), d.prompt_summary)
       : el("p", { class: "note", style: "margin:0", text: "지시가 없습니다. 이 수임처만의 분류 기준이 있으면 적어 두세요(예: 인테리어 업체 — 철물 · 목재는 원재료)." }),
@@ -2165,8 +2166,49 @@ async function viewClient() {
       el("span", { text: `${u.period} · ${u.name}` }), small("폴더 열기", () => openFolder("uploads"))))
     : [el("p", { class: "note", style: "margin:0", text: "아직 만든 업로드본이 없습니다." })]));
   $("view").replaceChildren(el("div", { class: "cl-grid" },
-    el("div", { class: "cl-col" }, basic, info, cardsSec, accounts, prompt, hist),
+    el("div", { class: "cl-col" }, basic, info, basicsSec, cardsSec, accounts, prompt, hist),
     el("div", { class: "cl-col" }, todo, files, ups)));
+}
+// 위하고 기초정보 — 회계 › 기초정보에서 받은 엑셀(거래처등록 일반 · 금융 · 카드, 회사등록, 계정과목)을 한꺼번에 넣으면 알아보고 등록한다
+const BASICS_KIND = { 카드: "거래처등록 › 카드", 금융: "거래처등록 › 금융", 일반: "거래처등록 › 일반", 회사: "회사등록", 계정과목: "계정과목" };
+function basicsReport(name, r) {
+  const lines = r.report.map((x) => {
+    const where = `${x.file}${x.sheet && x.sheet !== "csv" ? ` [${x.sheet}]` : ""}`;
+    if (x.error) return `${where}: ${x.error}${x.unknown && x.unknown.length ? ` — 칸 이름: ${x.unknown.join(", ")}` : ""}`;
+    const what = BASICS_KIND[x.kind] || x.kind;
+    let t;
+    if (x.kind === "카드") t = `카드 ${x.read}장 — 새로 ${x.added.length}장 · 채운 것 ${x.updated}장 · 이미 있음 ${x.duplicates}장${x.unusable ? ` · 번호가 가려져 못 쓴 ${x.unusable}장` : ""}`;
+    else if (x.kind === "일반" || x.kind === "금융") t = `${x.read}건 — 새로 ${x.added} · 바뀐 것 ${x.updated}`;
+    else if (x.kind === "회사") t = `기본 정보 ${x.filled.length ? `채운 칸: ${x.filled.join(", ")}` : "채울 빈 칸 없음"}${x.differ.length ? ` · 지금 값과 다른 칸(그대로 둠): ${x.differ.join(", ")}` : ""}`;
+    else if (x.kind === "계정과목") t = `계정 ${x.read}개`;
+    else t = "";
+    return `${where} → ${what}: ${t}${x.unknown && x.unknown.length ? ` (못 쓴 칸: ${x.unknown.join(", ")})` : ""}`;
+  });
+  const bad = r.report.filter((x) => x.error).length;
+  banner(bad === r.report.length ? "bad" : "info", `${name}: 위하고 기초정보를 ${bad === r.report.length ? "가져오지 못했습니다" : "가져왔습니다"}.`, lines);
+}
+function basicsCard(d, card, small, refresh) {
+  const b = d.basics || { 일반: 0, 금융: 0, 카드: 0, card_kinds: {}, imported: {}, general: [], finance: [] };
+  const pickFile = el("input", { type: "file", accept: ".xlsx,.xls,.csv", multiple: true, style: "display:none", onchange: async (e) => {
+    const fs = [...e.target.files]; e.target.value = ""; if (!fs.length) return;
+    try {
+      const files = [];
+      for (const f of fs) files.push({ filename: f.name, data: await readB64(f) });
+      basicsReport(d.name, await api("/api/basics-import", { client: d.name, files }));
+      refresh();
+    } catch (x) { banner("bad", x.message); }
+  } });
+  const when = (k) => b.imported[k] ? ` · ${b.imported[k]}` : "";
+  const kinds = [b.card_kinds && b.card_kinds["신용"] ? `신용 ${b.card_kinds["신용"]}` : "", b.card_kinds && b.card_kinds["체크"] ? `체크 ${b.card_kinds["체크"]}` : ""].filter(Boolean).join(" · ");
+  const stat = (n, label) => el("div", {}, el("b", { text: n }), el("span", { text: label }));
+  const list = (title, rows, show) => rows.length ? el("details", {}, el("summary", { class: "note", style: "cursor:pointer", text: `${title} 보기` }),
+    el("div", { style: "display:flex;flex-direction:column;gap:2px;font-size:.9em;margin-top:6px;max-height:240px;overflow:auto" }, rows.map(show))) : null;
+  return card("위하고 기초정보", el("span", { style: "display:flex;gap:6px" }, small("가져오기", () => pickFile.click()), pickFile),
+    el("div", { class: "stat" }, stat(`${b.일반}곳`, "거래처(일반)" + when("일반")), stat(`${b.금융}개`, "통장(금융)" + when("금융")),
+      stat(`${b.카드}장`, "카드" + (kinds ? ` (${kinds})` : ""))),
+    list(`거래처 ${b.일반}곳`, b.general, (x) => el("span", { class: "num", text: [x.code, x.name, x.bizno].filter(Boolean).join(" · ") })),
+    list(`통장 ${b.금융}개`, b.finance, (x) => el("span", { class: "num", text: [x.code, x.name, x.bank, x.account].filter(Boolean).join(" · ") })),
+    el("p", { class: "note", style: "margin:0;font-size:.85em", text: "위하고 회계 › 기초정보의 거래처등록(일반 · 금융 · 카드) · 회사등록 · 계정과목 엑셀을 한꺼번에 넣으면 무엇인지 알아보고 제자리에 등록합니다. 이 PC 에만 저장됩니다." }));
 }
 // 수임처 계정과목 — 같은 코드라도 수임처마다 이름이 다르거나(SmartA 에서 고쳐 씀) 따로 만든 계정(회사설정 칸)이 있다
 const CHART_KIND = { smarta: "SmartA 계정과목 추출", template: "업로드 양식", simple: "계정표" };

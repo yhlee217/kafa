@@ -232,7 +232,7 @@ def test_missing_folder_and_duplicate_file(screen, tmp_path):
     assert (screen.base / "1_받은자료" / "가나상사").is_dir()
 
     _go(screen, "client", "S.cSel = '다온인쇄'")
-    p.locator("input[type=file][multiple]").set_input_files(str(again))      # '처리 전 파일'의 파일 넣기
+    p.locator("section.card", has=p.locator("h3", has_text="처리 전 파일")).locator("input[type=file]").set_input_files(str(again))      # '처리 전 파일'의 파일 넣기
     expect(p.locator(".veil")).to_contain_text("이미 있는 자료와 겹칩니다")
     p.get_by_role("button", name="넣지 않기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("넣지 않았습니다")
@@ -1116,3 +1116,31 @@ def test_trash_lists_deleted_files_and_restores_them(screen):
     expect(p.locator("#banner-wrap")).to_contain_text("되살렸습니다")
     assert (screen.base / "1_받은자료" / "가나상사" / "11월.xlsx").exists()
     expect(p.locator("tbody")).to_contain_text("휴지통이 비어 있습니다")
+
+
+def test_client_detail_imports_wehago_basics(screen, tmp_path):
+    """수임처 상세 › 위하고 기초정보 › 가져오기 — 거래처등록 카드 · 일반 엑셀을 한꺼번에 넣으면 알아보고 등록한다."""
+    import openpyxl
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p = screen.page
+    files = []
+    for name, rows in (("카드.xlsx", [["코드", "카드번호", "카드사", "구분"], ["99601", "9410000000001111", "가상카드", "체크"]]),
+                       ("일반.xlsx", [["코드", "거래처명", "사업자등록번호"], ["00101", "가상문구", "222-22-22227"]])):
+        wb = openpyxl.Workbook()
+        for r in rows:
+            wb.active.append(r)
+        wb.save(tmp_path / name)
+        files.append(str(tmp_path / name))
+    sec = p.locator("section.card", has=p.locator("h3", has_text="위하고 기초정보"))
+    expect(sec).to_contain_text("0곳")
+    sec.locator("input[type=file]").set_input_files(files)
+    expect(p.locator("#banner-wrap")).to_contain_text("위하고 기초정보를 가져왔습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("거래처등록 › 카드")
+    _settled(screen)
+    sec = p.locator("section.card", has=p.locator("h3", has_text="위하고 기초정보"))
+    expect(sec).to_contain_text("1곳")
+    expect(sec).to_contain_text("체크 1")
+    expect(p.locator("section.card", has=p.locator("h3", has_text="사업용 카드"))).to_contain_text("9410-****-****-1111 가상카드 · 체크")
+    assert not screen.errors, screen.errors

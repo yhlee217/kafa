@@ -64,6 +64,9 @@ kafa/
   clients.py          수임처 속성 조사표(엑셀 .xlsx/.xls) ↔ ~/.kafa/clients.yaml(레포 밖, 실명) + CLI(kafa-clients)
   client_accounts.py  수임처별 계정과목 — ~/.kafa/accounts/<수임처>.yaml(SmartA 추출본 · 업로드 양식 가져오기 · 직접 추가).
                       config_loader.using_client(수임처) 안에서 load_account_codes · load_credit_side_codes 가 기본표에 겹친다
+  client_basics.py    위하고 기초정보 가져오기 — 회계 › 기초정보 엑셀(거래처등록 일반 · 금융 · 카드, 회사등록, 계정과목)을 수임처마다 한꺼번에.
+                      시트마다 알아봄(칸 이름 config/fetch/wehago_basics.yaml + 카드번호 · 사업자번호 값 모양). ~/.kafa/wehago_basics.yaml(0600).
+                      카드 → cards.yaml(신용 · 체크 — 대행사 조회가 결제 쪽에 맞는 카드부터), 일반 → 이름 없는 건의 이름, 회사등록 → 기본 정보 빈 칸
   client_info.py      수임처 기본 정보(사업자번호 · 대표자 · 주민번호 · 주소 · 연락처 · 세무서 · 수임 여부) — ~/.kafa/client_info.yaml(0600).
                       화면만 읽는다(처리 · 추천 · 클로드는 안 읽음). 주민번호는 상세에서 가림
                       위하고 수임처관리에서 한꺼번에: screen/wehago_export.js(위하고 화면 콘솔에서 목록을 눌러 읽고 파일로) →

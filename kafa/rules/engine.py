@@ -56,9 +56,12 @@ def classify_row(
         return out
 
     # 1.3 공제여부 (3단)
+    from kafa.store.db import status_settings
+    confirmed, desk = status_settings(config_dir)
     ded = resolve_deductibility(row.국세청, row.업태, row.종목, row.품명,
                                 봉사료=row.비과세, 유형=row.유형,
-                                config_dir=config_dir)
+                                config_dir=config_dir,
+                                decided=row.전표상태.strip() in confirmed | {desk})
     out.공제여부 = ded.value
     out.add_rule(ded.rule_id)
     if ded.verdict == Verdict.REVIEW:

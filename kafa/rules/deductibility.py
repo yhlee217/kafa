@@ -41,6 +41,32 @@ def _positive(amount) -> bool:
         return False
 
 
+def _by_type(유형: str, cfg: dict) -> RuleResult | None:
+    """유형 → 공제여부(config non_deductible.by_type — 카과 공제 · 일반 불공제). 표에 없으면 None."""
+    label = (유형 or "").strip()
+    decided = str((cfg.get("by_type") or {}).get(label, "")).strip()
+    if decided in _NTS_NON:
+        return RuleResult(Deduct.NON_DEDUCTIBLE, Verdict.RULE_CONFIRMED, RULE_FROM_TYPE, note=f"유형 {label} → 불공제")
+    if decided in _NTS_DEDUCT:
+        return RuleResult(Deduct.DEDUCTIBLE, Verdict.RULE_CONFIRMED, RULE_FROM_TYPE, note=f"유형 {label} → 공제")
+    return None
+
+
+def upload_value(deduct, 유형코드, *, config_dir: str | None = None) -> str:
+    """업로드본 공제여부 칸 — 공제 · 불공제만. 아직 '검토'인 행(담당자가 전표 검토에서 정하지 않은 행)은 그 행의 유형으로
+    (카과 공제 · 일반 불공제), 유형으로도 모르면 불공제 — 공제가 아닌 것을 공제로 보내면 신고 때 더 큰 일이 된다(11-26 담당자)."""
+    if deduct == Deduct.DEDUCTIBLE:
+        return "공제"
+    if deduct == Deduct.NON_DEDUCTIBLE:
+        return "불공제"
+    if deduct is None:
+        return ""
+    cfg = load_rules(config_dir)
+    labels = {int(v): str(k) for k, v in (cfg.get("vat_type_codes") or {}).items()}
+    hit = _by_type(labels.get(int(유형코드), "") if 유형코드 not in (None, "") else "", cfg["non_deductible"])
+    return hit.value.value if hit is not None else "불공제"
+
+
 def resolve_deductibility(
     nts_value: str,
     업태: str = "",
@@ -50,6 +76,7 @@ def resolve_deductibility(
     봉사료=0,
     유형: str = "",
     config_dir: str | None = None,
+    decided: bool = False,
 ) -> RuleResult:
     """공제여부 판정. 검토 대상이면 Deduct.REVIEW(자동 확정 금지).
 
@@ -59,6 +86,13 @@ def resolve_deductibility(
     """
     cfg = load_rules(config_dir)["non_deductible"]
     text = _haystack(업태, 종목, 품명)
+
+    # 담당자가 정한 행(전표 검토 · 위하고 전표확정)은 그 유형이 먼저 — 의심 키워드 · 봉사료로 다시 '검토'가 되지 않게.
+    # 업로드본의 공제여부는 공제 · 불공제만 들어가야 한다(2026-12-14 사용자). 계정 규칙(접대비 → 불공제)은 이 뒤에 그대로.
+    if decided and cfg.get("source") == "유형":
+        hit = _by_type(유형, cfg)
+        if hit is not None:
+            return hit
 
     # 0) 봉사료 발생 → 접대성 경비로 불공제(담당자 확인). 국세청 값보다 우선.
     sc = cfg.get("service_charge", {}) or {}
@@ -93,14 +127,9 @@ def resolve_deductibility(
 
     # 3) 기본값: 담당자가 정한 유형(카과/일반). 표에 없는 유형이면 국세청 컬럼으로 폴백.
     if cfg.get("source") == "유형":
-        label = (유형 or "").strip()
-        decided = str((cfg.get("by_type") or {}).get(label, "")).strip()
-        if decided in _NTS_NON:
-            return RuleResult(Deduct.NON_DEDUCTIBLE, Verdict.RULE_CONFIRMED, RULE_FROM_TYPE,
-                              note=f"유형 {label} → 불공제")
-        if decided in _NTS_DEDUCT:
-            return RuleResult(Deduct.DEDUCTIBLE, Verdict.RULE_CONFIRMED, RULE_FROM_TYPE,
-                              note=f"유형 {label} → 공제")
+        hit = _by_type(유형, cfg)
+        if hit is not None:
+            return hit
 
     # 3') 국세청 컬럼.
     v = (nts_value or "").strip()
