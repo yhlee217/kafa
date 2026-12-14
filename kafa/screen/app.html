@@ -1448,7 +1448,7 @@ async function viewIntake() {
 }
 
 // ── 위하고 자동 받기 — 사람이 로그인하고 프로그램은 받기만(kafa/collect.py). 처음 한 번은 화면 기록 ──
-const COLCLS = { "대기": "b-mute", "받는 중": "b-ai", "받음": "b-ok", "받은 파일 없음": "b-warn", "실패": "b-bad", "멈춤": "b-mute" };
+const COLCLS = { "대기": "b-mute", "받는 중": "b-ai", "받음": "b-ok", "일부 받음": "b-warn", "받은 파일 없음": "b-warn", "실패": "b-bad", "멈춤": "b-mute" };
 async function collectCard(box, clients) {
   clearTimeout(S.colTimer); S.colTimer = null;
   let st;

@@ -2913,8 +2913,11 @@ def _save_card_month(ctx, name: str, src: Path, month: str) -> str:
             waiting += read_download_xlsx(f)
         except Exception:  # noqa: BLE001 — 형식이 다른 파일(개인카드 변환본 등)은 비교하지 않는다
             continue
-    new, dup = month_split.pick(rows, month, done, waiting)
     y, m = month.split("-")
+    if not any(k.startswith(f"{y}-") for k in month_split.months_in(rows)) and rows:
+        got = ", ".join(sorted({k[:4] for k in month_split.months_in(rows)})) or "?"
+        raise ActionError(f"받은 신용카드 자료는 {got}년 것이라 {y}년 {int(m)}월이 없습니다 — 위하고 신용카드 화면의 기수를 {y}년으로 바꿔야 합니다.")
+    out, new, dup = month_split.pick(rows, month, done, waiting, config_dir=ctx.config_dir)
     if not new:
         return f"신용카드 {int(m)}월 새 건 없음" + (f"(이미 있는 {dup}건)" if dup else "")
     dest = folder / f"{y}년{int(m):02d}월_위하고.xlsx"
@@ -2922,8 +2925,8 @@ def _save_card_month(ctx, name: str, src: Path, month: str) -> str:
     while dest.exists():
         dest = folder / f"{y}년{int(m):02d}월_위하고 ({n}).xlsx"
         n += 1
-    month_split.write(new, dest)
-    return f"신용카드 {int(m)}월 {len(new)}건" + (f"(이미 있는 {dup}건 뺌)" if dup else "")
+    month_split.write(out, dest)
+    return f"신용카드 {int(m)}월 새 건 {new}건" + (f"(이미 있는 {dup}건은 처리하기가 뺌)" if dup else "")
 
 
 def collect_start(ctx, names=None, parts=None, month: str = "") -> dict:
@@ -2946,8 +2949,11 @@ def collect_start(ctx, names=None, parts=None, month: str = "") -> dict:
     def cards(pg, n, folder):
         src = run_card(pg, n, Path(folder) / "신용카드_한해.xlsx", fcfg)
         if src is None:
-            return [], [], [f"신용카드 자료 없음"]
-        return [], [], [_save_card_month(ctx, n, Path(src), month)]
+            return [], [], ["신용카드 자료 없음"], False
+        try:
+            return [], [], [_save_card_month(ctx, n, Path(src), month)], True
+        except ActionError as e:
+            return [], [str(e)], [], False
 
     runs = {"cards": ("신용카드", cards),
             "basics": ("기초정보", lambda pg, n, folder: run_basics(pg, n, folder, config_dir=ctx.config_dir))}
