@@ -110,7 +110,16 @@ def overview(ctx) -> dict:
         "questions": _question_count(q),
         "uploads": len(list_uploads(ctx)),
         "claude_auto": claude_auto_ready(ctx),
+        "office": _office_name(),                       # 관리 › 설정의 사무실 이름(수임처에 보내는 글의 보내는 사람)
     }
+
+
+def _office_name() -> str:
+    try:
+        from kafa.office import load_name
+        return load_name() or ""
+    except Exception:  # noqa: BLE001 — 없거나 깨졌으면 빈 이름
+        return ""
 
 
 # ── 자료 넣기 ──
