@@ -141,32 +141,43 @@ def test_review_sort_search_confirm_and_bulk(screen):
     p.keyboard.press("Enter")
     assert p.evaluate(f"S.reviewed.has({key!r})")
 
-    # 찾기 → 보이는 건만 업로드 제외 → '업로드 제외' 보기에서 풀기
+    # 일괄은 체크한 건만 — 체크가 없으면 일괄 단추가 없다
+    assert p.locator(".bulk button", has_text="업로드 제외").count() == 0
+    # 찾기 → 머리 칸으로 보이는 건 모두 고르기 → 업로드 제외 → '업로드 제외' 보기에서 골라 풀기
     p.locator("#gfind").fill("다온")
     p.wait_for_function("() => visible().length > 0 && visible().every(r => r.client === '다온인쇄')")
     n = p.evaluate("visible().filter(r => !r.exclude).length")
+    p.get_by_label("보이는 건 모두 고르기").check()
     p.locator(".bulk button", has_text="업로드 제외").click()
     p.locator(".veil .btn-pri").click()
-    assert p.evaluate("visible().every(r => r.exclude)")
+    assert p.evaluate("visible().every(r => r.exclude)") and p.evaluate("S.checked.size") == 0   # 바꾼 뒤 고르기는 풀린다
     expect(p.locator("#save")).to_contain_text("저장됨")
     assert _sheet_cells(screen, "올리지 않음").count("예") == n
     p.locator("button.chip", has_text="업로드 제외").click()
-    p.locator(".bulk button", has_text="풀기").click()
+    p.get_by_label("보이는 건 모두 고르기").check()
+    p.locator(".bulk button", has_text="업로드 제외 풀기").click()
     p.locator(".veil .btn-pri").click()
     expect(p.locator("#save")).to_contain_text("저장됨")
     assert _sheet_cells(screen, "올리지 않음").count("예") == 0
 
-    # 거름 지우기 → 일괄 확정 단추는 'N건 확정'(위하고 · 규칙 분류도 확정하므로 '추천'을 붙이지 않는다) → 계정 바꾸기(보이는 건만)
+    # 거름 지우기 → 두 줄만 체크(Shift 로 사이까지) → 확정 단추는 'N건 확정'('추천'을 붙이지 않는다) → 계정 바꾸기는 고른 건만
     p.locator("button.chip", has_text="전체").click()
     p.locator(".bulk button", has_text="거름 지우기").click()
-    label = p.locator(".bulk button.btn-pri").inner_text()
-    assert label.endswith("건 확정") and "추천" not in label
     p.locator("#gfind").fill("가나")
-    p.wait_for_function("() => visible().length > 0 && visible().every(r => r.client === '가나상사')")
+    p.wait_for_function("() => visible().length > 2 && visible().every(r => r.client === '가나상사')")
+    boxes = p.locator("tbody tr input.pick")
+    boxes.nth(0).check()
+    boxes.nth(2).click(modifiers=["Shift"])
+    picked = p.evaluate("[...S.checked]")
+    assert picked == p.evaluate("visible().slice(0, 3).map(r => r.key)")
+    if p.locator(".bulk button.btn-pri").count():
+        label = p.locator(".bulk button.btn-pri").inner_text()
+        assert label.endswith("건 확정") and "추천" not in label
     p.locator(".bulk button", has_text="계정 바꾸기").click()
     p.locator("#bulk-acct").fill("(판)도서인쇄비")
     p.locator(".veil .btn-pri").click()
-    assert p.evaluate("visible().every(r => r.chosen === '(판)도서인쇄비' && rowState(r) === 'done')")
+    changed = p.evaluate("S.rows.filter(r => r.chosen === '(판)도서인쇄비' && rowState(r) === 'done').map(r => r.key)")
+    assert sorted(changed) == sorted(picked)                                   # 체크한 3건만
 
 
 def test_problem_row_is_marked_and_finish_jumps_to_it(screen):
