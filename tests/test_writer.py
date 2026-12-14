@@ -34,9 +34,11 @@ def test_to_output_row_maps_fields():
     assert r.거래구분 == ""   # config 기본 공란
 
 
-def test_review_maps_to_label():
-    r = to_output_row(_classified(공제여부=Deduct.REVIEW))
-    assert r.공제여부 == "검토"
+def test_review_never_reaches_the_upload():
+    """업로드본 공제여부는 공제 · 불공제만 — 아직 '검토'인 행은 그 행의 유형으로(카과 공제 · 일반 불공제), 모르면 불공제."""
+    assert to_output_row(_classified(공제여부=Deduct.REVIEW)).공제여부 == "공제"              # 유형 57 카과
+    assert to_output_row(_classified(공제여부=Deduct.REVIEW, 유형코드=3)).공제여부 == "불공제"   # 일반
+    assert to_output_row(_classified(공제여부=Deduct.REVIEW, 유형코드=None)).공제여부 == "불공제"
 
 
 def test_validate_required_detects_missing():
@@ -94,3 +96,14 @@ def test_header_matches_real_template():
         head = xlrd.open_workbook(p).sheet_by_index(0).row_values(0)
     assert head == OUTPUT_HEADERS
     assert head[1] == "거래처(가맹점명)"      # 양식 문구(필드명 '거래처'와 다름)
+
+
+def test_desk_confirmed_review_row_uploads_as_its_type():
+    """처리 완료(업로드본 만들기) — 전표 검토에서 정한 주유 건이 '검토'로 올라가지 않는다."""
+    from kafa.rules.engine import classify_row
+    src = InputRow(연도="2026", 일자="03-15", 거래처="가맹점", 업태="주유소", 종목="휘발유", 유형="카과", 국세청="공제",
+                   공급가액=Decimal("10000"), 세액=Decimal("1000"), 비과세=Decimal("0"), 합계=Decimal("11000"),
+                   사업자등록번호="111-11-11111", 차변계정="차량유지비", 전표상태="담당자확정")
+    assert to_output_row(classify_row(src, client_type="corporate")).공제여부 == "공제"
+    src.전표상태 = "확정가능"                                                 # 정하기 전이어도 업로드본엔 '검토'가 없다
+    assert to_output_row(classify_row(src, client_type="corporate")).공제여부 in ("공제", "불공제")

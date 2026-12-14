@@ -13,7 +13,8 @@ from pathlib import Path
 from kafa.config_loader import load_rules
 from kafa.io_wehago.reader import blank_word
 from kafa.io_wehago.schema import OUTPUT_COLUMNS, OUTPUT_HEADERS, REQUIRED_OUTPUT
-from kafa.rules.models import ClassifiedRow, Deduct
+from kafa.rules.deductibility import upload_value
+from kafa.rules.models import ClassifiedRow
 
 DEFAULT_MAX_BYTES = 2 * 1024 * 1024  # 2MB
 
@@ -51,11 +52,6 @@ def to_output_row(cls: ClassifiedRow, *, config_dir: str | None = None) -> Outpu
     """ClassifiedRow(+source) → 업로드 양식 행."""
     src = cls.source
     out_cfg = load_rules(config_dir).get("output", {}) or {}
-    공제_map = {
-        Deduct.DEDUCTIBLE: "공제",
-        Deduct.NON_DEDUCTIBLE: "불공제",
-        Deduct.REVIEW: "검토",
-    }
     거래일자 = f"{src.연도}-{src.일자}".strip("-") if src else ""
     return OutputRow(
         거래일자=거래일자,
@@ -69,7 +65,7 @@ def to_output_row(cls: ClassifiedRow, *, config_dir: str | None = None) -> Outpu
         합계=src.합계 if src else "",
         차변계정코드=cls.차변계정코드 if cls.차변계정코드 is not None else "",
         대변계정코드=cls.대변계정코드 if cls.대변계정코드 is not None else "",
-        공제여부=공제_map.get(cls.공제여부, ""),
+        공제여부=upload_value(cls.공제여부, cls.유형코드, config_dir=config_dir),   # 공제 · 불공제만('검토'는 올리지 않는다)
         거래구분=str(out_cfg.get("transaction_type_default", "") or ""),
     )
 

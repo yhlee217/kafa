@@ -64,3 +64,13 @@ def test_no_service_charge_keeps_normal_path():
 def test_service_charge_bad_value_ignored():
     r = resolve_deductibility("공제", 업태="도매", 봉사료="")
     assert r.value == Deduct.DEDUCTIBLE
+
+
+def test_father_decided_type_wins_over_review_keywords():
+    """전표 검토에서 담당자가 유형을 정한 행 — 주유 같은 의심 키워드 · 봉사료로 다시 '검토'가 되지 않는다(2026-12-14)."""
+    assert resolve_deductibility("공제", 업태="주유소", 유형="카과").value == Deduct.REVIEW          # 정하기 전
+    r = resolve_deductibility("공제", 업태="주유소", 유형="카과", decided=True)
+    assert r.value == Deduct.DEDUCTIBLE and r.verdict == Verdict.RULE_CONFIRMED
+    assert resolve_deductibility("공제", 업태="유흥주점", 유형="일반", decided=True).value == Deduct.NON_DEDUCTIBLE
+    assert resolve_deductibility("공제", 봉사료=1000, 유형="카과", decided=True).value == Deduct.DEDUCTIBLE
+    assert resolve_deductibility("공제", 업태="주유소", 유형="", decided=True).value == Deduct.REVIEW   # 유형이 없으면 그대로
