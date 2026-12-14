@@ -755,7 +755,33 @@ def test_assist_driver_tries_one_card_and_tells_what_to_type(tmp_path, fast):
     job._set = spy
     job.run()
     assert len(drv.filled) == 1                                              # 사람이 넣는 곳은 카드 한 장만
-    assert seen == [f"창에 넣을 것 — 카드 앞 6 · 뒤 4: {CARD_A[:6]}…{CARD_A[-4:]} / 승인번호 30054321 / 날짜 2026-03-15 / 금액 55,000원"]
+    assert seen == [f"창에 넣을 것 — 카드 앞 6 · 뒤 4: {CARD_A[:6]}…{CARD_A[-4:]} / 승인번호 30054321 / 날짜 2026-03-15 / 금액 55,000원"
+                    f" / 안 나오면 다른 카드: {CARD_B[:6]}…{CARD_B[-4:]}"]          # 어느 카드인지 모른다(위하고 자료엔 카드번호가 없다)
+
+
+def test_assist_driver_names_no_other_card_when_the_last_four_match(tmp_path, fast):
+    cards.add_card("가나상사", CARD_A)
+    cards.add_card("가나상사", CARD_B)
+
+    class Assist(FakeDriver):
+        assist = True
+        needs_approval = True
+
+    drv = Assist({}, name="welcome", auto=False)
+    seen = []
+    t = _t(driver="welcome")
+    t.approval, t.card_hint = "30054321", CARD_B[-4:]
+    job = LookupJob(base=tmp_path, targets=[t], drivers={"welcome": drv}, session_factory=FakeSession)
+    orig = job._set
+
+    def spy(key, **kw):
+        if kw.get("status") == pg_auto.HUMAN:
+            seen.append(kw.get("note"))
+        orig(key, **kw)
+
+    job._set = spy
+    job.run()
+    assert len(seen) == 1 and CARD_B[-4:] in seen[0] and "다른 카드" not in seen[0]
 
 
 def test_one_lookup_asks_for_the_approval_number_where_needed(tmp_path):
