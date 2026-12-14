@@ -1,0 +1,191 @@
+"""위하고 기초정보 정해진 순서(kafa/fetch/basics_script.py) — 가짜 위하고 화면으로. 합성 값만."""
+import re
+
+import openpyxl
+import pytest
+
+from kafa.fetch import basics_script as bs
+
+CARD = "9410123456781111"
+
+
+class El:
+    def __init__(self, page, text):
+        self.page, self.text = page, text
+
+    def is_visible(self):
+        return True
+
+    def click(self):
+        self.page.press(self.text)
+
+    def bounding_box(self):
+        return {"x": 100, "y": 50, "width": 40, "height": 20}
+
+
+class Dl:
+    def __init__(self, tab):
+        self.suggested_filename = "거래처등록.xlsx"
+        self.tab = tab
+
+    def save_as(self, path):
+        wb = openpyxl.Workbook()
+        rows = {"카드": [["코드", "카드번호", "카드사"], ["99601", CARD, "가상카드"]],
+                "일반": [["코드", "거래처명", "사업자등록번호"], ["101", "가상문구", "2222222227"]],
+                "금융": [["코드", "계좌명", "금융기관", "계좌번호"], ["98001", "운영통장", "가상은행", "123-456-789"]]}[self.tab]
+        for r in rows:
+            wb.active.append(r)
+        wb.save(path)
+
+
+class Expect:
+    def __init__(self, page):
+        self.page = page
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    @property
+    def value(self):
+        return self.page.download
+
+
+class Mouse:
+    def __init__(self, page):
+        self.page = page
+
+    def click(self, x, y, button="left"):
+        if button == "right" and self.page.screen == "vendor":
+            self.page.menu_open = True
+
+    def move(self, *_a):
+        pass
+
+    def wheel(self, *_a):
+        self.page.scrolled += 1
+
+
+class Ctx:
+    def __init__(self, page):
+        self.pages = [page]
+
+
+ACC_PAGES = [[["101", "현금", "일 반", "O", ""], ["102", "당좌예금", "예 금", "O", ""]],
+             [["102", "당좌예금", "예 금", "O", ""], ["811", "복리후생비", "일 반", "O", ""]]]
+
+
+class BasicsPage:
+    def __init__(self, empty_tabs=()):
+        self.context = Ctx(self)
+        self.frames = [self]
+        self.mouse = Mouse(self)
+        self.screen = "home"
+        self.tab = ""
+        self.menu_open = self.popup = False
+        self.download = None
+        self.scrolled = 0
+        self.empty_tabs = set(empty_tabs)
+        self.log = []
+
+    def is_closed(self):
+        return False
+
+    def visible(self):
+        v = {"기초정보관리 / 데이터관리"}
+        if self.screen == "menu":
+            v |= {"거래처등록", "계정과목및적요등록(회계)"}
+        if self.screen == "vendor":
+            v |= {"일반", "금융", "카드"}
+            if self.tab and self.tab not in self.empty_tabs:
+                v |= {"Code", "거래처명"}
+            if self.menu_open:
+                v.add("엑셀변환")
+            if self.popup:
+                v |= {"엑셀 내려받기가 완료되었습니다", "확인"}
+        if self.screen == "accounts":
+            v |= {"Code", "계정과목", "구분", "사용", "관계"}
+        return v
+
+    def query_selector(self, sel):
+        m = re.search(r'(?:text-is\(|text=|has-text\()"([^"]+)"', sel)
+        if m and m.group(1) in self.visible():
+            return El(self, m.group(1))
+        return None
+
+    def press(self, text):
+        self.log.append(text)
+        if text == "기초정보관리 / 데이터관리":
+            self.screen = "menu"
+        elif text == "거래처등록":
+            self.screen = "vendor"
+        elif text == "계정과목및적요등록(회계)":
+            self.screen = "accounts"
+        elif text in ("일반", "금융", "카드"):
+            self.tab = text
+        elif text == "엑셀변환":
+            self.download = Dl(self.tab)
+            self.menu_open, self.popup = False, True
+        elif text == "확인":
+            self.popup = False
+
+    def expect_download(self, **_kw):
+        return Expect(self)
+
+    def evaluate(self, js, heads=None):
+        if self.screen == "accounts" and heads:
+            return {"rows": ACC_PAGES[min(self.scrolled, len(ACC_PAGES) - 1)], "x": 10, "y": 10}
+        return None
+
+
+def _clock():
+    t = {"now": 0.0}
+
+    def now():
+        t["now"] += 0.5
+        return t["now"]
+    return now
+
+
+def _fast(page, tmp_path, **kw):
+    return bs.run_basics(page, "가상상사", tmp_path, sleep=lambda _s: None, now=_clock(), **kw)
+
+
+def test_whole_flow_saves_named_files_and_reads_the_account_table(tmp_path):
+    pg = BasicsPage()
+    files, problems = _fast(pg, tmp_path)
+    assert [f.name for f in files] == ["가상상사_거래처등록_일반.xlsx", "가상상사_거래처등록_금융.xlsx",
+                                       "가상상사_거래처등록_카드.xlsx", "가상상사_계정과목및적요등록.xlsx"]
+    assert problems == [] and pg.log.count("확인") == 3                          # 완료 창은 매번 닫는다
+    ws = openpyxl.load_workbook(files[-1]).active
+    rows = list(ws.values)
+    assert rows[0] == ("코드", "계정과목", "구분", "사용", "관계") and [r[0] for r in rows[1:]] == [101, 102, 811]
+
+
+def test_a_tab_without_data_is_reported_and_the_rest_continue(tmp_path):
+    files, problems = _fast(BasicsPage(empty_tabs={"금융"}), tmp_path)
+    assert len(files) == 3 and len(problems) == 1 and "머리글" in problems[0]
+
+
+def test_missing_menu_fails_with_the_step_name(tmp_path, monkeypatch):
+    pg = BasicsPage()
+    pg.visible = lambda: set()
+    t = {"now": 0.0}
+
+    def now():
+        t["now"] += 1
+        return t["now"]
+    with pytest.raises(bs.StepFailed, match="기초정보관리"):
+        bs.run_basics(pg, "가상상사", tmp_path, sleep=lambda _s: None, now=now)
+
+
+def test_downloaded_files_register_as_cards_general_finance_and_chart(tmp_path):
+    from kafa import client_accounts, client_basics
+    from kafa.lookup import cards
+    files, _ = _fast(BasicsPage(), tmp_path)
+    rep = client_basics.import_files("가상상사", [(f.name, f) for f in files])
+    assert [x["kind"] for x in rep] == ["일반", "금융", "카드", "계정과목"]
+    assert [c["number"] for c in cards.load_cards()["가상상사"]] == [CARD]
+    assert client_basics.get("가상상사")["금융"] and 811 in {int(k) for k in client_accounts.load("가상상사")["accounts"]}

@@ -134,14 +134,34 @@ def open_client(page, cfg: dict, name: str, cno: str, *, say, sleep=time.sleep):
     return P()
 
 
+def close_extra_tabs(page, cfg: dict) -> None:
+    """수임처 목록 탭만 남기고 닫는다 — 수임처마다 열린 창이 쌓이지 않게. 목록 탭을 모르면 건드리지 않는다."""
+    from kafa.fetch.inspect import pages_of
+    from kafa.fetch.wehago import pick_page
+    try:
+        keep = pick_page(page, cfg, want="dashboard")
+    except Exception:  # noqa: BLE001
+        return
+    for pg in pages_of(page):
+        if pg is keep:
+            continue
+        try:
+            if not pg.is_closed():
+                pg.close()
+        except Exception:  # noqa: BLE001
+            continue
+
+
 # ── 작업 ──
 
 @dataclass
 class CollectJob:
     """수임처마다 기록한 순서대로 기초정보 엑셀을 받아 on_files(수임처, [파일])로 넘긴다."""
     clients: list                                   # [{"name", "cno"}]
-    flow: dict
+    flow: dict | None = None                        # 화면 기록(있으면 그 순서대로) — 없으면 runner
     on_files: object = None                         # (수임처, [Path]) → {"registered": n, ...}
+    runner: object = None                           # (탭, 수임처, 저장 폴더) → ([파일], [안 된 것]) — 정해진 순서(fetch/basics_script)
+    save_dir: object = None                         # 받은 파일을 남길 곳(<수임처>/…) — 없으면 임시 폴더(등록 뒤 지움)
     debug_dir: object = None                        # 실패하면 그 화면의 구조(가린 것)를 여기에 — 스크립트를 다듬을 때 본다
     session_factory: object = WehagoSession
     config_dir: str | None = None
@@ -191,15 +211,26 @@ class CollectJob:
                     try:
                         with tempfile.TemporaryDirectory() as tmp:
                             pg = open_client(page, cfg, name, c.get("cno", ""), say=lambda m: None, sleep=self.sleep)
-                            files = replay(pg, self.flow["steps"], Path(tmp), timeout_ms=int(cfg.get("timeout_ms", 20000)),
-                                           gap=float(cfg.get("menu_retry_seconds", 1.0)), should_stop=lambda: self.stop,
-                                           sleep=self.sleep)
+                            problems: list[str] = []
+                            if self.runner is not None:
+                                from kafa.fetch.plan import safe_name
+                                folder = Path(self.save_dir) / safe_name(name) if self.save_dir else Path(tmp)
+                                files, problems = self.runner(pg, name, folder)
+                            else:
+                                files = replay(pg, self.flow["steps"], Path(tmp), timeout_ms=int(cfg.get("timeout_ms", 20000)),
+                                               gap=float(cfg.get("menu_retry_seconds", 1.0)), should_stop=lambda: self.stop,
+                                               sleep=self.sleep)
                             res = (self.on_files(name, files) if self.on_files and files else {}) or {}
-                        self._set(name, status=DONE if files else EMPTY, files=len(files), note=str(res.get("note") or ""))
+                        note = str(res.get("note") or "") + (f" · 안 된 것 {len(problems)}: {problems[0][:80]}" if problems else "")
+                        self._set(name, status=DONE if files else EMPTY, files=len(files), note=note.strip(" ·"))
+                        if problems and self.debug_dir:
+                            write_debug(self.debug_dir, i, pg, RuntimeError(" / ".join(problems)), self.flow or {},
+                                        names=[x["name"] for x in self.clients])
                     except Exception as e:  # noqa: BLE001 — 한 수임처가 안 돼도 다음으로
                         self._set(name, status=FAILED, note=_why(e))
                         if self.debug_dir:
                             write_debug(self.debug_dir, i, pg, e, self.flow, names=[c["name"] for c in self.clients])
+                    close_extra_tabs(page, cfg)                        # 수임처마다 열린 회계 · 거래처등록 창을 닫는다
                     self.sleep(float(cfg.get("delay_seconds", 3.0)))    # 위하고에 부담을 주지 않게
                 else:
                     self.message = "다 받았습니다"
@@ -342,10 +373,32 @@ def main(argv=None) -> int:
     from kafa.screen import actions as a
     from kafa.screen.server import Ctx
     ap = argparse.ArgumentParser(prog="python -m kafa.collect")
-    ap.add_argument("cmd", choices=["record", "run", "show"])
+    ap.add_argument("cmd", choices=["record", "run", "show", "list", "console", "js", "inspect", "tabs", "save", "quit"])
+    ap.add_argument("script", nargs="?", default=None, help="js · save — 스크립트 파일(- 면 표준 입력)")
     ap.add_argument("--client", action="append", default=[])
+    ap.add_argument("--no", type=int, action="append", default=[], help="수임처 번호(list 로 본 번호) — 이름 대신")
     ap.add_argument("--base", default=None)
+    ap.add_argument("--tab", type=int, default=None)
+    ap.add_argument("--frame", type=int, default=None)
+    ap.add_argument("--name", default="data")
+    ap.add_argument("--port", type=int, default=None)
     args = ap.parse_args(argv)
+    if args.no or args.cmd == "list":
+        from kafa.desk import Paths, base_dir
+        bctx = Ctx(base=base_dir(args.base))
+        Paths(bctx.base).ensure()
+        targets = a._collect_targets(bctx)
+        if args.cmd == "list":                         # 번호와 첫 글자만 — 이름은 Claude 에게 보이지 않게
+            for i, t in enumerate(targets, start=1):
+                print(f"{i:3d}. {t['name'][:1]}{'*' * min(len(t['name']) - 1, 6)}{'' if t['cno'] else '  (수임처코드 없음)'}")
+            return 0
+        bad = [n for n in args.no if not 1 <= n <= len(targets)]
+        if bad:
+            print(f"없는 번호: {bad} (python -m kafa.collect list 로 번호를 보세요)")
+            return 2
+        args.client = list(args.client) + [targets[n - 1]["name"] for n in args.no]
+    if args.cmd in ("console", "js", "inspect", "tabs", "save", "quit"):
+        return _console_cmd(args)
     if args.cmd == "show":
         flow = load_flow()
         if not flow:
@@ -399,6 +452,47 @@ def main(argv=None) -> int:
     ok = all(c.get("status") == DONE for c in st.get("clients") or []) if args.cmd == "run" else bool(
         getattr(ctx.collect_job, "saved", False))
     return 0 if ok else 1
+
+
+def _console_cmd(args) -> int:
+    """콘솔 통로(kafa/fetch/console.py) — console 은 창을 열어 두고, 나머지는 그 창에 요청을 보낸다."""
+    import json
+
+    from kafa.fetch import console
+    port = args.port or console.DEFAULT_PORT
+    if args.cmd == "console":
+        from kafa.desk import Paths, base_dir
+        from kafa.screen.wehago_clients import load_links
+        base = base_dir(args.base)
+        Paths(base).ensure()
+        names = list(load_links()) + list(args.client)
+        try:
+            from kafa.config_loader import load_clients
+            names += [str(k) for k in (load_clients().get("clients") or {})]
+        except Exception:  # noqa: BLE001
+            pass
+        console.serve(base, port=port, names=names)
+        return 0
+    if args.cmd == "quit":
+        print(json.dumps(console.send({"kind": "quit"}, port), ensure_ascii=False))
+        return 0
+    req: dict = {"kind": args.cmd, "tab": args.tab, "frame": args.frame}
+    if args.cmd in ("js", "save"):
+        if not args.script:
+            print("스크립트 파일을 주세요(- 면 표준 입력).")
+            return 2
+        req["js"] = sys.stdin.read() if args.script == "-" else Path(args.script).read_text(encoding="utf-8")
+    if args.cmd == "save":
+        if not args.client:
+            print("--client 로 수임처를 주세요.")
+            return 2
+        req.update(client=args.client[0], name=args.name)
+    res = console.send(req, port)
+    if args.cmd == "inspect" and res.get("ok"):
+        print("\n".join(res.get("lines") or []))
+    else:
+        print(json.dumps(res, ensure_ascii=False, indent=1))
+    return 0 if res.get("ok") else 1
 
 
 if __name__ == "__main__":
