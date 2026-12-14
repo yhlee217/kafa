@@ -445,6 +445,12 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 <datalist id="acctlist"></datalist>
 <script>
 "use strict";
+// 브라우저의 append · prepend · replaceChildren 은 null 을 'null' 글자로 넣는다 — 숨긴 칸(null)은 빼고 넣는다
+// (2026-12-14: 수임처를 고르면 표의 수임처 칸 자리에 'null' 이 거래처 앞에 찍혔다)
+for (const name of ["append", "prepend", "replaceChildren"]) {
+  const orig = Element.prototype[name];
+  Element.prototype[name] = function (...kids) { return orig.apply(this, kids.filter((k) => k !== null && k !== undefined && k !== false)); };
+}
 // kafa 프로그램 화면. 저장·처리는 모두 이 PC 의 프로그램(127.0.0.1)이 한다. 요청에는 X-Kafa 머리글을 붙인다.
 const S = { route: "home", ov: null,
   rows: [], accounts: [], types: [], clients: [], sheet: null, hasType: false, legacy: false,
@@ -885,7 +891,6 @@ async function viewHome() {
     d.periods.map((p) => el("option", { value: p, text: ym(p) + (p === d.current ? " (이번 차례)" : ""), selected: p === d.period })));
   header("오늘 할 일", `${today} · ${ym(d.period)} 처리 중 — 수임처 카드의 단추가 그 곳의 다음 할 일입니다`,
     el("label", { style: "display:flex;align-items:center;gap:8px" }, el("span", { class: "note", text: "처리할 달" }), sel),
-    ov.sheet ? el("button", { class: "btn btn-sec", type: "button", text: "전표 검토 전체", title: "모든 수임처 건을 표로", onclick: () => { S.client = null; S.chip = ""; S.one = false; go("dapji"); } }) : null,
     el("button", { class: "btn btn-sec", type: "button", text: "업로드본", onclick: () => go("uploads") }),
     el("button", { class: "btn btn-sec", type: "button", text: "자료 넣기", onclick: () => go("intake") }), prepBtn("모두 처리하기"));
   const todo = todoList(ov, d);
@@ -2491,12 +2496,20 @@ async function viewDapji() {
   S.reviewed = new Set(store.get(reviewKey(), []));
   S.errs = new Map([...S.errs].filter(([k]) => S.dirty.has(k)));          // 아직 못 보낸 고침의 오류만 남기고
   for (const r of S.rows) if (r.problem && !S.errs.has(r.key)) S.errs.set(r.key, Object.assign({ key: r.key }, r.problem));
-  if (S.client && !S.clients.some((c) => c.name === S.client)) S.client = "";
+  // 전표 검토는 늘 수임처 하나씩(2026-12-14 사용자: '모든 수임처 보기'는 없앤다) — 안 골랐으면 고칠 곳 · 남은 건이 있는 곳부터
+  if (!S.client || !S.clients.some((c) => c.name === S.client)) S.client = defaultClient();
   $("acctlist").replaceChildren(...S.accounts.map((a) => el("option", { value: a })));
   S.acctLists = {};
   for (const [client, names] of Object.entries(d.client_accounts || {})) S.acctLists[client] = { names };
   renderDapji();
   if (S.pgInfo.running) pgReviewPoll();             // 대행사 조회 화면에서 시작한 조회도 끝나면 메모를 다시 읽는다
+}
+function defaultClient() {
+  const cs = S.clients || [];
+  const prob = S.rows.find((r) => S.errs.has(r.key));
+  if (prob) return prob.client;
+  const left = cs.find((c) => c.left);
+  return (left || cs[0] || {}).name || "";
 }
 // 그 건의 수임처가 계정표를 따로 가졌으면 그 목록, 아니면 기본 목록
 function namesFor(client) { const l = (S.acctLists || {})[client]; return l ? l.names : S.accounts; }
@@ -2668,7 +2681,7 @@ function problemRows() { return sortRows(S.rows.filter((r) => S.errs.has(r.key))
 function jumpTo(key) {
   const r = S.rows.find((x) => x.key === key);
   if (!r) return;
-  if (S.client && r.client !== S.client) S.client = "";
+  if (r.client !== S.client) S.client = r.client;   // 그 건의 수임처로 옮겨 간다(수임처 하나씩 본다)
   if (!visible().some((x) => x.key === key)) { S.find = ""; S.src = ""; S.flagOnly = false; }
   if (!visible().some((x) => x.key === key)) S.chip = "all";
   S.sel = key;
@@ -2897,8 +2910,6 @@ function splitter() {
 function clientPane() {
   const list = el("div", {});
   const q = S.q.trim();
-  list.append(el("button", { class: "cl", type: "button", "aria-pressed": String(!S.client), onclick: () => pickClient("") },
-    el("span", { text: "모든 수임처" }), el("span", { class: "n", text: S.rows.filter((r) => !S.reviewed.has(r.key)).length })));
   for (const c of S.clients) {
     if (q && !c.name.includes(q)) continue;
     const left = S.rows.filter((r) => r.client === c.name && !S.reviewed.has(r.key)).length;
@@ -2915,11 +2926,10 @@ function gridPane() {
   const c = S.clients.find((x) => x.name === S.client);
   const sm = el("div", { class: "only-small" }, el("label", { for: "cs", text: "수임처" }),
     el("select", { id: "cs", onchange: (e) => pickClient(e.target.value) },
-      el("option", { value: "", text: "모든 수임처", selected: !S.client }),
       S.clients.map((x) => el("option", { value: x.name, text: x.name, selected: S.client === x.name }))));
   const head = el("div", { class: "grid-h" },
     el("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" }, sm,
-      el("strong", { text: S.client || "모든 수임처" }), c ? el("span", { class: "badge b-mute", text: c.profile }) : null),
+      el("strong", { text: S.client || "" }), c ? el("span", { class: "badge b-mute", text: c.profile }) : null),
     el("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
       findBox(),
       el("select", { class: "pick-sel", "aria-label": "추천 출처", onchange: (e) => { S.src = e.target.value; renderDapji(); } },
@@ -3126,7 +3136,7 @@ function hintLine(r) {
   if (!h) return null;
   const same = (r.chosen || "").replace(/\s/g, "") === h.name.replace(/\s/g, "");
   return el("span", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
-    el("span", { text: `이력: 이 수임처는 이 가게(${h.by === "사업자번호" ? "사업자번호로 찾음" : "이름으로 찾음"})를 '${h.name}'(으)로 처리했습니다 — ${h.total}건 중 ${h.count}건` }),
+    el("span", { text: `이력: 이 수임처는 이 가게(${h.by === "사업자번호" ? "사업자번호로 찾음" : "이름으로 찾음"})를 '${h.name}'(으)로 처리했습니다(${h.total}건 중 ${h.count}건)` }),
     same ? el("span", { class: "note", text: "(지금 고른 계정과 같음)" })
       : el("button", { class: "btn btn-sec btn-sm", type: "button", text: "이 계정으로", onclick: () => {
         const a = $("d-acct"); if (!a || a.disabled) return;
