@@ -106,6 +106,21 @@ page_url_hint: "smarta.wehago.com"
 dashboard_url_hint: "wehago.com/#/main"
 # 목록 탭이 없을 때 돌아갈 주소(주소로만 다니면 목록 탭이 없다)
 dashboard_url: "https://www.wehago.com/#/main"
+
+# 프로그램이 연 위하고 창에서는 들어가지 않는 곳 — 메일 · 포털 로그인(2026-12-14: 이 창에서 위하고 이메일 인증번호를 보려고 네이버에
+# 로그인했다가 네이버가 자동화된 낯선 창으로 보고 계정을 잠갔다). 이 주소로 가면 안내 화면을 보여 주고 열지 않는다.
+# 인증번호는 휴대폰 메일 앱이나 평소 쓰는 브라우저에서 본다. (주소의 일부가 같으면 막는다)
+blocked_hosts:
+  - nid.naver.com
+  - mail.naver.com
+  - accounts.google.com
+  - mail.google.com
+  - logins.daum.net
+  - mail.daum.net
+  - accounts.kakao.com
+  - login.microsoftonline.com
+  - outlook.live.com
+  - login.live.com
 # 한 수임처를 끝내면 회계 탭을 닫는다(여러 곳을 돌 때 탭이 쌓이면 헷갈린다)
 close_ledger_after: true
 ignore_url_parts:            # 광고·추적용으로 열리는 탭(조작 대상 아님)

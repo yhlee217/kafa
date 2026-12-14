@@ -77,10 +77,50 @@ class WehagoSession:
         from kafa.fetch.session import browser_page
         self._cm = browser_page(profile_dir=self.profile_dir, downloads_dir=tempfile.gettempdir(),
                                 channel="msedge" if sys.platform.startswith("win") else None)
-        return self._cm.__enter__()
+        page = self._cm.__enter__()
+        guard_logins(page, _cfg().get("blocked_hosts") or [])
+        return page
 
     def __exit__(self, *exc):
         return self._cm.__exit__(*exc) if self._cm else False
+
+
+GUARD_HTML = """<!doctype html><meta charset="utf-8"><title>kafa — 여기서는 열지 않습니다</title>
+<body style="font:17px/1.6 system-ui,sans-serif;max-width:640px;margin:60px auto;padding:0 20px">
+<h2>이 창에서는 메일 · 포털에 로그인하지 않습니다</h2>
+<p>이 창은 kafa 가 위하고를 받으려고 연 <b>자동화된 창</b>이라, 네이버 · 구글 같은 곳은 낯선 기기로 보고 계정을 잠글 수 있습니다.</p>
+<p>위하고 <b>이메일 인증번호는 휴대폰 메일 앱이나 평소 쓰는 브라우저</b>에서 확인하고, 이 창의 위하고 화면에 번호만 넣어 주세요.</p>
+<p><a href="https://www.wehago.com/#/main">위하고로 돌아가기</a></p></body>"""
+
+
+def blocked(url: str, hosts) -> bool:
+    """메일 · 포털 로그인 주소인가 — 그 창에서 열지 않는다."""
+    import urllib.parse
+    try:
+        host = (urllib.parse.urlsplit(str(url)).hostname or "").lower()
+    except ValueError:
+        return False
+    return any(host == h or host.endswith("." + h) for h in (str(x).lower().strip() for x in hosts) if h)
+
+
+def guard_logins(page, hosts) -> None:
+    """프로그램이 연 창에서 메일 · 포털 로그인 화면으로 가면 안내 화면을 대신 보여 준다(그 사이트에는 요청을 보내지 않는다)."""
+    hosts = [str(h) for h in hosts or [] if str(h).strip()]
+    if not hosts:
+        return
+
+    def handle(route):
+        try:
+            if route.request.resource_type == "document":
+                route.fulfill(status=200, content_type="text/html; charset=utf-8", body=GUARD_HTML)
+            else:
+                route.abort()
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        page.context.route(lambda u: blocked(u, hosts), handle)
+    except Exception:  # noqa: BLE001 — 못 막아도 창은 연다(안내 문구는 그대로)
+        pass
 
 
 def _cfg(config_dir=None) -> dict:
@@ -101,7 +141,8 @@ def wait_login(page, cfg: dict, *, should_stop, say, sleep=time.sleep, now=time.
         _goto(page, home, int(cfg.get("timeout_ms", 20000)), cfg)
     except Exception:  # noqa: BLE001 — 로그인 화면으로 돌려보내질 수 있다
         pass
-    say("위하고 창에서 로그인해 주세요(이메일 인증번호까지). 수임처 목록이 보이면 이어서 받습니다.")
+    say("위하고 창에서 로그인해 주세요. 이메일 인증번호는 휴대폰 메일 앱이나 평소 쓰는 브라우저에서 확인하고 번호만 넣으세요"
+        "(이 창에서 네이버 · 구글 메일에 로그인하면 계정이 잠길 수 있습니다). 수임처 목록이 보이면 이어서 받습니다.")
     deadline = now() + seconds
     while now() < deadline:
         if should_stop():
