@@ -26,7 +26,19 @@ def _load_calendar(config_dir: str | None) -> dict:
     return (yaml.safe_load(p.read_text(encoding="utf-8")) or {}) if p.exists() else {}
 
 
-def _next_open_day(d: date, holidays: set[date]) -> date:
+def holiday_names(cfg: dict) -> dict:
+    """설정의 공휴일 → {날짜: 이름}. 글자('2027-01-01')로도, {date, name} 으로도 적을 수 있다. 잘못 적은 줄은 건너뛴다."""
+    out: dict = {}
+    for h in cfg.get("holidays") or []:
+        d, name = (h.get("date"), h.get("name") or "") if isinstance(h, dict) else (h, "")
+        try:
+            out[date.fromisoformat(str(d))] = str(name or "공휴일")
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _next_open_day(d: date, holidays) -> date:
     while d.weekday() >= 5 or d in holidays:
         d += timedelta(days=1)
     return d
@@ -50,7 +62,7 @@ def upcoming(today: date | None = None, *, days: int | None = None, config_dir: 
     today = today or date.today()
     cfg = _load_calendar(config_dir)
     days = int(days if days is not None else cfg.get("show_days", 45))
-    holidays = {date.fromisoformat(str(h)) for h in (cfg.get("holidays") or [])}
+    holidays = set(holiday_names(cfg))
     end = today + timedelta(days=days)
     out = []
     for item in cfg.get("deadlines") or []:
@@ -62,11 +74,18 @@ def upcoming(today: date | None = None, *, days: int | None = None, config_dir: 
     return sorted(out, key=lambda x: (x["date"], x["name"]))
 
 
+def month_holidays(year: int, month: int, *, config_dir: str | None = None) -> tuple[list[dict], bool]:
+    """그 달 공휴일([{date, name}]) · 그 해 공휴일이 설정에 있는지(없으면 달력이 알린다 — 해마다 넣어야 한다)."""
+    names = holiday_names(_load_calendar(config_dir))
+    days = [{"date": d.isoformat(), "name": n} for d, n in sorted(names.items()) if d.year == year and d.month == month]
+    return days, any(d.year == year for d in names)
+
+
 def month_deadlines(year: int, month: int, today: date | None = None, *, config_dir: str | None = None) -> list[dict]:
     """그 달의 기한 전부(지난 날 포함) — 달력 보기. 주말 · 공휴일이면 다음 날로 미룬 날, days 는 오늘부터(지났으면 음수)."""
     today = today or date.today()
     cfg = _load_calendar(config_dir)
-    holidays = {date.fromisoformat(str(h)) for h in (cfg.get("holidays") or [])}
+    holidays = set(holiday_names(cfg))
     first = date(year, month, 1)
     last = date(year, month, _cal.monthrange(year, month)[1])
     out = []
@@ -98,7 +117,7 @@ def next_vat(cycle: str, today: date | None = None, *, config_dir: str | None = 
     """그 주기에서 오늘 이후 가장 가까운 부가세 신고 — {name, due(주말 · 공휴일이면 미룬 날), days, months[YYYY-MM]}."""
     today = today or date.today()
     cfg = _load_calendar(config_dir)
-    holidays = {date.fromisoformat(str(h)) for h in (cfg.get("holidays") or [])}
+    holidays = set(holiday_names(cfg))
     best = None
     for item in ((cfg.get("vat") or {}).get("cycles") or {}).get(cycle) or []:
         m1, m2 = (int(x) for x in str(item["months"]).split("-"))

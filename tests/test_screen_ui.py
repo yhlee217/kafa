@@ -1061,3 +1061,7 @@ def test_upcoming_deadlines_open_as_a_calendar(screen):
     expect(p.locator(".veil.cal-veil h2")).to_have_text(title)
     p.locator(".veil.cal-veil").get_by_role("button", name="닫기").click()
     expect(p.locator(".veil")).to_have_count(0)
+    p.evaluate("calendarDialog('2027-02', [])")                               # 공휴일 이름이 날짜 칸에
+    expect(p.locator(".veil.cal-veil .cal-d.sun", has_text="대체공휴일(설날)")).to_have_count(1)
+    p.evaluate("calendarDialog('2030-01', [])")                               # 그 해 공휴일이 설정에 없으면 알린다
+    expect(p.locator(".veil.cal-veil .warnbox")).to_contain_text("2030년 공휴일이 설정에 없습니다")
