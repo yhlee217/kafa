@@ -1076,3 +1076,18 @@ def test_upcoming_deadlines_open_as_a_calendar(screen):
     expect(p.locator(".veil.cal-veil .cal-d.sun", has_text="대체공휴일(설날)")).to_have_count(1)
     p.evaluate("calendarDialog('2030-01', [])")                               # 그 해 공휴일이 설정에 없으면 알린다
     expect(p.locator(".veil.cal-veil .warnbox")).to_contain_text("2030년 공휴일이 설정에 없습니다")
+
+
+def test_registered_card_rows_are_looked_up_after_processing(screen, monkeypatch):
+    """카드가 등록된 결제대행사 건(보안문자 없는 곳)은 처리하기 뒤에 저절로 조회해 메모에 붙인다."""
+    _fake_lookup(screen, monkeypatch)
+    p = screen.page
+    _open(screen, "home")
+    p.evaluate("api('/api/card-add', { client: '다온인쇄', number: '9410-0000-0000-1111', label: '' })")
+    p.wait_for_timeout(300)
+    p.get_by_role("button", name="모두 처리하기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("저절로 조회", timeout=20000)
+    expect(p.locator("#banner-wrap")).to_contain_text("대행사 조회가 끝났습니다", timeout=20000)
+    assert "[대행사 조회 토스페이먼츠] 합성상점 · 합성상품" in _sheet_cells(screen, "메모")
+    p.locator("tbody tr", has_text="토스페이먼츠").click()
+    expect(p.locator("#pg-box")).to_contain_text("합성상점")

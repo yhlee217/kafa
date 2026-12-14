@@ -73,10 +73,10 @@ def _source_of(basis: str, suggested: str, conf: str = "") -> str:
     """추천 칸의 출처 — 이력 · 클로드(추정, 확신 있음) / 확정(담당자가 위하고에서 전표확정) · 위하고(자동 분류) ·
     규칙(이미 정해진 계정, 확신 없음) / 없음."""
     from kafa.desk import CONFIRMED_BASIS, RULE_BASIS, WEHAGO_BASIS
-    from kafa.recommend.host_picks import BASIS_PREFIX
+    from kafa.recommend.host_picks import is_ai_basis
     if not suggested:
         return "없음"
-    if basis.startswith(BASIS_PREFIX):
+    if is_ai_basis(basis):
         return "클로드"
     if basis.startswith(CONFIRMED_BASIS):
         return "확정"
@@ -140,12 +140,13 @@ def sheet_state(ctx: Ctx) -> dict:
             ri = int(float(r))
         except ValueError:
             continue
+        from kafa.recommend.explain import tidy_basis
         suggested, basis = get(row, "추천 계정"), get(row, "근거")
         out["rows"].append({
             "key": f"{f}#{ri}", "file": f, "row": ri, "sheet_row": n, "client": get(row, "수임처"),
             "date": get(row, "거래일자"), "vendor": _vendor(get(row, "거래처")), "total": get(row, "합계"),
             "업태": get(row, "업태"), "종목": get(row, "종목"), "품명": get(row, "품명"),
-            "suggested": suggested, "basis": basis, "conf": get(row, "확신"),
+            "suggested": suggested, "basis": tidy_basis(basis), "conf": get(row, "확신"),
             "source": _source_of(basis, suggested, get(row, "확신")),
             "chosen": get(row, "확정 계정"),
             "type_suggested": get(row, "추천 유형") or get(row, "유형"),

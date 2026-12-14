@@ -147,6 +147,9 @@ h1 { margin: 0; font-size: 1.45em; line-height: 1.3; font-weight: 700; letter-sp
 .bulk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--line2); background: var(--head); font-size: .93em; }
 .pickc { white-space: nowrap; min-width: 66px; text-align: left; padding-left: 14px !important; }
 .pickc > * { display: inline-flex; vertical-align: middle; }
+.pickc .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+td.lane-warn { box-shadow: inset 5px 0 0 var(--warn); } td.lane-ai { box-shadow: inset 5px 0 0 var(--ai); }
+td.lane-ok { box-shadow: inset 5px 0 0 var(--ok); } td.lane-mute { box-shadow: inset 5px 0 0 var(--mute-line); }
 .pickc .pick { width: 18px; height: 18px; vertical-align: middle; margin: 0 6px 0 0; accent-color: var(--accent); cursor: pointer; }
 .bulk-n { color: var(--fg2); }
 .bulk-l { color: var(--fg3); font-size: .93em; }
@@ -851,7 +854,12 @@ async function doPrepare(btn, client) {
       if (client) { S.client = client; S.chip = ""; S.one = true; S.find = ""; S.src = ""; }
       await go("dapji");
       const pg = S.pgInfo || {};
-      if (pg.todo) items.push(`결제대행사 이름만 찍힌 건 ${pg.todo}건 — 위의 '대행사 조회 ${pg.todo}건'을 누르면 실제 가게 · 상품을 찾아 메모에 붙입니다`);
+      const autoKeys = pgAutoKeys(client);
+      if (autoKeys.length) {                            // 카드가 등록된 대행사 건(보안문자 없는 곳)은 저절로 조회
+        items.push(`카드가 등록된 결제대행사 건 ${autoKeys.length}건을 저절로 조회합니다(창이 잠깐 뜹니다)`);
+        setTimeout(() => pgReviewStart(autoKeys, true), 0);
+      }
+      if (pg.todo > autoKeys.length) items.push(`결제대행사 건 ${pg.todo - autoKeys.length}건은 카드 등록 · 보안문자가 필요합니다(그 건을 열면 단추가 있습니다)`);
       if (pg.asks && pg.asks.length) items.push(`네이버페이 · 카카오페이 · 쿠팡 등 ${pg.asks.length}건은 카드번호로 조회할 수 없어 '대행사 조회 › 수임처에 확인 요청'에서 수임처에 물어봅니다`);
       banner(r.failures && r.failures.length ? "bad" : "info", `${client ? client + " — " : ""}받은 자료 ${r.files}개를 처리했습니다.`, items);
     } catch (e) { banner("bad", e.message); }
@@ -1415,7 +1423,7 @@ function claudeKeyCard(k, c) {
         } catch (e) { banner("bad", e.message); }
       }) });
     const last = k.last ? (k.last.error ? `마지막 자동 묻기: 못 함 — ${k.last.error}`
-      : `마지막 자동 묻기 ${k.last.at}: ${k.last.asked}가지 물어 ${k.last.answered}가지 답 · 모름 ${k.last.unknown}가지 (토큰 입력 ${(k.last.tokens || {}).input || 0} · 출력 ${(k.last.tokens || {}).output || 0})`) : "";
+      : `마지막 자동 묻기 ${k.last.at}: ${k.last.asked}가지 물어 ${k.last.answered}가지 답 · 판단 불가 ${k.last.unknown}가지 (토큰 입력 ${(k.last.tokens || {}).input || 0} · 출력 ${(k.last.tokens || {}).output || 0})`) : "";
     return el("div", { class: "card", style: "border:2px solid var(--accent)" },
       el("h3", { text: "자동으로 묻기 — 켜져 있음" }),
       el("p", { style: "margin:0", text: "'처리하기'를 누르면 처음 보는 가맹점을 클로드에게 바로 묻고 전표 검토에 채웁니다. 따로 할 일은 없습니다." }),
@@ -2974,8 +2982,9 @@ function rowEl(r, idx) {
   const ex = el("input", { type: "checkbox", "aria-label": `${r.vendor} 업로드 제외`, checked: r.exclude,
     onchange: (e) => setField(r, "exclude", e.target.checked) });
   tr.append(
-    el("td", { class: "pickc" }, checkBox(r, idx),
-      el("span", { class: "st st-" + STATE[rowState(r)].tone, title: STATE[rowState(r)].name, text: rowState(r) === "done" ? "✓" : "" })),
+    // 상태(계정 없음 · 추천 검토 · 확정 · 업로드 제외)는 줄 왼쪽 띠 색으로 — 체크 칸과 겹쳐 보이지 않게(2026-12-14 사용자)
+    el("td", { class: "pickc lane-" + STATE[rowState(r)].tone, title: STATE[rowState(r)].name }, checkBox(r, idx),
+      el("span", { class: "sr", text: STATE[rowState(r)].name })),
     el("td", { class: "num", style: "color:var(--fg2)", text: (r.date || "").slice(5) }),
     S.client ? null : el("td", { class: "cli", style: "font-size:.9em;color:var(--fg2)", text: r.client }),
     el("td", { class: "vend", text: r.vendor }),
@@ -2997,7 +3006,7 @@ function detailPane() {
   const seg = S.hasType ? el("div", { class: "seg", role: "group", "aria-label": "확정 유형" },
     S.types.map((t) => el("button", { type: "button", "aria-pressed": String(ty === t), "data-t": t,
       onclick: () => { ty = t; for (const b of seg.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.t === t)); } }, t))) : null;
-  const all = same.length ? el("input", { id: "d-all", type: "checkbox", checked: true }) : null;
+  const all = same.length ? el("input", { id: "d-all", type: "checkbox", checked: false }) : null;   // 같은 거래처 모두 적용은 직접 체크할 때만(2026-12-14 사용자)
   const memo = el("textarea", { id: "d-memo", rows: 2 }, r.memo);
   const ex = el("input", { id: "d-ex", type: "checkbox", checked: r.exclude, onchange: (e) => { acct.disabled = e.target.checked; } });
   box.append(...[
@@ -3077,28 +3086,26 @@ function pgBox(r) {
   if (g) {
     const running = !!p.running;
     const st = g.status && g.status !== "대기" ? el("span", { class: PGCLS[g.status] || "badge b-mute", text: g.status }) : null;
+    // 짧게: '결제대행사(○○) 건' + 단추 하나. 카드가 있으면 처리하기 뒤에 저절로 조회한다(보안문자 없는 곳) — 2026-12-14 사용자
     const btn = !p.ready ? null : g.cards
-      ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: running ? "조회하는 중…" : (g.status && g.status !== "대기" ? "다시 조회" : "이 건 대행사 조회"),
+      ? el("button", { class: "btn btn-sec btn-sm", type: "button",
+        text: running ? "조회하는 중…" : g.auto ? (g.status && g.status !== "대기" ? "다시 조회" : "조회") : "조회(보안문자만 입력)",
         disabled: running, onclick: () => pgReviewStart([r.key]) })
       : el("button", { class: "btn btn-sec btn-sm", type: "button", text: "카드 등록하고 조회", disabled: running,
         onclick: () => cardsDialog({ name: r.client }, async (n) => { if (n) pgReviewStart([r.key]); else await pgRefresh(); }) });
     return box("",
-      el("span", {}, el("strong", { text: `결제대행사(${g.site}) 건` }), " — 카드번호 + 결제일 + 금액으로 대행사 조회 화면에서 실제 가게 · 상품을 찾을 수 있습니다.",
-        g.auto ? "" : " 새 창에서 보안문자는 직접 풀어 주세요."),
-      st || g.note ? el("span", { style: "display:flex;gap:6px;align-items:center" }, st, g.note ? el("span", { class: "note", text: g.note }) : null) : null,
-      !p.ready ? el("span", { class: "note", text: "이 PC 에는 조회 도구가 없습니다 — 아드님께 알려 주세요." })
-        : !g.cards ? el("span", { class: "note", text: `${r.client}에 등록된 사업용 카드가 없습니다.` }) : null,
-      btn ? el("span", {}, btn) : null);
+      el("span", { style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center" }, el("strong", { text: `결제대행사(${g.site}) 건` }), st, btn),
+      g.note ? el("span", { class: "note", text: g.note }) : null,
+      !p.ready ? el("span", { class: "note", text: "이 PC 에는 조회 도구가 없습니다. 아드님께 알려 주세요." }) : null);
   }
   const m = (p.manual || {})[r.key];
   if (m) {
+    // 프로그램이 칸을 채우지 못하는 곳 — 조회 화면으로 이어 주기만(사람이 직접)
     return box("",
-      el("span", {}, el("strong", { text: `결제대행사(${m.site}) 건` }), m.approval
-        ? " — 승인번호가 꼭 필요한 곳입니다. 카드사 이용내역을 '대행사 조회 › 파일로 한꺼번에'에 넣거나 '한 건 조회'에 승인번호를 넣으면 프로그램이 칸을 채웁니다. 화면을 열어 직접 찾아도 됩니다."
-        : " — 조회 화면은 있지만 프로그램이 칸을 채우지 못하는 곳입니다. 화면을 열어 직접 찾아 주세요."),
-      m.inputs.length ? el("span", { class: "note", text: "넣을 것: " + m.inputs.join(" / ") }) : null,
-      el("span", {}, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "조회 화면 열기 ↗",
-        onclick: async () => { try { await api("/api/pg-open-site", { site: m.site }); } catch (e) { banner("bad", e.message); } } })));
+      el("span", { style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center" }, el("strong", { text: `결제대행사(${m.site}) 건` }),
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "조회 화면 열기 ↗",
+          onclick: async () => { try { await api("/api/pg-open-site", { site: m.site }); } catch (e) { banner("bad", e.message); } } })),
+      el("span", { class: "note", text: (m.approval ? "승인번호가 필요합니다. " : "") + (m.inputs.length ? "넣을 것: " + m.inputs.join(" / ") : "") }));
   }
   const ans = (p.answers || {})[r.key];
   if (ans) {
@@ -3107,7 +3114,7 @@ function pgBox(r) {
   }
   if (S.pgAsk && S.pgAsk.has(r.key)) {
     return box("",
-      el("span", {}, el("strong", { text: "간편결제 건" }), " — 네이버페이 · 카카오페이 · 쿠팡 등은 카드번호로 조회할 수 없습니다. 실제 판매자 · 상품은 수임처 대표의 앱 주문내역에만 있어 수임처에 물어봅니다."),
+      el("span", {}, el("strong", { text: "간편결제 건" }), el("span", { class: "note", text: " 카드번호로 조회할 수 없어 수임처에 물어봅니다." })),
       S.one && S.client ? askInline(r) : el("span", {}, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "수임처에 확인 요청 →",
         onclick: async () => { await saveNow(); S.pgTab = "ask"; go("pg"); } })));
   }
@@ -3166,11 +3173,18 @@ function pgStartDialog() {
       el("button", { class: "btn btn-sec", type: "button", text: "대행사 조회 화면으로", onclick: async () => { v.remove(); await saveNow(); S.pgTab = "sheet"; go("pg"); } }),
       startBtn));
 }
-async function pgReviewStart(keys) {
+function pgAutoKeys(client) {
+  // 저절로 조회할 건 — 보안문자 없는 대행사(auto) · 그 수임처에 카드가 있고 · 아직 조회하지 않은 건(이 수임처만 처리했으면 그 수임처만)
+  const p = S.pgInfo || {};
+  if (!p.ready || p.running) return [];
+  return Object.entries(p.rows || {}).filter(([, g]) => g.auto && g.cards && (!g.status || g.status === "대기")
+    && (!client || g.client === client)).map(([k]) => k);
+}
+async function pgReviewStart(keys, quiet) {
   await saveNow();                                  // 조회가 메모를 붙이기 전에 고친 칸부터 저장
   try {
     const r = await api("/api/pg-start", keys ? { keys } : {});
-    banner("info", keys ? "이 건을 대행사 조회 화면에서 찾습니다. 새로 뜬 창에서 보안문자가 나오면 풀어 주세요."
+    if (!quiet) banner("info", keys ? "카드번호 · 결제일 · 금액은 프로그램이 채웁니다. 새로 뜬 창에 보안문자가 나오면 그것만 입력하세요. 이어서 찾습니다."
       : `${r.count}건을 금액 큰 순으로 조회합니다. 새로 뜬 창에서 보안문자가 나오면 풀어 주세요. 그동안 다른 건을 계속 보셔도 됩니다.`);
   } catch (e) { banner("bad", e.message); return; }
   await pgRefresh();

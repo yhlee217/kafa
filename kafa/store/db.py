@@ -370,7 +370,7 @@ class VoucherStore:
         처리했는지가 이번 달 미추천 해소의 가장 강한 근거다. 스킵·계정 미정 행은 제외.
         exclude_source: 지금 처리 중인 파일을 제외(재처리 시 자기 자신 참조 방지).
 
-        Claude 가 추정한 행(근거 `AI(Claude) 추정`)은 뺀다 — 이번 달의 추정이 다음 달엔
+        Claude 가 추정한 행(근거 `AI 추정` · 예전 `AI(Claude) 추정`)은 뺀다 — 이번 달의 추정이 다음 달엔
         '같은 가맹점 이력'으로 둔갑해 더 높은 신뢰도로 되돌아오면 안 된다. 같은 특징이면 같은
         답이 다시 적용되므로(AI 로 표시된 채) 빼도 결과는 같고, 표시만 정직해진다.
 
@@ -379,7 +379,8 @@ class VoucherStore:
         """
         sql = ("SELECT 거래처, 사업자번호, 차변계정코드, 업태, 종목, client_id, 확정출처 FROM vouchers "
                "WHERE 차변계정코드 IS NOT NULL AND skipped=0 "
-               "AND COALESCE(추천근거,'') NOT LIKE 'AI(Claude) 추정%'")
+               "AND COALESCE(추천근거,'') NOT LIKE 'AI(Claude) 추정%' "
+               "AND COALESCE(추천근거,'') NOT LIKE 'AI 추정%'")
         params: list = []
         if client_id is not None:
             sql += " AND client_id=?"

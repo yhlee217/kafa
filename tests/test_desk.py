@@ -103,7 +103,7 @@ def test_claude_answer_text_fills_the_sheet(base):
     assert not (base / CLAUDE / "클로드_답.txt").exists()                     # _반영됨 으로
     _, _, _, rows = _sheet(base)
     printing = next(r for r in rows if r["거래처"] == "가나다인쇄소")
-    assert printing["확정 계정"] == "(판)도서인쇄비" and printing["근거"].startswith("AI(Claude)")
+    assert printing["확정 계정"] == "(판)도서인쇄비" and printing["근거"].startswith("AI 추정")
     assert rep.ai_filled == 1 and rep.questions == 1                          # 약국만 남음
 
 

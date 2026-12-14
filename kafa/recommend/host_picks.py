@@ -38,8 +38,25 @@ EXAM_KEY = "exam_key.json"           # 정답 — _ai 밖(<결과폴더>/_exam/)
 KEY_DIR = "_exam"                    # Cowork 에 _ai 폴더만 연결하면 정답은 보이지 않는다
 EXAM_REPORT = "exam_report.txt"
 
-BASIS_PREFIX = "AI(Claude) 추정: "
-HINT_PREFIX = "AI(Claude) 메모: "     # 적용하지 않은 답(모름·낮은 확신) — 담당자 참고용
+BASIS_PREFIX = "AI 추정: "            # 2026-12-14 사용자: '(Claude)'는 빼고
+HINT_UNKNOWN = "판단 불가"            # 클로드가 판단하지 못한 행(code null) — 담당자가 직접 고른다
+HINT_LOW = "추정 불가"                # 답은 했지만 확신이 낮아 적용하지 않은 행
+LEGACY_BASIS = ("AI(Claude) 추정: ",)  # 예전 전표 검토 · 처리 이력의 근거
+LEGACY_HINT = ("AI(Claude) 메모: ",)
+HINT_PREFIX = HINT_UNKNOWN            # (옛 이름 — is_hint 를 쓴다)
+from kafa.recommend.explain import plain  # noqa: E402
+
+
+def is_ai_basis(basis: str) -> bool:
+    """근거가 클로드 추정인가(예전 표기 포함)."""
+    s = str(basis or "")
+    return s.startswith(BASIS_PREFIX) or s.startswith(LEGACY_BASIS)
+
+
+def is_hint(basis: str) -> bool:
+    """근거가 적용하지 않은 클로드 답(판단 불가 · 추정 불가)인가(예전 표기 포함)."""
+    s = str(basis or "")
+    return s.startswith((HINT_UNKNOWN, HINT_LOW) + LEGACY_HINT)
 FEATURE_KEYS = ("업태", "종목", "품명", "유형")
 _UNKNOWN = {"", "모름", "unknown", "none", "null", "-"}
 _MARKER = re.compile(r"^[\(\[]\s*(제|판|도|관|분)\s*[\)\]]")
@@ -250,7 +267,7 @@ class MergeResult:
     archived: Path | None = None      # 처리한 답지를 옮겨 둔 곳
 
     def line(self) -> str:
-        s = f"Claude 답 반영: 계정 {self.accepted}건 · 모름 {self.unknown}건"
+        s = f"Claude 답 반영: 계정 {self.accepted}건 · 판단 불가 {self.unknown}건"
         if self.rejected:
             s += f" · 받지 않음 {len(self.rejected)}건"
         return s
@@ -335,12 +352,12 @@ class HostPickRecommender(Recommender):
 
     def _hint(self, p: dict) -> str:
         """적용하지 않은 답을 담당자가 볼 수 있게 한 줄로(미해소 행의 근거 칸)."""
-        why = p.get("why") or ""
+        why = plain(p.get("why") or "")
         if p.get("code") is None:
-            return HINT_PREFIX + "모름" + (f" — {why}" if why else "")
+            return HINT_UNKNOWN + (f": {why}" if why else "")
         conf = float(p.get("confidence") or 0)
-        return (HINT_PREFIX + f"{p.get('name') or p.get('code')} (확신 {conf:.1f} — 적용 안 함)"
-                + (f" — {why}" if why else ""))
+        return (HINT_LOW + f": {p.get('name') or p.get('code')}(으)로 보았지만 확신이 낮아({conf:.1f}) 적용하지 않았습니다"
+                + (f". {why}" if why else ""))
 
     def recommend_for(self, row: InputRow) -> Recommendation:
         rec = (self.primary.recommend_for(row) if self.primary is not None
@@ -356,7 +373,7 @@ class HostPickRecommender(Recommender):
         self.applied += 1
         conf = min(float(p.get("confidence") or 0), self.cap)
         why = p.get("why") or f"{p.get('업태', '')}/{p.get('종목', '')}"
-        return Recommendation(int(p["code"]), round(conf, 3), BASIS_PREFIX + why,
+        return Recommendation(int(p["code"]), round(conf, 3), BASIS_PREFIX + plain(why),
                               resolved=True)
 
 
@@ -415,7 +432,7 @@ class QuestionSet:
         return [
             f"미해소 {self.unresolved_rows}건 중",
             f"  새로 물을 것 {len(self.questions)}가지 ({self.new_rows}건)",
-            f"  이미 물었지만 '모름'·낮은 확신 {self.asked_rows}건",
+            f"  이미 물었지만 판단 불가·낮은 확신 {self.asked_rows}건",
             f"  업태·종목·품명이 비어 물을 거리 없음 {self.no_info_rows}건",
             f"  결제대행사 {self.agent_rows}건 (kafa-lookup 되찾기로)",
         ]
@@ -504,7 +521,7 @@ class ExamScore:
     def render(self) -> str:
         out = [
             "Claude 추천 시험 — 처리된 행(정답 있음)으로 잰 정확도",
-            f"문제 {self.questions}가지 · 답함 {self.answered} · 모름 {self.unknown}"
+            f"문제 {self.questions}가지 · 답함 {self.answered} · 판단 불가 {self.unknown}"
             + (f" · 받지 않음 {len(self.rejected)}" if self.rejected else ""),
             "",
             f"정답(최빈 계정과 같음)        {self.exact}/{self.answered} ({self.rate(self.exact)})",
