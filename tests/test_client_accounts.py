@@ -146,7 +146,7 @@ def test_client_detail_import_add_reset_rename_remove(tmp_path):
     ca.add_custom("고객가", "촬영비", 810)
     a.remove_client(ctx, "고객가")                                       # 수임처 삭제 — 계정표도 휴지통 yaml 로
     assert ca.load("고객가") is None
-    kept = next((b / "_내부" / "휴지통" / "수임처").glob("*.yaml")).read_text(encoding="utf-8")
+    kept = next((b / "_내부" / "휴지통" / "수임처묶음").glob("*/기록.yaml")).read_text(encoding="utf-8")
     assert "촬영비" in kept
 
 
