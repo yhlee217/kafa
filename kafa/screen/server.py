@@ -294,8 +294,14 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
 
 
 def _only(client) -> list | None:
+    """화면이 보낸 수임처 이름 → 받은자료 폴더 이름(이름에 / : ? 같은 글자가 있으면 폴더 이름이 다르다).
+    전표 검토의 수임처 칸과 파일 경로는 폴더 이름이라 그 둘로 맞춘다."""
+    from kafa.screen.actions import _client_dir_name
     name = str(client or "").strip()
-    return [name] if name else None
+    if not name:
+        return None
+    folder = _client_dir_name(name)
+    return sorted({name, folder})
 
 
 def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict:
@@ -312,7 +318,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             first = rep
             rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)   # 답을 반영해 전표 검토를 다시 만든다
             rep.kept = max(rep.kept, first.kept)
-    return {"ok": not rep.failures, "client": only[0] if only else "", "files": rep.files, "rows": rep.rows,
+    return {"ok": not rep.failures, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
             "failures": [{"file": k, "why": str(v)} for k, v in rep.failures.items()]}
@@ -332,7 +338,7 @@ def run_finish(ctx: Ctx, client: str = "") -> dict:
                 "errors": [{"key": f"{p['file']}#{p['row']}", "field": p["field"], "message": p["message"]}
                            for p in e.problems]}
     res = rep.result
-    return {"ok": res.ok, "client": only[0] if only else "", "answered": rep.answered, "excluded": rep.excluded,
+    return {"ok": res.ok, "client": str(client or "").strip(), "answered": rep.answered, "excluded": rep.excluded,
             "outcomes": [{"client": o.client, "period": o.period, "written": o.written,
                           "skipped": o.skipped, "dup": o.dup, "integrity": str(o.integrity)}
                          for o in res.outcomes],

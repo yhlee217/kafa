@@ -76,6 +76,19 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
         usage = db.account_usage()
     finally:
         db.close()
+    if clients:                  # 수임처 하나만 처리 — 다른 수임처의 아직 답을 받지 않은 질문은 남긴다(답이 버려지지 않게)
+        import json
+
+        from kafa.recommend.host_picks import QUESTIONS, ai_dir
+        try:
+            old = json.loads((ai_dir(out_dir) / QUESTIONS).read_text(encoding="utf-8")).get("questions") or []
+        except (OSError, ValueError):
+            old = []
+        picks_now = load_picks(out_dir)
+        for q in old:
+            qid = q.get("id") if isinstance(q, dict) else None
+            if qid and qid not in qs.questions and qid not in picks_now:
+                qs.questions[qid] = q
     res.questions = qs
     res.path = write_questions(out_dir, qs.questions,
                                account_catalog(usage, config_dir=config_dir))

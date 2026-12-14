@@ -392,6 +392,16 @@ def read_sheet(path: Path) -> list[dict]:
     return out
 
 
+def _day(v) -> str:
+    """거래일자 칸 — 엑셀에서 날짜로 바뀌었어도 'YYYY-MM-DD' 글자로(옛 .xls 는 날짜 일련번호로 읽힌다)."""
+    import datetime as _dt
+    if isinstance(v, (_dt.datetime, _dt.date)):
+        return v.strftime("%Y-%m-%d")
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and 20000 < v < 80000:
+        return (_dt.date(1899, 12, 30) + _dt.timedelta(days=int(v))).isoformat()
+    return _txt(v)
+
+
 def read_sheet_rows(path: Path) -> list[SheetRow]:
     """전표 검토 → 칸을 모두 살린 SheetRow — 수임처 하나만 다시 쓸 때 다른 수임처 행을 그대로 옮겨 적으려고."""
     cells = _cells(path)
@@ -401,7 +411,9 @@ def read_sheet_rows(path: Path) -> list[SheetRow]:
 
     def get(row, name):
         i = head.get(name)
-        return _txt(row[i]) if i is not None and i < len(row) else ""
+        if i is None or i >= len(row):
+            return ""
+        return _day(row[i]) if name == "거래일자" else _txt(row[i])
 
     out = []
     for row in cells[1:]:
@@ -418,6 +430,13 @@ def read_sheet_rows(path: Path) -> list[SheetRow]:
                             conf=get(row, "확신"), chosen=get(row, "확정 계정"), exclude=get(row, "올리지 않음"),
                             memo=get(row, "메모"), file=f, row=ri, type_chosen=get(row, "확정 유형")))
     return out
+
+
+def _of(r, only: set) -> bool:
+    """전표 검토 행이 그 수임처 것인가 — 수임처 칸(이름) 또는 파일 경로의 폴더(받은자료 폴더 이름)로."""
+    client = r.client if isinstance(r, SheetRow) else r.get("client")
+    file = r.file if isinstance(r, SheetRow) else r.get("file") or ""
+    return client in only or str(file).split("/")[0] in only
 
 
 def _usage(paths: Paths) -> dict:
@@ -629,7 +648,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
         rep.kept = _keep_father_edits(rows, read_sheet(old))
     mine = len(rows)
     if only and old is not None:                    # 다른 수임처 행은 그대로(고친 칸까지)
-        rows += [r for r in read_sheet_rows(old) if r.client not in only
+        rows += [r for r in read_sheet_rows(old) if not _of(r, only)
                  and (paths.inbox / r.file).exists()]   # 받은 파일이 아직 있는 행만(업로드본을 만들어 보관한 것은 뺀다)
     rows.sort(key=lambda r: (r.client, r.date, r.vendor, r.row))
     rep.sheet = write_sheet(paths.sheet, rows, sheet_accounts(config_dir, _usage(paths), {r.client for r in rows}))
@@ -647,7 +666,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
             pass
     refs.sort(key=lambda r: (r["client"], r["date"], r["vendor"]))
     ref_path.write_text(json.dumps({"rows": refs}, ensure_ascii=False), encoding="utf-8")
-    counted = [r for r in rows if not only or r.client in only]   # 이번에 처리한 수임처 몫만 센다
+    counted = [r for r in rows if not only or _of(r, only)]   # 이번에 처리한 수임처 몫만 센다
     rep.rows = mine if only else len(rows)
     rep.unresolved = sum(1 for r in counted if not r.chosen and not r.exclude)
     rep.ai_filled = sum(1 for r in counted if r.basis.startswith(BASIS_PREFIX))
@@ -755,9 +774,12 @@ def finish(base=None, *, config_dir: str | None = None, clients=None) -> FinishR
     only = set(clients) if clients else None
     rows_now = read_sheet(sheet)
     if only:
-        rows_now = [r for r in rows_now if r.get("client") in only]
-        if not rows_now:
-            raise DeskError(f"전표 검토에 {', '.join(sorted(only))} 건이 없습니다. 먼저 '처리하기'를 눌러 주세요.")
+        from kafa.pipeline.runner import list_inbox
+        rows_now = [r for r in rows_now if _of(r, only)]
+        if not list_inbox(paths.inbox, paths.internal, only):
+            # 받은 파일이 없는데 전표 검토에 행이 있으면(이름이 폴더와 다르거나 파일을 옮겼다) — 행을 꺼내지 않고 멈춘다
+            raise DeskError(f"{', '.join(sorted(only))} 의 받은 자료 파일이 없습니다. '자료 넣기'에서 파일을 넣고 '처리하기'를 눌러 주세요."
+                            + (" (전표 검토의 그 수임처 건은 그대로 두었습니다.)" if rows_now else ""))
     answers = _answers_from_sheet(rows_now, config_dir)
     rep = FinishReport(answered=sum(1 for a in answers.values() if a["name"]),
                        excluded=sum(1 for a in answers.values() if a["exclude"]))
@@ -796,7 +818,7 @@ def finish(base=None, *, config_dir: str | None = None, clients=None) -> FinishR
         done = paths.sheets / DONE
         done.mkdir(exist_ok=True)
         full = read_sheet_rows(sheet) if only else []
-        rest = [r for r in full if r.client not in only] if only else []
+        rest = [r for r in full if not _of(r, only)] if only else []
         if not rest:                               # 전부(또는 남은 수임처가 없다) — 전표 검토를 통째로 _반영됨 으로
             rep.archived = done / f"전표검토_{_stamp()}{sheet.suffix}"
             try:
@@ -805,7 +827,7 @@ def finish(base=None, *, config_dir: str | None = None, clients=None) -> FinishR
                 rep.archived = None                # 엑셀에서 열려 있다 — 다음 '처리하기' 가 새로 만든다
         else:                                      # 이 수임처 행만 꺼내 따로 남기고, 다른 수임처 행은 전표 검토에 그대로
             usage = _usage(paths)
-            gone = [r for r in full if r.client in only]
+            gone = [r for r in full if _of(r, only)]
             tag = "_".join(sorted(only))[:40]
             rep.archived = write_sheet(done / f"전표검토_{_stamp()}_{tag}.xlsx", gone,
                                        sheet_accounts(config_dir, usage, {r.client for r in gone}))
