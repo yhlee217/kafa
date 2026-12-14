@@ -223,7 +223,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .big-in { padding: 9px 12px; border: 2px solid var(--accent); border-radius: 10px; background: var(--white); font-size: 1em; }
 /* 확정 계정 찾기 목록 — 숫자는 코드 앞자리, 글자는 이름 일부 */
-.acpop { position: fixed; z-index: 30; max-height: 262px; overflow-y: auto; background: var(--white); border: 1px solid var(--input);
+.acpop { position: fixed; z-index: 50; max-height: 262px; overflow-y: auto; background: var(--white); border: 1px solid var(--input);
   border-radius: 8px; box-shadow: 0 6px 18px rgba(31, 42, 38, .16); font-size: 13.5px; line-height: 1.35; padding: 2px 0; }
 .acpop[hidden] { display: none; }
 .acpop .ao { display: flex; align-items: baseline; gap: 10px; padding: 5px 10px; border-bottom: 1px solid var(--line2); cursor: pointer; white-space: nowrap; }
@@ -248,7 +248,7 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .banner { margin: 0 28px; padding: 12px 16px; border-radius: 10px; border: 1px solid var(--bad-line); background: var(--bad-bg); color: #6b1a12; }
 .banner.info { border-color: var(--ok-line); background: var(--ok-bg); color: #134a2c; }
 .banner ul { margin: 6px 0 0; padding-left: 1.2em; }
-.veil { position: fixed; inset: 0; background: rgba(31, 42, 38, .38); display: flex; align-items: center; justify-content: center; padding: 24px; z-index: 10; }
+.veil { position: fixed; inset: 0; background: rgba(31, 42, 38, .38); display: flex; align-items: center; justify-content: center; padding: 24px; z-index: 40; }
 .box { background: var(--panel); border-radius: 16px; border: 1px solid var(--line); max-width: 640px; width: 100%; padding: 26px; display: flex; flex-direction: column; gap: 14px; max-height: 90vh; overflow: auto; }
 .box h2 { margin: 0; font-size: 1.25em; font-weight: 700; letter-spacing: -0.02em; }
 .box p { margin: 0; }
@@ -338,6 +338,30 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .detail.one .big-in { font-size: 1.15em; min-height: 48px; }
 .detail.one .seg button { min-height: 46px; font-size: 1.05em; }
 .detail.one .same { background: var(--accent-bg); border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; color: var(--accent-dk) !important; font-weight: 600 !important; }
+
+/* 신고 달력 */
+.dl-card { cursor: pointer; }
+.dl-card:hover { border-color: var(--accent); }
+.dl-card h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cal-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cal-h h2 { margin: 0; flex: 1; text-align: center; }
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-w { text-align: center; font-size: .88em; font-weight: 600; color: var(--fg3); padding: 4px 0; }
+.cal-w.sun, .cal-d.sun .n { color: var(--bad); }
+.cal-w.sat, .cal-d.sat .n { color: #1f4fa8; }
+.cal-veil .box { max-height: 94vh; overflow: auto; }
+.home-top .dl-card { grid-column: span 2; }
+@media (max-width: 900px) { .home-top .dl-card { grid-column: auto; } }
+.cal-d { min-height: 66px; border: 1px solid var(--line2); border-radius: 10px; background: var(--white); padding: 6px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cal-d.off { background: transparent; border-color: transparent; }
+.cal-d.today { border: 2px solid var(--accent); }
+.cal-d .n { font-size: .9em; font-weight: 600; }
+.cal-i { font-size: .76em; line-height: 1.3; border-radius: 6px; padding: 2px 5px; border: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-i.b-bad { background: var(--bad-bg); color: var(--bad); border-color: var(--bad-line); }
+.cal-i.b-warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-line); }
+.cal-i.b-ai { background: var(--ai-bg); color: var(--ai); border-color: var(--ai-line); }
+.cal-i.past { background: var(--panel); color: var(--fg3); }
+.cal-list { display: flex; flex-direction: column; gap: 6px; max-height: 20vh; overflow: auto; }
 
 /* 수임처 작업 — 그 달 4칸 */
 .work-g { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
@@ -882,7 +906,11 @@ async function viewHome() {
     smallBtn("보낼 글 만들기", () => { S.pgTab = "ask"; go("pg"); })));
   if (ov.questions) cards.push(batch("처음 보는 가맹점", `클로드에게 물을 것 ${ov.questions}가지`,
     ov.claude_auto ? "처리하기 때 저절로 묻습니다" : "자동 묻기를 켜면 처리하기 때 저절로 묻습니다", smallBtn("클로드 설정", () => go("claude"))));
-  const deadlines = el("section", { class: "card todo-side" }, el("h3", { text: "다가오는 신고" }), ...deadlineRows(d.deadlines.slice(0, 4)),
+  const deadlines = el("section", { class: "card todo-side dl-card", role: "button", tabindex: "0", title: "누르면 달력으로 봅니다",
+      onclick: (e) => { if (!e.target.closest("button")) calendarDialog("", d.vat); },
+      onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); calendarDialog("", d.vat); } } },
+    el("h3", {}, "다가오는 신고", el("button", { class: "btn btn-sec btn-sm", type: "button", text: "달력으로 보기", onclick: () => calendarDialog("", d.vat) })),
+    ...deadlineRows(d.deadlines.slice(0, 4), true),
     el("p", { class: "note", style: "margin:0;font-size:.85em", text: "일반 기한입니다. 공휴일 · 연장 · 수임처별 결산월은 반영하지 않았습니다." }));
   const done = d.clients.filter((c) => c.stage === "done").length;
   const boardHead = el("div", { class: "board-h" }, el("h2", { text: `${ym(d.period)} 수임처` }),
@@ -1012,7 +1040,7 @@ function todoList(ov, d) {
   return [["급한 것", urgent.filter((x) => !dl.includes(x))], ["처리하기", prep], ["전표 검토", review], ["위하고에 올리기", upload],
     ["자료 넣기", intake], ["부가세 신고 준비", vatItems], ["신고", dl], ["설정", setup]];
 }
-function deadlineRows(list) {
+function deadlineRows(list, short) {
   if (!list.length) return [el("p", { class: "note", style: "margin:0", text: "가까운 기한이 없습니다." })];
   return list.map((x) => {
     const dt = new Date(x.date + "T00:00:00");
@@ -1020,8 +1048,58 @@ function deadlineRows(list) {
       el("span", { class: "badge " + (x.days <= 3 ? "b-bad" : x.days <= 7 ? "b-warn" : "b-mute"), text: x.days === 0 ? "오늘" : `D-${x.days}` }),
       el("span", { class: "num", style: "color:var(--fg2)", text: `${x.date.slice(5)}(${WEEK[dt.getDay()]})` }),
       el("span", { style: "flex:1;min-width:0" }, x.name, x.moved ? el("span", { class: "note", text: " · 주말이라 미룸" }) : null,
-        x.note ? el("span", { class: "note", style: "display:block;font-size:.85em", text: x.note }) : null));
+        x.note && !short ? el("span", { class: "note", style: "display:block;font-size:.85em", text: x.note }) : null));   // 홈에선 짧게(자세한 것은 달력)
   });
+}
+async function calendarDialog(month, vat) {
+  // 신고 · 납부 기한 달력 — 한 달씩(앞 · 뒤 달로 넘김). 기한은 config/calendar.yaml(주말 · 공휴일이면 다음 날로 미룬 날)
+  let c;
+  try { c = await api("/api/calendar" + (month ? "?month=" + encodeURIComponent(month) : "")); } catch (e) { return banner("bad", e.message); }
+  document.querySelectorAll(".veil.cal-veil").forEach((x) => x.remove());
+  const [y, m] = c.month.split("-").map(Number);
+  const shift = (n) => { const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+  const byDay = {};
+  for (const x of c.deadlines) (byDay[x.date] = byDay[x.date] || []).push(x);
+  const vatBy = {};
+  for (const g of vat || []) vatBy[g.due] = g;
+  const first = new Date(y, m - 1, 1).getDay();
+  const days = new Date(y, m, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < first; i++) cells.push(el("div", { class: "cal-d off", "aria-hidden": "true" }));
+  for (let d = 1; d <= days; d++) {
+    const iso = `${c.month}-${String(d).padStart(2, "0")}`;
+    const wd = (first + d - 1) % 7;
+    const items = byDay[iso] || [];
+    const g = vatBy[iso];
+    cells.push(el("div", { class: "cal-d" + (iso === c.today ? " today" : "") + (wd === 0 ? " sun" : wd === 6 ? " sat" : "") + (items.length ? " has" : ""),
+        "aria-label": `${m}월 ${d}일` + (items.length ? " — " + items.map((x) => x.name).join(", ") : "") },
+      el("span", { class: "n", text: d }),
+      ...items.map((x) => el("span", { class: "cal-i " + (x.days < 0 ? "past" : x.days <= 3 ? "b-bad" : x.days <= 7 ? "b-warn" : "b-ai"),
+        title: [x.name, x.moved ? "주말 · 공휴일이라 미룬 날" : "", x.note].filter(Boolean).join(" — "), text: x.name })),
+      g && g.unfinished ? el("span", { class: "cal-i b-warn", text: `덜 끝난 수임처 ${g.unfinished}곳` }) : null));
+  }
+  const list = c.deadlines.length ? c.deadlines.map((x) => {
+    const dt = new Date(x.date + "T00:00:00");
+    return el("div", { class: "dl-row" },
+      el("span", { class: "badge " + (x.days < 0 ? "b-mute" : x.days <= 3 ? "b-bad" : x.days <= 7 ? "b-warn" : "b-mute"), text: x.days < 0 ? "지남" : x.days === 0 ? "오늘" : `D-${x.days}` }),
+      el("span", { class: "num", style: "color:var(--fg2)", text: `${x.date.slice(5)}(${WEEK[dt.getDay()]})` }),
+      el("span", { style: "flex:1;min-width:0" }, x.name, x.moved ? el("span", { class: "note", text: " · 주말 · 공휴일이라 미룸" }) : null,
+        x.note ? el("span", { class: "note", style: "display:block;font-size:.85em", text: x.note }) : null));
+  }) : [el("p", { class: "note", style: "margin:0", text: "이 달에는 기한이 없습니다." })];
+  const v = veil(
+    el("div", { class: "cal-h" },
+      el("button", { class: "btn btn-sec btn-sm", type: "button", "aria-label": "앞 달", text: "‹", onclick: () => calendarDialog(shift(-1), vat) }),
+      el("h2", { text: `${y}년 ${m}월 신고 · 납부 기한` }),
+      el("button", { class: "btn btn-sec btn-sm", type: "button", "aria-label": "다음 달", text: "›", onclick: () => calendarDialog(shift(1), vat) }),
+      el("button", { class: "btn btn-sec btn-sm", type: "button", text: "이번 달", onclick: () => calendarDialog("", vat) })),
+    el("div", { class: "cal", role: "grid", "aria-label": `${y}년 ${m}월` },
+      ...WEEK.map((w, i) => el("div", { class: "cal-w" + (i === 0 ? " sun" : i === 6 ? " sat" : ""), text: w })), ...cells),
+    el("div", { class: "cal-list" }, ...list),
+    el("p", { class: "note", style: "margin:0;font-size:.85em", text: "일반 기한입니다(config/calendar.yaml). 공휴일 · 연장 · 수임처별 결산월은 반영하지 않았습니다 — 공휴일은 설정에 넣으면 다음 날로 미룹니다." }),
+    el("div", { class: "row" }, el("button", { class: "btn btn-pri", type: "button", text: "닫기", onclick: () => v.remove() })));
+  v.classList.add("cal-veil");
+  v.querySelector(".box").classList.add("wide");
+  v.querySelector(".row .btn-pri").focus();
 }
 function markDialog(period, clients) {
   // 위하고에 올리고 전송한 수임처를 표시 — kafa 는 알 수 없어 직접

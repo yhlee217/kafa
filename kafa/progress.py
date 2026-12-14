@@ -62,6 +62,23 @@ def upcoming(today: date | None = None, *, days: int | None = None, config_dir: 
     return sorted(out, key=lambda x: (x["date"], x["name"]))
 
 
+def month_deadlines(year: int, month: int, today: date | None = None, *, config_dir: str | None = None) -> list[dict]:
+    """그 달의 기한 전부(지난 날 포함) — 달력 보기. 주말 · 공휴일이면 다음 날로 미룬 날, days 는 오늘부터(지났으면 음수)."""
+    today = today or date.today()
+    cfg = _load_calendar(config_dir)
+    holidays = {date.fromisoformat(str(h)) for h in (cfg.get("holidays") or [])}
+    first = date(year, month, 1)
+    last = date(year, month, _cal.monthrange(year, month)[1])
+    out = []
+    for item in cfg.get("deadlines") or []:
+        for due in _candidates(item, first - timedelta(days=10), last):
+            moved = _next_open_day(due, holidays)
+            if first <= moved <= last:
+                out.append({"name": str(item.get("name") or ""), "date": moved.isoformat(), "days": (moved - today).days,
+                            "moved": moved != due, "note": str(item.get("note") or "")})
+    return sorted(out, key=lambda x: (x["date"], x["name"]))
+
+
 # ── 부가세 신고 주기 ──
 
 VAT_CYCLES = ("분기", "반기", "연")

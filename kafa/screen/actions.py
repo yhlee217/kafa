@@ -1792,6 +1792,21 @@ def progress(ctx, period: str = "") -> dict:
             "clients": out, "deadlines": pg.upcoming(config_dir=ctx.config_dir)}
 
 
+def calendar(ctx, month: str = "") -> dict:
+    """달력 보기 — 그 달(YYYY-MM, 없으면 이번 달)의 신고 · 납부 기한(config/calendar.yaml)."""
+    from datetime import date
+
+    from kafa import progress as pg
+    today = date.today()
+    try:
+        y, m = (int(x) for x in str(month or "").split("-")[:2]) if month else (today.year, today.month)
+        date(y, m, 1)
+    except (ValueError, TypeError) as e:
+        raise ActionError("달을 'YYYY-MM' 으로 골라 주세요.") from e
+    return {"month": f"{y:04d}-{m:02d}", "today": today.isoformat(),
+            "deadlines": pg.month_deadlines(y, m, today, config_dir=ctx.config_dir)}
+
+
 def progress_mark(ctx, client: str, period: str, on: bool) -> dict:
     """'위하고에 올림' 표시 — kafa 는 위하고에 올렸는지 알 수 없어 담당자가 표시한다."""
     from kafa import progress as pg
