@@ -50,3 +50,23 @@ def explain(row: ClassifiedRow) -> str:
     if row.추천근거:
         parts.append(row.추천근거)
     return " · ".join(parts)
+
+
+def plain(text: str) -> str:
+    """근거 · 설명 문장에서 줄표(—)를 뺀다(2026-12-14 사용자: 설명에 — 를 쓰지 말자). ' — ' 는 쉼표로."""
+    import re
+    s = str(text or "")
+    s = re.sub(r"\s*—\s*", ", ", s)
+    return re.sub(r"(,\s*){2,}", ", ", s).strip(" ,")
+
+
+def tidy_basis(text: str) -> str:
+    """예전 전표 검토의 근거를 지금 표기로(화면에 보일 때) — 'AI(Claude) 추정' → 'AI 추정', 'AI(Claude) 메모: 모름' → '판단 불가',
+    그 밖의 'AI(Claude) 메모' → '추정 불가', 줄표(—) 빼기."""
+    import re
+    s = str(text or "")
+    s = s.replace("AI(Claude) 추정: ", "AI 추정: ")
+    s = re.sub(r"AI\(Claude\) 메모: 모름(\s*—\s*)?", lambda m: "판단 불가" + (": " if m.group(1) else ""), s)
+    s = s.replace("AI(Claude) 메모: ", "추정 불가: ")
+    return plain(s)
+

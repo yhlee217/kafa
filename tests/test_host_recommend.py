@@ -37,7 +37,7 @@ def test_pick_applies_allowed_code():
                          allowed_codes={811, 822})
     rec = pr.recommend_for(_row(3))
     assert rec.resolved and rec.account_code == 811
-    assert rec.basis.startswith("AI(Claude) 추정:")
+    assert rec.basis.startswith("AI 추정:")
 
 
 def test_pick_rejects_disallowed_code_falls_back():

@@ -134,7 +134,9 @@ class PickRecommender(Recommender):
             if code in self.allowed:
                 conf = p.get("confidence")
                 conf = float(conf) if conf is not None else 0.9
-                basis = "AI(Claude) 추정: " + str(p.get("rationale") or "").strip()
+                from kafa.recommend.explain import plain
+                from kafa.recommend.host_picks import BASIS_PREFIX
+                basis = BASIS_PREFIX + plain(str(p.get("rationale") or "").strip())
                 return Recommendation(code, round(max(0.0, min(1.0, conf)), 3),
                                       basis, resolved=True)
         if self.fallback is not None:

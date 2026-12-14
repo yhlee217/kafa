@@ -153,3 +153,25 @@ def test_month_deadlines_for_the_calendar(tmp_path):
     assert jan[1]["days"] == 42
     dec = month_deadlines(2026, 12, date(2026, 12, 14), config_dir=str(tmp_path))
     assert dec[0]["date"] == "2026-12-10" and dec[0]["days"] < 0   # 지난 기한도 보인다
+
+
+def test_holidays_with_names_move_deadlines_and_show_on_the_calendar(tmp_path):
+    from datetime import date
+
+    from kafa.progress import month_deadlines, month_holidays
+    (tmp_path / "calendar.yaml").write_text(
+        "deadlines:\n  - {name: 원천세, monthly: 10}\n"
+        "holidays:\n  - {date: '2027-10-11', name: 대체공휴일(한글날)}\n  - '2027-05-03'\n  - {date: 잘못, name: x}\n",
+        encoding="utf-8")
+    oct_ = month_deadlines(2027, 10, date(2026, 12, 14), config_dir=str(tmp_path))
+    assert oct_[0]["date"] == "2027-10-12" and oct_[0]["moved"]          # 10/10 일 → 10/11 대체공휴일 → 10/12
+    days, known = month_holidays(2027, 10, config_dir=str(tmp_path))
+    assert days == [{"date": "2027-10-11", "name": "대체공휴일(한글날)"}] and known
+    assert month_holidays(2027, 5, config_dir=str(tmp_path))[0] == [{"date": "2027-05-03", "name": "공휴일"}]
+    assert month_holidays(2028, 1, config_dir=str(tmp_path)) == ([], False)
+
+
+def test_default_calendar_has_next_years_holidays():
+    from kafa.progress import month_holidays
+    days, known = month_holidays(2027, 2)
+    assert known and "2027-02-09" in {d["date"] for d in days}          # 설날 대체공휴일

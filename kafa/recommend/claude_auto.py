@@ -139,7 +139,7 @@ class AutoResult:
     answers: list = field(default_factory=list)
 
     def line(self) -> str:
-        s = f"클로드(API)에게 {self.asked}가지를 물어 {self.answered}가지 답 · 모름 {self.unknown}가지"
+        s = f"클로드(API)에게 {self.asked}가지를 물어 {self.answered}가지 답 · 판단 불가 {self.unknown}가지"
         if self.errors:
             s += f" · 문제 {len(self.errors)}건({self.errors[0]})"
         return s

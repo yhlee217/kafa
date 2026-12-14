@@ -141,32 +141,43 @@ def test_review_sort_search_confirm_and_bulk(screen):
     p.keyboard.press("Enter")
     assert p.evaluate(f"S.reviewed.has({key!r})")
 
-    # 찾기 → 보이는 건만 업로드 제외 → '업로드 제외' 보기에서 풀기
+    # 일괄은 체크한 건만 — 체크가 없으면 일괄 단추가 없다
+    assert p.locator(".bulk button", has_text="업로드 제외").count() == 0
+    # 찾기 → 머리 칸으로 보이는 건 모두 고르기 → 업로드 제외 → '업로드 제외' 보기에서 골라 풀기
     p.locator("#gfind").fill("다온")
     p.wait_for_function("() => visible().length > 0 && visible().every(r => r.client === '다온인쇄')")
     n = p.evaluate("visible().filter(r => !r.exclude).length")
+    p.get_by_label("보이는 건 모두 고르기").check()
     p.locator(".bulk button", has_text="업로드 제외").click()
     p.locator(".veil .btn-pri").click()
-    assert p.evaluate("visible().every(r => r.exclude)")
+    assert p.evaluate("visible().every(r => r.exclude)") and p.evaluate("S.checked.size") == 0   # 바꾼 뒤 고르기는 풀린다
     expect(p.locator("#save")).to_contain_text("저장됨")
     assert _sheet_cells(screen, "올리지 않음").count("예") == n
     p.locator("button.chip", has_text="업로드 제외").click()
-    p.locator(".bulk button", has_text="풀기").click()
+    p.get_by_label("보이는 건 모두 고르기").check()
+    p.locator(".bulk button", has_text="업로드 제외 풀기").click()
     p.locator(".veil .btn-pri").click()
     expect(p.locator("#save")).to_contain_text("저장됨")
     assert _sheet_cells(screen, "올리지 않음").count("예") == 0
 
-    # 거름 지우기 → 일괄 확정 단추는 'N건 확정'(위하고 · 규칙 분류도 확정하므로 '추천'을 붙이지 않는다) → 계정 바꾸기(보이는 건만)
+    # 거름 지우기 → 두 줄만 체크(Shift 로 사이까지) → 확정 단추는 'N건 확정'('추천'을 붙이지 않는다) → 계정 바꾸기는 고른 건만
     p.locator("button.chip", has_text="전체").click()
     p.locator(".bulk button", has_text="거름 지우기").click()
-    label = p.locator(".bulk button.btn-pri").inner_text()
-    assert label.endswith("건 확정") and "추천" not in label
     p.locator("#gfind").fill("가나")
-    p.wait_for_function("() => visible().length > 0 && visible().every(r => r.client === '가나상사')")
+    p.wait_for_function("() => visible().length > 2 && visible().every(r => r.client === '가나상사')")
+    boxes = p.locator("tbody tr input.pick")
+    boxes.nth(0).check()
+    boxes.nth(2).click(modifiers=["Shift"])
+    picked = p.evaluate("[...S.checked]")
+    assert picked == p.evaluate("visible().slice(0, 3).map(r => r.key)")
+    if p.locator(".bulk button.btn-pri").count():
+        label = p.locator(".bulk button.btn-pri").inner_text()
+        assert label.endswith("건 확정") and "추천" not in label
     p.locator(".bulk button", has_text="계정 바꾸기").click()
     p.locator("#bulk-acct").fill("(판)도서인쇄비")
     p.locator(".veil .btn-pri").click()
-    assert p.evaluate("visible().every(r => r.chosen === '(판)도서인쇄비' && rowState(r) === 'done')")
+    changed = p.evaluate("S.rows.filter(r => r.chosen === '(판)도서인쇄비' && rowState(r) === 'done').map(r => r.key)")
+    assert sorted(changed) == sorted(picked)                                   # 체크한 3건만
 
 
 def test_problem_row_is_marked_and_finish_jumps_to_it(screen):
@@ -1061,3 +1072,22 @@ def test_upcoming_deadlines_open_as_a_calendar(screen):
     expect(p.locator(".veil.cal-veil h2")).to_have_text(title)
     p.locator(".veil.cal-veil").get_by_role("button", name="닫기").click()
     expect(p.locator(".veil")).to_have_count(0)
+    p.evaluate("calendarDialog('2027-02', [])")                               # 공휴일 이름이 날짜 칸에
+    expect(p.locator(".veil.cal-veil .cal-d.sun", has_text="대체공휴일(설날)")).to_have_count(1)
+    p.evaluate("calendarDialog('2030-01', [])")                               # 그 해 공휴일이 설정에 없으면 알린다
+    expect(p.locator(".veil.cal-veil .warnbox")).to_contain_text("2030년 공휴일이 설정에 없습니다")
+
+
+def test_registered_card_rows_are_looked_up_after_processing(screen, monkeypatch):
+    """카드가 등록된 결제대행사 건(보안문자 없는 곳)은 처리하기 뒤에 저절로 조회해 메모에 붙인다."""
+    _fake_lookup(screen, monkeypatch)
+    p = screen.page
+    _open(screen, "home")
+    p.evaluate("api('/api/card-add', { client: '다온인쇄', number: '9410-0000-0000-1111', label: '' })")
+    p.wait_for_timeout(300)
+    p.get_by_role("button", name="모두 처리하기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("저절로 조회", timeout=20000)
+    expect(p.locator("#banner-wrap")).to_contain_text("대행사 조회가 끝났습니다", timeout=20000)
+    assert "[대행사 조회 토스페이먼츠] 합성상점 · 합성상품" in _sheet_cells(screen, "메모")
+    p.locator("tbody tr", has_text="토스페이먼츠").click()
+    expect(p.locator("#pg-box")).to_contain_text("합성상점")

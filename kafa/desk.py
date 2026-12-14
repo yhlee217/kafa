@@ -282,6 +282,7 @@ def _names(config_dir) -> dict[int, str]:
 
 def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow | None:
     """아버님이 볼 행인가 — 계정을 못 정했거나(미해소), 프로그램이 추천했거나, 확인 표시가 있으면."""
+    from kafa.recommend.explain import plain
     from kafa.rules.models import Verdict
     if c.skipped or c.source is None or c.source.raw_index is None:
         return None
@@ -320,7 +321,7 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
     return SheetRow(
         client=client, date=f"{r.연도}-{r.일자}".strip("-"), vendor=vendor,
         total=str(r.합계), 업태=r.업태 or "", 종목=r.종목 or "", 품명=r.품명 or "",
-        유형=vat, suggested=suggested, basis=" / ".join(parts), conf=conf,
+        유형=vat, suggested=suggested, basis=plain(" / ".join(parts)), conf=conf,
         chosen=suggested, exclude="", memo="", file=file_rel, row=int(r.raw_index),
         type_chosen=vat)
 
@@ -607,7 +608,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     """처리하기. clients 가 있으면 그 수임처의 받은 자료만 다시 처리하고, 다른 수임처의 전표 검토 행 · 참고 행은 그대로 둔다
     (수임처 하나씩 처리 — 2026-12-14). 클로드 질문 파일은 이번에 물을 것이 있으면 이번 수임처 것으로 바뀐다."""
     from kafa.pipeline.ask import prepare_questions
-    from kafa.recommend.host_picks import BASIS_PREFIX
+    from kafa.recommend.host_picks import is_ai_basis
 
     paths = Paths(base_dir(base)).ensure()
     rep = PrepareReport(claude_notes=ingest_claude_answers(paths, config_dir=config_dir))
@@ -669,7 +670,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     counted = [r for r in rows if not only or _of(r, only)]   # 이번에 처리한 수임처 몫만 센다
     rep.rows = mine if only else len(rows)
     rep.unresolved = sum(1 for r in counted if not r.chosen and not r.exclude)
-    rep.ai_filled = sum(1 for r in counted if r.basis.startswith(BASIS_PREFIX))
+    rep.ai_filled = sum(1 for r in counted if is_ai_basis(r.basis))
     return rep
 
 

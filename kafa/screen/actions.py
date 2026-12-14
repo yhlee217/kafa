@@ -1803,7 +1803,8 @@ def calendar(ctx, month: str = "") -> dict:
         date(y, m, 1)
     except (ValueError, TypeError) as e:
         raise ActionError("달을 'YYYY-MM' 으로 골라 주세요.") from e
-    return {"month": f"{y:04d}-{m:02d}", "today": today.isoformat(),
+    holidays, known = pg.month_holidays(y, m, config_dir=ctx.config_dir)
+    return {"month": f"{y:04d}-{m:02d}", "today": today.isoformat(), "holidays": holidays, "holidays_known": known,
             "deadlines": pg.month_deadlines(y, m, today, config_dir=ctx.config_dir)}
 
 

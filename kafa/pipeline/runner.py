@@ -172,7 +172,7 @@ def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
     from kafa.dup_guard import SKIP_REASON
     from kafa.integrity import IntegrityError, check_store, hold
     from kafa.integrity import render as render_tally
-    from kafa.recommend.host_picks import BASIS_PREFIX, load_picks, merge_answers, settings
+    from kafa.recommend.host_picks import is_ai_basis, load_picks, merge_answers, settings
     from kafa.store.db import VoucherStore
 
     inbox = Path(inbox)
@@ -236,7 +236,7 @@ def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
                     upgraded=ing.upgraded, integrity=tally.line(),
                     ai_applied=sum(1 for c in res["classified"]
                                    if not c.skipped
-                                   and (c.추천근거 or "").startswith(BASIS_PREFIX)),
+                                   and is_ai_basis(c.추천근거)),
                     dup=sum(1 for c in res["classified"] if c.skip_reason == SKIP_REASON)))
             except Exception as e:  # noqa: BLE001 — 파일별 에러 격리
                 result.failures[str(f.relative_to(inbox))] = f"{type(e).__name__}: {e}"

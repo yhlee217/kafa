@@ -197,7 +197,7 @@ def test_pipeline_applies_answers(tmp_path):
     assert all(g[3] == 0.7 and g[4] == BASIS_PREFIX + "인쇄물" for g in printing)   # 상한
     cafe = [g for g in got if g[0] == "음식점"][0]
     assert cafe[1] is None and cafe[2] == "unresolved"     # 확신 0.3 < 0.5 — 적용 안 함
-    assert cafe[4] == HINT_PREFIX + "(판)복리후생비 (확신 0.3 — 적용 안 함)"   # 담당자 참고용
+    assert cafe[4] == "추정 불가: (판)복리후생비(으)로 보았지만 확신이 낮아(0.3) 적용하지 않았습니다"   # 담당자 참고용
 
 
 def test_claude_guesses_do_not_become_history(tmp_path):
@@ -231,7 +231,7 @@ def test_unknown_answer_leaves_a_note(tmp_path):
     basis, verdict = con.execute("SELECT 추천근거, 판정유형 FROM vouchers").fetchone()
     con.close()
     assert verdict == "unresolved"
-    assert basis == HINT_PREFIX + "모름 — 업무무관 의심 — 담당자 판단"
+    assert basis == "판단 불가: 업무무관 의심, 담당자 판단"
 
 
 def test_history_comes_before_claude(tmp_path):

@@ -50,6 +50,6 @@ def test_answer_for_the_product_fills_the_agent_rows(tmp_path):
     _, _, _, rows = _sheet(b)
     got = {r["거래처"]: r for r in rows}
     for v in ("토스페이먼츠(주)", "네이버파이낸셜(주)"):
-        assert got[v]["추천 계정"] == "(판)소모품비" and got[v]["근거"].startswith("AI(Claude)")
+        assert got[v]["추천 계정"] == "(판)소모품비" and got[v]["근거"].startswith("AI 추정")
         assert "확인" in got[v]["근거"]                                    # 대행사 건이라는 확인 표시는 그대로
     assert not got["다날"]["추천 계정"]
