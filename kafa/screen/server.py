@@ -56,6 +56,8 @@ class Ctx:
     update_latest: object = None       # 켜져 있는 동안 마지막으로 확인한 결과(kafa.app.watch_updates — 받지는 않음)
     restart: object = None             # 업데이트 뒤 다시 시작(kafa-app 이 넣는다 — 없으면 창을 닫았다 다시 연다)
     code_version: dict = None          # 이 프로그램이 켜질 때의 코드 버전 — 디스크의 코드가 바뀌면(git pull) 다시 시작하라고 알린다
+    collect_job: object = None         # 위하고 자동 받기 · 화면 기록(kafa/collect.py CollectJob · RecordJob)
+    collect_session: object = None     # 테스트에서 위하고 창 대신 끼운다
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()
@@ -380,7 +382,8 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/pg-file": lambda: a.pg_file_state(ctx),
             "/api/pg-sites": lambda: a.pg_sites(ctx),
             "/api/pg-one": lambda: a.pg_one_state(ctx),
-            "/api/cards": lambda: a.cards_of(ctx, q.get("client", ""))}
+            "/api/cards": lambda: a.cards_of(ctx, q.get("client", "")),
+            "/api/collect": lambda: a.collect_state(ctx)}
 
 
 def _post_routes(ctx: Ctx, body: dict):
@@ -450,6 +453,9 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/card-add-many": lambda: a.card_add_many(ctx, body.get("client", ""), body.get("text", "")),
              "/api/card-import": lambda: a.card_import(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", "")),
              "/api/basics-import": lambda: a.basics_import(ctx, body.get("client", ""), body.get("files") or []),
+             "/api/collect-start": lambda: a.collect_start(ctx, body.get("clients")),
+             "/api/collect-record": lambda: a.collect_record(ctx, body.get("client", "")),
+             "/api/collect-stop": lambda: a.collect_stop(ctx),
              "/api/card-add": lambda: a.card_add(ctx, body.get("client", ""), body.get("number", ""),
                                                  body.get("label", "")),
              "/api/card-remove": lambda: a.card_remove(ctx, body.get("client", ""), body.get("index", -1))}

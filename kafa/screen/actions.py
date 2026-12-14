@@ -2401,6 +2401,8 @@ def update_check(ctx) -> dict:
 def update_apply(ctx) -> dict:
     """배포본을 받아 적용한다. kafa-app 으로 켰으면 프로그램을 다시 시작한다(창은 그대로 — 화면이 다시 붙는다)."""
     from dataclasses import asdict
+    if any(j is not None and getattr(j, "running", False) for j in (ctx.pg_job, ctx.collect_job)):
+        raise ActionError("대행사 조회나 위하고 자동 받기가 진행 중입니다. 끝난 뒤(또는 멈춘 뒤) 업데이트해 주세요.")
     up = _updater(ctx)
     info = up.apply()
     up.record(_paths(ctx).base, info)
@@ -2821,3 +2823,103 @@ def _restore_client(ctx, src: Path, when: str) -> dict:
         raise ActionError("되살릴 것을 찾지 못했습니다.")
     return {"ok": True, "what": f"수임처 {dirname} ({' · '.join(dict.fromkeys(done)) or '목록'})", "where": "수임처 목록",
             "note": "카드번호 · 주민등록번호 · 지금 전표 검토의 건 · 위하고 올림 표시는 지울 때 남기지 않아 되살아나지 않습니다 — 다시 넣어 주세요."}
+
+
+# ── 위하고 자동 받기(2026-12-14 사용자 — 사람이 로그인하고 프로그램은 받기만, kafa/collect.py) ──
+
+def _register_basics(ctx, name: str, paths: list) -> dict:
+    """받은 기초정보 파일들을 그 수임처에 등록 — '위하고 기초정보 › 가져오기'와 같다. 결과는 건수만."""
+    from kafa import client_basics
+    from kafa.client_info import KEYS
+    from kafa.config_loader import load_clients
+    from kafa.screen.wehago_clients import settings as wc_settings
+    calias = {k: str(v) for k, v in ((wc_settings(ctx.config_dir).get("fields") or {}).items()) if str(v) in KEYS}
+    report = client_basics.import_files(name, [(Path(p).name, Path(p)) for p in paths], config_dir=ctx.config_dir,
+                                        company_alias=calias, on_company=_company_to_info)
+    load_clients.cache_clear()
+    kinds = [x.get("kind") for x in report if x.get("kind") and not x.get("error")]
+    bad = sum(1 for x in report if x.get("error"))
+    note = " · ".join(dict.fromkeys(kinds)) + (f" (못 읽은 것 {bad})" if bad else "")
+    return {"report": report, "note": note}
+
+
+def _collect_targets(ctx, names=None) -> list[dict]:
+    """받을 수임처 — 고른 것(없으면 수임 중인 모든 수임처). 위하고 수임처코드(가져온 것)가 있으면 그것으로 연다."""
+    from kafa.screen.wehago_clients import load_links
+    links = load_links()
+    rows = [c for c in clients_overview(ctx) if c.get("engaged") != "해지"]
+    want = {str(n) for n in (names or [])}
+    out = []
+    for c in rows:
+        if want and c["name"] not in want:
+            continue
+        out.append({"name": c["name"], "cno": str((links.get(c["name"]) or {}).get("cno") or "")})
+    return out
+
+
+def collect_state(ctx) -> dict:
+    import importlib.util
+
+    from kafa.collect import CollectJob, load_flow
+    job = ctx.collect_job
+    flow = load_flow()
+    out = {"ready": importlib.util.find_spec("playwright") is not None,
+           "flow": {"steps": len(flow["steps"]), "files": flow.get("files", 0), "recorded_at": flow.get("recorded_at", "")}
+           if flow else None,
+           "running": bool(job and job.running), "phase": getattr(job, "phase", "") if job else "",
+           "message": getattr(job, "message", "") if job else "", "kind": "",
+           "clients": []}
+    if isinstance(job, CollectJob):
+        out["kind"] = "collect"
+        snap = job.snapshot()
+        out["clients"] = [{"name": c["name"], **snap.get(c["name"], {})} for c in job.clients]
+    elif job is not None:
+        out["kind"] = "record"
+        out["record"] = {"client": job.client["name"], "steps": len(job.steps), "files": job.files, "saved": job.saved}
+    return out
+
+
+def _collect_busy(ctx) -> None:
+    if ctx.collect_job is not None and ctx.collect_job.running:
+        raise ActionError("위하고 창이 이미 열려 있습니다. 끝나거나 멈춘 뒤 다시 눌러 주세요.")
+    if ctx.pg_job is not None and getattr(ctx.pg_job, "running", False):
+        raise ActionError("대행사 조회가 진행 중입니다. 끝난 뒤 눌러 주세요.")
+
+
+def collect_start(ctx, names=None) -> dict:
+    """기록한 순서대로 수임처마다 기초정보 엑셀을 받아 등록한다 — 위하고 창이 뜨면 사람이 로그인한다."""
+    from kafa.collect import CollectJob, WehagoSession, load_flow
+    _collect_busy(ctx)
+    flow = load_flow()
+    if not flow:
+        raise ActionError("아직 화면을 기록하지 않았습니다. 먼저 '화면 기록(처음 한 번)'을 해 주세요.")
+    targets = _collect_targets(ctx, names)
+    if not targets:
+        raise ActionError("받을 수임처가 없습니다.")
+    job = CollectJob(clients=targets, flow=flow, on_files=lambda n, paths: _register_basics(ctx, n, paths),
+                     session_factory=ctx.collect_session or WehagoSession, config_dir=ctx.config_dir,
+                     debug_dir=_paths(ctx).internal / "collect_debug")
+    ctx.collect_job = job
+    job.start()
+    return {"ok": True, "count": len(targets)}
+
+
+def collect_record(ctx, name: str) -> dict:
+    """처음 한 번 — 위하고 창에서 한 수임처의 기초정보 엑셀을 사람이 직접 받는 동안 순서를 기록한다."""
+    from kafa.collect import RecordJob, WehagoSession
+    _collect_busy(ctx)
+    target = _collect_targets(ctx, [str(name or "").strip()])
+    if not target:
+        raise ActionError("기록할 수임처를 골라 주세요.")
+    job = RecordJob(client=target[0], on_files=lambda n, paths: _register_basics(ctx, n, paths),
+                    session_factory=ctx.collect_session or WehagoSession, config_dir=ctx.config_dir)
+    ctx.collect_job = job
+    job.start()
+    return {"ok": True}
+
+
+def collect_stop(ctx) -> dict:
+    """멈춤(자동 받기) · 기록 끝(화면 기록 — 지금까지 받은 순서를 저장)."""
+    if ctx.collect_job is not None:
+        ctx.collect_job.stop = True
+    return {"ok": True}

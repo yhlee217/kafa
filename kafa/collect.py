@@ -1,0 +1,405 @@
+"""위하고 기초정보 자동 받기 — 프로그램 화면의 버튼으로(kafa/screen). 사람이 로그인하고, 프로그램은 받기만 한다.
+
+흐름(CollectJob):
+  1. 위하고 창을 연다(이 PC 의 Edge, 로그인 상태는 ~/.kafa/browser-profile 에 남는다).
+  2. **사람이 로그인**한다(아이디 · 비밀번호 · 이메일 인증번호). 프로그램은 수임처 목록 화면이 뜰 때까지 기다리기만 한다.
+  3. 수임처마다 목록에서 그 수임처의 '회계'를 열고(kafa/fetch/wehago._open_client — 수임처코드 cno 가 있으면 그것으로),
+     화면이 그 수임처로 바뀌었는지 확인한 뒤(_verify_client — 남의 자료가 섞이지 않게), 기록해 둔 순서대로 엑셀을 받는다
+     (kafa/fetch/flow.replay). 받은 파일은 on_files(수임처, 파일들)로 넘겨 등록한다(위하고 기초정보 가져오기와 같다).
+
+처음 한 번은 RecordJob — 사람이 한 수임처에서 기초정보 엑셀을 직접 받는 동안 클릭 순서를 기록한다(flow.record_steps).
+기록은 ~/.kafa/wehago_flows.yaml(이 PC 에만). 화면이 바뀌면 다시 기록한다.
+2026-11-26 에 뺀 자동 수집을 2026-12-14 사용자 요청으로 화면 버튼으로 되살렸다 — 로그인은 여전히 사람이 한다(docs/decisions.md).
+"""
+from __future__ import annotations
+
+import re
+import sys
+import tempfile
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+LOGIN = "로그인 기다림"
+WAITING, RUNNING, DONE, EMPTY, FAILED, STOPPED = "대기", "받는 중", "받음", "받은 파일 없음", "실패", "멈춤"
+FLOW_KEY = "기초정보"
+STOP_FILE = "collect_stop"
+
+
+# ── 기록 저장소 ──
+
+def flows_path() -> Path:
+    from kafa.config_loader import local_clients_path
+    return local_clients_path().with_name("wehago_flows.yaml")
+
+
+def load_flow(key: str = FLOW_KEY) -> dict | None:
+    import yaml
+    p = flows_path()
+    if not p.exists():
+        return None
+    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    flow = (data.get("flows") or {}).get(key)
+    return flow if isinstance(flow, dict) and flow.get("steps") else None
+
+
+def save_flow(steps: list[dict], files: int, key: str = FLOW_KEY) -> dict:
+    import yaml
+    from datetime import datetime
+    p = flows_path()
+    data = {}
+    if p.exists():
+        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    flow = {"steps": steps, "files": files, "recorded_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
+    data.setdefault("flows", {})[key] = flow
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("# 위하고 화면 기록 — 프로그램 '위하고 자동 받기'가 이 순서대로 누른다(값 · 회사명은 남기지 않음). 이 PC 에만.\n"
+                 + yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return flow
+
+
+# ── 브라우저 ──
+
+class WehagoSession:
+    """위하고 창 — 로그인 상태가 남는 프로필로 연다(Windows 는 Edge). 받은 파일은 임시 폴더로."""
+
+    def __init__(self, profile_dir=None):
+        self.profile_dir = profile_dir
+        self._cm = None
+
+    def __enter__(self):
+        try:
+            import playwright  # noqa: F401
+        except ImportError as e:
+            raise RuntimeError("자동 받기 기능이 설치되지 않았습니다(업데이트 확인을 눌러 주세요).") from e
+        from kafa.fetch.session import browser_page
+        self._cm = browser_page(profile_dir=self.profile_dir, downloads_dir=tempfile.gettempdir(),
+                                channel="msedge" if sys.platform.startswith("win") else None)
+        return self._cm.__enter__()
+
+    def __exit__(self, *exc):
+        return self._cm.__exit__(*exc) if self._cm else False
+
+
+def _cfg(config_dir=None) -> dict:
+    from kafa.fetch.wehago import load_fetch_config
+    from kafa.config_loader import _DEFAULT_CONFIG_DIR
+    base = Path(config_dir) if config_dir else _DEFAULT_CONFIG_DIR
+    return load_fetch_config(base / "fetch" / "wehago.yaml")
+
+
+def wait_login(page, cfg: dict, *, should_stop, say, sleep=time.sleep, now=time.monotonic,
+               seconds: float = 900.0) -> bool:
+    """사람이 로그인을 마쳐 수임처 목록 화면이 뜰 때까지 기다린다(프로그램은 로그인을 하지 않는다)."""
+    from kafa.fetch.inspect import pages_of
+    from kafa.fetch.wehago import _first_selector, _goto
+    marker = _first_selector((cfg.get("selectors") or {}).get("client_search_input")) or 'input[placeholder*="회사명"]'
+    home = str(cfg.get("dashboard_url") or "https://www.wehago.com/#/main")
+    try:
+        _goto(page, home, int(cfg.get("timeout_ms", 20000)), cfg)
+    except Exception:  # noqa: BLE001 — 로그인 화면으로 돌려보내질 수 있다
+        pass
+    say("위하고 창에서 로그인해 주세요(이메일 인증번호까지). 수임처 목록이 보이면 이어서 받습니다.")
+    deadline = now() + seconds
+    while now() < deadline:
+        if should_stop():
+            return False
+        for pg in pages_of(page):                  # 수임처 검색 칸이 보이면 로그인이 끝난 것(주소만으로는 모른다)
+            try:
+                if pg.query_selector(marker):
+                    return True
+            except Exception:  # noqa: BLE001 — 아직 로딩 중
+                continue
+        sleep(1.0)
+    say("로그인을 기다리다 멈췄습니다(15분). 다시 눌러 주세요.")
+    return False
+
+
+def open_client(page, cfg: dict, name: str, cno: str, *, say, sleep=time.sleep):
+    """그 수임처의 회계 화면을 열고, 화면이 그 수임처로 바뀌었는지 확인한다."""
+    from kafa.fetch.plan import DownloadTask
+    from kafa.fetch.wehago import _open_client, _verify_client, pick_page
+    task = DownloadTask(client=name, period="", cno=cno or "")
+    state = {"pg": page}
+
+    def P():
+        try:
+            return pick_page(state["pg"], cfg, want="ledger")
+        except Exception:  # noqa: BLE001
+            return state["pg"]
+    _open_client(P, cfg, task, int(cfg.get("timeout_ms", 20000)), say)
+    sleep(float(cfg.get("delay_seconds", 3.0)))
+    _verify_client(P, cfg, task, sleep, say)
+    return P()
+
+
+# ── 작업 ──
+
+@dataclass
+class CollectJob:
+    """수임처마다 기록한 순서대로 기초정보 엑셀을 받아 on_files(수임처, [파일])로 넘긴다."""
+    clients: list                                   # [{"name", "cno"}]
+    flow: dict
+    on_files: object = None                         # (수임처, [Path]) → {"registered": n, ...}
+    debug_dir: object = None                        # 실패하면 그 화면의 구조(가린 것)를 여기에 — 스크립트를 다듬을 때 본다
+    session_factory: object = WehagoSession
+    config_dir: str | None = None
+    sleep: object = time.sleep
+    state: dict = field(default_factory=dict)
+    message: str = ""
+    phase: str = ""
+    running: bool = False
+    stop: bool = False
+
+    def __post_init__(self):
+        self._lock = threading.Lock()
+        for c in self.clients:
+            self.state[c["name"]] = {"status": WAITING}
+
+    def _set(self, name, **kw):
+        with self._lock:
+            self.state.setdefault(name, {}).update(kw)
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {k: dict(v) for k, v in self.state.items()}
+
+    def _say(self, m: str) -> None:
+        self.message = m
+
+    def run(self) -> None:
+        from kafa.fetch.flow import replay
+        self.running = True
+        try:
+            cfg = _cfg(self.config_dir)
+            with self.session_factory() as page:
+                self.phase = LOGIN
+                if not wait_login(page, cfg, should_stop=lambda: self.stop, say=self._say, sleep=self.sleep):
+                    if self.stop:
+                        self.message = "멈췄습니다"
+                    return
+                self.phase = RUNNING
+                for i, c in enumerate(self.clients, start=1):
+                    if self.stop:
+                        self.message = "멈췄습니다"
+                        break
+                    name = c["name"]
+                    self._set(name, status=RUNNING)
+                    self.message = f"{i}/{len(self.clients)} {name} 받는 중"
+                    pg = page
+                    try:
+                        with tempfile.TemporaryDirectory() as tmp:
+                            pg = open_client(page, cfg, name, c.get("cno", ""), say=lambda m: None, sleep=self.sleep)
+                            files = replay(pg, self.flow["steps"], Path(tmp), timeout_ms=int(cfg.get("timeout_ms", 20000)),
+                                           gap=float(cfg.get("menu_retry_seconds", 1.0)), should_stop=lambda: self.stop,
+                                           sleep=self.sleep)
+                            res = (self.on_files(name, files) if self.on_files and files else {}) or {}
+                        self._set(name, status=DONE if files else EMPTY, files=len(files), note=str(res.get("note") or ""))
+                    except Exception as e:  # noqa: BLE001 — 한 수임처가 안 돼도 다음으로
+                        self._set(name, status=FAILED, note=_why(e))
+                        if self.debug_dir:
+                            write_debug(self.debug_dir, i, pg, e, self.flow, names=[c["name"] for c in self.clients])
+                    self.sleep(float(cfg.get("delay_seconds", 3.0)))    # 위하고에 부담을 주지 않게
+                else:
+                    self.message = "다 받았습니다"
+        except Exception as e:  # noqa: BLE001
+            self.message = str(e) if isinstance(e, RuntimeError) else f"위하고 창을 열지 못했습니다({type(e).__name__})"
+        finally:
+            for k, v in self.snapshot().items():
+                if v.get("status") in (WAITING, RUNNING):
+                    self._set(k, status=STOPPED)
+            self.phase = ""
+            self.running = False
+
+    def start(self) -> None:
+        threading.Thread(target=self.run, daemon=True).start()
+
+
+@dataclass
+class RecordJob:
+    """처음 한 번 — 프로그램이 연 수임처에서 사람이 기초정보 엑셀을 직접 받는 동안 클릭 순서를 기록한다.
+    사람이 화면의 '기록 끝'을 누르면(stop) 저장한다. 그때 받은 파일도 on_files 로 그 수임처에 등록한다."""
+    client: dict                                    # {"name", "cno"}
+    on_files: object = None
+    session_factory: object = WehagoSession
+    config_dir: str | None = None
+    sleep: object = time.sleep
+    message: str = ""
+    phase: str = ""
+    steps: list = field(default_factory=list)
+    files: int = 0
+    saved: bool = False
+    running: bool = False
+    stop: bool = False
+
+    def run(self) -> None:
+        from kafa.fetch.flow import record_steps, trim
+        self.running = True
+        try:
+            cfg = _cfg(self.config_dir)
+            with self.session_factory() as page:
+                self.phase = LOGIN
+                if not wait_login(page, cfg, should_stop=lambda: self.stop, say=lambda m: setattr(self, "message", m),
+                                  sleep=self.sleep):
+                    return
+                self.phase = "기록"
+                pg = open_client(page, cfg, self.client["name"], self.client.get("cno", ""), say=lambda m: None,
+                                 sleep=self.sleep)
+                self.message = (f"{self.client['name']} 회계 화면을 열었습니다. 기초정보에서 받을 화면(거래처등록 일반 · 금융 · 카드, "
+                                "회사등록, 계정과목)의 엑셀을 차례로 직접 받은 뒤, 프로그램의 '기록 끝'을 누르세요.")
+                steps, downloads = record_steps(pg, should_stop=lambda: self.stop,
+                                                on_event=lambda m: setattr(self, "message", f"기록 중 — {m}"),
+                                                sleep=self.sleep)
+                self.steps = trim(steps)
+                self.files = len(downloads)
+                if not self.files:
+                    self.message = "받은 파일이 없어 기록하지 않았습니다. 엑셀을 직접 받아 본 뒤 '기록 끝'을 눌러 주세요."
+                    return
+                save_flow(self.steps, self.files)
+                self.saved = True
+                note = ""
+                if self.on_files:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        paths = []
+                        for i, d in enumerate(downloads, start=1):
+                            dest = Path(tmp) / f"{i:02d}_{Path(str(getattr(d, 'suggested_filename', '') or 'file.xlsx')).name}"
+                            try:
+                                d.save_as(str(dest))
+                                paths.append(dest)
+                            except Exception:  # noqa: BLE001
+                                continue
+                        note = str((self.on_files(self.client["name"], paths) or {}).get("note") or "") if paths else ""
+                self.message = f"기록했습니다 — 클릭 {len(self.steps)}번 · 파일 {self.files}개." + (f" {note}" if note else "")
+        except Exception as e:  # noqa: BLE001
+            self.message = _why(e)
+        finally:
+            self.phase = ""
+            self.running = False
+
+    def start(self) -> None:
+        threading.Thread(target=self.run, daemon=True).start()
+
+
+_BIZ = re.compile(r"\d{3}-?\d{2}-?\d{5}")
+_LONG = re.compile(r"\d{8,}")
+
+
+def mask_lines(lines, names=()) -> list[str]:
+    """화면 구조 기록에서 수임처 이름 · 사업자번호 · 긴 숫자를 가린다(스크립트를 다듬는 사람 · 클로드가 봐도 되게)."""
+    out = []
+    for line in lines:
+        t = str(line)
+        for n in sorted({str(x) for x in names if x}, key=len, reverse=True):
+            t = t.replace(n, "‹수임처›")
+        out.append(_BIZ.sub("‹사업자번호›", _LONG.sub("‹번호›", t)))
+    return out
+
+
+def write_debug(folder, index: int, page, error: Exception, flow: dict, *, names=()) -> Path | None:
+    """실패한 수임처(순번만)의 화면 구조 — 어느 단계에서 멈췄는지 · 그 단계를 찾던 후보 · 탭 · 프레임 · 요소(값 없음)."""
+    from datetime import datetime
+
+    from kafa.fetch.flow import ReplayFailed, selectors
+    from kafa.fetch.inspect import inspect_page
+    try:
+        d = Path(folder)
+        d.mkdir(parents=True, exist_ok=True)
+        lines = [f"[실패] {index}번째 수임처 · {type(error).__name__}: {error}"]
+        step = getattr(error, "step", None)
+        if isinstance(error, ReplayFailed) and step is not None:
+            lines.append(f"[찾던 단계] {step.get('text') or step.get('tag')} — 후보: {selectors(step)}")
+        lines.append(f"[기록한 순서] {[(s.get('text') or s.get('tag'), bool(s.get('download'))) for s in flow.get('steps', [])]}")
+        try:
+            lines += inspect_page(page)
+        except Exception as e2:  # noqa: BLE001 — 창이 닫혔으면 구조 없이
+            lines.append(f"(화면을 읽지 못했습니다: {type(e2).__name__})")
+        p = d / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{index:03d}.txt"
+        p.write_text("\n".join(mask_lines(lines, names)), encoding="utf-8")
+        return p
+    except Exception:  # noqa: BLE001 — 기록을 못 남겨도 받기는 계속
+        return None
+
+
+def _why(e: Exception) -> str:
+    """화면에 보일 까닭 — 회사명 · 번호가 섞이지 않게 짧게."""
+    from kafa.fetch.flow import ReplayFailed
+    from kafa.fetch.wehago import WrongClient
+    if isinstance(e, (ReplayFailed, WrongClient, RuntimeError)):
+        return str(e)[:200]
+    return f"문제가 생겼습니다({type(e).__name__})"
+
+
+# ── 명령줄(다듬을 때 — Claude Code 가 터미널에서 돌려 본다: docs/cowork_collect_tune.md) ──
+
+def main(argv=None) -> int:
+    """python -m kafa.collect record --client 이름 | run --client 이름 [...] | show   (--base kafa 폴더)
+    로그인은 뜬 창에서 사람이. 화면에 찍는 것은 단계 · 상태 · 건수뿐(수임처는 순번으로)."""
+    import argparse
+    import json
+
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    ap = argparse.ArgumentParser(prog="python -m kafa.collect")
+    ap.add_argument("cmd", choices=["record", "run", "show"])
+    ap.add_argument("--client", action="append", default=[])
+    ap.add_argument("--base", default=None)
+    args = ap.parse_args(argv)
+    if args.cmd == "show":
+        flow = load_flow()
+        if not flow:
+            print("기록 없음")
+            return 1
+        print(json.dumps({**flow, "steps": [{k: v for k, v in st.items() if k != "path"} | {"path": st.get("path", "")}
+                                             for st in flow["steps"]]}, ensure_ascii=False, indent=1))
+        return 0
+    from kafa.desk import base_dir
+    base = base_dir(args.base)
+    Paths(base).ensure()
+    ctx = Ctx(base=base)
+    names = [str(n) for n in args.client]
+    if not names:
+        print("--client 로 수임처 이름을 주세요(처음에는 하나만).")
+        return 2
+    stop_file = base / "_내부" / STOP_FILE                # 이 파일이 생기면 멈춤 · 기록 끝(엔터를 칠 수 없는 곳에서)
+    stop_file.unlink(missing_ok=True)
+    if args.cmd == "record":
+        a.collect_record(ctx, names[0])
+        print("위하고 창에서 로그인하세요. 수임처 회계 화면이 열리면 기초정보 엑셀을 직접 받고, 다 받았으면 여기서 엔터를 누르세요"
+              f"(또는 {stop_file} 파일을 만드세요).")
+
+        def _enter():
+            try:
+                input()
+                ctx.collect_job.stop = True
+            except (EOFError, OSError):
+                pass
+        threading.Thread(target=_enter, daemon=True).start()
+    else:
+        a.collect_start(ctx, names)
+    last = ""
+    while ctx.collect_job.running:
+        if stop_file.exists():
+            ctx.collect_job.stop = True
+            stop_file.unlink(missing_ok=True)
+        st = a.collect_state(ctx)
+        line = f"[{st['phase']}] {st['message']}"
+        if line != last:
+            print(mask_lines([line], names)[0])
+            last = line
+        time.sleep(1)
+    st = a.collect_state(ctx)
+    print(mask_lines([f"끝: {st['message']}"], names)[0])
+    for i, c in enumerate(st.get("clients") or [], start=1):
+        print(mask_lines([f"  {i}번째: {c.get('status')} · 파일 {c.get('files', 0)} · {c.get('note', '')}"], names)[0])
+    dbg = sorted((base / "_내부" / "collect_debug").glob("*.txt"))
+    if dbg:
+        print(f"실패 기록: {dbg[-1]}")
+    ok = all(c.get("status") == DONE for c in st.get("clients") or []) if args.cmd == "run" else bool(
+        getattr(ctx.collect_job, "saved", False))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

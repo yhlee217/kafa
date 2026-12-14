@@ -20,7 +20,7 @@ DEFAULT_PROFILE = Path.home() / ".kafa" / "browser-profile"
 
 @contextmanager
 def browser_page(*, profile_dir=None, attach_port: int | None = None,
-                 headless: bool = False, downloads_dir=None):
+                 headless: bool = False, downloads_dir=None, channel: str | None = None):
     """Playwright 페이지를 열어 넘긴다(컨텍스트 매니저).
 
     headless 는 기본 False — 사람이 로그인하고 진행을 지켜봐야 하므로 창을 띄운다.
@@ -41,9 +41,14 @@ def browser_page(*, profile_dir=None, attach_port: int | None = None,
         else:
             profile = Path(profile_dir or DEFAULT_PROFILE)
             profile.mkdir(parents=True, exist_ok=True)
-            ctx = pw.chromium.launch_persistent_context(
-                str(profile), headless=headless, accept_downloads=True,
-                downloads_path=dl)
+            kw = dict(headless=headless, accept_downloads=True, downloads_path=dl)
+            try:                          # Windows 는 Edge(설치돼 있음) — 없으면 Playwright 의 Chromium
+                ctx = pw.chromium.launch_persistent_context(str(profile), channel=channel, **kw) \
+                    if channel else pw.chromium.launch_persistent_context(str(profile), **kw)
+            except Exception:  # noqa: BLE001
+                if not channel:
+                    raise
+                ctx = pw.chromium.launch_persistent_context(str(profile), **kw)
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             try:
                 yield page

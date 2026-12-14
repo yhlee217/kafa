@@ -59,14 +59,17 @@ kafa/
     review.py         요약·부가율 이상·미등록 의심·추천내역 + 중간산출물 CSV(근거 포함)
     vat_summary.py    부가세 신고 보조 집계(과세공제/불공제/면세/의제/검토 합산)
   agent/              세무대리인 보조(신고전점검·사업자번호검증·원천징수·자료수취·대사)
-  fetch/              감독형 수집(RPA) — **운영에서 뺌(2026-11-26: 위하고 이메일 인증 도입, 자동 접속 안 함)**.
-                      코드만 남김. 자료는 담당자가 직접 받아 넣는다(kafa-desk)
+  fetch/              감독형 수집(RPA) — 사람이 로그인한 창을 이어받아 클릭만. kafa-fetch CLI 는 운영에서 뺌(2026-11-26 이메일 인증).
+                      2026-12-14 부터 프로그램 화면의 '위하고 자동 받기'(collect.py)가 이 부품(수임처 열기 · 화면 확인)과 flow.py(기록 · 다시 하기)를 쓴다
   clients.py          수임처 속성 조사표(엑셀 .xlsx/.xls) ↔ ~/.kafa/clients.yaml(레포 밖, 실명) + CLI(kafa-clients)
   client_accounts.py  수임처별 계정과목 — ~/.kafa/accounts/<수임처>.yaml(SmartA 추출본 · 업로드 양식 가져오기 · 직접 추가).
                       config_loader.using_client(수임처) 안에서 load_account_codes · load_credit_side_codes 가 기본표에 겹친다
   client_basics.py    위하고 기초정보 가져오기 — 회계 › 기초정보 엑셀(거래처등록 일반 · 금융 · 카드, 회사등록, 계정과목)을 수임처마다 한꺼번에.
                       시트마다 알아봄(칸 이름 config/fetch/wehago_basics.yaml + 카드번호 · 사업자번호 값 모양). ~/.kafa/wehago_basics.yaml(0600).
                       카드 → cards.yaml(신용 · 체크 — 대행사 조회가 결제 쪽에 맞는 카드부터), 일반 → 이름 없는 건의 이름, 회사등록 → 기본 정보 빈 칸
+  collect.py          위하고 자동 받기(자료 넣기 화면 버튼) — 사람이 로그인(이메일 인증까지), 프로그램은 수임처마다 '회계'를 열고(cno) 화면 확인 뒤
+                      기록한 순서대로 기초정보 엑셀을 받아 등록. 처음 한 번 '화면 기록'(fetch/flow.py — 클릭 순서만, 값 · 회사명 없음,
+                      ~/.kafa/wehago_flows.yaml). 2026-12-14 사용자 결정으로 11-26 의 '자동 수집 안 함'을 바꿈
   client_info.py      수임처 기본 정보(사업자번호 · 대표자 · 주민번호 · 주소 · 연락처 · 세무서 · 수임 여부) — ~/.kafa/client_info.yaml(0600).
                       화면만 읽는다(처리 · 추천 · 클로드는 안 읽음). 주민번호는 상세에서 가림
                       위하고 수임처관리에서 한꺼번에: screen/wehago_export.js(위하고 화면 콘솔에서 목록을 눌러 읽고 파일로) →

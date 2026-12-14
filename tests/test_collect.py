@@ -1,0 +1,373 @@
+"""위하고 자동 받기(kafa/collect.py · kafa/fetch/flow.py) — 가짜 위하고 창으로. 합성 값만."""
+import base64  # noqa: F401
+import re
+import threading
+import time
+
+import openpyxl
+import pytest
+
+from kafa import collect
+from kafa.desk import Paths
+from kafa.fetch import flow
+from kafa.lookup import cards
+from kafa.screen import actions as a
+from kafa.screen.server import Ctx
+
+CARD = "9410123456781111"
+
+
+def _card_xlsx(path):
+    wb = openpyxl.Workbook()
+    for r in (["코드", "카드번호", "카드사", "구분"], ["99601", CARD, "가상카드", "체크"]):
+        wb.active.append(r)
+    wb.save(path)
+
+
+class El:
+    def __init__(self, page, key):
+        self.page, self.key = page, key
+
+    def is_visible(self):
+        return True
+
+    def click(self):
+        self.page.clicks.append(self.key)
+        name = self.page.downloads_on.get(self.key)
+        if name:
+            self.page.last_download = Download(name)
+
+    def inner_text(self):
+        return ""
+
+
+class Download:
+    def __init__(self, name):
+        self.suggested_filename = name
+
+    def save_as(self, path):
+        _card_xlsx(path)
+
+
+class Expect:
+    def __init__(self, page):
+        self.page = page
+
+    def __enter__(self):
+        self.page.last_download = None
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    @property
+    def value(self):
+        return self.page.last_download
+
+
+class Context:
+    def __init__(self, page):
+        self.pages = [page]
+
+
+class FakeWehago:
+    """로그인 전 → (login_after 번 살펴본 뒤) 수임처 목록. 수임처를 열면 제목이 그 수임처가 된다."""
+
+    def __init__(self, login_after=1, texts=("거래처등록", "카드", "엑셀변환"), downloads_on=None):
+        self.url = "https://www.wehago.com/#/main"
+        self.context = Context(self)
+        self.frames = [self]
+        self.looks = 0
+        self.login_after = login_after
+        self.texts = set(texts)
+        self.downloads_on = dict(downloads_on or {"엑셀변환": "거래처등록_카드.xlsx"})
+        self.clicks, self.opened = [], []
+        self.current = ""
+        self.last_download = None
+
+    def is_closed(self):
+        return False
+
+    def goto(self, url, **_kw):
+        self.url = url if url != "about:blank" else self.url
+
+    def fill(self, *_a, **_kw):
+        pass
+
+    def title(self):
+        return f"회계 - {self.current}"
+
+    def query_selector(self, sel):
+        if 'placeholder*="회사명"' in sel:
+            self.looks += 1
+            return El(self, "search") if self.looks > self.login_after else None
+        if not self.current:
+            return None
+        m = re.search(r':text-is\("([^"]+)"\)', sel)
+        if m and m.group(1) in self.texts:
+            return El(self, m.group(1))
+        return None
+
+    def evaluate(self, js, arg=None):
+        if isinstance(arg, list) and len(arg) == 3:              # 수임처 행의 '회계' 버튼
+            self.current = arg[1]
+            self.opened.append(tuple(arg[:2]))
+            return "ok"
+        return None
+
+    def expect_download(self, **_kw):
+        return Expect(self)
+
+    def wait_for_timeout(self, *_a):
+        pass
+
+
+class Session:
+    def __init__(self, page):
+        self.page = page
+
+    def __call__(self):
+        return self
+
+    def __enter__(self):
+        return self.page
+
+    def __exit__(self, *exc):
+        return False
+
+
+STEPS = [{"tag": "a", "text": "거래처등록", "attrs": {}, "path": "", "download": False},
+         {"tag": "li", "text": "카드", "attrs": {}, "path": "", "download": False},
+         {"tag": "button", "text": "엑셀변환", "attrs": {}, "path": "", "download": True}]
+
+
+def test_selectors_skip_dynamic_ids_and_masked_text():
+    s = flow.selectors({"tag": "button", "text": "엑셀변환", "attrs": {"id": "btnExcel"}, "path": "div#grid12345 > button"})
+    assert s[0] == "#btnExcel" and 'button:text-is("엑셀변환")' in s and not any("12345" in x for x in s)
+    st = flow.clean_step({"type": "click", "tag": "a", "text": "(주)가상상사", "attrs": 'id="x" title="(주)가상상사"', "path": "a#x"})
+    assert st["text"] == "" and "title" not in st["attrs"]                 # 회사명은 남기지 않는다
+    assert flow.clean_step({"type": "change", "tag": "input", "value": "가상상사"}) is None   # 입력값은 남기지 않는다
+    assert flow.trim([{"download": False}, {"download": True}, {"download": False}]) == [{"download": False}, {"download": True}]
+
+
+def test_replay_clicks_in_order_and_saves_downloads(tmp_path):
+    pg = FakeWehago()
+    pg.current = "가상상사"
+    files = flow.replay(pg, STEPS, tmp_path / "out", sleep=lambda _s: None, gap=0)
+    assert pg.clicks == ["거래처등록", "카드", "엑셀변환"] and [f.name for f in files] == ["01_거래처등록_카드.xlsx"]
+    pg2 = FakeWehago(texts=("거래처등록",))
+    pg2.current = "가상상사"
+    with pytest.raises(flow.ReplayFailed, match="2번째 단계"):
+        flow.replay(pg2, STEPS, tmp_path / "o2", timeout_ms=10, sleep=lambda _s: None, gap=0)
+
+
+def test_record_steps_marks_the_click_before_a_download():
+    class Rec:
+        def __init__(self):
+            self.context = Context(self)
+            self.frames = [self]
+            self.cb = None
+            self.batches = [[{"type": "click", "tag": "a", "text": "거래처등록", "attrs": "", "path": "a.menu"}],
+                            [{"type": "click", "tag": "button", "text": "엑셀변환", "attrs": 'id="btnExcel"', "path": "button#btnExcel"}],
+                            [{"type": "click", "tag": "button", "text": "닫기", "attrs": "", "path": "button.close"}]]
+
+        def is_closed(self):
+            return False
+
+        def on(self, ev, cb):
+            self.cb = cb
+
+        def evaluate(self, js, *_a):
+            if "__kafa_rec = []; return a" in js:
+                out = self.batches.pop(0) if self.batches else []
+                if out and out[0]["text"] == "엑셀변환":
+                    self.cb(Download("x.xlsx"))
+                return out
+            return "installed"
+
+    rec, n = Rec(), {"i": 0}
+
+    def stop():
+        n["i"] += 1
+        return n["i"] > 4
+    steps, downloads = flow.record_steps(rec, should_stop=stop, sleep=lambda _s: None)
+    assert [s["download"] for s in steps] == [False, True, False] and len(downloads) == 1
+    assert [s["text"] for s in flow.trim(steps)] == ["거래처등록", "엑셀변환"]
+
+
+def test_collect_job_waits_for_login_then_opens_each_client_and_registers(tmp_path):
+    pg = FakeWehago(login_after=2)
+    got = []
+    job = collect.CollectJob(clients=[{"name": "가상상사", "cno": "101"}, {"name": "나상사", "cno": ""}],
+                             flow={"steps": STEPS}, on_files=lambda n, ps: got.append((n, [p.name for p in ps])) or {"note": "카드"},
+                             session_factory=Session(pg), sleep=lambda _s: None)
+    job.run()
+    assert pg.opened == [("101", "가상상사"), ("", "나상사")]                 # 수임처코드가 있으면 그것으로
+    assert got == [("가상상사", ["01_거래처등록_카드.xlsx"]), ("나상사", ["01_거래처등록_카드.xlsx"])]
+    snap = job.snapshot()
+    assert snap["가상상사"]["status"] == collect.DONE and snap["가상상사"]["note"] == "카드"
+    assert job.message == "다 받았습니다" and not job.running
+
+
+def test_collect_job_stops_while_waiting_for_login():
+    pg = FakeWehago(login_after=10 ** 9)
+    job = collect.CollectJob(clients=[{"name": "가상상사"}], flow={"steps": STEPS}, session_factory=Session(pg),
+                             sleep=lambda _s: setattr(job, "stop", True))
+    job.run()
+    assert job.snapshot()["가상상사"]["status"] == collect.STOPPED and pg.opened == []
+
+
+def test_one_failing_client_does_not_stop_the_rest():
+    pg = FakeWehago()
+
+    def boom(n, ps):
+        if n == "가상상사":
+            raise RuntimeError("등록 실패")
+        return {}
+    job = collect.CollectJob(clients=[{"name": "가상상사"}, {"name": "나상사"}], flow={"steps": STEPS}, on_files=boom,
+                             session_factory=Session(pg), sleep=lambda _s: None)
+    job.run()
+    snap = job.snapshot()
+    assert snap["가상상사"]["status"] == collect.FAILED and snap["나상사"]["status"] == collect.DONE
+
+
+def _ctx(tmp_path):
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    ctx = Ctx(base=base)
+    a.client_save(ctx, "가상상사", {"client_type": "corporate"}, new=True)
+    return ctx
+
+
+def _wait(ctx):
+    for _ in range(400):
+        if not ctx.collect_job.running:
+            return
+        time.sleep(0.02)
+
+
+def test_screen_actions_record_then_collect_registers_cards(tmp_path, monkeypatch):
+    monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
+    ctx = _ctx(tmp_path)
+    assert a.collect_state(ctx)["flow"] is None
+    with pytest.raises(a.ActionError, match="화면 기록"):
+        a.collect_start(ctx)
+    collect.save_flow(STEPS, 1)
+    ctx.collect_session = Session(FakeWehago())
+    a.collect_start(ctx)
+    _wait(ctx)
+    st = a.collect_state(ctx)
+    assert st["kind"] == "collect" and st["clients"][0]["status"] == collect.DONE
+    assert [c["number"] for c in cards.load_cards()["가상상사"]] == [CARD]   # 받은 카드 목록이 등록됐다
+    assert CARD not in str(st)                                              # 화면 상태에는 번호가 없다
+
+
+def test_update_waits_for_a_running_collect(tmp_path):
+    ctx = _ctx(tmp_path)
+    ctx.collect_job = type("J", (), {"running": True})()
+    with pytest.raises(a.ActionError, match="진행 중"):
+        a.update_apply(ctx)
+
+
+def _fast_cfg():
+    from kafa.fetch.wehago import load_fetch_config
+    return {**load_fetch_config(), "delay_seconds": 0, "menu_retry_seconds": 0, "timeout_ms": 200}
+
+
+_ = threading
+
+
+def test_record_job_opens_the_client_saves_the_flow_and_registers_the_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
+
+    class Rec(FakeWehago):
+        def __init__(self):
+            super().__init__()
+            self.cb = None
+            self.batches = [[{"type": "click", "tag": "a", "text": "거래처등록", "attrs": "", "path": "a.menu"}],
+                            [{"type": "click", "tag": "button", "text": "엑셀변환", "attrs": "", "path": "button.x"}]]
+
+        def on(self, ev, cb):
+            self.cb = cb
+
+        def evaluate(self, js, arg=None):
+            if isinstance(arg, list):
+                return super().evaluate(js, arg)
+            if "__kafa_rec = []; return a" in js:
+                out = self.batches.pop(0) if self.batches else []
+                if out and out[0]["text"] == "엑셀변환":
+                    self.cb(Download("거래처등록_카드.xlsx"))
+                if not self.batches and out == []:
+                    job.stop = True                                       # 사람이 '기록 끝'을 눌렀다
+                return out
+            return "installed"
+
+    got = []
+    job = collect.RecordJob(client={"name": "가상상사", "cno": "101"}, session_factory=Session(Rec()),
+                            on_files=lambda n, ps: got.append((n, len(ps))) or {"note": "카드"}, sleep=lambda _s: None)
+    job.run()
+    assert job.saved and job.files == 1 and [s["text"] for s in job.steps] == ["거래처등록", "엑셀변환"]
+    assert collect.load_flow()["steps"][-1]["download"] and got == [("가상상사", 1)]
+    assert "기록했습니다" in job.message
+
+
+def test_collect_start_with_one_client(tmp_path, monkeypatch):
+    monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
+    ctx = _ctx(tmp_path)
+    a.client_save(ctx, "나상사", {"client_type": "corporate"}, new=True)
+    collect.save_flow(STEPS, 1)
+    ctx.collect_session = Session(FakeWehago())
+    assert a.collect_start(ctx, ["나상사"])["count"] == 1
+    _wait(ctx)
+    assert [c["name"] for c in a.collect_state(ctx)["clients"]] == ["나상사"]
+
+
+def test_failure_leaves_a_masked_structure_note(tmp_path):
+    pg = FakeWehago(texts=("거래처등록",))
+    job = collect.CollectJob(clients=[{"name": "가상상사", "cno": "1"}], flow={"steps": STEPS}, session_factory=Session(pg),
+                             sleep=lambda _s: None, debug_dir=tmp_path / "dbg")
+    import kafa.fetch.flow as fl
+    orig = fl.replay
+    try:
+        fl.replay = lambda *a_, **k: orig(*a_, **{**k, "timeout_ms": 10})
+        job.run()
+    finally:
+        fl.replay = orig
+    files = list((tmp_path / "dbg").glob("*.txt"))
+    assert job.snapshot()["가상상사"]["status"] == collect.FAILED and len(files) == 1
+    text = files[0].read_text(encoding="utf-8")
+    assert "2번째 단계" in text and "카드" in text and "가상상사" not in text      # 수임처 이름은 가린다
+    assert collect.mask_lines(["123-45-67890 가상상사 12345678901"], ["가상상사"]) == ["‹사업자번호› ‹수임처› ‹번호›"]
+
+
+def test_step_overrides_selector_hover_and_wait(tmp_path):
+    pg = FakeWehago()
+    pg.current = "가상상사"
+    hovered = []
+    El.hover = lambda self: hovered.append(self.key)
+    steps = [{"tag": "a", "text": "", "attrs": {}, "path": "", "selector": 'a:text-is("거래처등록")', "hover": True, "wait": 0},
+             {"tag": "button", "text": "엑셀변환", "attrs": {}, "path": "", "download": True}]
+    assert flow.selectors(steps[0])[0] == 'a:text-is("거래처등록")'
+    files = flow.replay(pg, steps, tmp_path, sleep=lambda _s: None, gap=0)
+    assert hovered == ["거래처등록"] and len(files) == 1
+
+
+def test_cli_show_and_run_one_client(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
+    base = tmp_path / "kafa"
+    ctx = _ctx(tmp_path)
+    assert collect.main(["show"]) == 1
+    collect.save_flow(STEPS, 1)
+    assert collect.main(["show"]) == 0
+    from kafa.screen import server
+    orig = server.Ctx
+
+    class FakeCtx(orig):
+        def __post_init__(self):
+            super().__post_init__()
+            self.collect_session = Session(FakeWehago())
+    monkeypatch.setattr(server, "Ctx", FakeCtx)
+    assert collect.main(["run", "--client", "가상상사", "--base", str(base)]) == 0
+    out = capsys.readouterr().out
+    assert "1번째: 받음" in out and "가상상사" not in out                  # 수임처는 순번으로만
+    _ = ctx

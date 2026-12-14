@@ -1144,3 +1144,25 @@ def test_client_detail_imports_wehago_basics(screen, tmp_path):
     expect(sec).to_contain_text("체크 1")
     expect(p.locator("section.card", has=p.locator("h3", has_text="사업용 카드"))).to_contain_text("9410-****-****-1111 가상카드 · 체크")
     assert not screen.errors, screen.errors
+
+
+def test_intake_collects_wehago_basics_with_a_fake_window(screen, monkeypatch):
+    """자료 넣기 › 위하고에서 자동으로 받기 — 기록 전에는 막혀 있고, 기록이 있으면 로그인 뒤 수임처마다 받아 등록한다."""
+    from kafa import collect
+    from tests.test_collect import STEPS, FakeWehago, Session, _fast_cfg
+    monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
+    _open(screen, "intake")
+    p = screen.page
+    sec = p.locator("section.card", has=p.locator("h3", has_text="위하고에서 자동으로 받기"))
+    expect(sec).to_contain_text("아직 기록하지 않았습니다")
+    expect(sec.get_by_role("button", name=re.compile("기초정보 모두 받기"))).to_be_disabled()
+    collect.save_flow(STEPS, 1)
+    screen.ctx.collect_session = Session(FakeWehago())
+    _go(screen, "intake")
+    sec = p.locator("section.card", has=p.locator("h3", has_text="위하고에서 자동으로 받기"))
+    expect(sec).to_contain_text("클릭 3번 · 파일 1개")
+    sec.get_by_role("button", name=re.compile("기초정보 모두 받기")).click()
+    p.locator(".veil").get_by_role("button", name="시작").click()
+    expect(sec).to_contain_text("다 받았습니다", timeout=15000)
+    expect(sec).to_contain_text("받음")
+    assert not screen.errors, screen.errors
