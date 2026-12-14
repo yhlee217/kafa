@@ -72,6 +72,7 @@ kafa/
                       글자는 config/fetch/wehago_basics_flow.yaml)로 받아 6_기초정보/<수임처>/ 에 남기고 등록. 실패하면 가린 화면 구조를
                       _내부/collect_debug 에. 2026-12-14 사용자 결정으로 11-26 의 '자동 수집 안 함'을 바꿈. 다듬기: docs/cowork_collect_tune.md
                       fetch/console.py: 콘솔 통로 — Claude 가 로그인된 창에 스크립트를 보내고 **가린 결과**만 받는다(save 는 값을 로컬 엑셀에만)
+                      신용카드 매입도(fetch/card_script.py — 예전 수집기로 한 해 치 → io_wehago/month_split.py 로 고른 달의 새 건만 1_받은자료/<수임처>/)
   client_info.py      수임처 기본 정보(사업자번호 · 대표자 · 주민번호 · 주소 · 연락처 · 세무서 · 수임 여부) — ~/.kafa/client_info.yaml(0600).
                       화면만 읽는다(처리 · 추천 · 클로드는 안 읽음). 주민번호는 상세에서 가림
                       위하고 수임처관리에서 한꺼번에: screen/wehago_export.js(위하고 화면 콘솔에서 목록을 눌러 읽고 파일로) →

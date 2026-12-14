@@ -453,7 +453,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/card-add-many": lambda: a.card_add_many(ctx, body.get("client", ""), body.get("text", "")),
              "/api/card-import": lambda: a.card_import(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", "")),
              "/api/basics-import": lambda: a.basics_import(ctx, body.get("client", ""), body.get("files") or []),
-             "/api/collect-start": lambda: a.collect_start(ctx, body.get("clients")),
+             "/api/collect-start": lambda: a.collect_start(ctx, body.get("clients"), body.get("parts"), body.get("month", "")),
              "/api/collect-record": lambda: a.collect_record(ctx, body.get("client", "")),
              "/api/collect-stop": lambda: a.collect_stop(ctx),
              "/api/card-add": lambda: a.card_add(ctx, body.get("client", ""), body.get("number", ""),

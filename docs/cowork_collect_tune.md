@@ -60,7 +60,11 @@
    반영하고 `config/fetch/wehago_basics_flow.yaml` 의 글자를 맞춘다. `python -m pytest -q tests/test_basics_script.py tests/test_collect.py
    tests/test_console_bridge.py tests/test_client_basics.py` 를 통과시킨다(시험에는 합성 값만). 새 브랜치에 커밋하고 무엇을 왜 바꿨는지
    알려 준다. 아버님 PC 라면 코드를 고치지 말고 바꿀 내용과 스크립트를 정리해 넘긴다(자동 업데이트가 덮는다).
-7. 굳힌 뒤 `python -m kafa.collect run --no [번호 A] --base "[kafa 폴더]"` 로 정해진 순서가 혼자 되는지 두 번 확인하고,
+7. **신용카드 매입**도 같은 수임처로: `python -m kafa.collect run --no [번호 A] --what cards --month [YYYY-MM] --base "[kafa 폴더]"`.
+   예전 수집기(`config/fetch/wehago.yaml`, 2026-08 기준)가 '신용카드' 메뉴 · '2. 매입' · 조회 · 표 우클릭 '엑셀변환'을 한다. 실패하면
+   `collect_debug` 의 단계 이름(신용카드 화면 · 엑셀 메뉴 열기 · 받은 파일이 '매입' 자료가 아님 …)으로 그 selector 를 콘솔 통로로 확인해 고친다.
+   성공하면 출력의 '신용카드 N월 M건'이 화면의 그 달 건수와 맞는지 내게 확인을 부탁한다(파일은 열지 않는다).
+8. 굳힌 뒤 `python -m kafa.collect run --no [번호 A] --base "[kafa 폴더]"` 로 정해진 순서가 혼자 되는지 두 번 확인하고,
    [번호 B] · [번호 C] 로 넓힌다. 셋 다 되면 "앱의 '기초정보 모두 받기'를 써도 됩니다"라고 알리고 끝낸다.
 
 ---

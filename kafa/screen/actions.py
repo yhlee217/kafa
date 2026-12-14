@@ -2889,22 +2889,75 @@ def _collect_busy(ctx) -> None:
         raise ActionError("대행사 조회가 진행 중입니다. 끝난 뒤 눌러 주세요.")
 
 
-def collect_start(ctx, names=None) -> dict:
-    """기록한 순서대로 수임처마다 기초정보 엑셀을 받아 등록한다 — 위하고 창이 뜨면 사람이 로그인한다."""
-    from kafa.collect import CollectJob, WehagoSession
+COLLECT_PARTS = ("cards", "basics")
+
+
+def _last_month() -> str:
+    d = datetime.now().replace(day=1)
+    return (d.replace(year=d.year - 1, month=12) if d.month == 1 else d.replace(month=d.month - 1)).strftime("%Y-%m")
+
+
+def _save_card_month(ctx, name: str, src: Path, month: str) -> str:
+    """한 해 치 신용카드 다운로드본에서 그 달 · 새 건만 떼어 받은자료에 넣는다 → 화면에 보일 한 줄(건수만).
+    이미 업로드본을 만든 건(그 수임처 _state/dup.json) · 넣어 둔 처리 전 파일의 건은 뺀다(거래 키로)."""
+    from kafa.io_wehago import month_split
+    from kafa.io_wehago.reader import read_download_xlsx
+    from kafa.jsonstore import load_json
+    paths = _paths(ctx)
+    folder = paths.inbox / _client_dir_name(name)
+    rows = read_download_xlsx(src)
+    done = set(load_json(paths.internal / folder.name / "_state" / "dup.json", []) or [])
+    waiting = []
+    for f in _waiting(folder):
+        try:
+            waiting += read_download_xlsx(f)
+        except Exception:  # noqa: BLE001 — 형식이 다른 파일(개인카드 변환본 등)은 비교하지 않는다
+            continue
+    new, dup = month_split.pick(rows, month, done, waiting)
+    y, m = month.split("-")
+    if not new:
+        return f"신용카드 {int(m)}월 새 건 없음" + (f"(이미 있는 {dup}건)" if dup else "")
+    dest = folder / f"{y}년{int(m):02d}월_위하고.xlsx"
+    n = 2
+    while dest.exists():
+        dest = folder / f"{y}년{int(m):02d}월_위하고 ({n}).xlsx"
+        n += 1
+    month_split.write(new, dest)
+    return f"신용카드 {int(m)}월 {len(new)}건" + (f"(이미 있는 {dup}건 뺌)" if dup else "")
+
+
+def collect_start(ctx, names=None, parts=None, month: str = "") -> dict:
+    """위하고 창이 뜨면 사람이 로그인하고, 수임처마다 신용카드 매입(그 달 · 새 건만 → 받은자료) · 기초정보(→ 6_기초정보 · 등록)를 받는다."""
+    from kafa.collect import CollectJob, WehagoSession, _cfg
     from kafa.fetch.basics_script import run_basics
+    from kafa.fetch.card_script import run_card
     _collect_busy(ctx)
+    want = [p for p in (parts or COLLECT_PARTS) if p in COLLECT_PARTS]
+    if not want:
+        raise ActionError("받을 것을 골라 주세요(신용카드 매입 · 기초정보).")
+    month = str(month or "").strip() or _last_month()
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        raise ActionError("달은 2026-11 처럼 골라 주세요.")
     targets = _collect_targets(ctx, names)
     if not targets:
         raise ActionError("받을 수임처가 없습니다.")
+    fcfg = _cfg(ctx.config_dir)
+
+    def cards(pg, n, folder):
+        src = run_card(pg, n, Path(folder) / "신용카드_한해.xlsx", fcfg)
+        if src is None:
+            return [], [], [f"신용카드 자료 없음"]
+        return [], [], [_save_card_month(ctx, n, Path(src), month)]
+
+    runs = {"cards": ("신용카드", cards),
+            "basics": ("기초정보", lambda pg, n, folder: run_basics(pg, n, folder, config_dir=ctx.config_dir))}
     job = CollectJob(clients=targets, on_files=lambda n, paths: _register_basics(ctx, n, paths),
-                     runner=lambda pg, n, folder: run_basics(pg, n, folder, config_dir=ctx.config_dir),
-                     save_dir=_paths(ctx).base / BASICS_FOLDER,
+                     parts=[runs[p] for p in want], save_dir=_paths(ctx).base / BASICS_FOLDER,
                      session_factory=ctx.collect_session or WehagoSession, config_dir=ctx.config_dir,
                      debug_dir=_paths(ctx).internal / "collect_debug")
     ctx.collect_job = job
     job.start()
-    return {"ok": True, "count": len(targets)}
+    return {"ok": True, "count": len(targets), "month": month, "parts": want}
 
 
 def collect_record(ctx, name: str) -> dict:

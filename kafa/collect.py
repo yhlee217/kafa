@@ -162,6 +162,7 @@ class CollectJob:
     on_files: object = None                         # (수임처, [Path]) → {"registered": n, ...}
     runner: object = None                           # (탭, 수임처, 저장 폴더) → ([파일], [안 된 것]) — 정해진 순서(fetch/basics_script)
     save_dir: object = None                         # 받은 파일을 남길 곳(<수임처>/…) — 없으면 임시 폴더(등록 뒤 지움)
+    parts: list = field(default_factory=list)       # [(이름, runner)] — 수임처마다 차례로(신용카드 매입 · 기초정보)
     debug_dir: object = None                        # 실패하면 그 화면의 구조(가린 것)를 여기에 — 스크립트를 다듬을 때 본다
     session_factory: object = WehagoSession
     config_dir: str | None = None
@@ -207,30 +208,7 @@ class CollectJob:
                     name = c["name"]
                     self._set(name, status=RUNNING)
                     self.message = f"{i}/{len(self.clients)} {name} 받는 중"
-                    pg = page
-                    try:
-                        with tempfile.TemporaryDirectory() as tmp:
-                            pg = open_client(page, cfg, name, c.get("cno", ""), say=lambda m: None, sleep=self.sleep)
-                            problems: list[str] = []
-                            if self.runner is not None:
-                                from kafa.fetch.plan import safe_name
-                                folder = Path(self.save_dir) / safe_name(name) if self.save_dir else Path(tmp)
-                                files, problems = self.runner(pg, name, folder)
-                            else:
-                                files = replay(pg, self.flow["steps"], Path(tmp), timeout_ms=int(cfg.get("timeout_ms", 20000)),
-                                               gap=float(cfg.get("menu_retry_seconds", 1.0)), should_stop=lambda: self.stop,
-                                               sleep=self.sleep)
-                            res = (self.on_files(name, files) if self.on_files and files else {}) or {}
-                        note = str(res.get("note") or "") + (f" · 안 된 것 {len(problems)}: {problems[0][:80]}" if problems else "")
-                        self._set(name, status=DONE if files else EMPTY, files=len(files), note=note.strip(" ·"))
-                        if problems and self.debug_dir:
-                            write_debug(self.debug_dir, i, pg, RuntimeError(" / ".join(problems)), self.flow or {},
-                                        names=[x["name"] for x in self.clients])
-                    except Exception as e:  # noqa: BLE001 — 한 수임처가 안 돼도 다음으로
-                        self._set(name, status=FAILED, note=_why(e))
-                        if self.debug_dir:
-                            write_debug(self.debug_dir, i, pg, e, self.flow, names=[c["name"] for c in self.clients])
-                    close_extra_tabs(page, cfg)                        # 수임처마다 열린 회계 · 거래처등록 창을 닫는다
+                    self._client(page, cfg, i, c)
                     self.sleep(float(cfg.get("delay_seconds", 3.0)))    # 위하고에 부담을 주지 않게
                 else:
                     self.message = "다 받았습니다"
@@ -242,6 +220,52 @@ class CollectJob:
                     self._set(k, status=STOPPED)
             self.phase = ""
             self.running = False
+
+    def _parts(self, cfg) -> list:
+        """이 수임처에서 할 일들 — [(이름, (탭, 수임처, 폴더) → (파일, 안 된 것[, 알림]))]. 일마다 수임처를 새로 연다."""
+        if self.parts:
+            return list(self.parts)
+        from kafa.fetch.flow import replay
+
+        def legacy(pg, name, folder):
+            if self.runner is not None:
+                return self.runner(pg, name, folder)
+            return replay(pg, self.flow["steps"], folder, timeout_ms=int(cfg.get("timeout_ms", 20000)),
+                          gap=float(cfg.get("menu_retry_seconds", 1.0)), should_stop=lambda: self.stop,
+                          sleep=self.sleep), []
+        return [("", legacy)]
+
+    def _client(self, page, cfg, i: int, c: dict) -> None:
+        from kafa.fetch.plan import safe_name
+        name = c["name"]
+        names = [x["name"] for x in self.clients]
+        got_files, problems, notes, regs = 0, [], [], []
+        for label, run in self._parts(cfg):
+            if self.stop:
+                break
+            pg = page
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    pg = open_client(page, cfg, name, c.get("cno", ""), say=lambda m: None, sleep=self.sleep)
+                    folder = Path(self.save_dir) / safe_name(name) if (self.save_dir and label != "신용카드") else Path(tmp)
+                    out = run(pg, name, folder) or ([], [])
+                    files, probs = list(out[0] or []), list(out[1] or [])
+                    notes += list(out[2]) if len(out) > 2 and out[2] else []
+                    res = (self.on_files(name, files) if self.on_files and files else {}) or {}
+                got_files += len(files)
+                if res.get("note"):
+                    regs.append(str(res["note"]))
+                problems += [f"{label} {x}".strip() for x in probs]
+                if probs and self.debug_dir:
+                    write_debug(self.debug_dir, i, pg, RuntimeError(" / ".join(probs)), self.flow or {}, names=names)
+            except Exception as e:  # noqa: BLE001 — 그 일이 안 돼도 다음 일 · 다음 수임처로
+                problems.append(f"{label} {_why(e)}".strip())
+                if self.debug_dir:
+                    write_debug(self.debug_dir, i, pg, e, self.flow or {}, names=names)
+            close_extra_tabs(page, cfg)                        # 열린 회계 · 거래처등록 창을 닫는다
+        note = " · ".join(notes + regs) + (f" · 안 된 것 {len(problems)}: {problems[0][:80]}" if problems else "")
+        ok = bool(got_files or notes)
+        self._set(name, status=DONE if ok else FAILED if problems else EMPTY, files=got_files, note=note.strip(" ·"))
 
     def start(self) -> None:
         threading.Thread(target=self.run, daemon=True).start()
@@ -382,6 +406,9 @@ def main(argv=None) -> int:
     ap.add_argument("--frame", type=int, default=None)
     ap.add_argument("--name", default="data")
     ap.add_argument("--port", type=int, default=None)
+    ap.add_argument("--what", action="append", default=[], choices=["cards", "basics"],
+                    help="run — 받을 것(신용카드 매입 · 기초정보, 기본 둘 다)")
+    ap.add_argument("--month", default="", help="run — 신용카드 매입의 달(2026-11, 기본 지난달)")
     args = ap.parse_args(argv)
     if args.no or args.cmd == "list":
         from kafa.desk import Paths, base_dir
@@ -430,7 +457,7 @@ def main(argv=None) -> int:
                 pass
         threading.Thread(target=_enter, daemon=True).start()
     else:
-        a.collect_start(ctx, names)
+        a.collect_start(ctx, names, args.what or None, args.month)
     last = ""
     while ctx.collect_job.running:
         if stop_file.exists():

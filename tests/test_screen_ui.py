@@ -1152,12 +1152,15 @@ def test_intake_collects_wehago_basics_with_a_fake_window(screen, monkeypatch):
     from tests.test_collect import FakeWehago, Session, _fast_cfg, fake_basics
     monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
     monkeypatch.setattr("kafa.fetch.basics_script.run_basics", fake_basics)
+    monkeypatch.setattr("kafa.fetch.card_script.run_card", lambda *_a, **_k: None)
     screen.ctx.collect_session = Session(FakeWehago())
     _open(screen, "intake")
     p = screen.page
     sec = p.locator("section.card", has=p.locator("h3", has_text="위하고에서 자동으로 받기"))
     expect(sec).to_contain_text("6_기초정보")
-    sec.get_by_role("button", name=re.compile("기초정보 모두 받기")).click()
+    expect(sec.get_by_role("checkbox", name="신용카드 매입")).to_be_checked()
+    expect(sec.get_by_label("받을 달")).to_have_value(re.compile(r"^\d{4}-\d{2}$"))
+    sec.get_by_role("button", name=re.compile("모두 받기")).click()
     p.locator(".veil").get_by_role("button", name="시작").click()
     expect(sec).to_contain_text("다 받았습니다", timeout=15000)
     expect(sec).to_contain_text("받음")

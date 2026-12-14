@@ -1458,13 +1458,23 @@ async function collectCard(box, clients) {
   const pick = el("select", { "aria-label": "수임처 하나", style: "max-width:220px" }, live.map((c) => el("option", { value: c.name, text: c.name })));
   if (S.colPick) pick.value = S.colPick;
   pick.onchange = () => { S.colPick = pick.value; };
-  const startBtn = el("button", { class: "btn btn-pri btn-sm", type: "button", text: `기초정보 모두 받기 (${live.length}곳)`,
+  // 받을 달(기본: 지난달 — 카드 자료는 다음 달 15일경에 다 나온다) · 받을 것
+  if (!S.colMonth) { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); S.colMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; }
+  const month = el("input", { type: "month", value: S.colMonth, "aria-label": "받을 달", style: "width:150px", onchange: (e) => { S.colMonth = e.target.value; } });
+  if (!S.colParts) S.colParts = { cards: true, basics: true };
+  const partBox = (key, label) => el("label", { style: "display:inline-flex;gap:4px;align-items:center" },
+    el("input", { type: "checkbox", checked: !!S.colParts[key], onchange: (e) => { S.colParts[key] = e.target.checked; } }), label);
+  const parts = () => Object.keys(S.colParts).filter((k) => S.colParts[k]);
+  const what = () => [S.colParts.cards ? `신용카드 매입(${S.colMonth.replace("-", "년 ")}월 새 건)` : "", S.colParts.basics ? "기초정보(거래처등록 · 계정과목)" : ""].filter(Boolean).join(" · ");
+  const startBtn = el("button", { class: "btn btn-pri btn-sm", type: "button", text: `모두 받기 (${live.length}곳)`,
     disabled: st.running || !st.ready, onclick: async () => {
-      if (!await askOk("위하고에서 기초정보 받기", `위하고 창이 열리면 직접 로그인해 주세요(이메일 인증번호까지). 그다음 프로그램이 수임처 ${live.length}곳을 차례로 열어 거래처등록(일반 · 금융 · 카드)과 계정과목을 받고 등록합니다. 위하고 이용약관 확인은 사용하는 분의 몫입니다.`, "시작")) return;
-      try { await api("/api/collect-start", {}); collectCard(box, clients); } catch (e) { banner("bad", e.message); } } });
+      if (!parts().length) { banner("bad", "받을 것을 골라 주세요(신용카드 매입 · 기초정보)."); return; }
+      if (!await askOk("위하고에서 받기", `위하고 창이 열리면 직접 로그인해 주세요(이메일 인증번호까지). 그다음 프로그램이 수임처 ${live.length}곳을 차례로 열어 ${what()}을(를) 받습니다. 위하고 이용약관 확인은 사용하는 분의 몫입니다.`, "시작")) return;
+      try { await api("/api/collect-start", { parts: parts(), month: S.colMonth }); collectCard(box, clients); } catch (e) { banner("bad", e.message); } } });
   const oneBtn = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "이 수임처만 받기",
     title: "처음에는 수임처 하나로 먼저 받아 보세요", disabled: st.running || !st.ready, onclick: async () => {
-      try { await api("/api/collect-start", { clients: [pick.value] }); collectCard(box, clients); } catch (e) { banner("bad", e.message); } } });
+      if (!parts().length) { banner("bad", "받을 것을 골라 주세요(신용카드 매입 · 기초정보)."); return; }
+      try { await api("/api/collect-start", { clients: [pick.value], parts: parts(), month: S.colMonth }); collectCard(box, clients); } catch (e) { banner("bad", e.message); } } });
   const stopBtn = st.running ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "멈춤",
     onclick: async () => { await api("/api/collect-stop", {}); collectCard(box, clients); } }) : null;
   const rows = (st.clients || []).filter((c) => c.status !== "대기" || st.running);
@@ -1474,8 +1484,9 @@ async function collectCard(box, clients) {
         c.files ? el("span", { class: "note", text: ` 파일 ${c.files}개` }) : null,
         c.note ? el("span", { class: "note", text: ` ${c.note}` }) : null)))) : null;
   box.replaceChildren(el("section", { class: "card c", style: "margin-bottom:14px" },
-    el("h3", {}, "위하고에서 자동으로 받기 (기초정보)", el("span", { style: "display:flex;gap:6px;flex-wrap:wrap" }, startBtn, stopBtn)),
-    el("p", { class: "note", style: "margin:0", text: "로그인은 사람이 하고, 프로그램은 수임처마다 회계 › 기초정보관리에서 거래처등록(일반 · 금융 · 카드) 엑셀을 받고 계정과목및적요등록 표를 읽어 그 수임처에 등록합니다. 받은 파일은 kafa 폴더의 6_기초정보에 남습니다. 처음에는 수임처 하나로 먼저 받아 보세요." }),
+    el("h3", {}, "위하고에서 자동으로 받기", el("span", { style: "display:flex;gap:6px;flex-wrap:wrap" }, startBtn, stopBtn)),
+    el("p", { class: "note", style: "margin:0", text: "로그인은 사람이 하고, 프로그램은 수임처마다 받습니다. 신용카드 매입은 고른 달의 새 건만 받은자료에 넣고(이미 처리했거나 넣어 둔 건은 뺌), 기초정보는 거래처등록(일반 · 금융 · 카드) 엑셀과 계정과목 표를 kafa 폴더의 6_기초정보에 남기고 그 수임처에 등록합니다. 처음에는 수임처 하나로 먼저 받아 보세요." }),
+    el("div", { style: "display:flex;gap:12px;align-items:center;flex-wrap:wrap" }, partBox("cards", "신용카드 매입"), month, partBox("basics", "기초정보")),
     st.ready ? null : el("p", { class: "warnbox", style: "margin:0", text: "자동 받기 기능이 설치되지 않았습니다 — '업데이트 확인'을 눌러 주세요." }),
     el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" }, el("span", { class: "note", text: "수임처" }), pick, oneBtn),
     st.message ? el("p", { class: st.running ? "ai" : "note", style: "margin:0", role: "status", text: (st.phase ? `[${st.phase}] ` : "") + st.message }) : null,
