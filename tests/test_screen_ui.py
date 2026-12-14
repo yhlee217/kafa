@@ -468,6 +468,20 @@ def test_home_todo_list_and_progress_board(screen):
     expect(p.locator(".queue .q")).to_have_count(screen.page.evaluate("visible().length"))
     expect(p.locator(".detail.one #d-acct")).to_be_visible()
     expect(p.locator("#nav .crumb")).to_contain_text("가나상사")
+    # 간편결제 건 — 그 자리에서 이 건만의 보낼 글, 글 안에서 화살표는 줄 이동(다른 건으로 넘어가지 않는다)
+    p.locator(".queue .q", has_text="네이버파이낸셜").click()
+    box = p.locator(".detail.one .ask-in textarea")
+    expect(box).to_contain_text("39,000원")
+    key = p.evaluate("S.sel")
+    box.click()
+    box.press("ArrowUp")
+    assert p.evaluate("S.sel") == key
+    # 홈의 '전표 검토 전체'는 표 — 한 건씩 보기가 남아 있지 않다
+    p.locator("#nav .brand").click()
+    _settled(screen)
+    p.get_by_role("button", name="전표 검토 전체").click()
+    _settled(screen)
+    assert p.locator("tbody tr[data-key]").count() > 0 and p.locator(".queue").count() == 0
 
 
 def test_home_marks_uploaded_clients_done(screen):
