@@ -1098,3 +1098,21 @@ def test_registered_card_rows_are_looked_up_after_processing(screen, monkeypatch
     p.evaluate("pickClient('다온인쇄')")
     p.locator("tbody tr", has_text="토스페이먼츠").click()
     expect(p.locator("#pg-box")).to_contain_text("합성상점")
+
+
+def test_trash_lists_deleted_files_and_restores_them(screen):
+    """위 띠 '휴지통' — 지운 파일이 보이고 '되살리기'로 원래 자리로."""
+    p = screen.page
+    _open(screen, "home")
+    p.evaluate("api('/api/remove-file', { client: '가나상사', filename: '11월.xlsx' })")
+    p.wait_for_timeout(300)
+    assert not (screen.base / "1_받은자료" / "가나상사" / "11월.xlsx").exists()
+    p.locator("#nav").get_by_role("button", name="휴지통").click()
+    _settled(screen)
+    expect(p.locator("#vh h1")).to_have_text("휴지통")
+    row = p.locator("tbody tr", has_text="11월.xlsx")
+    expect(row).to_contain_text("가나상사")
+    row.get_by_role("button", name="되살리기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("되살렸습니다")
+    assert (screen.base / "1_받은자료" / "가나상사" / "11월.xlsx").exists()
+    expect(p.locator("tbody")).to_contain_text("휴지통이 비어 있습니다")

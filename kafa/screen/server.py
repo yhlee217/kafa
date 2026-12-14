@@ -375,6 +375,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/account-chart": lambda: a.account_chart(ctx, q.get("client", "")),
             "/api/progress": lambda: a.progress(ctx, q.get("period", "")),
             "/api/calendar": lambda: a.calendar(ctx, q.get("month", "")),
+            "/api/trash": lambda: a.trash_list(ctx),
             "/api/pg-requests": lambda: a.pg_requests(ctx, q.get("all") == "1"),
             "/api/pg-file": lambda: a.pg_file_state(ctx),
             "/api/pg-sites": lambda: a.pg_sites(ctx),
@@ -386,6 +387,7 @@ def _post_routes(ctx: Ctx, body: dict):
     from kafa.screen import actions as a
     heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
              "/api/prepare": lambda: run_prepare(ctx, client=body.get("client", "")),
+             "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", "")),
              "/api/finish": lambda: run_finish(ctx, client=body.get("client", "")),
              "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/personal-card": lambda: a.personal_card_add(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", ""),
