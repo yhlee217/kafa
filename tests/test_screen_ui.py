@@ -441,23 +441,33 @@ def test_typing_a_code_and_enter_fills_the_name_and_moves_down(screen):
 
 
 def test_home_todo_list_and_progress_board(screen):
-    """홈(시안 B): 급한 것부터 할 일 목록 · 진행 요약 · 다가오는 신고, '수임처별로 보기'는 진행표(시안 A)."""
+    """홈(2026-12-14 개편): 먼저 할 것 · 한꺼번에 할 일 · 다가오는 신고, 아래 수임처 보드(단계별 칸 · 카드마다 다음 할 일).
+    '수임처별로 보기'는 그대로 진행표."""
     _prepare(screen)
     _open(screen, "home")
     p = screen.page
     expect(p.locator("#vh h1")).to_have_text("오늘 할 일")
-    p.locator(".todo-side select").select_option("2026-11")                  # 가짜 자료의 달
-    todo = p.locator(".todo-card")
-    expect(todo).to_contain_text("가나상사 — 계정 없음")
+    p.locator("#vh select.pick-sel").select_option("2026-11")                 # 가짜 자료의 달
+    _settled(screen)
+    expect(p.locator(".todo-card")).to_contain_text("부가세")                    # 다음 부가세 신고 준비
     expect(p.locator(".todo-side", has_text="다가오는 신고")).to_contain_text("원천세")
-    expect(todo).to_contain_text("부가세")                                       # 다음 부가세 신고 준비
+    expect(p.locator(".batch", has_text="간편결제")).to_contain_text("1건")       # 한꺼번에 할 일 — 수임처에 물어볼 것
+    review = p.locator(".bcol[data-col=review]")
+    expect(review.locator(".bcard[data-client='가나상사']")).to_contain_text("계정 없음")
     p.get_by_role("button", name="수임처별로 보기").first.click()
     table = p.locator(".veil .prog-t")
     expect(table).to_contain_text("전표 검토 — 계정 없음")
     assert table.locator(".mo").count() >= 3                                   # 신고에 들어가는 달 칸
     assert table.locator("input[type=checkbox]").first.is_disabled()        # 업로드본 전에는 표시할 수 없다
-    table.get_by_role("button", name="전표 검토").first.click()
-    expect(p.locator("#vh h1")).to_have_text("전표 검토")
+    p.get_by_role("button", name="닫기").click()
+    _settled(screen)
+    # 카드의 단추 = 그 곳의 다음 할 일 — 검토 계속은 그 수임처의 한 건씩 보기
+    p.locator(".bcol[data-col=review] .bcard[data-client='가나상사']").get_by_role("button", name="검토 계속").click()
+    _settled(screen)
+    expect(p.locator("#vh h1")).to_have_text("가나상사 · 전표 검토")
+    expect(p.locator(".queue .q")).to_have_count(screen.page.evaluate("visible().length"))
+    expect(p.locator(".detail.one #d-acct")).to_be_visible()
+    expect(p.locator("#nav .crumb")).to_contain_text("가나상사")
 
 
 def test_home_marks_uploaded_clients_done(screen):
@@ -466,12 +476,50 @@ def test_home_marks_uploaded_clients_done(screen):
     finish(screen.base)                                                       # 업로드본까지
     _open(screen, "home")
     p = screen.page
-    p.locator(".todo-side select").select_option("2026-11")
-    p.get_by_role("button", name="올렸음 표시").click()
+    p.locator("#vh select.pick-sel").select_option("2026-11")
+    _settled(screen)
+    ready = p.locator(".bcol[data-col=ready]")
+    expect(ready.locator(".bcard")).to_have_count(2)
+    ready.locator(".bcard").first.get_by_role("button", name="위하고에 올렸어요").click()
     p.locator(".veil .btn-pri").click()
+    _settled(screen)
+    expect(p.locator(".bcol[data-col=done] .bcard")).to_have_count(1)
+    p.locator(".bcol[data-col=ready] .bcard").first.get_by_role("button", name="위하고에 올렸어요").click()
+    p.locator(".veil .btn-pri").click()
+    _settled(screen)
     expect(p.locator(".todo-card")).to_contain_text("일을 모두 마쳤습니다")          # 신고 · 설정 안내는 남아도
-    expect(p.locator(".todo-card")).not_to_contain_text("위하고에 올리기")
-    expect(p.locator(".todo-side .big-n")).to_have_text("2")
+    expect(p.locator(".board-h .big-n")).to_have_text("2")
+
+
+def test_client_work_screen_and_manage_tabs(screen):
+    """수임처 작업(그 달 4칸) · 위 띠의 지금 위치 · 관리 탭(수임처 · 계정과목 · 클로드 · 설정)."""
+    p = screen.page
+    _open(screen, "home")
+    p.locator(".bcard[data-client='가나상사'] .nm").click()
+    _settled(screen)
+    expect(p.locator("#vh h1")).to_have_text("가나상사")
+    steps = p.locator(".steps-w > li")
+    expect(steps).to_have_count(4)
+    expect(steps.nth(0)).to_have_class(re.compile(r"\bdone\b"))                # 넣은 파일이 있다
+    expect(steps.nth(1)).to_have_class(re.compile(r"\bnow\b"))                 # 처리하기 차례
+    expect(steps.nth(1)).to_contain_text("모든 수임처 함께")
+    expect(steps.nth(3).get_by_role("button", name="업로드본 만들기")).to_be_disabled()
+    expect(p.locator("#nav .crumb")).to_contain_text("홈")
+    p.locator("#nav").get_by_role("button", name="관리").click()
+    _settled(screen)
+    expect(p.locator("#subnav button[aria-current=page]")).to_have_text("수임처")
+    p.locator("#subnav").get_by_role("button", name="설정").click()
+    _settled(screen)
+    expect(p.locator("#vh h1")).to_have_text("설정")
+    p.get_by_label("사무실 이름").fill("합성 세무회계")
+    p.get_by_label("사무실 이름").press("Enter")
+    expect(p.locator("#banner-wrap")).to_contain_text("합성 세무회계")
+    p.locator("#subnav").get_by_role("button", name="계정과목").click()
+    _settled(screen)
+    expect(p.locator("#vh h1")).to_have_text("계정과목")
+    p.locator("#nav .brand").click()
+    _settled(screen)
+    expect(p.locator("#vh h1")).to_have_text("오늘 할 일")
 
 
 def test_home_first_run_without_clients(tmp_path, browser):
