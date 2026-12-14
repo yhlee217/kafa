@@ -381,3 +381,25 @@ def test_cli_show_and_run_one_client(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "1번째: 받음" in out and "가상상사" not in out                  # 수임처는 순번으로만
     _ = ctx
+
+
+def test_client_status_reflects_every_part(tmp_path):
+    def ok(pg, n, folder):
+        return [], [], ["신용카드 11월 새 건 2건"], True
+
+    def nodata(pg, n, folder):
+        return [], [], ["신용카드 자료 없음"], False
+
+    def boom(pg, n, folder):
+        raise RuntimeError("거래처등록을 못 찾음")
+
+    def run(parts):
+        job = collect.CollectJob(clients=[{"name": "가상상사"}], parts=parts, session_factory=Session(FakeWehago()),
+                                 sleep=lambda _s: None, debug_dir=tmp_path / "dbg")
+        job.run()
+        return job.snapshot()["가상상사"]
+    assert run([("신용카드", ok), ("기초정보", boom)])["status"] == collect.PARTIAL
+    assert run([("신용카드", nodata), ("기초정보", boom)])["status"] == collect.FAILED
+    assert run([("신용카드", nodata)])["status"] == collect.EMPTY
+    assert run([("신용카드", ok)])["status"] == collect.DONE
+    assert any("_기초정보" in f.name for f in (tmp_path / "dbg").glob("*.txt"))      # 실패 기록은 일마다 따로

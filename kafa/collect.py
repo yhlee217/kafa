@@ -23,6 +23,7 @@ from pathlib import Path
 
 LOGIN = "로그인 기다림"
 WAITING, RUNNING, DONE, EMPTY, FAILED, STOPPED = "대기", "받는 중", "받음", "받은 파일 없음", "실패", "멈춤"
+PARTIAL = "일부 받음"
 FLOW_KEY = "기초정보"
 STOP_FILE = "collect_stop"
 
@@ -236,13 +237,17 @@ class CollectJob:
         return [("", legacy)]
 
     def _client(self, page, cfg, i: int, c: dict) -> None:
+        """그 수임처의 일들(신용카드 · 기초정보)을 차례로. 일마다 수임처를 새로 열고, 끝나면 목록 탭만 남긴다.
+        상태: 안 된 일이 있으면 '일부 받음'(된 일이 있을 때) · '실패', 중간에 멈췄으면 '멈춤', 받은 것이 없으면 '받은 파일 없음'."""
         from kafa.fetch.plan import safe_name
         name = c["name"]
         names = [x["name"] for x in self.clients]
-        got_files, problems, notes, regs = 0, [], [], []
-        for label, run in self._parts(cfg):
+        parts = self._parts(cfg)
+        got_files, problems, notes, regs, ran, any_ok = 0, [], [], [], 0, False
+        for label, run in parts:
             if self.stop:
                 break
+            ran += 1
             pg = page
             try:
                 with tempfile.TemporaryDirectory() as tmp:
@@ -251,21 +256,28 @@ class CollectJob:
                     out = run(pg, name, folder) or ([], [])
                     files, probs = list(out[0] or []), list(out[1] or [])
                     notes += list(out[2]) if len(out) > 2 and out[2] else []
+                    ok = bool(out[3]) if len(out) > 3 else bool(files)
                     res = (self.on_files(name, files) if self.on_files and files else {}) or {}
                 got_files += len(files)
+                any_ok = any_ok or ok
                 if res.get("note"):
                     regs.append(str(res["note"]))
                 problems += [f"{label} {x}".strip() for x in probs]
                 if probs and self.debug_dir:
-                    write_debug(self.debug_dir, i, pg, RuntimeError(" / ".join(probs)), self.flow or {}, names=names)
+                    write_debug(self.debug_dir, i, pg, RuntimeError(" / ".join(probs)), self.flow or {}, names=names, label=label)
             except Exception as e:  # noqa: BLE001 — 그 일이 안 돼도 다음 일 · 다음 수임처로
                 problems.append(f"{label} {_why(e)}".strip())
                 if self.debug_dir:
-                    write_debug(self.debug_dir, i, pg, e, self.flow or {}, names=names)
+                    write_debug(self.debug_dir, i, pg, e, self.flow or {}, names=names, label=label)
             close_extra_tabs(page, cfg)                        # 열린 회계 · 거래처등록 창을 닫는다
         note = " · ".join(notes + regs) + (f" · 안 된 것 {len(problems)}: {problems[0][:80]}" if problems else "")
-        ok = bool(got_files or notes)
-        self._set(name, status=DONE if ok else FAILED if problems else EMPTY, files=got_files, note=note.strip(" ·"))
+        if problems:
+            status = PARTIAL if any_ok else FAILED
+        elif ran < len(parts):
+            status = STOPPED
+        else:
+            status = DONE if any_ok else EMPTY
+        self._set(name, status=status, files=got_files, note=note.strip(" ·"))
 
     def start(self) -> None:
         threading.Thread(target=self.run, daemon=True).start()
@@ -351,7 +363,7 @@ def mask_lines(lines, names=()) -> list[str]:
     return out
 
 
-def write_debug(folder, index: int, page, error: Exception, flow: dict, *, names=()) -> Path | None:
+def write_debug(folder, index: int, page, error: Exception, flow: dict, *, names=(), label: str = "") -> Path | None:
     """실패한 수임처(순번만)의 화면 구조 — 어느 단계에서 멈췄는지 · 그 단계를 찾던 후보 · 탭 · 프레임 · 요소(값 없음)."""
     from datetime import datetime
 
@@ -369,7 +381,7 @@ def write_debug(folder, index: int, page, error: Exception, flow: dict, *, names
             lines += inspect_page(page)
         except Exception as e2:  # noqa: BLE001 — 창이 닫혔으면 구조 없이
             lines.append(f"(화면을 읽지 못했습니다: {type(e2).__name__})")
-        p = d / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{index:03d}.txt"
+        p = d / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{index:03d}{'_' + label if label else ''}.txt"
         p.write_text("\n".join(mask_lines(lines, names)), encoding="utf-8")
         return p
     except Exception:  # noqa: BLE001 — 기록을 못 남겨도 받기는 계속
@@ -457,7 +469,11 @@ def main(argv=None) -> int:
                 pass
         threading.Thread(target=_enter, daemon=True).start()
     else:
-        a.collect_start(ctx, names, args.what or None, args.month)
+        try:
+            a.collect_start(ctx, names, args.what or None, args.month)
+        except a.ActionError as e:
+            print(str(e))
+            return 2
     last = ""
     while ctx.collect_job.running:
         if stop_file.exists():

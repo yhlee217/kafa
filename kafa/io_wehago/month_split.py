@@ -25,21 +25,33 @@ def months_in(rows) -> list[str]:
     return sorted({m for m in (month_of(r) for r in rows) if m})
 
 
-def _base(r) -> str | None:
+def _no_key(config_dir=None) -> frozenset[str]:
+    """처리하기가 중복 키를 매기지 않는 전표상태 — 건너뛰는 것(중복전표 · 담당자제외)과 참고 행(전표확정)."""
+    from kafa.config_loader import load_rules
+    from kafa.store.db import reference_statuses
+    return frozenset(str(x) for x in (load_rules(config_dir).get("skip_status") or [])) | reference_statuses(config_dir)
+
+
+def _base(r, no_key=frozenset({"중복전표"})) -> str | None:
     from kafa.dup_guard import make_key
-    if (getattr(r, "전표상태", "") or "").strip() == "중복전표":        # dup_guard.file_keys 와 같은 셈(중복전표는 키 없음)
+    if (getattr(r, "전표상태", "") or "").strip() in no_key:
         return None
     return make_key(f"{r.연도}-{r.일자}", r.거래처, r.사업자등록번호, r.합계, r.품명)
 
 
-def pick(rows, month: str, done_keys=frozenset(), waiting_rows=()) -> tuple[list, int]:
-    """그 달의 행 중 이미 있는 것을 뺀 새 행들 → (새 행들, 뺀 수).
-    같은 날 · 같은 가맹점 · 같은 금액 건이 여럿이면 **몇 건이 이미 있는지**로 센다 — 업로드본을 만든 건(dup.json 의 키 #0, #1 …)과
-    넣어 둔 처리 전 파일의 같은 건 수를 더해, 그 수만큼만 뺀다(파일마다 순번을 새로 매기므로 키를 그대로 맞추면 어긋난다)."""
+def pick(rows, month: str, done_keys=frozenset(), waiting_rows=(), *, config_dir=None) -> tuple[list, int, int]:
+    """그 달의 행 중 넣을 것 → (넣을 행들, 새 건 수, 이미 있는 건 수).
+
+    처리하기의 중복 막기(dup_guard)는 **파일마다** 같은 건(날짜 · 가맹점 · 사업자번호 · 금액 · 품명)에 #0, #1 … 순번을 새로 매긴다.
+    그래서 같은 건이 여럿인데 일부만 이미 있을 때 나머지만 떼어 넣으면, 새 파일에서 그 건이 다시 #0 이 되어 이미 있는 것으로 빠진다.
+    → 같은 건 묶음은 **통째로** 넣거나(새 것이 하나라도 있으면 — 이미 있는 것은 처리하기가 #순번으로 알아서 뺀다) 통째로 뺀다(다 있으면).
+    참고 행(전표확정) · 건너뛰는 행(중복전표 · 담당자제외)은 키가 없어 새 건으로 세지 않는다 — 새 건이 있어 파일을 만들 때만 함께 넣는다
+    (참고 행은 처리 이력에 쌓인다)."""
     from kafa.dup_guard import make_key
+    no_key = _no_key(config_dir)
     have: dict[str, int] = {}
     for r in waiting_rows:
-        b = _base(r)
+        b = _base(r, no_key)
         if b:
             have[b] = have.get(b, 0) + 1
 
@@ -48,22 +60,29 @@ def pick(rows, month: str, done_keys=frozenset(), waiting_rows=()) -> tuple[list
         while make_key(f"{r.연도}-{r.일자}", r.거래처, r.사업자등록번호, r.합계, r.품명, n) in done_keys:
             n += 1
         return n
-    new, dup, seen = [], 0, {}
-    for r in rows:
-        if month_of(r) != month:
-            continue
-        b = _base(r)
-        if b is None:
-            continue                        # 위하고가 '중복전표'로 표시한 건은 넣지 않는다(처리하기도 건너뛴다)
-        if b not in seen:
-            seen[b] = 0
-            have[b] = have.get(b, 0) + done_count(r)
-        seen[b] += 1
-        if seen[b] <= have.get(b, 0):
-            dup += 1
-            continue
-        new.append(r)
-    return new, dup
+    mine = [r for r in rows if month_of(r) == month]
+    groups: dict[str, list] = {}
+    for r in mine:
+        b = _base(r, no_key)
+        if b:
+            groups.setdefault(b, []).append(r)
+    take: set[int] = set()
+    new = dup = 0
+    for b, rs in groups.items():
+        present = min(len(rs), have.get(b, 0) + done_count(rs[0]))
+        dup += present
+        if present < len(rs):
+            new += len(rs) - present
+            take |= {id(r) for r in rs}
+    if not new:
+        return [], 0, dup
+    out = [r for r in mine if id(r) in take or _base(r, no_key) is None and (r.전표상태 or "").strip() not in _skip(config_dir)]
+    return out, new, dup
+
+
+def _skip(config_dir=None) -> frozenset[str]:
+    from kafa.config_loader import load_rules
+    return frozenset(str(x) for x in (load_rules(config_dir).get("skip_status") or []))
 
 
 def _cell(v):
