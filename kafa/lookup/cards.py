@@ -155,6 +155,44 @@ def add_many(client: str, pairs: list[tuple[str, str]]) -> dict:
     return {"added": added, "duplicates": dup}
 
 
+def upsert_many(client: str, items: list[dict]) -> dict:
+    """위하고 거래처등록 › 카드에서 읽은 카드들 — 새 번호는 더하고, 이미 있는 번호는 빈 이름 · 신용/체크 · 거래처 코드만 채운다.
+    items: [{"number", "label", "kind"(신용 · 체크 · ''), "code"}]. {'added': [가린 번호], 'updated': n, 'duplicates': n}"""
+    client = str(client or "").strip()
+    if not client:
+        raise CardError("수임처를 고르세요.")
+    cards = load_cards()
+    cur = cards.setdefault(client, [])
+    by_num = {i["number"]: i for i in cur}
+    added, updated, dup = [], 0, 0
+    for it in items:
+        num = it.get("number")
+        if not num:
+            continue
+        have = by_num.get(num)
+        if have is None:
+            new = {"number": num, "label": str(it.get("label") or "").strip()[:30]}
+            for k in ("kind", "code"):
+                if it.get(k):
+                    new[k] = str(it[k])
+            cur.append(new)
+            by_num[num] = new
+            added.append(mask(num))
+            continue
+        changed = False
+        for k in ("label", "kind", "code"):
+            if it.get(k) and not have.get(k):
+                have[k] = str(it[k])[:30] if k == "label" else str(it[k])
+                changed = True
+        updated += changed
+        dup += not changed
+    if not cur:
+        cards.pop(client, None)
+    if added or updated:
+        save_cards(cards)
+    return {"added": added, "updated": updated, "duplicates": dup}
+
+
 def remove_card(client: str, index: int) -> None:
     cards = load_cards()
     items = cards.get(client) or []
@@ -167,7 +205,7 @@ def remove_card(client: str, index: int) -> None:
 
 
 def masked_list(client: str) -> list[dict]:
-    return [{"index": i, "masked": mask(c["number"]), "label": c.get("label", ""),
+    return [{"index": i, "masked": mask(c["number"]), "label": c.get("label", ""), "kind": c.get("kind", ""),
              "full": is_full(c["number"])} for i, c in enumerate(load_cards().get(client) or [])]
 
 

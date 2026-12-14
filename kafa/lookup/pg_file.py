@@ -28,6 +28,7 @@ class FileRow:
     vendor: str
     card_hint: str = ""
     approval: str = ""      # 카드사 이용내역의 승인번호(위하고 파일엔 없다)
+    pay: str = ""           # 신용 · 체크(위하고 파일의 대변 — 미지급 · 보통예금)
 
 
 def _int(v) -> int:
@@ -40,14 +41,14 @@ def _int(v) -> int:
 def read_rows(path: Path, *, config_dir: str | None = None) -> tuple[list[FileRow], str]:
     """파일 → (줄들, 어떤 파일로 읽었나). 둘 다 아니면 PgFileError."""
     from kafa.io_wehago.reader import InputFormatError, read_download_xlsx
-    from kafa.lookup.pg_auto import _norm_date
+    from kafa.lookup.pg_auto import _norm_date, pay_kind
     from kafa.lookup.statements import read_statement
     path = Path(path)
     if path.suffix.lower() in (".xlsx", ".xls"):
         try:
             rows = read_download_xlsx(path)
             return [FileRow(row=i + 1, date=_norm_date(f"{r.연도}-{r.일자}"), amount=_int(r.합계),
-                            vendor=r.거래처 or "") for i, r in enumerate(rows)], "위하고 신용카드 파일"
+                            vendor=r.거래처 or "", pay=pay_kind(r.대변계정)) for i, r in enumerate(rows)], "위하고 신용카드 파일"
         except InputFormatError:
             pass
         except Exception as e:  # noqa: BLE001 — 깨진 엑셀
@@ -92,7 +93,7 @@ def _split(rows, name, *, client="", config_dir=None):
             continue
         out.append(Target(key=f"{FILE_KEY}{name}#{r.row}", file=name, row=r.row, client=client, date=r.date,
                           amount=r.amount, vendor=r.vendor, site=site["창구"], driver=str(site["driver"]),
-                          auto=bool(site.get("자동")), card_hint=r.card_hint, approval=r.approval))
+                          auto=bool(site.get("자동")), card_hint=r.card_hint, approval=r.approval, pay=r.pay))
     out.sort(key=lambda t: -t.amount)
     return out, skipped
 

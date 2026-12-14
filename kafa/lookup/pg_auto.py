@@ -63,6 +63,23 @@ class Target:
     memo: str = ""
     card_hint: str = ""   # 이용내역의 카드 뒤 4자리 — 맞는 카드부터 넣어 본다
     approval: str = ""    # 카드사 이용내역의 승인번호 — 승인번호가 꼭 필요한 곳(KCP · 웰컴)에 넣는다
+    pay: str = ""         # 신용 · 체크 — 위하고 다운로드본의 대변(미지급 · 보통예금)으로 안 것. 그 종류로 등록한 카드부터 넣어 본다
+
+
+def pay_kind(credit_text: str) -> str:
+    """다운로드본 대변 칸 → '신용'(미지급) · '체크'(보통예금) · ''. 위하고 카드 등록 때 정해진다(2026-11-26 담당자)."""
+    t = re.sub(r"\s+", "", str(credit_text or ""))
+    return "체크" if "보통예금" in t else "신용" if "미지급" in t else ""
+
+
+def order_cards(cards: list[dict], t) -> list[dict]:
+    """넣어 볼 카드 순서 — 이용내역의 뒤 4자리가 맞는 카드, 그다음 결제 쪽(신용 · 체크)이 맞는 카드, 종류를 모르는 카드, 다른 종류."""
+    def rank(c):
+        hint = bool(t.card_hint) and c["number"].endswith(t.card_hint)
+        kind = c.get("kind") or ""
+        side = 0 if (t.pay and kind == t.pay) else 1 if not (t.pay and kind) else 2
+        return (not hint, side)
+    return sorted(cards, key=rank)
 
 
 def targets_from_sheet(rows: list[dict], *, config_dir: str | None = None,
@@ -609,8 +626,7 @@ class LookupJob:
                     driver = self.drivers.get(t.driver)
                     pool = self.cards if self.cards is not None else candidates(t.client)
                     cards = [c for c in pool if driver and driver.can_use(c["number"])]
-                    if t.card_hint:                    # 이용내역의 카드 뒤 4자리와 맞는 카드부터
-                        cards.sort(key=lambda c: not c["number"].endswith(t.card_hint))
+                    cards = order_cards(cards, t)      # 이용내역의 카드 뒤 4자리 · 결제 쪽(신용 · 체크)이 맞는 카드부터
                     if driver is not None and driver.assist and t.card_hint and cards \
                             and cards[0]["number"].endswith(t.card_hint):
                         cards = cards[:1]              # 사람이 넣는 곳은 맞는 카드 한 장만 — 모르면 카드마다 창을 새로 열어 차례로

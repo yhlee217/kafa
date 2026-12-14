@@ -317,6 +317,13 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
     # 거래처 이름이 없는 행(위하고에 등록 안 된 가맹점 등) — 사업자번호로 알아보게(이 PC 화면 · 엑셀에만, 클로드로는 가지 않는다)
     from kafa.io_wehago.reader import blank_word
     name = "" if blank_word(r.거래처) else r.거래처
+    if not name and r.사업자등록번호:                # 위하고 거래처등록 › 일반을 가져왔으면 그 이름으로(kafa/client_basics.py)
+        from kafa.client_basics import registered_name
+        try:
+            reg = registered_name(client, r.사업자등록번호)
+        except Exception:  # noqa: BLE001 — 기초정보 파일이 깨져도 처리는 그대로
+            reg = ""
+        name = f"{reg} (거래처등록)" if reg else ""
     vendor = name or (f"(이름 없음 · {r.사업자등록번호})" if r.사업자등록번호 else "(이름 없음)")
     return SheetRow(
         client=client, date=f"{r.연도}-{r.일자}".strip("-"), vendor=vendor,

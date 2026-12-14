@@ -688,7 +688,26 @@ def _pg_targets(ctx, every: bool = False):
     from kafa.screen.server import sheet_state
     st = sheet_state(ctx)
     extra = {"min_amount": 0, "top_n": 0} if every else {}
-    return targets_from_sheet(st["rows"], config_dir=ctx.config_dir, **extra), st
+    targets = targets_from_sheet(st["rows"], config_dir=ctx.config_dir, **extra)
+    _fill_pay(ctx, targets)
+    return targets, st
+
+
+def _fill_pay(ctx, targets) -> None:
+    """대행사 조회 건마다 신용 · 체크 — 받은자료의 원본(위하고 다운로드본) 대변 칸으로. 원본이 없거나 못 읽으면 비워 둔다."""
+    from kafa.io_wehago.reader import read_download_xlsx
+    from kafa.lookup.pg_auto import pay_kind
+    inbox = _paths(ctx).inbox
+    cache: dict[str, dict[int, str]] = {}
+    for t in targets:
+        if t.file not in cache:
+            p = inbox / t.file
+            try:
+                cache[t.file] = {int(r.raw_index): pay_kind(r.대변계정) for r in read_download_xlsx(p)} \
+                    if p.is_file() and _within(inbox, p) else {}
+            except Exception:  # noqa: BLE001 — 형식이 다른 파일(개인카드 변환본 등)도 조회는 그대로
+                cache[t.file] = {}
+        t.pay = cache[t.file].get(int(t.row), "")
 
 
 def _results_linked(ctx, sheet_rows) -> tuple[dict, dict]:
@@ -1303,6 +1322,9 @@ def remove_client(ctx, name: str) -> dict:
     if cards.pop(name, None) is not None:
         save_cards(cards)
         removed.append("카드번호")
+    from kafa import client_basics
+    if client_basics.remove(name):                             # 위하고 기초정보(거래처 · 통장) — 위하고에서 다시 가져올 수 있다
+        removed.append("위하고 기초정보")
     from kafa.screen import wehago_clients
     wl = wehago_clients.load_links()
     if wl.pop(name, None) is not None:                         # 위하고 바로가기 번호
@@ -1619,6 +1641,8 @@ def rename_client(ctx, old: str, new: str) -> dict:
     rename_info(old, new)
     from kafa import client_accounts
     client_accounts.rename(old, new)
+    from kafa import client_basics
+    client_basics.rename(old, new)
     from kafa.screen import wehago_clients
     wl = wehago_clients.load_links()
     if old in wl:                                               # 위하고 바로가기 번호
@@ -1670,7 +1694,76 @@ def client_detail(ctx, name: str) -> dict:
             "restaurant": bool(prof.get("restaurant")), "cards": masked_list(name),
             "waiting": len(_waiting(folder)), "folder_missing": not folder.is_dir(),
             "vat_cycle": str(prof.get("vat_cycle") or ""), "vat_cycle_now": _vat_cycle_now(prof, ctx),
-            "accounts": client_accounts_summary(ctx, name)}
+            "accounts": client_accounts_summary(ctx, name), "basics": _basics_summary(name)}
+
+
+def _basics_summary(name: str) -> dict:
+    from kafa import client_basics
+    try:
+        return client_basics.summary(name)
+    except Exception:  # noqa: BLE001 — 파일이 깨져도 상세 화면은 열린다
+        return {"일반": 0, "금융": 0, "카드": 0, "card_kinds": {}, "imported": {}, "general": [], "finance": []}
+
+
+def _company_to_info(client: str, values: dict) -> dict:
+    """위하고 회사등록 → 수임처 기본 정보. 빈 칸만 채운다 — 이미 있는 값과 다르면 바꾸지 않고 칸 이름만 돌려준다."""
+    from kafa.client_info import LABEL, get, save
+    from kafa.client_info import clean as clean_info
+    vals, warn = clean_info(values)
+    merged = dict(get(client))
+    filled, differ = [], []
+    for k, v in vals.items():
+        if not merged.get(k):
+            merged[k] = v
+            filled.append(LABEL.get(k, k))
+        elif re.sub(r"\W", "", str(merged[k])) != re.sub(r"\W", "", str(v)):
+            differ.append(LABEL.get(k, k))
+    if filled:
+        save(client, merged)
+    return {"filled": filled, "differ": differ, "warnings": warn}
+
+
+def basics_import(ctx, name: str, files: list) -> dict:
+    """위하고 기초정보 가져오기 — 거래처등록(일반 · 금융 · 카드) · 회사등록 · 계정과목 엑셀을 여러 개 한꺼번에(kafa/client_basics.py)."""
+    from kafa import client_basics
+    from kafa.lookup.cards import CardError
+    name = str(name or "").strip()
+    if not name:
+        raise ActionError("수임처를 골라 주세요.")
+    client_detail(ctx, name)                                   # 없는 수임처면 여기서 멈춘다
+    if not files:
+        raise ActionError("가져올 파일을 골라 주세요.")
+    tmps: list[tuple[str, Path]] = []
+    try:
+        for f in files[:20]:
+            fname = Path(str((f or {}).get("filename") or "").replace("\\", "/")).name
+            if Path(fname).suffix.lower() not in (".xlsx", ".xls", ".csv"):
+                raise ActionError(f"'{fname}' — 엑셀(.xlsx · .xls) 또는 CSV 파일만 가져올 수 있습니다.")
+            try:
+                raw = base64.b64decode((f or {}).get("data") or "", validate=True)
+            except (ValueError, TypeError) as e:
+                raise ActionError(f"'{fname}' 을(를) 읽지 못했습니다. 다시 넣어 주세요.") from e
+            fd, tmp = tempfile.mkstemp(suffix=Path(fname).suffix.lower(), dir=str(_paths(ctx).internal))
+            os.close(fd)
+            Path(tmp).write_bytes(raw)
+            tmps.append((fname, Path(tmp)))
+        from kafa.client_info import KEYS
+        from kafa.screen.wehago_clients import settings as wc_settings
+        calias = {k: str(v) for k, v in ((wc_settings(ctx.config_dir).get("fields") or {}).items()) if str(v) in KEYS}
+        try:
+            report = client_basics.import_files(name, tmps, config_dir=ctx.config_dir, company_alias=calias,
+                                                on_company=_company_to_info)
+        except (client_basics.BasicsError, CardError) as e:
+            raise ActionError(str(e)) from e
+    finally:
+        for _, t in tmps:
+            try:
+                t.unlink(missing_ok=True)
+            except OSError:
+                pass
+    from kafa.config_loader import load_clients
+    load_clients.cache_clear()
+    return {"ok": True, "report": report, "basics": _basics_summary(name)}
 
 
 def _traces(ctx) -> set[str]:
