@@ -688,9 +688,7 @@ def _pg_targets(ctx, every: bool = False):
     from kafa.screen.server import sheet_state
     st = sheet_state(ctx)
     extra = {"min_amount": 0, "top_n": 0} if every else {}
-    targets = targets_from_sheet(st["rows"], config_dir=ctx.config_dir, **extra)
-    _fill_pay(ctx, targets)
-    return targets, st
+    return targets_from_sheet(st["rows"], config_dir=ctx.config_dir, **extra), st
 
 
 def _fill_pay(ctx, targets) -> None:
@@ -702,12 +700,22 @@ def _fill_pay(ctx, targets) -> None:
     for t in targets:
         if t.file not in cache:
             p = inbox / t.file
+            got: dict[int, str] = {}
             try:
-                cache[t.file] = {int(r.raw_index): pay_kind(r.대변계정) for r in read_download_xlsx(p)} \
-                    if p.is_file() and _within(inbox, p) else {}
+                if p.is_file() and _within(inbox, p):
+                    key = (str(p), p.stat().st_mtime)
+                    got = _PAY_CACHE.get(key)
+                    if got is None:
+                        got = {int(r.raw_index): pay_kind(r.대변계정) for r in read_download_xlsx(p)}
+                        _PAY_CACHE.clear() if len(_PAY_CACHE) > 200 else None
+                        _PAY_CACHE[key] = got
             except Exception:  # noqa: BLE001 — 형식이 다른 파일(개인카드 변환본 등)도 조회는 그대로
-                cache[t.file] = {}
+                got = {}
+            cache[t.file] = got
         t.pay = cache[t.file].get(int(t.row), "")
+
+
+_PAY_CACHE: dict = {}
 
 
 def _results_linked(ctx, sheet_rows) -> tuple[dict, dict]:
@@ -902,6 +910,7 @@ def pg_start(ctx, keys: list | None = None) -> dict:
     if ctx.pg_job and ctx.pg_job.running:
         raise ActionError("이미 조회하고 있습니다.")
     targets, st = _pg_targets(ctx, every=bool(keys))    # 골라서 조회하는 건은 금액이 작아도 한다
+    _fill_pay(ctx, targets)                             # 조회를 시작할 때만 원본을 읽는다(화면 새로 고침마다 읽지 않게)
     done, _ = _results_linked(ctx, st["rows"])          # 파일로 한꺼번에 찾은 건도 찾은 것으로
     if keys:
         targets = [t for t in targets if t.key in set(keys)]

@@ -74,7 +74,7 @@ def test_card_file_without_known_headers_is_read_by_number_shape(tmp_path):
     line = _send(ctx, f)["report"][0]
     assert line["kind"] == "카드" and len(line["added"]) == 2
     got = {c["number"]: c.get("kind") for c in cards.load_cards()["가상상사"]}
-    assert got == {CARD_A: "신용", CARD_B: "체크"}                           # 대변 미지급 → 신용, 보통예금 → 체크
+    assert got == {CARD_A: None, CARD_B: None}                               # 어느 칸인지 모르면 신용 · 체크를 짐작하지 않는다
 
 
 def test_general_and_finance_tabs_are_stored_and_masked(tmp_path):
@@ -189,3 +189,91 @@ def test_pay_kind_reaches_lookup_targets(tmp_path):
     gone = SimpleNamespace(file="가상상사/없는파일.xlsx", row=0, pay="")
     a._fill_pay(ctx, [t, gone])                                              # 전표 검토의 대행사 건 — 받은자료 원본의 대변으로
     assert t.pay == "체크" and gone.pay == ""
+
+
+# ── 2026-12-14 검토에서 나온 것 ──
+
+def test_vendor_list_is_never_taken_as_company_info(tmp_path):
+    ctx = _ctx(tmp_path)
+    ci.save("가상상사", {"tel": "02-111-1111"})
+    f = _xlsx(tmp_path / "거래처등록_일반.xlsx", [["코드", "거래처명", "사업자등록번호", "대표자명", "업태", "종목", "주소", "전화번호"],
+                                                ["00101", "가상문구", B1, "홍길동", "도소매", "문구", "가상시 1", "02-000-0000"]])
+    line = _send(ctx, f)["report"][0]
+    assert line["kind"] == "일반" and line["added"] == 1
+    assert ci.get("가상상사") == {"tel": "02-111-1111"}                       # 수임처 기본 정보는 그대로
+
+
+def test_vendor_list_with_bank_columns_stays_general(tmp_path):
+    ctx = _ctx(tmp_path)
+    f = _xlsx(tmp_path / "목록.xlsx", [["코드", "거래처명", "사업자등록번호", "은행", "계좌번호"], ["1", "가상문구", B1, "가상은행", "123-45-678"],
+                                      ["2", "나상사", B2, "가상은행", "223-45-678"]])
+    line = _send(ctx, f)["report"][0]
+    assert line["kind"] == "일반" and cb.registered_name("가상상사", B1) == "가상문구"
+
+
+def test_horizontal_company_sheet_reads_the_value_row(tmp_path):
+    ctx = _ctx(tmp_path)
+    f = _xlsx(tmp_path / "회사등록.xlsx", [["회사코드", "회사명", "사업자등록번호", "대표자명", "업태", "비고"],
+                                         ["1001", "가상상사", B1, "홍길동", "제조", "메모"]])
+    line = _send(ctx, f)["report"][0]
+    info = ci.get("가상상사")
+    assert line["kind"] == "회사" and info["ceo"] == "홍길동" and "비고" not in str(info) and "메모" not in str(info)
+
+
+def test_company_vertical_does_not_take_the_next_label_as_value(tmp_path):
+    ctx = _ctx(tmp_path)
+    f = _xlsx(tmp_path / "회사.xlsx", [["사업자등록번호", B1], ["대표자명", "", "업태", "제조"], ["종목", "인쇄"]])
+    _send(ctx, f)
+    info = ci.get("가상상사")
+    assert info.get("ceo") is None and info["biz_type"] == "제조" and info["biz_item"] == "인쇄"
+
+
+def test_numeric_card_cells_are_not_trusted(tmp_path):
+    ctx = _ctx(tmp_path)
+    f = _xlsx(tmp_path / "카드.xlsx", [["코드", "카드번호", "카드사"], ["99601", 9410123456781111, "가상카드"], ["99602", CARD_B, "가상카드"]])
+    line = _send(ctx, f)["report"][0]
+    assert line["unusable"] == 1 and [c["number"] for c in cards.load_cards()["가상상사"]] == [CARD_B]
+
+
+def test_csv_with_title_row_and_cp949(tmp_path):
+    ctx = _ctx(tmp_path)
+    f = tmp_path / "거래처등록_일반.csv"
+    f.write_bytes(f"거래처등록 일반\n코드,거래처명,사업자등록번호\n00101,가상문구,{B1}\n".encode("cp949"))
+    line = _send(ctx, f)["report"][0]
+    assert line["kind"] == "일반" and line["added"] == 1
+    c = tmp_path / "계정과목.csv"
+    c.write_bytes("코드,계정과목명,차대구분\n811,복리후생비,차변\n".encode("utf-8"))
+    line = _send(ctx, c)["report"][0]
+    assert line["kind"] == "계정과목" and "엑셀" in line["error"]
+
+
+def test_same_vendor_with_or_without_code_is_one_entry():
+    cb.upsert("가상상사", "일반", [{"name": "가상문구", "bizno": B1}])
+    r = cb.upsert("가상상사", "일반", [{"code": "101", "name": "가상문구", "bizno": B1}])
+    assert r == {"added": 0, "updated": 1}
+    r = cb.upsert("가상상사", "일반", [{"code": "00101", "name": "가상문구"}])          # 글자 칸 '00101' = 숫자 칸 101
+    assert r["added"] == 0 and len(cb.get("가상상사")["일반"]) == 1
+
+
+def test_unknown_column_names_never_carry_values(tmp_path):
+    ctx = _ctx(tmp_path)
+    f = _xlsx(tmp_path / "기타.xlsx", [["날짜", "메모"], ["코드", "거래처", "가상실명상사", "900101-1234567"]])
+    line = _send(ctx, f)["report"][0]
+    assert "900101" not in str(line)
+
+
+def test_sheet_name_wins_over_file_name():
+    from kafa.client_basics import _name_kind, settings
+    cfg = settings()
+    assert _name_kind("일반", "거래처등록(일반,금융,카드).xlsx", cfg=cfg) == "일반"
+    assert _name_kind("Sheet1", "한빛금융_계정과목.xlsx", cfg=cfg) == "계정과목"
+    assert _name_kind("Sheet1", "거래처등록(일반,금융,카드).xlsx", cfg=cfg) == ""
+
+
+def test_only_screen_and_review_sheet_read_the_basics_file():
+    """기초정보(거래처 실명 · 사업자번호 · 계좌번호) — 화면과 전표 검토의 이름 채우기만. 추천 · 클로드는 읽지 않는다."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "kafa"
+    users = sorted(f.relative_to(root).as_posix() for f in root.rglob("*.py")
+                   if "client_basics" in f.read_text(encoding="utf-8") and f.name != "client_basics.py")
+    assert users and all(u.startswith("screen/") or u == "desk.py" for u in users), users

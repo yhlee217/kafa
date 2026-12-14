@@ -128,26 +128,54 @@ def registered_name(client: str, bizno: str) -> str:
 
 # ── 읽기 ──
 
+NUMERIC_LONG = "#숫자칸"          # 15자리 넘는 숫자가 '숫자' 칸으로 저장된 것 — 엑셀은 15자리까지만 정확해 카드번호로 쓰지 않는다
+
+
+def _cell(v) -> str:
+    """칸 값 → 글자. 숫자 칸은 정수면 소수점 없이. 15자리 넘는 숫자 칸은 끝자리가 틀어져 있을 수 있어 표시를 붙인다."""
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, (int, float)):
+        if isinstance(v, float) and (v != v):          # NaN
+            return ""
+        if isinstance(v, float) and not v.is_integer():
+            return str(v)
+        d = str(int(v))
+        return NUMERIC_LONG + d if len(d) >= 15 else d
+    t = str(v).strip()
+    return "" if t.lower() == "nan" else t
+
+
+def _read_csv(path: Path) -> list[list[str]]:
+    import csv
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "cp949"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        raise BasicsError("CSV 파일의 글자를 읽지 못했습니다.")
+    return [[c.strip() for c in row] for row in csv.reader(text.splitlines())]   # 줄마다 칸 수가 달라도(제목 줄) 그대로
+
+
 def read_sheets(path: Path) -> list[tuple[str, list[list[str]]]]:
     """엑셀(.xlsx · .xls) · CSV → [(시트 이름, 행들(글자))]. 빈 행은 뺀다."""
     import pandas as pd
     path = Path(path)
     if path.suffix.lower() == ".csv":
-        for enc in ("utf-8-sig", "cp949"):
-            try:
-                frames = {"csv": pd.read_csv(path, header=None, dtype=str, encoding=enc, keep_default_na=False)}
-                break
-            except UnicodeDecodeError:
-                continue
-        else:
-            raise BasicsError("CSV 파일의 글자를 읽지 못했습니다.")
+        frames = {"csv": _read_csv(path)}
     else:
-        frames = pd.read_excel(path, sheet_name=None, header=None, dtype=str, keep_default_na=False)
+        frames = {k: [list(r) for r in df.itertuples(index=False)]
+                  for k, df in pd.read_excel(path, sheet_name=None, header=None, dtype=object).items()}
     out = []
-    for name, df in frames.items():
+    for name, raw_rows in frames.items():
         rows = []
-        for row in df.itertuples(index=False):
-            cells = ["" if str(v).strip().lower() == "nan" else str(v).strip() for v in row]
+        for row in raw_rows:
+            cells = [_cell(v) for v in row]
             if any(cells):
                 rows.append(cells)
         out.append((str(name), rows))
@@ -156,16 +184,32 @@ def read_sheets(path: Path) -> list[tuple[str, list[list[str]]]]:
 
 def _bizno(text: str) -> str:
     from kafa.validate import valid_bizno
-    d = re.sub(r"\D", "", str(text or ""))
+    t = str(text or "")
+    if t.startswith(NUMERIC_LONG):
+        return ""
+    d = re.sub(r"\D", "", t)
     return d if len(d) == 10 and valid_bizno(d) else ""
+
+
+def _code(text: str) -> str:
+    """거래처 코드 — 글자 칸('00101')과 숫자 칸(101)이 같게(앞 0 을 뗀다)."""
+    t = str(text or "").strip().replace(NUMERIC_LONG, "")
+    return (t.lstrip("0") or "0") if t.isdigit() else t
 
 
 def _card_kind(text: str, cfg: dict) -> str:
     t = clean(text)
-    for kind, words in (cfg.get("card_kind_words") or {}).items():
-        if any(clean(w) and clean(w) in t for w in words or []):
-            return str(kind)
-    return ""
+    hits = [str(kind) for kind, words in (cfg.get("card_kind_words") or {}).items()
+            if any(clean(w) and clean(w) in t for w in words or [])]
+    return hits[0] if len(hits) == 1 else ""            # 둘 다 보이면(신용카드 · 결제계좌 보통예금) 모른다
+
+
+_VALUEISH = re.compile(r"\d{3,}|[@/]")
+
+
+def _is_label(cell: str) -> bool:
+    """칸 이름처럼 보이나 — 숫자 3자리 이상 · 이메일 · 주소 같은 값은 칸 이름으로 돌려주지 않는다(못 쓴 칸에 값이 섞이지 않게)."""
+    return bool(cell) and len(cell) <= 20 and not _VALUEISH.search(cell)
 
 
 @dataclass
@@ -177,11 +221,15 @@ class Sheet:
     cols: dict = field(default_factory=dict)      # 필드 → 칸 번호
     unknown: list = field(default_factory=list)   # 못 쓴 칸 이름(값 아님)
     rows: list = field(default_factory=list)
+    note: str = ""
 
 
 def _find_header(rows: list[list[str]], alias: dict[str, str]) -> tuple[int, dict, list]:
+    """머리글 줄 — 위쪽 줄 중 별칭이 가장 많이(2개 이상) 맞는 줄. 값처럼 보이는 칸(숫자 · 사업자번호 …)이 있는 줄은 머리글이 아니다."""
     best = (-1, {}, [])
     for i, row in enumerate(rows[:_HEADER_SCAN]):
+        if any(c and (_bizno(c) or c.startswith(NUMERIC_LONG) or re.search(r"\d{6,}", c)) for c in row):
+            continue
         cols, unknown = {}, []
         for j, cell in enumerate(row):
             c = clean(cell)
@@ -190,76 +238,107 @@ def _find_header(rows: list[list[str]], alias: dict[str, str]) -> tuple[int, dic
             f = alias.get(c)
             if f and f not in cols:
                 cols[f] = j
-            elif not f:
+            elif not f and _is_label(cell):
                 unknown.append(cell)
         if len(cols) >= 2 and len(cols) > len(best[1]):
             best = (i, cols, unknown)
     return best
 
 
+_SPECIFIC = ("계정과목", "회사")          # 이름에서는 이것부터(파일 이름 '한빛금융_계정과목' 은 계정과목)
+
+
 def _name_kind(*names: str, cfg: dict) -> str:
-    for kind in KINDS:
-        words = [clean(w) for w in (cfg.get("kind_words") or {}).get(kind) or []]
-        for n in names:
-            cn = clean(n)
-            if any(w and w in cn for w in words):
-                return kind
+    """시트 이름 → 파일 이름 순서로. 한 이름에 거래처 탭 말(카드 · 금융 · 일반)이 둘 이상이면 그 이름으로는 정하지 않는다."""
+    words = {k: [clean(w) for w in (cfg.get("kind_words") or {}).get(k) or [] if clean(w)] for k in KINDS}
+    for n in names:
+        cn = clean(n)
+        if not cn:
+            continue
+        for k in _SPECIFIC:
+            if any(w in cn for w in words[k]):
+                return k
+        hits = [k for k in TABS if any(w in cn for w in words[k])]
+        if len(hits) == 1:
+            return hits[0]
     return ""
 
 
-def _company_pairs(rows: list[list[str]], calias: dict[str, str]) -> dict[str, str]:
-    """회사등록 — '칸 이름 | 값' 모양(한 줄에 여러 쌍도) 또는 머리글 한 줄 + 값 한 줄."""
+def _company_vertical(rows: list[list[str]], calias: dict[str, str], lalias: dict[str, str]) -> dict[str, str]:
+    """회사등록 — '칸 이름 | 값' 이 세로로 놓인 모양(한 줄에 여러 쌍도). 값은 칸 이름 바로 옆 칸(비었으면 그다음 한 칸)만,
+    그 칸이 또 칸 이름이면 값이 없는 것으로 본다."""
+    labels = set(calias) | set(lalias)
     out: dict[str, str] = {}
     for row in rows:
+        if sum(1 for c in row if clean(c) in labels) >= 3 and not any(_bizno(c) for c in row):
+            continue                                     # 칸 이름만 늘어선 줄(가로 머리글) — 세로 모양이 아니다
         for j, cell in enumerate(row):
             key = calias.get(clean(cell))
             if not key or key in out:
                 continue
-            val = next((v for v in row[j + 1:] if v and not calias.get(clean(v))), "")
-            if val:
-                out[key] = val
-    if len(out) >= 3:
-        return out
-    for i, row in enumerate(rows[:_HEADER_SCAN]):          # 머리글 한 줄 + 값 한 줄
-        keys = {j: calias[clean(c)] for j, c in enumerate(row) if calias.get(clean(c))}
-        if len(keys) >= 3 and i + 1 < len(rows):
-            vals = rows[i + 1]
-            return {k: vals[j] for j, k in keys.items() if j < len(vals) and vals[j]}
+            for v in row[j + 1:j + 3]:
+                if not v:
+                    continue
+                if clean(v) not in labels:
+                    out[key] = v
+                break
     return out
+
+
+def _company_horizontal(rows: list[list[str]], calias: dict[str, str]) -> dict[str, str]:
+    """회사등록 — 머리글 한 줄 + 값 **한 줄만**(값 줄이 둘 이상이면 회사 목록이라 쓰지 않는다)."""
+    for i, row in enumerate(rows[:_HEADER_SCAN]):
+        keys = {j: calias[clean(c)] for j, c in enumerate(row) if calias.get(clean(c))}
+        if len(keys) >= 3:
+            vals = rows[i + 1:]
+            if len(vals) != 1:
+                return {}
+            return {k: vals[0][j] for j, k in keys.items() if j < len(vals[0]) and vals[0][j]}
+    return {}
+
+
+def _chart_heads(rows: list[list[str]]) -> bool:
+    for row in rows[:30]:
+        heads = {clean(c) for c in row}
+        if heads & {"코드", "계정코드"} and heads & {"계정과목명", "계정과목", "계정명"}:
+            return True
+    return False
 
 
 def classify(file: str, sheet: str, rows: list[list[str]], *, config_dir: str | None = None,
              company_alias: dict[str, str] | None = None) -> Sheet:
-    """그 시트가 무엇인지 — 내용(카드번호 · 계좌 · 사업자번호 칸이나 값 모양)을 먼저 보고, 모르면 시트 · 파일 이름으로.
-    company_alias: 회사등록 칸 이름(clean) → 기본 정보 키 — 화면이 넘긴다(기본 정보 파일은 화면만 다룬다)."""
+    """그 시트가 무엇인지 — 내용(카드번호 · 사업자번호 · 계좌 칸이나 값 모양)을 먼저 보고, 모르면 시트 · 파일 이름으로.
+    회사등록은 이름이 회사등록이거나 '칸 이름 | 값' 세로 모양일 때만 — 거래처 목록을 회사 정보로 잘못 넣지 않게.
+    company_alias: 회사등록 칸 이름 → 기본 정보 키 — 화면이 넘긴다(기본 정보 파일은 화면만 다룬다)."""
     from kafa.lookup.cards import find_numbers
     cfg = settings(config_dir)
     alias = _alias(cfg)
+    calias = {clean(k): v for k, v in (company_alias or {}).items()}
     s = Sheet(file=file, sheet=sheet)
     s.header, s.cols, s.unknown = _find_header(rows, alias)
     data = rows[s.header + 1:] if s.header >= 0 else rows
     named = _name_kind(sheet, file, cfg=cfg)
-    cards = sum(1 for r in data if find_numbers("\t".join(r))[0] or find_numbers("\t".join(r))[1])
+    cards = sum(1 for r in data if any(find_numbers(c)[0] or find_numbers(c)[1] for c in r))
     biz = sum(1 for r in data if any(_bizno(c) for c in r))
-    company = _company_pairs(rows, {clean(k): v for k, v in (company_alias or {}).items()})
-    heads = {clean(c) for c in (rows[s.header] if s.header >= 0 else [])}
-    if "card_no" in s.cols or (data and cards * 2 >= len(data)):
+    vertical = _company_vertical(rows, calias, alias) if calias else {}
+    if named == "계정과목" or (_chart_heads(rows) and "bizno" not in s.cols and "card_no" not in s.cols):
+        s.kind = "계정과목"
+    elif "card_no" in s.cols or (data and cards * 2 >= len(data)):
         s.kind = "카드"
+    elif named == "회사" or (len(vertical) >= 3 and biz <= 1 and s.header < 0):
+        s.kind = "회사"
+        s.rows = [vertical if len(vertical) >= 3 else _company_horizontal(rows, calias)]
+        s.unknown = []
+        if not s.rows[0]:
+            s.note = "회사등록으로 보이지만 칸을 알아보지 못했습니다(회사가 여러 줄이면 한 회사씩 받아 주세요)."
+        return s
+    elif "bizno" in s.cols or (data and biz * 2 >= len(data)):
+        s.kind = "일반"
     elif "account_no" in s.cols or "bank" in s.cols:
         s.kind = "금융"
-    elif named == "회사" or (len(company) >= 3 and biz <= 1):    # 거래처 목록은 사업자번호가 여러 줄
-        s.kind = "회사" if company else ""
-    elif named == "계정과목" or ({"코드", "계정코드"} & heads and {"계정과목명", "계정과목", "계정명"} & heads
-                                and "bizno" not in s.cols):
-        s.kind = "계정과목"
-    elif "bizno" in s.cols or (data and biz * 2 >= len(data)) or named == "일반":
-        s.kind = "일반"
     else:
         s.kind = named
-    if s.kind == "회사":
-        s.rows = [company]
-        s.unknown = []
-    elif s.kind in TABS:
+    if s.kind in TABS:
         s.rows = _parse_rows(s, data, cfg)
     return s
 
@@ -273,55 +352,62 @@ def _parse_rows(s: Sheet, data: list[list[str]], cfg: dict) -> list[dict]:
 
     out = []
     for row in data:
-        line = "\t".join(row)
         if s.kind == "카드":
             raw = col(row, "card_no")
+            cells = [raw] if "card_no" in s.cols else row
             nums: list[str] = []
             bad = 0
-            if raw:
+            for c in cells:
+                if not c:
+                    continue
+                if c.startswith(NUMERIC_LONG):
+                    bad += 1                              # 숫자 칸으로 저장된 카드번호 — 끝자리를 믿을 수 없다
+                    continue
                 try:
-                    nums = [normalize_number(raw)]
+                    nums.append(normalize_number(c))
                 except CardError:
-                    found, bad = find_numbers(raw)
-                    nums = [n for n, _ in found]
-            if not nums and not raw:
-                found, bad = find_numbers(line)
-                nums = [n for n, _ in found]
+                    found, b = find_numbers(c)
+                    nums += [n for n, _ in found]
+                    bad += b
             if not nums:
-                if bad or raw:
+                if bad:
                     out.append({"bad": True})
                 continue
             label = col(row, "name") or col(row, "card_company")
-            kind = _card_kind(col(row, "kind"), cfg) or _card_kind(col(row, "account"), cfg) or _card_kind(line, cfg)
-            for n in nums:
-                out.append({"number": n, "label": label[:30], "kind": kind, "code": col(row, "code")})
+            kind = _card_kind(col(row, "kind"), cfg) or _card_kind(col(row, "account"), cfg) or _card_kind(label, cfg)
+            for n in dict.fromkeys(nums):
+                out.append({"number": n, "label": label[:30], "kind": kind, "code": _code(col(row, "code"))})
         elif s.kind == "일반":
             name = col(row, "name")
             biz = _bizno(col(row, "bizno")) if "bizno" in s.cols else next((b for b in map(_bizno, row) if b), "")
             if not name and not biz:
                 continue
-            item = {"code": col(row, "code"), "name": name, "bizno": biz}
+            item = {"code": _code(col(row, "code")), "name": name, "bizno": biz}
             if col(row, "ceo"):
                 item["ceo"] = col(row, "ceo")
             out.append({k: v for k, v in item.items() if v})
         elif s.kind == "금융":
-            acct = re.sub(r"[^\d\-]", "", col(row, "account_no"))
+            acct = re.sub(r"[^\d\-]", "", col(row, "account_no").replace(NUMERIC_LONG, ""))
             name, bank = col(row, "name"), col(row, "bank")
             if not acct and not name:
                 continue
-            out.append({k: v for k, v in {"code": col(row, "code"), "name": name, "bank": bank,
+            out.append({k: v for k, v in {"code": _code(col(row, "code")), "name": name, "bank": bank,
                                          "account_no": acct}.items() if v})
     return out
 
 
 # ── 등록 ──
 
-def _key(tab: str, item: dict) -> str:
+def _keys(tab: str, item: dict) -> list[str]:
+    """같은 것인지 맞춰 볼 열쇠들 — 코드, 그리고 사업자번호(일반) · 계좌번호(금융). 이름은 코드 · 번호가 다 없을 때만."""
+    out = []
     if item.get("code"):
-        return "c:" + item["code"]
-    if tab == "일반":
-        return "b:" + item["bizno"] if item.get("bizno") else "n:" + clean(item.get("name"))
-    return "a:" + re.sub(r"\D", "", item.get("account_no", "")) if item.get("account_no") else "n:" + clean(item.get("name"))
+        out.append("c:" + _code(item["code"]))
+    if tab == "일반" and item.get("bizno"):
+        out.append("b:" + item["bizno"])
+    if tab == "금융" and item.get("account_no"):
+        out.append("a:" + re.sub(r"\D", "", item["account_no"]))
+    return out or ["n:" + clean(item.get("name"))]
 
 
 def upsert(client: str, tab: str, items: list[dict]) -> dict:
@@ -331,19 +417,22 @@ def upsert(client: str, tab: str, items: list[dict]) -> dict:
         raise BasicsError("수임처를 골라 주세요.")
     data = load_all()
     rec = data.setdefault(client, {})
-    have = {_key(tab, x): i for i, x in enumerate(rec.get(tab) or [])}
     cur = list(rec.get(tab) or [])
+    have = {k: i for i, x in enumerate(cur) for k in _keys(tab, x)}
     added = updated = 0
     for it in items:
-        k = _key(tab, it)
-        if k in have:
-            if cur[have[k]] != it:
-                cur[have[k]] = {**cur[have[k]], **it}
+        i = next((have[k] for k in _keys(tab, it) if k in have), None)
+        if i is not None:
+            merged = {**cur[i], **it}
+            if merged != cur[i]:
+                cur[i] = merged
                 updated += 1
         else:
-            have[k] = len(cur)
+            i = len(cur)
             cur.append(it)
             added += 1
+        for k in _keys(tab, cur[i]):
+            have[k] = i
     rec[tab] = cur
     rec.setdefault("imported", {})[tab] = datetime.now().strftime("%Y-%m-%d %H:%M")
     _save_all(data)
@@ -373,23 +462,33 @@ def import_files(client: str, files: list[tuple[str, Path]], *, config_dir: str 
         for sname, rows in sheets:
             s = classify(fname, sname, rows, config_dir=config_dir, company_alias=company_alias)
             line = {"file": fname, "sheet": sname, "kind": s.kind, "unknown": s.unknown[:20]}
-            if s.kind == "카드":
+            if s.kind in TABS and not s.rows:
+                line.update(read=0, added=[] if s.kind == "카드" else 0, updated=0, duplicates=0, unusable=0,
+                            error=f"{s.kind} 자료로 보이지만 읽은 줄이 없습니다 — 칸 이름을 알아보지 못했을 수 있습니다.")
+            elif s.kind == "카드":
                 good = [r for r in s.rows if not r.get("bad")]
                 line.update(read=len(good), unusable=len(s.rows) - len(good), **upsert_many(client, good))
             elif s.kind in ("일반", "금융"):
                 line.update(read=len(s.rows), **(upsert(client, s.kind, s.rows) if s.rows else {"added": 0, "updated": 0}))
+            elif s.kind == "회사" and s.note:
+                line["error"] = s.note
             elif s.kind == "회사":
                 if on_company is None:
                     line["error"] = "회사등록은 프로그램 화면에서 가져와 주세요."
                 else:
                     line.update(on_company(client, s.rows[0] if s.rows else {}))
             elif s.kind == "계정과목" and not chart_done:
-                try:
-                    chart = client_accounts.import_file(client, Path(path), fname)
-                    line.update(read=len(chart["accounts"]), chart_kind=chart["kind"])
-                    chart_done = True
-                except ValueError as e:
-                    line["error"] = str(e)
+                chart_done = True
+                if Path(fname).suffix.lower() == ".csv":
+                    line["error"] = "계정과목은 엑셀(.xlsx · .xls)로 받아 넣어 주세요."
+                else:
+                    try:
+                        chart = client_accounts.import_file(client, Path(path), fname)
+                        line.update(read=len(chart["accounts"]), chart_kind=chart["kind"])
+                    except ValueError as e:
+                        line["error"] = str(e) if re.search(r"[가-힣]", str(e)) else "계정과목 표를 읽지 못했습니다."
+                    except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일
+                        line["error"] = f"계정과목 표를 읽지 못했습니다({type(e).__name__})."
             elif s.kind == "계정과목":
                 continue
             else:
