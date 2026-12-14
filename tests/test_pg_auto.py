@@ -732,7 +732,7 @@ def test_sheet_rows_need_approval_so_kcp_stays_manual():
     assert [t.driver for t in targets_from_sheet(rows)] == ["toss"]        # 위하고 자료엔 승인번호가 없다
 
 
-def test_assist_driver_tries_one_card_and_tells_what_to_type(tmp_path, fast):
+def test_assist_driver_tries_each_card_when_unknown_and_tells_what_to_type(tmp_path, fast):
     cards.add_card("가나상사", CARD_A)
     cards.add_card("가나상사", CARD_B)
 
@@ -754,12 +754,13 @@ def test_assist_driver_tries_one_card_and_tells_what_to_type(tmp_path, fast):
 
     job._set = spy
     job.run()
-    assert len(drv.filled) == 1                                              # 사람이 넣는 곳은 카드 한 장만
-    assert seen == [f"창에 넣을 것 — 카드 앞 6 · 뒤 4: {CARD_A[:6]}…{CARD_A[-4:]} / 승인번호 30054321 / 날짜 2026-03-15 / 금액 55,000원"
-                    f" / 안 나오면 다른 카드: {CARD_B[:6]}…{CARD_B[-4:]}"]          # 어느 카드인지 모른다(위하고 자료엔 카드번호가 없다)
+    # 어느 카드인지 모른다(뒤 4자리가 없다) — 카드마다 창을 새로 열어 차례로, 안내에 몇 번째인지
+    assert len(drv.filled) == 2
+    assert seen == [f"창에 넣을 것 — 카드 앞 6 · 뒤 4(1/2장째): {CARD_A[:6]}…{CARD_A[-4:]} / 승인번호 30054321 / 날짜 2026-03-15 / 금액 55,000원",
+                    f"창에 넣을 것 — 카드 앞 6 · 뒤 4(2/2장째): {CARD_B[:6]}…{CARD_B[-4:]} / 승인번호 30054321 / 날짜 2026-03-15 / 금액 55,000원"]
 
 
-def test_assist_driver_names_no_other_card_when_the_last_four_match(tmp_path, fast):
+def test_assist_driver_uses_only_the_matching_card(tmp_path, fast):
     cards.add_card("가나상사", CARD_A)
     cards.add_card("가나상사", CARD_B)
 
@@ -781,7 +782,7 @@ def test_assist_driver_names_no_other_card_when_the_last_four_match(tmp_path, fa
 
     job._set = spy
     job.run()
-    assert len(seen) == 1 and CARD_B[-4:] in seen[0] and "다른 카드" not in seen[0]
+    assert len(seen) == 1 and CARD_B[-4:] in seen[0] and "장째" not in seen[0]       # 뒤 4자리가 맞는 카드 한 장만
 
 
 def test_one_lookup_asks_for_the_approval_number_where_needed(tmp_path):

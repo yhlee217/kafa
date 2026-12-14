@@ -99,15 +99,13 @@ def _six_four(number: str) -> str:
     return f"{number[:6]}…{number[-4:]}" if len(number) >= 10 else ""
 
 
-def assist_note(t, number: str, others: list[str] | None = None) -> str:
+def assist_note(t, number: str, nth: tuple[int, int] = (1, 1)) -> str:
     """칸을 프로그램이 채우지 못하는 곳(웰컴) — 사람이 창에 넣을 값. 카드는 앞 6 · 뒤 4자리만(영수증에 찍히는 만큼).
-    others: 어느 카드로 쓴 건지 모를 때(위하고 다운로드본엔 카드번호가 없다) 안 나오면 넣어 볼 그 수임처의 다른 카드."""
+    nth=(i, n): 어느 카드로 쓴 건지 몰라 n장을 차례로 넣어 볼 때 지금이 몇 번째인지."""
     card = _six_four(number)
-    parts = [f"카드 앞 6 · 뒤 4: {card}" if card else "", f"승인번호 {t.approval}" if t.approval else "",
+    label = "카드 앞 6 · 뒤 4" + (f"({nth[0]}/{nth[1]}장째)" if nth[1] > 1 else "")
+    parts = [f"{label}: {card}" if card else "", f"승인번호 {t.approval}" if t.approval else "",
              f"날짜 {t.date}", f"금액 {t.amount:,}원"]
-    rest = [x for x in (_six_four(n) for n in (others or [])) if x]
-    if rest:
-        parts.append("안 나오면 다른 카드: " + ", ".join(rest))
     return "창에 넣을 것 — " + " / ".join(p for p in parts if p)
 
 
@@ -613,21 +611,18 @@ class LookupJob:
                     cards = [c for c in pool if driver and driver.can_use(c["number"])]
                     if t.card_hint:                    # 이용내역의 카드 뒤 4자리와 맞는 카드부터
                         cards.sort(key=lambda c: not c["number"].endswith(t.card_hint))
-                    others = []
-                    if driver is not None and driver.assist:
-                        # 사람이 넣는 곳은 맞는 카드 한 장만 — 어느 카드인지 모르면(뒤 4자리가 없거나 안 맞으면) 다른 카드도 알려 준다
-                        if not (t.card_hint and cards and cards[0]["number"].endswith(t.card_hint)):
-                            others = [c["number"] for c in cards[1:]]
-                        cards = cards[:1]
+                    if driver is not None and driver.assist and t.card_hint and cards \
+                            and cards[0]["number"].endswith(t.card_hint):
+                        cards = cards[:1]              # 사람이 넣는 곳은 맞는 카드 한 장만 — 모르면 카드마다 창을 새로 열어 차례로
                     if not cards:
                         self._set(t.key, status=NEED_CARD, note="이 수임처의 카드번호가 없습니다('수임처'에서 넣기)")
                         continue
                     final = None
-                    for c in cards:
+                    for i, c in enumerate(cards, 1):
                         self._set(t.key, status=RUNNING, card=mask(c["number"]))
                         page = sess.new_page()
                         try:
-                            note = assist_note(t, c["number"], others) if driver.assist else ""
+                            note = assist_note(t, c["number"], (i, len(cards))) if driver.assist else ""
                             out = run_one(driver, page, t, c["number"], config_dir=self.config_dir,
                                           on_human=lambda k=t.key, n=note: self._set(k, status=HUMAN, note=n),
                                           should_stop=lambda: self.stop)
