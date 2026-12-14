@@ -136,3 +136,20 @@ def test_client_vat_cycle_is_saved_and_checked(tmp_path):
         a.client_save(ctx, "가나상사", {"vat_cycle": "월"})
     a.client_save(ctx, "가나상사", {"vat_cycle": ""})
     assert a.client_detail(ctx, "가나상사")["vat_cycle"] == ""
+
+
+def test_month_deadlines_for_the_calendar(tmp_path):
+    """달력 보기 — 그 달 기한 전부(지난 날 포함), 주말이면 다음 날로 미룬 날."""
+    from datetime import date
+
+    from kafa.progress import month_deadlines
+    (tmp_path / "calendar.yaml").write_text(
+        "deadlines:\n  - {name: 원천세, monthly: 10}\n  - {name: 부가세 2기, yearly: '01-25'}\n"
+        "holidays: ['2027-01-11']\n", encoding="utf-8")
+    jan = month_deadlines(2027, 1, date(2026, 12, 14), config_dir=str(tmp_path))
+    assert [(x["name"], x["date"], x["moved"]) for x in jan] == [
+        ("원천세", "2027-01-12", True),                 # 1/10 일요일 → 1/11 공휴일 → 1/12
+        ("부가세 2기", "2027-01-25", False)]
+    assert jan[1]["days"] == 42
+    dec = month_deadlines(2026, 12, date(2026, 12, 14), config_dir=str(tmp_path))
+    assert dec[0]["date"] == "2026-12-10" and dec[0]["days"] < 0   # 지난 기한도 보인다

@@ -373,6 +373,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/accounts": lambda: {"accounts": _accounts(ctx, q.get("client", ""))},
             "/api/account-chart": lambda: a.account_chart(ctx, q.get("client", "")),
             "/api/progress": lambda: a.progress(ctx, q.get("period", "")),
+            "/api/calendar": lambda: a.calendar(ctx, q.get("month", "")),
             "/api/pg-requests": lambda: a.pg_requests(ctx, q.get("all") == "1"),
             "/api/pg-file": lambda: a.pg_file_state(ctx),
             "/api/pg-sites": lambda: a.pg_sites(ctx),

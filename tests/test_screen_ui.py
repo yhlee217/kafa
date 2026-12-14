@@ -1044,3 +1044,20 @@ def test_one_client_is_processed_and_uploaded_alone(screen):
     assert list((screen.base / "4_업로드본" / "가나상사").rglob("*_upload.xls"))
     assert not (screen.base / "4_업로드본" / "다온인쇄").exists()
     assert (screen.base / "1_받은자료" / "다온인쇄" / "11월.xlsx").exists()
+
+
+def test_upcoming_deadlines_open_as_a_calendar(screen):
+    """홈의 '다가오는 신고'를 누르면 달력 — 앞 · 뒤 달로 넘긴다."""
+    p = screen.page
+    _open(screen, "home")
+    p.locator(".dl-card").click()
+    box = p.locator(".veil.cal-veil")
+    expect(box.locator(".cal .cal-d.today")).to_have_count(1)
+    title = box.locator("h2").inner_text()
+    box.get_by_role("button", name="다음 달").click()
+    expect(p.locator(".veil.cal-veil h2")).not_to_have_text(title)
+    expect(p.locator(".veil.cal-veil .cal-d.today")).to_have_count(0)
+    p.locator(".veil.cal-veil").get_by_role("button", name="이번 달").click()
+    expect(p.locator(".veil.cal-veil h2")).to_have_text(title)
+    p.locator(".veil.cal-veil").get_by_role("button", name="닫기").click()
+    expect(p.locator(".veil")).to_have_count(0)
