@@ -24,7 +24,7 @@ class PrepareResult:
 
 
 def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
-                      config_dir: str | None = None, on_file=None, row_hook=None) -> PrepareResult:
+                      config_dir: str | None = None, on_file=None, row_hook=None, clients=None) -> PrepareResult:
     """on_file(파일 상대경로, FileContext, 분류 결과) — 같은 분류로 다른 것(아버님 전표 검토)도 만들 때.
     row_hook(파일 상대경로, 행들) — 분류 전에 행을 고친다(찾은 실제 상품 붙이기 등, runner.file_context)."""
     from kafa.cli import classify_rows
@@ -47,7 +47,7 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
     res = PrepareResult(merged=merge_answers(out_dir, config_dir=config_dir))
     picks = load_picks(out_dir)
     qs = QuestionSet()
-    files = list_inbox(inbox, out_dir)
+    files = list_inbox(inbox, out_dir, clients)          # clients 가 있으면 그 수임처만(수임처 하나씩 처리)
     res.files = len(files)
     db = VoucherStore(out_dir / "kafa.db")
     try:

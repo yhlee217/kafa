@@ -293,28 +293,37 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
     return {"ok": True, "errors": [], "saved": saved}
 
 
-def run_prepare(ctx: Ctx, *, auto: bool | None = None) -> dict:
-    """처리하기. 물을 것이 생기고 클로드 API 키가 등록돼 있으면 바로 묻고, 답을 반영해 한 번 더 처리한다."""
+def _only(client) -> list | None:
+    name = str(client or "").strip()
+    return [name] if name else None
+
+
+def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict:
+    """처리하기. 물을 것이 생기고 클로드 API 키가 등록돼 있으면 바로 묻고, 답을 반영해 한 번 더 처리한다.
+    client 가 있으면 그 수임처만(다른 수임처의 전표 검토 행은 그대로)."""
     from kafa.desk import prepare
     from kafa.screen import actions as a
-    rep = prepare(ctx.base, config_dir=ctx.config_dir)
+    only = _only(client)
+    rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)
     asked = None
     if rep.questions and (a.claude_auto_ready(ctx) if auto is None else auto):
         asked = a.claude_auto_ask(ctx)
         if asked.get("answered") or asked.get("unknown"):
             first = rep
-            rep = prepare(ctx.base, config_dir=ctx.config_dir)       # 답을 반영해 전표 검토를 다시 만든다
+            rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)   # 답을 반영해 전표 검토를 다시 만든다
             rep.kept = max(rep.kept, first.kept)
-    return {"ok": not rep.failures, "files": rep.files, "rows": rep.rows,
+    return {"ok": not rep.failures, "client": only[0] if only else "", "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
             "failures": [{"file": k, "why": str(v)} for k, v in rep.failures.items()]}
 
 
-def run_finish(ctx: Ctx) -> dict:
+def run_finish(ctx: Ctx, client: str = "") -> dict:
+    """업로드본 만들기. client 가 있으면 그 수임처만(다른 수임처의 고칠 곳 · 빈 계정에 막히지 않는다)."""
     from kafa.desk import DeskError, finish
+    only = _only(client)
     try:
-        rep = finish(ctx.base, config_dir=ctx.config_dir)
+        rep = finish(ctx.base, config_dir=ctx.config_dir, clients=only)
     except DeskError as e:
         if not e.problems:
             raise
@@ -323,7 +332,7 @@ def run_finish(ctx: Ctx) -> dict:
                 "errors": [{"key": f"{p['file']}#{p['row']}", "field": p["field"], "message": p["message"]}
                            for p in e.problems]}
     res = rep.result
-    return {"ok": res.ok, "answered": rep.answered, "excluded": rep.excluded,
+    return {"ok": res.ok, "client": only[0] if only else "", "answered": rep.answered, "excluded": rep.excluded,
             "outcomes": [{"client": o.client, "period": o.period, "written": o.written,
                           "skipped": o.skipped, "dup": o.dup, "integrity": str(o.integrity)}
                          for o in res.outcomes],
@@ -368,8 +377,8 @@ def _get_routes(ctx: Ctx, query: dict):
 def _post_routes(ctx: Ctx, body: dict):
     from kafa.screen import actions as a
     heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
-             "/api/prepare": lambda: run_prepare(ctx),
-             "/api/finish": lambda: run_finish(ctx),
+             "/api/prepare": lambda: run_prepare(ctx, client=body.get("client", "")),
+             "/api/finish": lambda: run_finish(ctx, client=body.get("client", "")),
              "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/personal-card": lambda: a.personal_card_add(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", ""),
                                                                preview=bool(body.get("preview")), force=bool(body.get("force"))),

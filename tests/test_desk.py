@@ -348,3 +348,50 @@ def test_null_like_vendor_words_never_reach_the_sheet_upload_or_history(tmp_path
         st._conn.commit()
     with VoucherStore(db) as st:
         assert [v for (v,) in st._conn.execute("SELECT 거래처 FROM vouchers")] == [""]
+
+
+# ── 수임처 하나씩(2026-12-14) ──
+
+def _two(base):
+    _xlsx(base / "1_받은자료" / "고객B" / "3월.xlsx",
+          [_todo(vendor="사아자꽃집", bizno="444-44-44445", 업태="소매", 종목="화훼", 일자="03-05", 합계=33000)])
+    prepare(base)
+
+
+def test_finish_one_client_leaves_the_others_untouched(base):
+    _two(base)
+    _set(base, "가나다인쇄소", **{"확정 계정": "도서인쇄비"})
+    _set(base, "라마바약국", **{"올리지 않음": "예"})
+    _set(base, "사아자꽃집", **{"확정 계정": "262", "메모": "B 메모"})       # 다른 수임처의 고칠 곳 — 고객A 는 막히지 않는다
+    rep = finish(base, clients=["고객A"])
+    assert rep.result.ok and rep.answered == 1 and rep.excluded == 1
+    assert [o.client for o in rep.result.outcomes] == ["고객A"]
+    assert (base / "4_업로드본" / "고객A" / "2026-03" / "3월_upload.xls").exists()
+    assert not (base / "4_업로드본" / "고객B").exists()
+    assert not (base / "1_받은자료" / "고객A" / "3월.xlsx").exists()             # 고객A 만 보관함으로
+    assert (base / "1_받은자료" / "고객B" / "3월.xlsx").exists()
+    _, _, _, rows = _sheet(base)                                                # 전표 검토에는 고객B 행만, 고친 칸 그대로
+    assert [r["수임처"] for r in rows] == ["고객B"] and rows[0]["확정 계정"] == "262" and rows[0]["메모"] == "B 메모"
+    assert rep.archived and rep.archived.exists() and "고객A" in rep.archived.name   # 고객A 행은 _반영됨 에 따로
+    with pytest.raises(DeskError) as e:                                         # 고객B 는 여전히 고칠 곳 때문에 안 된다
+        finish(base, clients=["고객B"])
+    assert e.value.problems
+    _set(base, "사아자꽃집", **{"확정 계정": "(판)접대비"})
+    rep_b = finish(base, clients=["고객B"])
+    assert rep_b.result.ok and not (base / "3_전표검토" / "전표검토.xlsx").exists()   # 남은 수임처가 없으면 통째로 _반영됨
+
+
+def test_prepare_one_client_keeps_other_rows_and_edits(base):
+    _two(base)
+    _set(base, "가나다인쇄소", **{"확정 계정": "(판)도서인쇄비"})
+    _set(base, "사아자꽃집", **{"메모": "B 메모"})
+    _xlsx(base / "1_받은자료" / "고객A" / "3월_추가.xlsx", [_todo(vendor="차카타문구", bizno="555-55-55554", 업태="도매", 종목="문구", 일자="03-25")])
+    rep = prepare(base, clients=["고객A"])
+    _, _, _, rows = _sheet(base)
+    vendors = {r["거래처"]: r for r in rows}
+    assert {"가나다인쇄소", "라마바약국", "차카타문구", "사아자꽃집"} <= set(vendors)
+    assert vendors["가나다인쇄소"]["확정 계정"] == "(판)도서인쇄비"                 # 다시 처리한 수임처의 고친 칸
+    assert vendors["사아자꽃집"]["메모"] == "B 메모"                              # 손대지 않은 수임처 행 그대로
+    assert rep.rows == 3                                                          # 이번에 처리한 수임처 몫만 센다
+    with pytest.raises(DeskError):
+        finish(base, clients=["없는곳"])
