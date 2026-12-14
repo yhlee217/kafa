@@ -752,7 +752,7 @@ async function staleRestart() {
 // 켜져 있는 동안의 자동 업데이트 — 프로그램이 30분마다 새 버전을 확인해 두면(kafa/app.py watch_updates), 화면이 5분마다 보고
 // 하던 일이 없을 때(저장 안 한 칸 · 진행 중인 작업 · 열린 창이 없고, 3분 넘게 손대지 않았거나 창이 내려가 있음) 적용한다
 function idleEnough() {
-  if (S.busy || S.saving || S.dirty.size || S.restarting || S.pgTimer) return false;
+  if (S.busy || S.saving || S.dirty.size || S.restarting || S.pgTimer || S.colTimer) return false;
   if (document.querySelector(".veil")) return false;
   return document.hidden || Date.now() - (S.lastInput || 0) > 3 * 60 * 1000;
 }
@@ -787,6 +787,7 @@ async function go(route) {
   if (route === "manage") route = "clients";                      // '관리' = 수임처 탭부터
   if (S.route === "dapji" && route !== "dapji") await saveNow();
   clearTimeout(S.pgTimer);
+  clearTimeout(S.colTimer); S.colTimer = null;
   if (location.hash.slice(1) !== route) { S.skipHash = true; location.hash = route; }   // 주소만 맞춘다
   S.route = route;
   banner();
@@ -1437,10 +1438,57 @@ async function viewIntake() {
       } }))) : el("li", { class: "note", text: "넣은 파일이 없습니다" })));
   }
   draw();
+  const collectBox = el("div", {});
   $("view").replaceChildren(
+    collectBox,
     el("div", { class: "toolbar" }, q, el("span", { style: "flex:1" }), newName, addBtn),
     el("section", { class: "card list" }, el("div", { class: "scroll" }, table)),
     el("p", { class: "note", text: "같은 달 파일을 두 번 넣지 않도록 조심하세요. 이미 업로드한 달을 다시 처리하면 이중으로 잡힙니다." }));
+  collectCard(collectBox, clients);
+}
+
+// ── 위하고 자동 받기 — 사람이 로그인하고 프로그램은 받기만(kafa/collect.py). 처음 한 번은 화면 기록 ──
+const COLCLS = { "대기": "b-mute", "받는 중": "b-ai", "받음": "b-ok", "받은 파일 없음": "b-warn", "실패": "b-bad", "멈춤": "b-mute" };
+async function collectCard(box, clients) {
+  clearTimeout(S.colTimer); S.colTimer = null;
+  let st;
+  try { st = await api("/api/collect"); } catch (e) { return; }
+  if (!document.body.contains(box)) return;
+  const live = clients.filter((c) => c.engaged !== "해지");
+  const pick = el("select", { "aria-label": "수임처 하나", style: "max-width:220px" }, live.map((c) => el("option", { value: c.name, text: c.name })));
+  if (S.colPick) pick.value = S.colPick;
+  pick.onchange = () => { S.colPick = pick.value; };
+  const startBtn = el("button", { class: "btn btn-pri btn-sm", type: "button", text: `기초정보 모두 받기 (${live.length}곳)`,
+    disabled: st.running || !st.flow || !st.ready, onclick: async () => {
+      if (!await askOk("위하고에서 기초정보 받기", `위하고 창이 열리면 직접 로그인해 주세요(이메일 인증번호까지). 그다음 프로그램이 수임처 ${live.length}곳을 차례로 열어 기록한 순서대로 엑셀을 받고 등록합니다. 위하고 이용약관 확인은 사용하는 분의 몫입니다.`, "시작")) return;
+      try { await api("/api/collect-start", {}); collectCard(box, clients); } catch (e) { banner("bad", e.message); } } });
+  const recBtn = el("button", { class: "btn btn-sec btn-sm", type: "button", text: st.flow ? "화면 다시 기록" : "화면 기록(처음 한 번)",
+    disabled: st.running || !st.ready, onclick: async () => {
+      try { await api("/api/collect-record", { client: pick.value }); collectCard(box, clients); } catch (e) { banner("bad", e.message); } } });
+  const oneBtn = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "이 수임처만 받기",
+    title: "처음에는 기록한 수임처 하나로 먼저 받아 보세요", disabled: st.running || !st.flow || !st.ready, onclick: async () => {
+      try { await api("/api/collect-start", { clients: [pick.value] }); collectCard(box, clients); } catch (e) { banner("bad", e.message); } } });
+  const stopBtn = st.running ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: st.kind === "record" && st.phase === "기록" ? "기록 끝" : "멈춤",
+    onclick: async () => { await api("/api/collect-stop", {}); collectCard(box, clients); } }) : null;
+  const head = st.flow ? `기록해 둔 순서: 클릭 ${st.flow.steps}번 · 파일 ${st.flow.files}개 (${st.flow.recorded_at})`
+    : "아직 기록하지 않았습니다 — 처음 한 번, 수임처 하나에서 기초정보 엑셀을 직접 받아 보이면 그 순서를 기억합니다.";
+  const rows = (st.clients || []).filter((c) => c.status !== "대기" || st.running);
+  const list = rows.length ? el("div", { style: "display:flex;flex-direction:column;gap:2px;max-height:220px;overflow:auto;font-size:.92em" },
+    rows.map((c) => el("div", { class: "filerow" }, el("span", { text: c.name }),
+      el("span", {}, el("span", { class: `badge ${COLCLS[c.status] || "b-mute"}`, text: c.status }),
+        c.files ? el("span", { class: "note", text: ` 파일 ${c.files}개` }) : null,
+        c.note ? el("span", { class: "note", text: ` ${c.note}` }) : null)))) : null;
+  box.replaceChildren(el("section", { class: "card c", style: "margin-bottom:14px" },
+    el("h3", {}, "위하고에서 자동으로 받기 (기초정보)", el("span", { style: "display:flex;gap:6px;flex-wrap:wrap" }, startBtn, stopBtn)),
+    el("p", { class: "note", style: "margin:0", text: "로그인은 사람이 하고, 프로그램은 수임처마다 거래처등록(일반 · 금융 · 카드) · 회사등록 · 계정과목 엑셀을 받아 그 수임처에 등록합니다." }),
+    el("p", { style: "margin:0" }, head),
+    st.ready ? null : el("p", { class: "warnbox", style: "margin:0", text: "자동 받기 기능이 설치되지 않았습니다 — '업데이트 확인'을 눌러 주세요." }),
+    el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" }, el("span", { class: "note", text: "수임처" }), pick, recBtn, oneBtn),
+    st.message ? el("p", { class: st.running ? "ai" : "note", style: "margin:0", role: "status", text: (st.phase ? `[${st.phase}] ` : "") + st.message }) : null,
+    list));
+  if (st.running) S.colTimer = setTimeout(() => { if (S.route === "intake") collectCard(box, clients); }, 2000);
+  else if (st.kind === "collect" && S.colWas) { S.colWas = false; refreshOverview(); }
+  if (st.running) S.colWas = true;
 }
 
 // ── 클로드 질문 · 답 ──
