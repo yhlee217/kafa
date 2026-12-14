@@ -2827,6 +2827,9 @@ def _restore_client(ctx, src: Path, when: str) -> dict:
 
 # ── 위하고 자동 받기(2026-12-14 사용자 — 사람이 로그인하고 프로그램은 받기만, kafa/collect.py) ──
 
+BASICS_FOLDER = "6_기초정보"          # 위하고에서 받은 기초정보 파일(<수임처>/<수임처>_거래처등록_일반.xlsx …)
+
+
 def _register_basics(ctx, name: str, paths: list) -> dict:
     """받은 기초정보 파일들을 그 수임처에 등록 — '위하고 기초정보 › 가져오기'와 같다. 결과는 건수만."""
     from kafa import client_basics
@@ -2888,15 +2891,15 @@ def _collect_busy(ctx) -> None:
 
 def collect_start(ctx, names=None) -> dict:
     """기록한 순서대로 수임처마다 기초정보 엑셀을 받아 등록한다 — 위하고 창이 뜨면 사람이 로그인한다."""
-    from kafa.collect import CollectJob, WehagoSession, load_flow
+    from kafa.collect import CollectJob, WehagoSession
+    from kafa.fetch.basics_script import run_basics
     _collect_busy(ctx)
-    flow = load_flow()
-    if not flow:
-        raise ActionError("아직 화면을 기록하지 않았습니다. 먼저 '화면 기록(처음 한 번)'을 해 주세요.")
     targets = _collect_targets(ctx, names)
     if not targets:
         raise ActionError("받을 수임처가 없습니다.")
-    job = CollectJob(clients=targets, flow=flow, on_files=lambda n, paths: _register_basics(ctx, n, paths),
+    job = CollectJob(clients=targets, on_files=lambda n, paths: _register_basics(ctx, n, paths),
+                     runner=lambda pg, n, folder: run_basics(pg, n, folder, config_dir=ctx.config_dir),
+                     save_dir=_paths(ctx).base / BASICS_FOLDER,
                      session_factory=ctx.collect_session or WehagoSession, config_dir=ctx.config_dir,
                      debug_dir=_paths(ctx).internal / "collect_debug")
     ctx.collect_job = job

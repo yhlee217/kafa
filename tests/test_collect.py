@@ -246,13 +246,18 @@ def _wait(ctx):
         time.sleep(0.02)
 
 
-def test_screen_actions_record_then_collect_registers_cards(tmp_path, monkeypatch):
+def fake_basics(pg, name, folder, **_kw):
+    """정해진 순서(fetch/basics_script.run_basics) 대신 — 거래처등록 카드 파일 하나를 받은 것처럼."""
+    folder.mkdir(parents=True, exist_ok=True)
+    p = folder / f"{name}_거래처등록_카드.xlsx"
+    _card_xlsx(p)
+    return [p], []
+
+
+def test_screen_actions_collect_registers_cards_and_keeps_the_files(tmp_path, monkeypatch):
     monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
+    monkeypatch.setattr("kafa.fetch.basics_script.run_basics", fake_basics)
     ctx = _ctx(tmp_path)
-    assert a.collect_state(ctx)["flow"] is None
-    with pytest.raises(a.ActionError, match="화면 기록"):
-        a.collect_start(ctx)
-    collect.save_flow(STEPS, 1)
     ctx.collect_session = Session(FakeWehago())
     a.collect_start(ctx)
     _wait(ctx)
@@ -260,6 +265,7 @@ def test_screen_actions_record_then_collect_registers_cards(tmp_path, monkeypatc
     assert st["kind"] == "collect" and st["clients"][0]["status"] == collect.DONE
     assert [c["number"] for c in cards.load_cards()["가상상사"]] == [CARD]   # 받은 카드 목록이 등록됐다
     assert CARD not in str(st)                                              # 화면 상태에는 번호가 없다
+    assert (ctx.base / "6_기초정보" / "가상상사" / "가상상사_거래처등록_카드.xlsx").exists()
 
 
 def test_update_waits_for_a_running_collect(tmp_path):
@@ -313,9 +319,9 @@ def test_record_job_opens_the_client_saves_the_flow_and_registers_the_file(tmp_p
 
 def test_collect_start_with_one_client(tmp_path, monkeypatch):
     monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
+    monkeypatch.setattr("kafa.fetch.basics_script.run_basics", fake_basics)
     ctx = _ctx(tmp_path)
     a.client_save(ctx, "나상사", {"client_type": "corporate"}, new=True)
-    collect.save_flow(STEPS, 1)
     ctx.collect_session = Session(FakeWehago())
     assert a.collect_start(ctx, ["나상사"])["count"] == 1
     _wait(ctx)
@@ -354,6 +360,7 @@ def test_step_overrides_selector_hover_and_wait(tmp_path):
 
 def test_cli_show_and_run_one_client(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
+    monkeypatch.setattr("kafa.fetch.basics_script.run_basics", fake_basics)
     base = tmp_path / "kafa"
     ctx = _ctx(tmp_path)
     assert collect.main(["show"]) == 1
