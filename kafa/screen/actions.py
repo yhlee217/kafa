@@ -2272,3 +2272,242 @@ def client_info_save(ctx, name: str, client_type: str | None, fields: dict) -> d
         client_save(ctx, name, {"client_type": client_type})
     warnings = save(name, fields or {})
     return {**client_detail(ctx, name), "ok": True, "warnings": warnings}
+
+
+# ── 휴지통 — 지운 것 보기 · 되살리기(2026-12-14 사용자 '휴지통 되살리기') ──
+# 지운 것은 _내부/휴지통/<종류>/<시각>_<원래 이름> 으로 옮겨져 있다(_to_trash). 종류로 원래 자리를 안다.
+# 수임처를 통째로 지운 것(받은자료 폴더 · 업로드본 · 처리 중간 · 자료요청 · 속성/기본 정보/계정과목 yaml)은 한 묶음으로 되살린다.
+# 카드번호 · 주민등록번호는 지울 때 휴지통에도 남기지 않았으니 되살아나지 않는다(다시 넣어야 한다).
+_STAMP = re.compile(r"^(\d{8}-\d{6})_(.+?)(_\d+)?(\.[^.]*)?$")
+TRASH_KIND = {"받은자료": "넣은 파일", "업로드본": "업로드본", "전표검토": "전표 검토", "수임처": "수임처", "계정과목": "수임처 계정과목",
+              "대행사조회": "대행사 조회 파일", "가져오기_되돌리기": "가져오기 되돌리기"}
+
+
+def _split_stamp(name: str) -> tuple[str, str]:
+    """'20261214-101500_11월.xlsx' → ('2026-12-14 10:15', '11월.xlsx'). 겹쳐서 붙은 '_2' 는 뗀다."""
+    m = _STAMP.match(name)
+    if not m:
+        return "", name
+    s = m.group(1)
+    return f"{s[:4]}-{s[4:6]}-{s[6:8]} {s[9:11]}:{s[11:13]}", m.group(2) + (m.group(4) or "")
+
+
+def _trash_root(ctx) -> Path:
+    return _paths(ctx).internal / TRASH
+
+
+def trash_list(ctx) -> dict:
+    """휴지통에 있는 것 — 최근 지운 것부터. 수임처 삭제는 한 줄로 묶는다."""
+    root = _trash_root(ctx)
+    items: list[dict] = []
+    if not root.is_dir():
+        return {"items": []}
+
+    def add(p: Path, sub: str, **extra):
+        when, orig = _split_stamp(p.name)
+        items.append({"id": p.relative_to(root).as_posix(), "sub": sub, "kind": TRASH_KIND.get(sub.split("/")[0], sub),
+                      "name": orig, "when": when, "folder": p.is_dir(), **extra})
+
+    for top in sorted(root.iterdir()):
+        if not top.is_dir():
+            continue
+        sub = top.name
+        if sub in ("받은자료", "업로드본"):
+            for p in sorted(top.rglob("*")):
+                if p.is_file() and _STAMP.match(p.name):
+                    rel = p.parent.relative_to(top).parts
+                    add(p, sub, client=rel[0] if rel else "", period=rel[1] if len(rel) > 1 else "",
+                        restorable=True)
+        elif sub == "수임처":
+            groups: dict[tuple, dict] = {}
+            for p in sorted(top.rglob("*")):
+                if p.parent != top and p.parent.parent != top:
+                    continue
+                if not _STAMP.match(p.name) or (p.parent != top and p.parent.name not in ("업로드본", "처리중간", "자료요청")):
+                    continue
+                when, orig = _split_stamp(p.name)
+                part = "폴더" if p.parent == top and p.is_dir() else "기록" if p.suffix == ".yaml" and p.parent == top else p.parent.name
+                dirname = orig[:-5] if part == "기록" else orig
+                if part == "자료요청":
+                    continue                                   # 수임처 이름이 파일 이름에 섞여 있다 — 묶음에서 시각으로 같이 되살린다
+                key = (dirname, when[:16])
+                g = groups.setdefault(key, {"parts": []})
+                g["parts"].append(part)
+                g.setdefault("id", p.relative_to(root).as_posix())
+                g["name"], g["when"] = dirname, when
+            for g in groups.values():
+                items.append({"id": g["id"], "sub": "수임처", "kind": "수임처", "name": g["name"], "when": g["when"],
+                              "client": g["name"], "parts": sorted(set(g["parts"])), "restorable": True})
+        elif sub == "전표검토":
+            for p in sorted(top.iterdir()):
+                if _STAMP.match(p.name):
+                    add(p, sub, restorable=True)
+        elif sub == "계정과목":
+            for p in sorted(top.iterdir()):
+                if p.suffix == ".yaml" and _STAMP.match(p.name):
+                    when, orig = _split_stamp(p.name)
+                    add(p, sub, client=orig[:-5], restorable=True)
+                    items[-1]["name"] = orig[:-5]
+        elif sub == "대행사조회":
+            for p in sorted(top.iterdir()):
+                if p.is_file() and _STAMP.match(p.name) and p.suffix.lower() != ".json":
+                    add(p, sub, restorable=True)
+        else:
+            for p in sorted(top.iterdir()):
+                if _STAMP.match(p.name):
+                    add(p, sub, restorable=False)
+    items.sort(key=lambda x: x.get("when") or "", reverse=True)
+    return {"items": items}
+
+
+def _free(dest: Path) -> Path:
+    """되살릴 자리에 같은 이름이 있으면 '이름 (되살림).확장자' · '(되살림 2)' …"""
+    if not dest.exists():
+        return dest
+    n = 1
+    while True:
+        tag = " (되살림)" if n == 1 else f" (되살림 {n})"
+        cand = dest.with_name(dest.stem + tag + dest.suffix) if dest.suffix else dest.with_name(dest.name + tag)
+        if not cand.exists():
+            return cand
+        n += 1
+
+
+def _within(root: Path, p: Path) -> bool:
+    try:
+        p.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def trash_restore(ctx, item_id: str) -> dict:
+    """휴지통의 하나를 원래 자리로. 같은 이름이 있으면 '(되살림)'을 붙인다. 지금 전표 검토가 있으면 옛 전표 검토는 되살리지 않는다."""
+    import yaml
+    root = _trash_root(ctx)
+    src = root / str(item_id or "")
+    if not item_id or not _within(root, src) or not src.exists() or src == root:
+        raise ActionError("휴지통에서 그것을 찾지 못했습니다. 화면을 새로 고쳐 주세요.")
+    paths = _paths(ctx)
+    rel = src.relative_to(root).parts
+    sub = rel[0]
+    when, orig = _split_stamp(src.name)
+    if sub == "받은자료":
+        client = rel[1] if len(rel) > 2 else ""
+        dest = _free(paths.inbox / client / orig)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dest))
+        return {"ok": True, "what": f"{client} 넣은 파일 '{dest.name}'", "where": "1_받은자료"}
+    if sub == "업로드본":
+        dest = _free(paths.uploads.joinpath(*rel[1:-1]) / orig)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dest))
+        return {"ok": True, "what": f"업로드본 '{dest.name}'", "where": "4_업로드본"}
+    if sub == "전표검토":
+        from kafa.desk import find_sheet
+        if find_sheet(paths) is not None:
+            raise ActionError("지금 전표 검토가 있어 옛 전표 검토를 되살리지 않았습니다. 지금 것을 먼저 업로드본으로 만들거나 삭제해 주세요.")
+        dest = paths.sheet.with_suffix(src.suffix or ".xlsx")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dest))
+        return {"ok": True, "what": "전표 검토", "where": "3_전표검토"}
+    if sub == "계정과목":
+        from kafa import client_accounts
+        data = yaml.safe_load(src.read_text(encoding="utf-8")) or {}
+        for name, chart in data.items():
+            if client_accounts.load(name):
+                raise ActionError(f"{name}에 지금 계정표가 있어 되살리지 않았습니다. 지금 것을 먼저 '기본으로'로 지워 주세요.")
+            client_accounts.save(name, chart)
+        src.unlink()
+        return {"ok": True, "what": f"{', '.join(data)} 계정과목", "where": "수임처 계정표"}
+    if sub == "대행사조회":
+        from kafa.lookup.pg_file import FOLDER
+        base = paths.base / FOLDER
+        dest = _free((base if orig.endswith("_조회결과.xlsx") else base / "받은파일") / orig)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dest))
+        return {"ok": True, "what": f"대행사 조회 파일 '{dest.name}'", "where": FOLDER}
+    if sub == "수임처":
+        return _restore_client(ctx, src, when)
+    raise ActionError("이것은 되살릴 수 없습니다(휴지통 폴더를 열어 직접 옮겨 주세요).")
+
+
+def _restore_client(ctx, src: Path, when: str) -> dict:
+    """수임처 삭제 묶음 되살리기 — 같은 수임처 · 같은 때(분 단위) 지운 것을 모두. 속성 · 기본 정보 · 계정과목은 지금 없을 때만."""
+    import yaml
+
+    from kafa import client_accounts
+    from kafa.client_info import save as save_info
+    from kafa.clients_cli import _save
+    from kafa.config_loader import load_clients
+    from kafa.lookup.pg_file import FOLDER
+    root = _trash_root(ctx) / "수임처"
+    paths = _paths(ctx)
+    _, orig = _split_stamp(src.name)
+    dirname = orig[:-5] if src.suffix == ".yaml" and src.parent == root else orig
+    minute = when[:16]
+    same = lambda p, want: _split_stamp(p.name)[0][:16] == minute and _split_stamp(p.name)[1] == want   # noqa: E731
+    done, names = [], set()
+    rec = next((p for p in root.glob("*.yaml") if same(p, dirname + ".yaml")), None)
+    if rec is not None:
+        data = yaml.safe_load(rec.read_text(encoding="utf-8")) or {}
+        out, defaults, profiles = _client_store()
+        for name, prof in (data.get("clients") or {}).items():
+            names.add(name)
+            if prof and name not in profiles:
+                profiles[name] = prof
+                _save(out, profiles, defaults)
+                done.append("조사표 속성")
+        for name, info in (data.get("info") or {}).items():
+            names.add(name)
+            if info:
+                save_info(name, info)
+                done.append("기본 정보")
+        for name, chart in (data.get("accounts") or {}).items():
+            names.add(name)
+            if chart and not client_accounts.load(name):
+                client_accounts.save(name, chart)
+                done.append("계정과목")
+        rec.unlink()
+    folder = next((p for p in root.iterdir() if p.is_dir() and same(p, dirname)), None)
+    if folder is not None:
+        dest = paths.inbox / dirname
+        if dest.exists():
+            for f in folder.rglob("*"):
+                if f.is_file():
+                    t = _free(dest / f.relative_to(folder))
+                    t.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(f), str(t))
+            shutil.rmtree(folder, ignore_errors=True)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(folder), str(dest))
+        done.append("받은자료 폴더")
+    for part, base, label in (("업로드본", paths.uploads, "업로드본"), ("처리중간", paths.internal, "처리 중간 파일")):
+        d = root / part
+        p = next((x for x in d.iterdir() if same(x, dirname)), None) if d.is_dir() else None
+        if p is not None and not (base / dirname).exists():
+            shutil.move(str(p), str(base / dirname))
+            done.append(label)
+    ask = root / "자료요청"
+    if ask.is_dir():
+        moved = 0
+        for p in list(ask.iterdir()):
+            w, o = _split_stamp(p.name)
+            if w[:16] == minute and any(n and n in o for n in names | {dirname}):
+                t = _free(paths.base / FOLDER / PG_ASK_FOLDER / o)
+                t.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(p), str(t))
+                moved += 1
+        if moved:
+            done.append("자료요청서")
+    for name in names | {dirname}:
+        try:
+            _set_removed(ctx, name, False)                   # 삭제 기록을 지워 목록 · 가져오기에 다시 나오게
+        except Exception:  # noqa: BLE001
+            pass
+    load_clients.cache_clear()
+    if not done:
+        raise ActionError("되살릴 것을 찾지 못했습니다.")
+    return {"ok": True, "what": f"수임처 {dirname} ({' · '.join(dict.fromkeys(done))})", "where": "수임처 목록",
+            "note": "카드번호 · 주민등록번호 · 지금 전표 검토의 건 · 위하고 올림 표시는 지울 때 남기지 않아 되살아나지 않습니다 — 다시 넣어 주세요."}
