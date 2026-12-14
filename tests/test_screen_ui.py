@@ -516,7 +516,7 @@ def test_client_work_screen_and_manage_tabs(screen):
     expect(steps).to_have_count(4)
     expect(steps.nth(0)).to_have_class(re.compile(r"\bdone\b"))                # 넣은 파일이 있다
     expect(steps.nth(1)).to_have_class(re.compile(r"\bnow\b"))                 # 처리하기 차례
-    expect(steps.nth(1)).to_contain_text("모든 수임처 함께")
+    expect(steps.nth(1)).to_contain_text("다른 수임처는 그대로")
     expect(steps.nth(3).get_by_role("button", name="업로드본 만들기")).to_be_disabled()
     expect(p.locator("#nav .crumb")).to_contain_text("홈")
     p.locator("#nav").get_by_role("button", name="관리").click()
@@ -1014,3 +1014,33 @@ def test_clients_cleanup_marks_and_filters(screen):
     expect(p.locator("tbody")).not_to_contain_text("가상식당")
     p.locator("tbody tr", has_text="다라식당").locator("td.vend").click()
     expect(p.locator("#vh")).to_contain_text("까지는 신고해 줘야 합니다")
+
+
+def test_one_client_is_processed_and_uploaded_alone(screen):
+    """수임처 하나씩 — 작업 화면의 처리하기 · 업로드본 만들기는 그 수임처만(다른 수임처 행은 전표 검토에 그대로)."""
+    import openpyxl
+    p = screen.page
+    _open(screen, "home")
+    p.locator(".bcard[data-client='가나상사'] .nm").click()
+    _settled(screen)
+    p.locator(".steps-w > li").nth(1).get_by_role("button", name="처리하기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("가나상사 — 받은 자료 1개를 처리했습니다")
+    _settled(screen)
+    assert {r["client"] for r in p.evaluate("S.rows")} == {"가나상사"}           # 다온인쇄는 아직 처리하지 않았다
+    sheet = screen.base / "3_전표검토" / "전표검토.xlsx"
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb["전표검토"]
+    head = [c.value for c in ws[1]]
+    for r in ws.iter_rows(min_row=2):
+        r[head.index("확정 계정")].value = "(판)소모품비"
+    wb.save(sheet)
+    p.evaluate("S.cSel='가나상사'")
+    _go(screen, "work")
+    step4 = p.locator(".steps-w > li").nth(3)
+    step4.get_by_role("button", name="업로드본 만들기").click()
+    expect(p.locator(".veil h2")).to_contain_text("가나상사 업로드본을 만들까요?")
+    p.locator(".veil .btn-pri").click()
+    expect(p.locator(".veil h2")).to_contain_text("업로드본을 만들었습니다")
+    assert list((screen.base / "4_업로드본" / "가나상사").rglob("*_upload.xls"))
+    assert not (screen.base / "4_업로드본" / "다온인쇄").exists()
+    assert (screen.base / "1_받은자료" / "다온인쇄" / "11월.xlsx").exists()

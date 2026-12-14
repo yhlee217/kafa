@@ -84,11 +84,15 @@ def _uniq(dest: Path) -> Path:
         i += 1
 
 
-def list_inbox(inbox: Path, out_dir: Path) -> list[Path]:
-    """처리할 다운로드본 — 임시파일(~$)·보관함(_archive) 제외."""
+def list_inbox(inbox: Path, out_dir: Path, clients=None) -> list[Path]:
+    """처리할 다운로드본 — 임시파일(~$)·보관함(_archive) 제외. clients 가 있으면 그 수임처 폴더 것만(수임처 하나씩 처리)."""
     archive = Path(out_dir) / "_archive"
-    return sorted(p for p in Path(inbox).rglob("*.xlsx")
-                  if not p.name.startswith("~$") and archive not in p.parents)
+    files = sorted(p for p in Path(inbox).rglob("*.xlsx")
+                   if not p.name.startswith("~$") and archive not in p.parents)
+    if clients:
+        want = set(clients)
+        files = [p for p in files if resolve_client(Path(inbox), p) in want]
+    return files
 
 
 @dataclass
@@ -160,8 +164,8 @@ def load_office_prior(db, *, config_dir: Optional[str] = None):
 
 def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
                  config_dir: Optional[str] = None,
-                 run_id: str = "run", row_hook=None) -> PipelineResult:
-    """inbox 의 .xlsx 들을 고객별로 일괄 처리 → DB 누적 + 업로드 산출물."""
+                 run_id: str = "run", row_hook=None, clients=None) -> PipelineResult:
+    """inbox 의 .xlsx 들을 고객별로 일괄 처리 → DB 누적 + 업로드 산출물. clients 가 있으면 그 수임처만."""
     from kafa.agent.recon import VendorBaseline
     from kafa.cli import process_rows
     from kafa.config_loader import reset_active_client, set_active_client
@@ -176,7 +180,7 @@ def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / "_archive"
 
-    files = list_inbox(inbox, out_dir)
+    files = list_inbox(inbox, out_dir, clients)
 
     result = PipelineResult(db_path=str(out_dir / "kafa.db"))
     picks: dict = {}
