@@ -78,6 +78,12 @@ def _go(s, route, before=""):
     _settled(s)
 
 
+def _review(s, client):
+    """전표 검토는 수임처 하나씩 — 그 수임처를 골라 표로 연다."""
+    _open(s, "home")
+    _go(s, "dapji", f"S.client={client!r}; S.one=false; S.chip=''")
+
+
 def _settled(s):
     s.page.wait_for_function("() => !document.querySelector('#view > .loading')")
     s.page.wait_for_timeout(150)
@@ -120,11 +126,11 @@ def test_prepare_button_opens_the_review(screen):
 
 def test_review_sort_search_confirm_and_bulk(screen):
     _prepare(screen)
-    _open(screen, "dapji")
+    _review(screen, "다온인쇄")
     p = screen.page
     p.locator("button.chip", has_text="전체").click()
-    rows = p.evaluate("S.rows.length")
-    assert p.locator("tbody tr").count() == rows
+    rows = p.evaluate("S.rows.filter(r => r.client === '다온인쇄').length")
+    assert p.locator("tbody tr").count() == rows                              # 수임처 하나씩 — 그 수임처 건만
 
     # 머리글 정렬 — 합계는 처음 누르면 큰 것부터, 한 번 더 누르면 반대
     p.locator(".th-sort[data-k=amount]").click()
@@ -143,9 +149,7 @@ def test_review_sort_search_confirm_and_bulk(screen):
 
     # 일괄은 체크한 건만 — 체크가 없으면 일괄 단추가 없다
     assert p.locator(".bulk button", has_text="업로드 제외").count() == 0
-    # 찾기 → 머리 칸으로 보이는 건 모두 고르기 → 업로드 제외 → '업로드 제외' 보기에서 골라 풀기
-    p.locator("#gfind").fill("다온")
-    p.wait_for_function("() => visible().length > 0 && visible().every(r => r.client === '다온인쇄')")
+    # 머리 칸으로 보이는 건 모두 고르기 → 업로드 제외 → '업로드 제외' 보기에서 골라 풀기
     n = p.evaluate("visible().filter(r => !r.exclude).length")
     p.get_by_label("보이는 건 모두 고르기").check()
     p.locator(".bulk button", has_text="업로드 제외").click()
@@ -160,10 +164,12 @@ def test_review_sort_search_confirm_and_bulk(screen):
     expect(p.locator("#save")).to_contain_text("저장됨")
     assert _sheet_cells(screen, "올리지 않음").count("예") == 0
 
-    # 거름 지우기 → 두 줄만 체크(Shift 로 사이까지) → 확정 단추는 'N건 확정'('추천'을 붙이지 않는다) → 계정 바꾸기는 고른 건만
+    # 찾기 → 거름 지우기 → 다른 수임처로 → 두 줄만 체크(Shift 로 사이까지) → 'N건 확정'('추천'을 붙이지 않는다) → 계정 바꾸기는 고른 건만
     p.locator("button.chip", has_text="전체").click()
+    p.locator("#gfind").fill("꽃")
+    p.wait_for_function("() => visible().length === 1")
     p.locator(".bulk button", has_text="거름 지우기").click()
-    p.locator("#gfind").fill("가나")
+    p.evaluate("pickClient('가나상사'); S.chip = 'all'; renderDapji()")
     p.wait_for_function("() => visible().length > 2 && visible().every(r => r.client === '가나상사')")
     boxes = p.locator("tbody tr input.pick")
     boxes.nth(0).check()
@@ -256,8 +262,8 @@ def test_client_account_is_added_and_offered_only_for_that_client(screen):
     expect(p.locator("#banner-wrap")).to_contain_text("추가했습니다")
     expect(p.locator("section.card", has_text="직접 추가한 계정")).to_contain_text("810 · (판)촬영비")
     _go(screen, "dapji")
-    p.locator("button.chip", has_text="전체").click()
     for client, has in (("가나상사", True), ("다온인쇄", False)):
+        p.evaluate(f"pickClient({client!r}); S.chip = 'all'; renderDapji()")
         key = p.evaluate(f"S.rows.find(r => r.client === {client!r}).key")
         box = p.locator(f'tbody tr[data-key="{key}"] input.acct')
         box.fill("촬영")
@@ -487,12 +493,12 @@ def test_home_todo_list_and_progress_board(screen):
     box.click()
     box.press("ArrowUp")
     assert p.evaluate("S.sel") == key
-    # 홈의 '전표 검토 전체'는 표 — 한 건씩 보기가 남아 있지 않다
-    p.locator("#nav .brand").click()
-    _settled(screen)
-    p.get_by_role("button", name="전표 검토 전체").click()
-    _settled(screen)
+    # '표로 보기' — 그 수임처 건만(모든 수임처 보기는 없다), 수임처 칸에 'null' 이 찍히지 않는다
+    p.get_by_role("button", name="표로 보기").click()
     assert p.locator("tbody tr[data-key]").count() > 0 and p.locator(".queue").count() == 0
+    assert "null" not in p.locator("tbody").inner_text()
+    assert p.evaluate("[...new Set(visible().map(r => r.client))]") == ["가나상사"]
+    assert p.locator("#cs option", has_text="모든 수임처").count() == 0
 
 
 def test_home_marks_uploaded_clients_done(screen):
@@ -603,7 +609,7 @@ def test_review_pg_row_registers_a_card_then_looks_it_up(screen, monkeypatch):
     """전표 검토 상세에서 결제대행사 건 → 카드 등록하고 조회 → 찾은 가게가 근거 · 메모에."""
     _prepare(screen)
     _fake_lookup(screen, monkeypatch)
-    _open(screen, "dapji")
+    _review(screen, "다온인쇄")
     p = screen.page
     expect(p.locator("#pg-chip")).to_have_text("대행사 조회 2건 →")
     p.locator("tbody tr", has_text="토스페이먼츠").click()
@@ -689,7 +695,7 @@ def test_agent_without_a_driver_offers_its_lookup_page(screen):
     _open(screen, "pg")
     p = screen.page
     expect(p.locator("#view")).to_contain_text("프로그램이 조회하지 못하는 대행사 건 1건")
-    _go(screen, "dapji")
+    _go(screen, "dapji", "S.client='다온인쇄'; S.one=false")
     p.locator("tbody tr", has_text="엔에이치엔케이씨피").click()
     box = p.locator("#pg-box")
     expect(box).to_contain_text("결제대행사(엔에이치엔한국사이버결제) 건")
@@ -722,7 +728,7 @@ def test_review_shows_a_result_found_by_file(screen):
     store.write_text(json.dumps({"파일:이용내역.csv#1": {
         "status": "찾음", "site": "엔에이치엔한국사이버결제", "date": "2026-11-26", "amount": 44000, "client": "다온인쇄",
         "merchant": "합성상점", "product": "합성상품"}}, ensure_ascii=False), encoding="utf-8")
-    _open(screen, "dapji")
+    _review(screen, "다온인쇄")
     p = screen.page
     p.locator("tbody tr", has_text="엔에이치엔케이씨피").click()
     expect(p.locator("#pg-box")).to_contain_text("대행사 조회(엔에이치엔한국사이버결제 · 파일로 찾음): 합성상점 · 합성상품")
@@ -771,11 +777,11 @@ def test_found_merchant_offers_the_account_from_history(screen, monkeypatch):
     monkeypatch.setattr(a, "_merchant_hints", lambda ctx, rows, found: {
         k: {"code": 830, "name": "(판)소모품비", "count": 3, "total": 3, "by": "사업자번호", "merchant": f["merchant"]}
         for k, f in found.items()})
-    _open(screen, "dapji")
+    _review(screen, "다온인쇄")
     p = screen.page
     p.locator("tbody tr", has_text="토스페이먼츠").click()
     box = p.locator("#pg-box")
-    expect(box).to_contain_text("이력: 이 수임처는 이 가게(사업자번호로 찾음)를 '(판)소모품비'(으)로 처리했습니다 — 3건 중 3건")
+    expect(box).to_contain_text("이력: 이 수임처는 이 가게(사업자번호로 찾음)를 '(판)소모품비'(으)로 처리했습니다(3건 중 3건)")
     box.get_by_role("button", name="이 계정으로").click()
     expect(p.locator("#d-acct")).to_have_value("(판)소모품비")
     p.locator("#d-acct").press("Enter")
@@ -1089,5 +1095,6 @@ def test_registered_card_rows_are_looked_up_after_processing(screen, monkeypatch
     expect(p.locator("#banner-wrap")).to_contain_text("저절로 조회", timeout=20000)
     expect(p.locator("#banner-wrap")).to_contain_text("대행사 조회가 끝났습니다", timeout=20000)
     assert "[대행사 조회 토스페이먼츠] 합성상점 · 합성상품" in _sheet_cells(screen, "메모")
+    p.evaluate("pickClient('다온인쇄')")
     p.locator("tbody tr", has_text="토스페이먼츠").click()
     expect(p.locator("#pg-box")).to_contain_text("합성상점")
