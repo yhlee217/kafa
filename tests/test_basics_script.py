@@ -228,10 +228,11 @@ GRID_PAGE = """<!doctype html><body style="margin:0">
 
 def _grid_page():
     pw_api = pytest.importorskip("playwright.sync_api")
+    pw = pw_api.sync_playwright().start()
     try:
-        pw = pw_api.sync_playwright().start()
         b = pw.chromium.launch()
     except Exception as e:  # noqa: BLE001
+        pw.stop()                       # 멈추지 않고 건너뛰면 뒤 시험의 sync_playwright 가 'asyncio loop 안'으로 깨진다(CI)
         pytest.skip(f"브라우저 없음: {e}")
     page = b.new_context().new_page()
     page.set_content(GRID_PAGE)
