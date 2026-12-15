@@ -135,6 +135,8 @@ class BasicsPage:
         return Expect(self)
 
     def evaluate(self, js, heads=None):
+        if js is bs.GRID_JS:                     # 표 부품 객체는 없는 화면(글자로 그린 표) — 화면 글자로 읽는다
+            return None
         if self.screen == "accounts" and heads:
             return {"rows": ACC_PAGES[min(self.scrolled, len(ACC_PAGES) - 1)], "x": 10, "y": 10}
         return None
@@ -189,3 +191,62 @@ def test_downloaded_files_register_as_cards_general_finance_and_chart(tmp_path):
     assert [x["kind"] for x in rep] == ["일반", "금융", "카드", "계정과목"]
     assert [c["number"] for c in cards.load_cards()["가상상사"]] == [CARD]
     assert client_basics.get("가상상사")["금융"] and 811 in {int(k) for k in client_accounts.load("가상상사")["accounts"]}
+
+
+
+# ── 그림(canvas)으로 그린 표(2026-12-15 실제: 머리글 'Code' 를 화면 요소로 못 찾음) ──
+
+GRID_PAGE = """<!doctype html><body style="margin:0">
+<div id="GRID_TOP" style="position:absolute;top:100px;left:50px;width:600px;height:300px"><canvas width="600" height="300"></canvas></div>
+<div id="menu" style="display:none;position:absolute;top:10px;left:10px"><span>엑셀변환</span></div>
+<script>
+  const rows = [{CD: '811', NM: '복리후생비', GB: '일반', USE: 'O', REL: ''}, {CD: '101', NM: '현금', GB: '일반', USE: 'O', REL: ''},
+                {CD: 'x', NM: '', GB: '', USE: '', REL: ''}];
+  const gridView = {
+    getColumns: () => [{fieldName: 'CD', header: {text: '코드'}}, {fieldName: 'NM', header: {text: '계정과목명'}},
+                       {name: 'g', columns: [{fieldName: 'GB', header: {text: '구분'}}, {fieldName: 'USE', header: '사용'}]},
+                       {fieldName: 'REL', header: {text: '관계'}}],
+    getDataSource: () => ({getRowCount: () => rows.length, getValue: (i, f) => rows[i][f]}),
+  };
+  const host = document.getElementById("GRID_TOP");
+  host.__reactFiber$test = {stateNode: null, memoizedProps: {}, return: {stateNode: {state: {gridView}}, return: null}};
+  host.addEventListener('contextmenu', (e) => { e.preventDefault(); window.rc = [e.clientX, e.clientY];
+    document.getElementById('menu').style.display = 'block'; });
+</script></body>"""
+
+
+def _grid_page():
+    pw_api = pytest.importorskip("playwright.sync_api")
+    try:
+        pw = pw_api.sync_playwright().start()
+        b = pw.chromium.launch()
+    except Exception as e:  # noqa: BLE001
+        pytest.skip(f"브라우저 없음: {e}")
+    page = b.new_context().new_page()
+    page.set_content(GRID_PAGE)
+    return pw, b, page
+
+
+def test_canvas_grid_account_table_is_read_from_the_grid_object():
+    pw, b, page = _grid_page()
+    try:
+        cfg = bs.settings()
+        rows = bs.read_accounts(page, cfg, timeout_ms=2000)
+        assert [r[0] for r in rows] == ["101", "811"] and rows[1][1] == "복리후생비" and rows[1][3] == "O"
+        assert "표 객체 1개" in bs.grid_probe(page)
+    finally:
+        b.close()
+        pw.stop()
+
+
+def test_canvas_grid_is_right_clicked_below_its_header():
+    pw, b, page = _grid_page()
+    try:
+        bs._right_click_first_row(page, "Code", timeout_ms=300, sleep=lambda _s: None, now=__import__("time").monotonic,
+                                  cfg=bs.settings())
+        x, y = page.evaluate("window.rc")
+        assert 50 < x < 650 and 100 + 30 < y < 100 + 80                   # 표 왼쪽 위에서 머리글 바로 아래 줄
+        assert bs.find_text(page, "엑셀변환", timeout_ms=500) is not None    # 우클릭 메뉴가 떴다
+    finally:
+        b.close()
+        pw.stop()

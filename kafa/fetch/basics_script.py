@@ -61,11 +61,122 @@ def click_text(page, text: str, what: str, *, timeout_ms: int, sleep=time.sleep,
     return hit[0]
 
 
-def _right_click_first_row(page, header: str, *, timeout_ms: int, sleep, now):
-    """표 머리글(예: Code) 바로 아래 첫 줄을 우클릭한다 — 위하고 표는 우클릭 메뉴에 '엑셀변환'이 있다."""
-    hit = find_text(page, header, timeout_ms=timeout_ms, sleep=sleep, now=now)
+# 위하고 표는 글자가 아닌 그림(canvas)으로 그려지는 표 부품(RealGrid 계열)이라 머리글 글자를 화면 요소로 찾을 수 없을 때가 있다
+# (2026-12-15 사용자: "[표 찾기] 머리글 'Code' 을(를) 찾지 못했습니다 … 자료도 있었어"). 그때는 표 부품 객체(getDataSource ·
+# getColumns 가 있는 것 — React 내부 · 창 전역에서 찾는다)나 그림 표의 자리를 쓴다. 값은 이 PC 안(파이썬)으로만 온다.
+GRID_JS = r"""(arg) => {
+  const norm = (t) => String(t == null ? '' : t).replace(/\s+/g, '').toLowerCase();
+  const box = (e) => { const r = e.getBoundingClientRect(); return {x: r.left, y: r.top, w: r.width, h: r.height}; };
+  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width >= 200 && r.height >= 80 && r.bottom > 0 && r.top < innerHeight; };
+  const isGrid = (o) => { try { return !!o && typeof o === 'object' && typeof o.getDataSource === 'function' && typeof o.getColumns === 'function'; } catch (e) { return false; } };
+  const grids = [];
+  const add = (g, el) => { if (isGrid(g) && !grids.some((x) => x.g === g)) grids.push({g, el}); };
+  const vals = (o, n) => { try { return Object.values(o).slice(0, n); } catch (e) { return []; } };
+  const scan = (o, el) => { if (!o || typeof o !== 'object') return; add(o, el);
+    for (const v of vals(o, 200)) { add(v, el); if (v && typeof v === 'object' && !(v instanceof Node)) for (const w of vals(v, 60)) add(w, el); } };
+  const els = [...document.querySelectorAll('div,canvas')].filter(shown);
+  for (const el of els) {
+    for (const k of Object.keys(el)) {
+      if (k.startsWith('__reactFiber') || k.startsWith('__reactInternalInstance')) {
+        let f = el[k];
+        for (let d = 0; f && d < 25; d++, f = f.return) { scan(f.stateNode, el); scan(f.memoizedProps, el); }
+      } else if (/grid/i.test(k)) { scan(el[k], el); }
+    }
+  }
+  for (const k of Object.keys(window)) { if (/grid/i.test(k)) { try { scan(window[k], null); } catch (e) {} } }
+  const canv = [...document.querySelectorAll('canvas')].filter(shown).sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight);
+  const count = (g) => { try { return g.getDataSource().getRowCount(); } catch (e) { return -1; } };
+  const live = grids.filter((x) => !x.el || shown(x.el)).sort((a, b) => count(b.g) - count(a.g));
+  if (arg.mode === 'probe') return {canvas: canv.length, grids: grids.length, rows: live.map((x) => count(x.g)).slice(0, 5)};
+  if (arg.mode === 'rect') {
+    for (const sel of arg.containers || []) { try { const c = document.querySelector(sel); if (c && shown(c)) return box(c); } catch (e) {} }
+    if (live.length && live[0].el) return box(live[0].el);
+    return canv.length ? box(canv[0]) : null;
+  }
+  // data — 원하는 머리글(별칭 포함)의 칸만, 전체 줄
+  if (!live.length) return {error: 'no-grid', canvas: canv.length};
+  const g = live[0].g;
+  let cols = [];
+  try { cols = g.getColumns() || []; } catch (e) { return {error: 'no-columns'}; }
+  const flat = [];
+  const walk = (cs) => { for (const c of cs || []) { if (c && c.columns) walk(c.columns); else if (c) flat.push(c); } };
+  walk(cols);
+  const label = (c) => { const h = c.header; return h && typeof h === 'object' ? (h.text || '') : (h || ''); };
+  const pick = [];
+  for (const names of arg.heads) {
+    const want = names.map(norm);
+    const c = flat.find((x) => want.includes(norm(label(x))) || want.includes(norm(x.fieldName)) || want.includes(norm(x.name)));
+    if (!c) return {error: 'no-column:' + names[0], columns: flat.length};
+    pick.push(c.fieldName || c.name);
+  }
+  const dp = g.getDataSource();
+  const n = count(g);
+  const rows = [];
+  for (let i = 0; i < n; i++) rows.push(pick.map((f) => { try { const v = dp.getValue(i, f); return v == null ? '' : String(v); } catch (e) { return ''; } }));
+  return {rows};
+}"""
+
+
+def _grid(page, mode: str, heads=None, containers=()):
+    """모든 탭 · 프레임에서(나중에 열린 탭부터) 표 부품을 찾는다 → (탭, 결과). 못 찾으면 (None, 마지막 결과)."""
+    last = None
+    for pg in reversed(_pages(page)):
+        for fr in _frames_of(pg):
+            try:
+                r = fr.evaluate(GRID_JS, {"mode": mode, "heads": heads or [], "containers": list(containers)})
+            except Exception:  # noqa: BLE001 — 로딩 중 · 다른 출처 프레임
+                continue
+            if mode == "rect" and r:
+                return pg, r
+            if mode == "data" and isinstance(r, dict):
+                if r.get("rows") is not None:
+                    return pg, r
+                last = r
+    return None, last
+
+
+def grid_probe(page) -> str:
+    """표를 못 찾았을 때 덧붙일 짧은 단서 — 그림 표 · 표 객체 수(값 없음)."""
+    canvas = grids = 0
+    rows: list = []
+    for pg in _pages(page):
+        for fr in _frames_of(pg):
+            try:
+                r = fr.evaluate(GRID_JS, {"mode": "probe", "heads": []})
+            except Exception:  # noqa: BLE001
+                continue
+            if isinstance(r, dict):
+                canvas += int(r.get("canvas") or 0)
+                grids += int(r.get("grids") or 0)
+                rows += list(r.get("rows") or [])
+    return f"그림 표 {canvas}개 · 표 객체 {grids}개" + (f"(줄 {', '.join(str(x) for x in rows[:3])})" if rows else "")
+
+
+def _aliases(heads, cfg: dict) -> list[list[str]]:
+    alias = cfg.get("header_alias") or {}
+    return [[str(h)] + [str(x) for x in (alias.get(h) or [])] for h in heads]
+
+
+def _right_click_first_row(page, header: str, *, timeout_ms: int, sleep, now, cfg: dict | None = None):
+    """표 머리글(예: Code) 바로 아래 첫 줄을 우클릭한다 — 위하고 표는 우클릭 메뉴에 '엑셀변환'이 있다.
+    머리글이 글자 요소로 없으면(그림으로 그린 표) 표 부품 · 그림 표의 자리에서 머리글 아래(grid_first_row_offset)를 누른다."""
+    cfg = cfg or {}
+    names = _aliases([header], cfg)[0]
+    hit = None
+    for i, name in enumerate(names):
+        hit = find_text(page, name, timeout_ms=timeout_ms if i == 0 else 1500, sleep=sleep, now=now)
+        if hit is not None:
+            break
     if hit is None:
-        raise StepFailed(f"[표 찾기] 머리글 '{header}' 을(를) 찾지 못했습니다(표가 아직 안 그려졌거나 자료가 없음).")
+        pg, rect = _grid(page, "rect", containers=[str(x) for x in (cfg.get("grid_containers") or [])])
+        if not rect:
+            raise StepFailed(f"[표 찾기] 머리글 '{header}' 을(를) 찾지 못했습니다(표가 아직 안 그려졌거나 자료가 없음 · {grid_probe(page)}).")
+        x = rect["x"] + min(rect["w"] * 0.25, 160)
+        y = rect["y"] + float(cfg.get("grid_first_row_offset", 45))
+        pg.mouse.click(x, y)
+        sleep(0.3)
+        pg.mouse.click(x, y, button="right")
+        return pg
     pg, el = hit
     box = el.bounding_box()
     if not box:
@@ -84,7 +195,7 @@ def export_vendor_tab(page, cfg: dict, tab: str, dest_base: Path, client: str, *
     click_text(page, tab, f"{tab} 탭", timeout_ms=timeout_ms, sleep=sleep, now=now)
     sleep(float(v.get("tab_wait_seconds", 2.0)))
     heads = list(v.get("header_texts") or ["Code"])
-    pg = _right_click_first_row(page, heads[0], timeout_ms=timeout_ms, sleep=sleep, now=now)
+    pg = _right_click_first_row(page, heads[0], timeout_ms=timeout_ms, sleep=sleep, now=now, cfg=cfg)
     sleep(0.4)
     menu = find_text(page, str(v.get("context_menu_text") or "엑셀변환"), timeout_ms=5000, sleep=sleep, now=now)
     if menu is None:
@@ -162,9 +273,27 @@ def read_accounts(page, cfg: dict, *, timeout_ms: int, sleep=time.sleep, now=tim
     """계정과목및적요등록의 표를 아래로 내리며 읽는다 → [[코드, 계정과목, 구분, 사용, 관계], …](코드 순)."""
     acc = cfg.get("accounts") or {}
     heads = list(acc.get("header_texts") or ["Code", "계정과목", "구분", "사용", "관계"])
-    hit = find_text(page, heads[1], timeout_ms=timeout_ms, sleep=sleep, now=now)
+    # 먼저 표 부품 객체에서 전체 줄을 한 번에(그림으로 그린 표 · 스크롤 없이) — 없으면 화면 글자로 읽는다
+    deadline = now() + timeout_ms / 1000
+    last = None
+    while True:
+        _pg, res = _grid(page, "data", _aliases(heads, cfg))
+        if res is not None and res.get("rows") is not None:
+            got = {}
+            for row in res["rows"]:
+                code = str(row[0]).strip()
+                if code.isdigit():
+                    got.setdefault(code, [str(x).strip() for x in row])
+            if got:
+                return [got[k] for k in sorted(got, key=int)]
+        last = res or last
+        if find_text(page, heads[1], timeout_ms=0, sleep=sleep, now=now) is not None or now() >= deadline:
+            break
+        sleep(0.5)
+    hit = find_text(page, heads[1], timeout_ms=1000, sleep=sleep, now=now)
     if hit is None:
-        raise StepFailed("[계정과목 표] 머리글을 찾지 못했습니다.")
+        why = (last or {}).get("error", "") if isinstance(last, dict) else ""
+        raise StepFailed(f"[계정과목 표] 머리글을 찾지 못했습니다({grid_probe(page)}{' · ' + why if why else ''}).")
     pg = hit[0]
     got: dict[str, list[str]] = {}
     still = 0
