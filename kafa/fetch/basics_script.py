@@ -105,6 +105,18 @@ GRID_JS = r"""(arg) => {
   // data — 원하는 머리글(별칭 포함)의 칸이 다 있는 표에서, 그 칸만 전체 줄
   if (!live.length) return {error: 'no-grid', canvas: canv.length};
   const label = (c) => { const h = c.header; return h && typeof h === 'object' ? (h.text || '') : (h || ''); };
+  if (arg.mode === 'all') {               // 표 전체(머리글 그대로) — 엑셀변환이 안 될 때 같은 모양의 엑셀을 만든다
+    const g0 = live[0].g;
+    const flat0 = [];
+    const walk0 = (cs) => { for (const c of cs || []) { if (c && c.columns) walk0(c.columns); else if (c) flat0.push(c); } };
+    try { walk0(g0.getColumns()); } catch (e) { return {error: 'no-columns'}; }
+    const vis = flat0.filter((c) => c.visible !== false);
+    const dp0 = g0.getDataSource();
+    const n0 = count(g0);
+    const out = [];
+    for (let i = 0; i < n0; i++) out.push(vis.map((c) => { try { const v = dp0.getValue(i, c.fieldName || c.name); return v == null ? '' : String(v); } catch (e) { return ''; } }));
+    return {heads: vis.map((c) => label(c) || c.fieldName || c.name), rows: out};
+  }
   let g = null, pick = null, why = '';
   for (const cand of live) {
     let cols = [];
@@ -141,7 +153,7 @@ def _grid(page, mode: str, heads=None, containers=()):
                 continue
             if mode == "rect" and r:
                 return pg, r
-            if mode == "data" and isinstance(r, dict):
+            if mode in ("data", "all") and isinstance(r, dict):
                 if r.get("rows") is not None:
                     return pg, r
                 last = r
@@ -210,14 +222,18 @@ def export_vendor_tab(page, cfg: dict, tab: str, dest_base: Path, client: str, *
     heads = list(v.get("header_texts") or ["Code"])
     pg = _right_click_first_row(page, heads[0], timeout_ms=timeout_ms, sleep=sleep, now=now, cfg=cfg)
     sleep(0.4)
+    name = str(v.get("file_name") or "{client}_거래처등록_{tab}").format(client=_safe(client), tab=tab)
     menu = find_text(page, str(v.get("context_menu_text") or "엑셀변환"), timeout_ms=5000, sleep=sleep, now=now)
     if menu is None:
-        raise StepFailed(f"[{tab} 엑셀변환] 우클릭 메뉴에 '엑셀변환'이 뜨지 않았습니다(자료가 없는 탭일 수 있습니다).")
+        # 우클릭 메뉴가 안 뜨면 — 줄을 누른 표(지금 쓰는 표)를 그대로 읽어 같은 모양의 엑셀로(값은 이 PC 안에서만)
+        return _grid_to_xlsx(page, dest_base / f"{name}.xlsx", tab)
     mpg, item = menu
-    with mpg.expect_download(timeout=timeout_ms) as dl:
-        item.click()
+    try:
+        with mpg.expect_download(timeout=timeout_ms) as dl:
+            item.click()
+    except Exception:  # noqa: BLE001 — 파일이 내려오지 않았다
+        return _grid_to_xlsx(page, dest_base / f"{name}.xlsx", tab)
     suffix = Path(str(getattr(dl.value, "suggested_filename", "") or "x.xlsx")).suffix or ".xlsx"
-    name = str(v.get("file_name") or "{client}_거래처등록_{tab}").format(client=_safe(client), tab=tab)
     dest = dest_base / f"{name}{suffix}"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dl.value.save_as(str(dest))
@@ -228,6 +244,24 @@ def export_vendor_tab(page, cfg: dict, tab: str, dest_base: Path, client: str, *
             ok[1].click()
     sleep(0.5)
     _ = pg
+    return dest
+
+
+def _grid_to_xlsx(page, dest: Path, tab: str) -> Path:
+    """지금 쓰는 표(그림 표 — Grids.getActiveGrid)를 머리글 그대로 엑셀로. 엑셀변환이 안 될 때."""
+    import openpyxl
+    _pg, res = _grid(page, "all")
+    if not res or res.get("rows") is None:
+        why = (res or {}).get("error", "") if isinstance(res, dict) else ""
+        raise StepFailed(f"[{tab} 엑셀변환] 우클릭 메뉴에 '엑셀변환'이 뜨지 않았고 표도 읽지 못했습니다({grid_probe(page)}{' · ' + why if why else ''}).")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = tab[:31] or "Sheet1"
+    ws.append(list(res["heads"]))
+    for row in res["rows"]:
+        ws.append(list(row))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(dest)
     return dest
 
 

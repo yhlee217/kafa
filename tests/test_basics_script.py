@@ -256,3 +256,22 @@ def test_canvas_grid_is_right_clicked_below_its_header():
     finally:
         b.close()
         pw.stop()
+
+
+def test_vendor_tab_without_context_menu_is_read_from_the_active_grid(tmp_path):
+    """우클릭 메뉴가 안 뜨는 화면 — 줄을 누른 그림 표를 머리글 그대로 엑셀로(실제 위하고: Grids.getActiveGrid, 2026-12-15)."""
+    pw, b, page = _grid_page()
+    try:
+        page.evaluate("document.getElementById('menu').remove(); const t = document.createElement('span'); t.textContent = '카드'; document.body.prepend(t)")
+        page.evaluate("document.getElementById('GRID_TOP').replaceWith(document.getElementById('GRID_TOP').cloneNode(true))")
+        page.evaluate("""() => { const h = document.getElementById('GRID_TOP');
+          h.addEventListener('mousedown', () => { window.Grids = {getActiveGrid: () => ({
+            getColumns: () => [{fieldName: 'CD', header: {text: 'Code'}}, {fieldName: 'NM', header: {text: '카드(사)명'}}],
+            getDataSource: () => ({getRowCount: () => 2, getValue: (i, f) => [{CD: '98001', NM: '가상카드'}, {CD: '98002', NM: '나카드'}][i][f]})})}; }); }""")
+        dest = bs.export_vendor_tab(page, bs.settings(), "카드", tmp_path, "가상상사", timeout_ms=300,
+                                    sleep=lambda _s: None, now=__import__("time").monotonic)
+        rows = list(openpyxl.load_workbook(dest).active.values)
+        assert dest.name == "가상상사_거래처등록_카드.xlsx" and rows[0] == ("Code", "카드(사)명") and rows[2] == ("98002", "나카드")
+    finally:
+        b.close()
+        pw.stop()
