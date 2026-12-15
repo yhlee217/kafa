@@ -341,9 +341,11 @@ def test_failure_leaves_a_masked_structure_note(tmp_path):
         job.run()
     finally:
         fl.replay = orig
-    files = list((tmp_path / "dbg").glob("*.txt"))
+    files = [f for f in (tmp_path / "dbg").glob("*.txt") if "진행기록" not in f.name]
     assert job.snapshot()["가상상사"]["status"] == collect.FAILED and len(files) == 1
     text = files[0].read_text(encoding="utf-8")
+    summary = next((tmp_path / "dbg").glob("*_진행기록.txt")).read_text(encoding="utf-8")
+    assert "1번째 수임처: 실패" in summary and "가상상사" not in summary          # 진행 기록도 이름은 가린다
     assert "2번째 단계" in text and "카드" in text and "가상상사" not in text      # 수임처 이름은 가린다
     assert collect.mask_lines(["123-45-67890 가상상사 12345678901"], ["가상상사"]) == ["‹사업자번호› ‹수임처› ‹번호›"]
 
@@ -518,3 +520,42 @@ def test_basics_runner_stops_between_tabs(monkeypatch, tmp_path):
 def test_stop_when_nothing_runs_is_harmless(tmp_path):
     ctx = _ctx(tmp_path)
     assert a.collect_stop(ctx) == {"ok": True, "running": False}
+
+
+def test_login_stage_leaves_a_masked_screen_note(tmp_path):
+    """로그인 단계에서 넘어가지 못하고 멈추면 그때 화면 구조와 진행 기록을 남긴다(예전엔 아무것도 남지 않았다)."""
+    pg = FakeWehago(login_after=10 ** 9)
+    job = collect.CollectJob(clients=[{"name": "가상상사"}], flow={"steps": STEPS}, session_factory=Session(pg),
+                             sleep=lambda _s: setattr(job, "stop", True), debug_dir=tmp_path / "dbg")
+    job.run()
+    names = sorted(f.name for f in (tmp_path / "dbg").glob("*.txt"))
+    assert any(n.endswith("_로그인.txt") for n in names) and any(n.endswith("_진행기록.txt") for n in names)
+    note = next((tmp_path / "dbg").glob("*_로그인.txt")).read_text(encoding="utf-8")
+    assert "회사명" in note
+
+
+POPUP_PAGE = """<!doctype html><body>
+<button id="save">저장</button>
+<div class="layer_popup" style="position:fixed;top:10px;left:10px;width:300px;height:200px">
+  <p>공지</p><label><input type="checkbox" id="today"> 오늘 하루 보지 않기</label>
+  <button id="close" onclick="this.closest('.layer_popup').remove(); window.closed_=1">닫기</button>
+  <button id="ok" onclick="window.ok_=1">확인</button>
+</div></body>"""
+
+
+def test_notice_popup_is_closed_but_nothing_else_is_pressed():
+    pw_api = pytest.importorskip("playwright.sync_api")
+    try:
+        with pw_api.sync_playwright() as pw:
+            b = pw.chromium.launch()
+            page = b.new_context().new_page()
+            page.set_content(POPUP_PAGE)
+            got = collect.dismiss_popups(page, collect._cfg(), sleep=lambda _s: None)
+            assert got[0] == "오늘하루보지않기" and "닫기" in got
+            assert page.evaluate("window.closed_") == 1 and page.evaluate("window.ok_") is None   # '확인'은 누르지 않는다
+            assert page.locator(".layer_popup").count() == 0 and page.locator("#save").count() == 1
+            b.close()
+    except pw_api.Error as e:
+        if "Executable doesn't exist" in str(e):
+            pytest.skip("브라우저 없음")
+        raise

@@ -273,3 +273,13 @@ browser:
   args:
     - "--start-maximized"
     - "--disable-blink-features=AutomationControlled"
+
+# 수임처(회계 화면)를 열면 뜨는 안내 · 공지 팝업 닫기(kafa/collect.py dismiss_popups) — 2026-12-15 사용자: "수임처로 이동했을 때 팝업도
+# 못 닫고 있어". 화면 안 팝업(대화상자 · 레이어) 안의 버튼 중 **이름 전체가 아래 글자와 같은 것**만 앞에서부터 누른다(띄어쓰기 무시).
+# '오늘 하루 보지 않기'가 체크 칸이면 누른 뒤 다음 차례에 '닫기'를 누른다. '확인' · 저장 · 전송은 넣지 않는다(무언가를 확정할 수 있다).
+# 아래 글자는 흔한 팝업 문구 후보다 — 실제 위하고 팝업 글자는 아직 확인 전(collect_debug 의 '팝업' 줄 · 콘솔 통로로 확인해 고친다).
+popups:
+  close_texts: [오늘 하루 보지 않기, 오늘 하루 열지 않기, 오늘 하루 이 창을 열지 않음, 다시 보지 않기, 일주일간 보지 않기, 닫기, 창닫기, Close, close, ×, X]
+  window_url_parts: [popup, notice]      # 새 브라우저 창으로 뜬 팝업 — 주소에 이 말이 있으면 닫는다(탭이 하나뿐이면 닫지 않음)
+  rounds: 4
+  wait_seconds: 0.7
