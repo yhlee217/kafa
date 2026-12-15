@@ -210,7 +210,11 @@ GRID_PAGE = """<!doctype html><body style="margin:0">
   };
   const host = document.getElementById("GRID_TOP");
   // 실제 위하고처럼 React 안이 아니라 RealGrid 가 그릇마다 기억한다(getGridInstance) — 2026-12-15 콘솔 확인
-  window.RealGrid = {getGridInstance: (c) => (c === host || c === 'GRID_TOP' ? gridView : null), getActiveGrid: () => null};
+  // 실제 위하고: React 안 · getGridInstance 에는 없고, 칸을 누른 뒤 Grids.getActiveGrid() 로만 나온다(그림 표 RealGridJS — 2026-12-15 콘솔 확인)
+  let active = null;
+  window.RealGrid = {getGridInstance: () => null, getActiveGrid: () => null};
+  window.Grids = {getActiveGrid: () => active};
+  host.addEventListener('mousedown', () => { active = gridView; });
   host.addEventListener('contextmenu', (e) => { e.preventDefault(); window.rc = [e.clientX, e.clientY];
     document.getElementById('menu').style.display = 'block'; });
 </script></body>"""
@@ -232,6 +236,7 @@ def test_canvas_grid_account_table_is_read_from_the_grid_object():
     pw, b, page = _grid_page()
     try:
         cfg = bs.settings()
+        assert "표 객체 0개" in bs.grid_probe(page)                       # 누르기 전엔 꺼낼 수 없다
         rows = bs.read_accounts(page, cfg, timeout_ms=2000)
         assert [r[0] for r in rows] == ["101", "811"] and rows[1][1] == "복리후생비" and rows[1][3] == "O"
         assert "표 객체 1개" in bs.grid_probe(page)

@@ -289,8 +289,20 @@ def read_accounts(page, cfg: dict, *, timeout_ms: int, sleep=time.sleep, now=tim
     # 먼저 표 부품 객체에서 전체 줄을 한 번에(그림으로 그린 표 · 스크롤 없이) — 없으면 화면 글자로 읽는다
     deadline = now() + timeout_ms / 1000
     last = None
+    clicked = False
     while True:
         _pg, res = _grid(page, "data", _aliases(heads, cfg))
+        if (res is None or res.get("rows") is None) and not clicked:
+            # 그림 표(RealGridJS)는 칸을 한 번 눌러 '지금 쓰는 표'가 되어야 Grids.getActiveGrid() 로 꺼낼 수 있다(2026-12-15 콘솔 확인)
+            gp, rect = _grid(page, "rect", containers=[str(x) for x in (cfg.get("grid_containers") or [])])
+            if rect:
+                clicked = True
+                try:
+                    gp.mouse.click(rect["x"] + min(rect["w"] * 0.25, 160), rect["y"] + float(cfg.get("grid_first_row_offset", 45)))
+                    sleep(0.4)
+                except Exception:  # noqa: BLE001
+                    pass
+                continue
         if res is not None and res.get("rows") is not None:
             got = {}
             for row in res["rows"]:
