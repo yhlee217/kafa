@@ -403,3 +403,26 @@ def test_client_status_reflects_every_part(tmp_path):
     assert run([("신용카드", nodata)])["status"] == collect.EMPTY
     assert run([("신용카드", ok)])["status"] == collect.DONE
     assert any("_기초정보" in f.name for f in (tmp_path / "dbg").glob("*.txt"))      # 실패 기록은 일마다 따로
+
+
+def test_mail_logins_are_blocked_in_the_kafa_window():
+    """프로그램이 연 창에서 네이버 · 구글 로그인으로 가면 안내 화면만 — 그 사이트에는 요청을 보내지 않는다(2026-12-14 네이버 잠김)."""
+    hosts = _fast_cfg()["blocked_hosts"]
+    assert collect.blocked("https://nid.naver.com/nidlogin.login", hosts)
+    assert collect.blocked("https://accounts.google.com/signin", hosts)
+    assert not collect.blocked("https://www.wehago.com/#/main", hosts)
+    assert not collect.blocked("https://smarta.wehago.com/#/smarta/account", hosts)
+    assert not collect.blocked("https://evil.com/?next=nid.naver.com", hosts)
+    pw_api = pytest.importorskip("playwright.sync_api")
+    try:
+        with pw_api.sync_playwright() as pw:
+            b = pw.chromium.launch()
+            page = b.new_context().new_page()
+            collect.guard_logins(page, hosts)
+            page.goto("https://nid.naver.com/nidlogin.login")
+            assert "메일 · 포털에 로그인하지 않습니다" in page.content()
+            b.close()
+    except Exception as e:  # noqa: BLE001 — 브라우저가 없는 곳
+        if "Executable doesn't exist" in str(e) or "BrowserType.launch" in str(e):
+            pytest.skip("Chromium 없음")
+        raise
