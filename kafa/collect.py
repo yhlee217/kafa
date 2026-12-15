@@ -450,7 +450,16 @@ def main(argv=None) -> int:
     from kafa.screen import actions as a
     from kafa.screen.server import Ctx
     ap = argparse.ArgumentParser(prog="python -m kafa.collect")
-    ap.add_argument("cmd", choices=["record", "run", "show", "list", "console", "js", "inspect", "tabs", "save", "quit"])
+    ap.add_argument("cmd", choices=["record", "run", "show", "list", "console", "js", "inspect", "tabs", "save", "quit",
+                                    "click", "keys"])
+    ap.add_argument("--data", default=None, help="js · keys — 넣을 값 파일(엑셀 · CSV · JSON). 값은 창에만, 출력에는 건수 · 칸 이름만")
+    ap.add_argument("--value", default=None, help="keys — 칠 값 '줄:칸'(예: 3:계정코드, --data 의 3번째 줄)")
+    ap.add_argument("--keys", default="", help="keys — 칠 키(쉼표로: Tab,Enter …)")
+    ap.add_argument("--x", type=float, default=None)
+    ap.add_argument("--y", type=float, default=None)
+    ap.add_argument("--selector", default=None)
+    ap.add_argument("--right", action="store_true")
+    ap.add_argument("--double", action="store_true")
     ap.add_argument("script", nargs="?", default=None, help="js · save — 스크립트 파일(- 면 표준 입력)")
     ap.add_argument("--client", action="append", default=[])
     ap.add_argument("--no", type=int, action="append", default=[], help="수임처 번호(list 로 본 번호) — 이름 대신")
@@ -477,7 +486,7 @@ def main(argv=None) -> int:
             print(f"없는 번호: {bad} (python -m kafa.collect list 로 번호를 보세요)")
             return 2
         args.client = list(args.client) + [targets[n - 1]["name"] for n in args.no]
-    if args.cmd in ("console", "js", "inspect", "tabs", "save", "quit"):
+    if args.cmd in ("console", "js", "inspect", "tabs", "save", "quit", "click", "keys"):
         return _console_cmd(args)
     if args.cmd == "show":
         flow = load_flow()
@@ -561,6 +570,12 @@ def _console_cmd(args) -> int:
         print(json.dumps(console.send({"kind": "quit"}, port), ensure_ascii=False))
         return 0
     req: dict = {"kind": args.cmd, "tab": args.tab, "frame": args.frame}
+    if args.data:
+        req["data"] = str(Path(args.data).expanduser().resolve())
+    if args.cmd == "keys":
+        req.update(keys=[k for k in args.keys.split(",") if k.strip()], value_ref=args.value)
+    if args.cmd == "click":
+        req.update(x=args.x, y=args.y, selector=args.selector, right=args.right, double=args.double)
     if args.cmd in ("js", "save"):
         if not args.script:
             print("스크립트 파일을 주세요(- 면 표준 입력).")

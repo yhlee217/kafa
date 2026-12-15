@@ -29,6 +29,39 @@ HELPER_JS = r"""
 () => { window.__kafa = window.__kafa || { mask: (v) => { const s = String(v ?? ''); return s ? s[0] + '*'.repeat(Math.max(0, Math.min(s.length - 1, 6))) : ''; } }; return true; }
 """
 
+# 저장 · 전송은 사람만 — 스크립트가 만든 클릭(isTrusted=false)이 이 글자의 버튼에 닿으면 막고 기록한다(사람이 누른 클릭은 그대로).
+# 단축키(Ctrl/⌘ 조합 · F키)도 스크립트가 보낸 것은 막는다. 글자는 config/fetch/wehago.yaml human_only_buttons.
+GUARD_JS = r"""
+(words) => {
+  window.__kafa = window.__kafa || {};
+  window.__kafa.words = words;
+  window.__kafa.blocked = window.__kafa.blocked || [];
+  if (window.__kafa.guarded) return 'already';
+  window.__kafa.guarded = true;
+  const hit = (el) => {
+    // 누른 것이 속한 '버튼'(가장 가까운 button · a · role=button · 입력 버튼) 자신의 글자만 본다 — 감싼 칸 전체를 보지 않는다
+    let x = el;
+    for (let d = 0; x && d < 5; x = x.parentElement, d++) {
+      if (x.matches && x.matches('button, a, [role="button"], input[type="button"], input[type="submit"], [onclick]')) break;
+    }
+    if (!x || !x.matches) x = el;
+    const t = ((x.innerText || x.textContent || x.value || x.title || (x.getAttribute && x.getAttribute('aria-label'))) || '').replace(/\s+/g, '');
+    return t && t.length <= 12 && window.__kafa.words.some((w) => t.includes(w)) ? t : '';
+  };
+  const stop = (e, why) => { e.stopImmediatePropagation(); e.preventDefault(); window.__kafa.blocked.push(why); };
+  for (const type of ['click', 'mousedown', 'mouseup', 'dblclick', 'pointerdown', 'pointerup']) {
+    document.addEventListener(type, (e) => { if (!e.isTrusted) { const t = hit(e.target); if (t) stop(e, type + ':' + t); } }, true);
+  }
+  document.addEventListener('keydown', (e) => {
+    if (!e.isTrusted && (e.ctrlKey || e.metaKey || /^F\d{1,2}$/.test(e.key))) stop(e, 'key:' + e.key);
+  }, true);
+  document.addEventListener('submit', (e) => { if (!e.isTrusted) stop(e, 'submit'); }, true);
+  return 'installed';
+}
+"""
+SAFE_KEYS = {"Tab", "Shift+Tab", "Enter", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+             "Home", "End", "Space"}
+
 
 _SEQ = re.compile(r"\d[\d\- ]{6,}\d")       # 카드 · 사업자 · 계좌 · 전화번호처럼 이어진 숫자
 _RUN = re.compile(r"\d{5,}")
@@ -119,24 +152,165 @@ def _tabs(page, names) -> list:
     return out
 
 
-def handle(page, req: dict, *, base: Path, names=()) -> dict:
+def human_only(config_dir=None) -> list[str]:
+    """사람만 누르는 버튼 글자(저장 · 전송 …) — config/fetch/wehago.yaml human_only_buttons."""
+    from kafa.collect import _cfg
+    words = _cfg(config_dir).get("human_only_buttons") or ["저장", "전송", "확정", "승인", "삭제", "마감"]
+    return [str(w).replace(" ", "") for w in words if str(w).strip()]
+
+
+def _guard(fr, words) -> None:
+    try:
+        fr.evaluate(HELPER_JS)
+        fr.evaluate(GUARD_JS, words)
+    except Exception:  # noqa: BLE001 — 로딩 중인 프레임
+        pass
+
+
+def guard_all(page, words) -> None:
+    """모든 탭 · 프레임에 저장 막기를 심는다(요청마다 — 새로 열린 화면에도)."""
+    from kafa.fetch.inspect import _frames_of, _pages
+    for pg in _pages(page):
+        for fr in _frames_of(pg):
+            _guard(fr, words)
+
+
+def load_rows(path: Path) -> list[dict]:
+    """입력할 값 — 이 PC 의 파일(엑셀 첫 시트 · CSV · JSON 배열)을 [{칸: 값}] 로. 값은 창에만 들어가고 Claude 에게는 가지 않는다."""
+    import csv
+    import json as _json
+    p = Path(path)
+    if p.suffix.lower() == ".json":
+        data = _json.loads(p.read_text(encoding="utf-8"))
+        return [dict(r) for r in data if isinstance(r, dict)]
+    if p.suffix.lower() == ".csv":
+        raw = p.read_bytes()
+        text = next((raw.decode(e) for e in ("utf-8-sig", "cp949") if _decodes(raw, e)), "")
+        return [dict(r) for r in csv.DictReader(text.splitlines())]
+    import openpyxl
+    ws = openpyxl.load_workbook(p, read_only=True, data_only=True).worksheets[0]
+    rows = list(ws.values)
+    if not rows:
+        return []
+    heads = [str(h or "").strip() or f"칸{i + 1}" for i, h in enumerate(rows[0])]
+    return [{h: ("" if v is None else v) for h, v in zip(heads, r)} for r in rows[1:] if any(v not in (None, "") for v in r)]
+
+
+def _decodes(raw: bytes, enc: str) -> bool:
+    try:
+        raw.decode(enc)
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+def _value(rows: list[dict], ref) -> str:
+    """'3:계정코드' → 3번째 줄(1부터)의 그 칸 값(이 PC 에서만 쓰인다)."""
+    n, _, col = str(ref).partition(":")
+    i = int(n) - 1
+    if not (0 <= i < len(rows)) or col not in rows[i]:
+        raise ValueError(f"값을 찾지 못했습니다: {n}번째 줄 · '{col}' 칸")
+    v = rows[i][col]
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return str(v)
+
+
+def handle(page, req: dict, *, base: Path, names=(), words=None) -> dict:
     """요청 하나 — 창이 있는 스레드에서만 부른다(Playwright 는 한 스레드에서)."""
     from kafa.collect import mask_lines
     kind = req.get("kind")
+    words = list(words) if words is not None else human_only()
     if kind == "tabs":
         return {"ok": True, "tabs": _tabs(page, names)}
     if kind == "inspect":
         from kafa.fetch.inspect import inspect_page
         return {"ok": True, "lines": mask_lines(inspect_page(page), names)}
+    guard_all(page, words)                                       # 무엇을 하든 저장 · 전송은 막아 둔 채로
     pg, fr = _target(page, req.get("tab"), req.get("frame"))
+    rows: list[dict] = []
+    if req.get("data"):
+        try:
+            rows = load_rows(Path(str(req["data"])))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"값 파일을 읽지 못했습니다({type(e).__name__})."}
+    if kind in ("keys", "click"):
+        return _input(pg, req, rows, words, names)
     try:
-        fr.evaluate(HELPER_JS)
+        if rows:
+            fr.evaluate("(d) => { window.__kafa.data = d; return d.length; }", rows)
         result = fr.evaluate(_wrap(str(req.get("js") or "")))
     except Exception as e:  # noqa: BLE001 — 스크립트 오류는 그대로(가려서) 돌려준다
         return {"ok": False, "error": mask_value(f"{type(e).__name__}: {e}"[:400], names, limit=400, structural=True)}
     if kind == "save":
         return _save(result, base=base, client=str(req.get("client") or ""), name=str(req.get("name") or "data"))
-    return {"ok": True, "result": mask_value(result, names)}
+    out = {"ok": True, "result": mask_value(result, names)}
+    if rows:
+        out["data"] = {"rows": len(rows), "columns": mask_value(list(rows[0]), names, structural=True)}
+    blocked = _blocked(fr)
+    if blocked:
+        out["blocked"] = mask_value(blocked, names, structural=True)       # 스크립트가 저장 · 전송을 누르려다 막힌 것
+    return out
+
+
+def _blocked(fr) -> list:
+    try:
+        r = fr.evaluate("() => { const b = (window.__kafa && window.__kafa.blocked) || []; window.__kafa.blocked = []; return b; }")
+    except Exception:  # noqa: BLE001
+        return []
+    return [str(x) for x in r] if isinstance(r, list) else []
+
+
+_HIT_JS = r"""
+([x, y, words]) => {
+  const el = document.elementFromPoint(x, y);
+  let b = el;
+  for (let d = 0; b && d < 5; b = b.parentElement, d++) {
+    if (b.matches && b.matches('button, a, [role="button"], input[type="button"], input[type="submit"], [onclick]')) break;
+  }
+  if (!b || !b.matches) b = el;
+  if (!b) return '';
+  const t = ((b.innerText || b.textContent || b.value || b.title || '') + '').replace(/\s+/g, '');
+  return t && t.length <= 12 && words.some((w) => t.includes(w)) ? t : '';
+}
+"""
+
+
+def _input(pg, req: dict, rows: list[dict], words, names) -> dict:
+    """사람처럼 누르기 · 치기 — 칸을 클릭하고(click) 값을 친다(keys). 친 값은 이 PC 의 파일에서 가져오고 돌려주지 않는다.
+    저장 · 전송 글자가 있는 자리는 누르지 않는다. 키는 칸 이동 · 지우기 같은 것만(SAFE_KEYS) — Ctrl · F 키는 보내지 않는다."""
+    try:
+        if req["kind"] == "click":
+            if req.get("selector"):
+                el = pg.query_selector(str(req["selector"]))
+                if el is None:
+                    return {"ok": False, "error": "그 요소를 찾지 못했습니다."}
+                box = el.bounding_box() or {}
+                x, y = box.get("x", 0) + box.get("width", 0) / 2, box.get("y", 0) + box.get("height", 0) / 2
+            else:
+                if req.get("x") is None or req.get("y") is None:
+                    return {"ok": False, "error": "누를 자리(--x --y 또는 --selector)를 주세요."}
+                x, y = float(req["x"]), float(req["y"])
+            hit = pg.evaluate(_HIT_JS, [x, y, list(words)])
+            if hit:
+                return {"ok": False, "error": f"'{hit}' 은(는) 사람이 직접 누르는 버튼입니다(저장 · 전송은 프로그램이 누르지 않습니다)."}
+            pg.mouse.click(x, y, button="right" if req.get("right") else "left",
+                           click_count=2 if req.get("double") else 1)
+            return {"ok": True, "clicked": [round(x), round(y)]}
+        typed = 0
+        if req.get("value_ref"):
+            v = _value(rows, req["value_ref"])
+            pg.keyboard.type(v, delay=20)
+            typed = len(v)
+        for k in [str(k).strip() for k in (req.get("keys") or []) if str(k).strip()]:
+            if k not in SAFE_KEYS:
+                return {"ok": False, "error": f"'{k}' 키는 보내지 않습니다(칸 이동 · 지우기 키만: {', '.join(sorted(SAFE_KEYS))})."}
+            pg.keyboard.press(" " if k == "Space" else k)
+        return {"ok": True, "typed_chars": typed}
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": mask_value(f"{type(e).__name__}: {e}"[:300], names, limit=300, structural=True)}
 
 
 def _save(result, *, base: Path, client: str, name: str) -> dict:
