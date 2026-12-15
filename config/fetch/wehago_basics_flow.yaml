@@ -30,7 +30,8 @@ accounts:
 grid_first_row_offset: 45
 # 표 그릇 — 사용자가 본 실제 화면(2026-12-15): <canvas …>Your browser does not support HTML5 Canvas.</canvas>, 셀을 누르면
 # 편집 칸 input#GRID_TOP_line 이 생긴다 → 표 그릇은 div#GRID_TOP(예전 신용카드 수집기의 empty_when_missing 과 같다). 먼저 이것의 자리를 쓴다.
-grid_containers: ["#GRID_TOP"]
+# 거래처등록 화면(2026-12-15 콘솔 확인)은 그림 표의 그릇이 div#LeftGrid0.realgrid_z — RealGrid 표 그릇 이름(realgrid_z)도 본다.
+grid_containers: ["#GRID_TOP", ".realgrid_z"]
 header_alias:
   Code: [코드, CODE, 계정코드, 거래처코드]
   계정과목: [계정과목명, 계정명]

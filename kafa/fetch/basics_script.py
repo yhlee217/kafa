@@ -71,7 +71,7 @@ GRID_JS = r"""(arg) => {
   const isGrid = (o) => { try { return !!o && typeof o === 'object' && typeof o.getDataSource === 'function' && typeof o.getColumns === 'function'; } catch (e) { return false; } };
   const grids = [];
   const add = (g, el) => { if (isGrid(g) && !grids.some((x) => x.g === g)) grids.push({g, el}); };
-  const vals = (o, n) => { try { return Object.values(o).slice(0, n); } catch (e) { return []; } };
+  const vals = (o, n) => { try { return (o instanceof Map || o instanceof Set ? [...o.values()] : Object.values(o)).slice(0, n); } catch (e) { return []; } };
   const scan = (o, el) => { if (!o || typeof o !== 'object') return; add(o, el);
     for (const v of vals(o, 200)) { add(v, el); if (v && typeof v === 'object' && !(v instanceof Node)) for (const w of vals(v, 60)) add(w, el); } };
   const els = [...document.querySelectorAll('div,canvas')].filter(shown);
@@ -83,7 +83,11 @@ GRID_JS = r"""(arg) => {
       } else if (/grid/i.test(k)) { scan(el[k], el); }
     }
   }
+  // 창 전역의 표 모음(실제 위하고: Grids · RealGrid · RealGridJS — 2026-12-15 콘솔 확인)
   for (const k of Object.keys(window)) { if (/grid/i.test(k)) { try { scan(window[k], null); } catch (e) {} } }
+  const hostOf = (g) => { try { const c = g.getContainer && g.getContainer(); if (c && c.nodeType) return c; } catch (e) {}
+    try { const id = g.containerId || g._containerId || (g.container && g.container.id); return id ? document.getElementById(id) : null; } catch (e) { return null; } };
+  for (const x of grids) if (!x.el) x.el = hostOf(x.g);
   const canv = [...document.querySelectorAll('canvas')].filter(shown).sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight);
   const count = (g) => { try { return g.getDataSource().getRowCount(); } catch (e) { return -1; } };
   const live = grids.filter((x) => !x.el || shown(x.el)).sort((a, b) => count(b.g) - count(a.g));
