@@ -134,7 +134,9 @@ GRID_JS = r"""(arg) => {
     const p = [];
     for (const names of arg.heads) {
       const want = names.map(norm);
-      const c = flat.find((x) => want.includes(norm(label(x))) || want.includes(norm(x.fieldName)) || want.includes(norm(x.name)));
+      // 같은 머리글이 둘일 수 있다(실제 계정과목 표: '구분'이 두 칸) — 보이는 칸을 먼저
+      const hit = (x) => want.includes(norm(label(x))) || want.includes(norm(x.fieldName)) || want.includes(norm(x.name));
+      const c = flat.find((x) => hit(x) && x.visible !== false) || flat.find(hit);
       if (!c) { why = 'no-column:' + names[0] + ' (칸 ' + flat.map(label).filter(Boolean).slice(0, 12).join('/') + ')'; break; }
       p.push(c.fieldName || c.name);
     }

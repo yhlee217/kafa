@@ -205,6 +205,7 @@ GRID_PAGE = """<!doctype html><body style="margin:0">
                 {CD: 'x', NM: '', GB: '', USE: '', REL: ''}];
   const gridView = {
     getColumns: () => [{fieldName: 'CD', header: {text: '코드'}}, {fieldName: 'NM', header: {text: '계정과목명'}},
+                       {fieldName: 'GB_CODE', header: {text: '구분'}, visible: false},
                        {name: 'g', columns: [{fieldName: 'GB', header: {text: '구분'}}, {fieldName: 'USE', header: '사용'}]},
                        {fieldName: 'REL', header: {text: '관계'}}],
     getDataSource: () => ({getRowCount: () => rows.length, getValue: (i, f) => rows[i][f]}),
@@ -244,6 +245,7 @@ def test_canvas_grid_account_table_is_read_from_the_grid_object():
         assert "표 객체 0개" in bs.grid_probe(page)                       # 누르기 전엔 꺼낼 수 없다
         rows = bs.read_accounts(page, cfg, timeout_ms=2000)
         assert [r[0] for r in rows] == ["101", "811"] and rows[1][1] == "복리후생비" and rows[1][3] == "O"
+        assert rows[1][2] == "일반"                                       # '구분'이 두 칸이면 보이는 칸(숨은 코드 칸 말고)
         assert "표 객체 1개" in bs.grid_probe(page)
     finally:
         b.close()
