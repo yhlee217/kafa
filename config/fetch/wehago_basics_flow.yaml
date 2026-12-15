@@ -10,6 +10,9 @@ menu_wait_seconds: 1.5
 
 vendor:
   screen_text: "거래처등록"                 # 기초정보관리 안의 링크
+  # read: 탭마다 표를 바로 읽어 엑셀로(2026-12-15 사용자: 엑셀 다운로드가 안 된다 — 그림 표를 눌러 Grids.getActiveGrid 로 읽는다).
+  # excel: 예전처럼 표 첫 줄 우클릭 → '엑셀변환'으로 받는다(안 되면 표를 읽는다).
+  mode: read
   tabs: [일반, 금융, 카드]                  # 거래처등록 화면 위쪽 탭
   header_texts: ["Code", "거래처명"]        # 표를 알아보는 머리글(우클릭할 줄은 이 머리글 바로 아래)
   context_menu_text: "엑셀변환"
