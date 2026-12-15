@@ -474,7 +474,7 @@ def claude_auto_ask(ctx) -> dict:
     if not qfile.exists():
         return {"asked": 0, "answered": 0, "unknown": 0, "line": "물을 것이 없습니다"}
     try:
-        res = ask(qfile, client=ctx.claude_client, config_dir=ctx.config_dir)
+        res = ask(qfile, client=ctx.claude_client, config_dir=ctx.config_dir, names=_known_names(ctx, ""))
     except ClaudeKeyError as e:
         return {"error": str(e)}
     if res.answers:
@@ -2229,6 +2229,21 @@ def _client_history(paths, name: str) -> dict:
         return store.client_summary(name)
 
 
+def _known_names(ctx, name: str) -> set:
+    """클로드에게 보내기 전에 가릴 상호 — 수임처 이름 전부 · 처리 이력의 거래처(name 이 있으면 그 수임처, 없으면 전부).
+    이력을 못 열면(잠김 · 깨짐) 수임처 이름만 — 지시 저장 · 자동 묻기 자체는 막지 않는다."""
+    from kafa.recommend.host_picks import known_names
+    from kafa.store.db import VoucherStore
+    db_path = _paths(ctx).internal / "kafa.db"
+    if db_path.exists():
+        try:
+            with VoucherStore(db_path) as store:
+                return known_names(name, db=store, config_dir=ctx.config_dir)
+        except Exception:  # noqa: BLE001
+            pass
+    return known_names(config_dir=ctx.config_dir)
+
+
 def client_prompt_save(ctx, name: str, prompt: str) -> dict:
     """수임처 지시(원문)를 저장하고 AI 요약을 만든다. 클로드에게는 이름 · 숫자를 가린 글만 간다.
     키가 없거나 요약이 안 되면 앞부분을 요약 대신 보인다."""
@@ -2244,9 +2259,9 @@ def client_prompt_save(ctx, name: str, prompt: str) -> dict:
     note_msg = ""
     if text:
         prof["prompt"] = text
-        sent = clean_note(text, name)
+        sent = clean_note(text, name, names=_known_names(ctx, name))
         try:
-            prof["prompt_summary"] = summarize_note(sent, client=ctx.claude_client, config_dir=ctx.config_dir)
+            prof["prompt_summary"] = summarize_note(sent, client=ctx.claude_client, config_dir=ctx.config_dir)   # sent 는 이미 가림
         except ClaudeKeyError as e:
             prof["prompt_summary"] = sent[:60] + ("…" if len(sent) > 60 else "")
             note_msg = f"AI 요약은 못 만들어 앞부분을 보입니다({e})"

@@ -327,12 +327,14 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             "failures": [{"file": k, "why": str(v)} for k, v in rep.failures.items()]}
 
 
-def run_finish(ctx: Ctx, client: str = "") -> dict:
-    """업로드본 만들기. client 가 있으면 그 수임처만(다른 수임처의 고칠 곳 · 빈 계정에 막히지 않는다)."""
+def run_finish(ctx: Ctx, client: str = "", reviewed=None) -> dict:
+    """업로드본 만들기. client 가 있으면 그 수임처만(다른 수임처의 고칠 곳 · 빈 계정에 막히지 않는다).
+    reviewed: 화면에서 '확정'을 누른 건의 키 목록 — 확정하지 않은 추천은 처리 이력에 '추천'으로 남긴다(desk.finish)."""
     from kafa.desk import DeskError, finish
     only = _only(client)
+    seen = [str(k) for k in reviewed] if isinstance(reviewed, list) else None
     try:
-        rep = finish(ctx.base, config_dir=ctx.config_dir, clients=only)
+        rep = finish(ctx.base, config_dir=ctx.config_dir, clients=only, reviewed=seen)
     except DeskError as e:
         if not e.problems:
             raise
@@ -342,6 +344,7 @@ def run_finish(ctx: Ctx, client: str = "") -> dict:
                            for p in e.problems]}
     res = rep.result
     return {"ok": res.ok, "client": str(client or "").strip(), "answered": rep.answered, "excluded": rep.excluded,
+            "kept": rep.kept,
             "outcomes": [{"client": o.client, "period": o.period, "written": o.written,
                           "skipped": o.skipped, "dup": o.dup, "integrity": str(o.integrity)}
                          for o in res.outcomes],
@@ -391,7 +394,7 @@ def _post_routes(ctx: Ctx, body: dict):
     heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
              "/api/prepare": lambda: run_prepare(ctx, client=body.get("client", "")),
              "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", "")),
-             "/api/finish": lambda: run_finish(ctx, client=body.get("client", "")),
+             "/api/finish": lambda: run_finish(ctx, client=body.get("client", ""), reviewed=body.get("reviewed")),
              "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/personal-card": lambda: a.personal_card_add(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", ""),
                                                                preview=bool(body.get("preview")), force=bool(body.get("force"))),

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Optional
 
 from kafa.config_loader import load_rules
+from kafa.dup_guard import SKIP_REASON as DUP_REASON
 from kafa.dup_guard import DupGuard
 from kafa.recommend.seed import SeedIndex, build_seed_from_inputrows
 from kafa.security import mask_name
@@ -43,6 +45,8 @@ class FileResult:
     risk_path: str = ""
     prefile_obj: object = None      # PrefileReport (신고 전 자가검증)
     prefile_path: str = ""
+    integrity: str = ""             # 행 수 · 금액 대사 한 줄(경고 포함 — kafa/integrity.Tally.line)
+    dup_skipped: int = 0            # 중복 기록(dup_store)으로 뺀 건 — 이미 변환한 거래
     bizno_obj: object = None        # BiznoBatch (사업자번호 일괄검증)
     bizno_path: str = ""
     recon_obj: object = None        # ReconResult (거래처/계정 변동 대사)
@@ -114,12 +118,14 @@ def run_batch(
     from kafa.recommend.recommender import build_recommender
     recommender = build_recommender(seed, config_dir=config_dir)
 
-    dup = DupGuard(dup_store) if dup_store else None
     from kafa.agent.recon import VendorBaseline
     recon = VendorBaseline(recon_store) if recon_store else None
 
     for f, rows in per_file.items():
         out = out_dir / (f.stem + "_upload.xls")
+        # 중복 기록은 파일마다 새로 읽는다 — 앞 파일이 실패하면 그 키는 메모리에만 있다가 버려진다(뒤 파일의 저장에 섞이지 않게).
+        # 앞 파일이 성공해 저장했으면 뒤 파일은 그것을 읽어 파일 사이 중복도 잡는다.
+        dup = DupGuard(dup_store) if dup_store else None
         try:
             fr = _run_one(rows, out, client_type=client_type, seed=seed,
                           recommender=recommender, dup=dup, recon=recon,
@@ -139,6 +145,7 @@ def run_batch(
             "automation_rate": fr.automation_rate, "outputs": fr.output_files,
             "review": fr.review_path, "csv": fr.csv_path,
             "accuracy": fr.accuracy, "accuracy_report": fr.accuracy_path,
+            "integrity": fr.integrity,
         } for fr in result.files],
         "failures": result.failures,
     }
@@ -186,6 +193,8 @@ def _run_one(rows, out, *, client_type, seed, recommender, dup, truth_idx,
         bizno_path=res["bizno_path"].name if res.get("bizno_path") else "",
         recon_obj=res.get("recon"),
         recon_path=res["recon_path"].name if res.get("recon_path") else "",
+        integrity=res["tally"].line() if res.get("tally") is not None else "",
+        dup_skipped=sum(1 for c in res["classified"] if c.skip_reason == DUP_REASON),
     )
     if truth_idx is not None:
         from kafa.eval import evaluate, render_eval
@@ -210,6 +219,9 @@ def _masked_file(fr: FileResult) -> dict:
         "unresolved": getattr(rep, "unresolved", None),
         "needs_review": getattr(rep, "needs_review", None),
         "recommended": getattr(rep, "recommended", None),
+        "ai_unreviewed": getattr(rep, "ai_unreviewed", None),
+        "integrity": fr.integrity,                               # 대사 한 줄(건수 · 금액만, 경고 포함)
+        "dup_skipped": fr.dup_skipped,   # AI 추정으로 정했고 아직 담당자가 보지 않은 건
         "accuracy": fr.accuracy,
         "review_report": fr.review_path,
         "intermediate_csv": fr.csv_path,
@@ -258,6 +270,20 @@ def _masked_file(fr: FileResult) -> dict:
 
 # ── MCP/호스트 모델용 안전 API (마스킹) ──────────────────────────────────
 
+_READ_COLUMNS = re.compile(r"\s*\(읽은 컬럼 일부:.*?\)\s*$", re.DOTALL)
+
+
+def _safe_error(e) -> str:
+    """호스트 모델(MCP)에 돌려줄 오류 글. 형식 오류의 '읽은 컬럼'(첫 줄이 자료면 상호 · 카드번호가 들어 있다)은 빼고,
+    나머지는 번호 덩어리를 가린다. 이 PC 의 명령 출력(kafa.cli)은 원래 글 그대로다."""
+    from kafa.io_wehago.reader import InputFormatError
+    from kafa.security import mask_numbers
+    if isinstance(e, InputFormatError):
+        return mask_numbers(_READ_COLUMNS.sub("", str(e)))[:300]
+    text = str(e) if isinstance(e, str) else f"{type(e).__name__}: {e}"
+    return mask_numbers(_READ_COLUMNS.sub("", text))[:300]
+
+
 def analyze(input_path: str | Path, *, config_dir: Optional[str] = None) -> dict:
     """변환 전 분석 — 결정론으로 풀리지 않는 '미추천' 행의 **비-PII 특징**만 반환.
 
@@ -266,7 +292,7 @@ def analyze(input_path: str | Path, *, config_dir: Optional[str] = None) -> dict
     별도 API 키·추가 토큰 청구 없음(추정은 이미 켜진 호스트 모델이 수행).
     """
     from kafa.cli import classify_rows
-    from kafa.io_wehago.reader import InputFormatError, read_download_xlsx
+    from kafa.io_wehago.reader import read_download_xlsx
     from kafa.recommend.features import account_features
     from kafa.recommend.llm import allowed_accounts
     from kafa.recommend.recommender import SeedRecommender
@@ -274,20 +300,25 @@ def analyze(input_path: str | Path, *, config_dir: Optional[str] = None) -> dict
 
     try:
         rows = read_download_xlsx(input_path)
-    except InputFormatError as e:
-        return {"ok": False, "error": str(e)}
     except Exception as e:                        # noqa: BLE001
-        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        return {"ok": False, "error": _safe_error(e)}
 
+    from kafa.recommend.host_picks import has_info, known_names, sent_features
     seed = _merge_seed([rows], config_dir=config_dir)
     classified, _ = classify_rows(rows, seed=seed,
                                   recommender=SeedRecommender(seed, config_dir=config_dir),
                                   config_dir=config_dir)
+    names = known_names(rows=rows, config_dir=config_dir)     # 이 파일의 거래처 · 수임처 이름 — 글에서 가린다
     pending = []
     for c in classified:
         if (not c.skipped and c.판정유형 == Verdict.UNRESOLVED
                 and c.차변계정코드 is None and c.source is not None):
+            if getattr(c, "is_agent", False):
+                continue                  # 결제대행사 건 — 업태 · 종목이 대행사 것이라 물어도 답이 없다(convert 도 적용하지 않는다)
             feats = account_features(c.source)
+            if not has_info(feats):
+                continue                  # 업태 · 종목 · 품명이 다 비었다 — 물어도 추측뿐(convert 도 적용하지 않는다)
+            feats = sent_features(feats, names)
             pending.append({"id": c.source.raw_index, **feats})
 
     allowed = allowed_accounts(config_dir)
@@ -330,7 +361,7 @@ def convert(
     if recommendations:
         # 호스트 모델 추정 적용 — 단일 파일 전제(id=raw_index 는 파일별 고유)
         from kafa.cli import process_rows
-        from kafa.io_wehago.reader import InputFormatError, read_download_xlsx
+        from kafa.io_wehago.reader import read_download_xlsx
         from kafa.recommend.llm import allowed_accounts
         from kafa.recommend.recommender import PickRecommender, SeedRecommender
 
@@ -339,15 +370,15 @@ def convert(
             return {"ok": False, "error": "recommendations 적용은 단일 .xlsx 파일에만 가능합니다."}
         try:
             rows = read_download_xlsx(in_path)
-        except (InputFormatError, Exception) as e:  # noqa: BLE001
-            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": _safe_error(e)}
 
         seed = _merge_seed([rows], config_dir=config_dir)
         picks = {int(r["id"]): r for r in recommendations if r.get("id") is not None}
         allowed_codes = set(allowed_accounts(config_dir).values())
         recommender = PickRecommender(
             picks, allowed_codes,
-            fallback=SeedRecommender(seed, config_dir=config_dir))
+            fallback=SeedRecommender(seed, config_dir=config_dir), config_dir=config_dir)
 
         out = out_dir / (in_path.stem + "_upload.xls")
         truth_idx = None
@@ -356,10 +387,15 @@ def convert(
             truth_idx = load_truth_csv(truth)
         from kafa.agent.recon import VendorBaseline
         recon = VendorBaseline(recon_store) if recon_store else None
-        fr = _run_one(rows, out, client_type=client_type, seed=seed,
-                      recommender=recommender, dup=None, recon=recon,
-                      truth_idx=truth_idx,
-                      client_report=client_report, config_dir=config_dir)
+        try:
+            fr = _run_one(rows, out, client_type=client_type, seed=seed,
+                          recommender=recommender, dup=DupGuard(dup_store) if dup_store else None, recon=recon,
+                          truth_idx=truth_idx,
+                          client_report=client_report, config_dir=config_dir)
+        except Exception as e:                    # noqa: BLE001 — 대사 불일치 등은 실패로 돌려준다(예외로 새지 않게)
+            return {"ok": False, "output_dir": str(out_dir), "manifest": None, "files": [],
+                    "failures": {in_path.name: _safe_error(e)},
+                    "guidance": _guidance([], {in_path.name: _safe_error(e)})}
         fr.input_name = in_path.name
         return {"ok": True, "output_dir": str(out_dir), "manifest": None,
                 "files": [_masked_file(fr)], "failures": {},
@@ -369,13 +405,14 @@ def convert(
                       dup_store=dup_store, recon_store=recon_store, truth=truth,
                       client_report=client_report, config_dir=config_dir)
     files = [_masked_file(fr) for fr in batch.files]
+    failures = {k: _safe_error(v) for k, v in batch.failures.items()}     # 호스트 모델로 가는 글 — 가린다
     return {
         "ok": batch.ok,
         "output_dir": str(Path(output_dir)),
         "manifest": batch.manifest_path,
         "files": files,
-        "failures": batch.failures,
-        "guidance": _guidance(files, batch.failures),
+        "failures": failures,
+        "guidance": _guidance(files, failures),
     }
 
 
@@ -389,6 +426,13 @@ def _guidance(files: list[dict], failures: dict) -> str:
                f"자동처리율 {fr['automation_rate']:.0%}")
         if fr["needs_human"]:
             msg += f", 담당자 확인 {fr['needs_human']}건({fr['review_report']} 참고)"
+        if fr.get("dup_skipped") and not fr["written"]:
+            msg += (f" — 전부 이미 변환한 거래({fr['dup_skipped']}건)라 업로드본이 비어 있습니다"
+                    "(앞서 만든 업로드본을 올리세요. 다시 만들려면 dup_store 를 빼고 변환)")
+        elif fr.get("dup_skipped"):
+            msg += f" — 이미 변환한 거래 {fr['dup_skipped']}건은 뺐습니다"
+        if fr.get("ai_unreviewed"):
+            msg += f" — 그중 AI 추정 {fr['ai_unreviewed']}건은 업로드본에 들어 있으니 올리기 전에 확인하세요"
         if fr.get("accuracy") is not None:
             msg += f", 정확도 {fr['accuracy']:.0%}"
         parts.append(msg)
@@ -455,14 +499,12 @@ def preview(input_path: str | Path) -> dict:
 
     위하고 파일이 아니면 ok=False + 누락 컬럼 안내.
     """
-    from kafa.io_wehago.reader import InputFormatError, read_download_xlsx
+    from kafa.io_wehago.reader import read_download_xlsx
 
     try:
         rows = read_download_xlsx(input_path)
-    except InputFormatError as e:
-        return {"ok": False, "error": str(e)}
     except Exception as e:                        # noqa: BLE001
-        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        return {"ok": False, "error": _safe_error(e)}
 
     status = Counter((r.전표상태 or "정상").strip() or "정상" for r in rows)
     types = Counter((r.유형 or "(미상)").strip() or "(미상)" for r in rows)

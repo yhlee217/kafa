@@ -222,12 +222,20 @@ def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
                     res["tally_path"].write_text(render_tally(tally, held=True),
                                                  encoding="utf-8")
                     raise IntegrityError(tally, res["tally_path"])
-                dup.flush()          # 끝까지 맞은 파일만 '처리함'으로 기록한다
-
                 adir = archive / client
                 adir.mkdir(parents=True, exist_ok=True)
                 dest = adir / f.name
-                shutil.move(str(f), str(dest if not dest.exists() else _uniq(dest)))
+                moved = dest if not dest.exists() else _uniq(dest)
+                shutil.move(str(f), str(moved))
+                # 끝까지 맞고 원본까지 보관함으로 옮긴 파일만 '처리함'으로 기록한다 — 옮기기가 실패하면(파일 잠김 등)
+                # 원본이 받은자료에 남으므로 다시 돌릴 때 전 행이 '중복'으로 빠지지 않게. 기록이 실패하면 원본을
+                # 받은자료로 되돌리고 업로드본을 보류한다(기록 없는 업로드본이 나가면 다음에 같은 거래를 또 올린다).
+                try:
+                    dup.flush()
+                except Exception:
+                    hold(res["files"])
+                    shutil.move(str(moved), str(f))
+                    raise
 
                 result.outcomes.append(FileOutcome(
                     file=f.name, client=client, period=period,

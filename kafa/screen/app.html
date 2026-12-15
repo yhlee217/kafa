@@ -2620,7 +2620,7 @@ async function viewDapji() {
   await pgRefresh();
   Object.assign(S, { rows: d.rows, accounts: d.accounts, types: d.types, clients: d.clients, sheet: d.sheet, hasType: d.has_type, legacy: d.legacy,
     codes: d.codes || {}, clientCodes: d.client_codes || {}, reference: d.reference || [] });
-  S.reviewed = new Set(store.get(reviewKey(), []));
+  S.reviewed = loadReviewed();
   S.errs = new Map([...S.errs].filter(([k]) => S.dirty.has(k)));          // 아직 못 보낸 고침의 오류만 남기고
   for (const r of S.rows) if (r.problem && !S.errs.has(r.key)) S.errs.set(r.key, Object.assign({ key: r.key }, r.problem));
   // 전표 검토는 늘 수임처 하나씩(2026-12-14 사용자: '모든 수임처 보기'는 없앤다) — 안 골랐으면 고칠 곳 · 남은 건이 있는 곳부터
@@ -2768,8 +2768,28 @@ function nameOfCode(client, text) {
   if (!/^\d{3}$/.test(t)) return null;
   return ((S.clientCodes || {})[client] || S.codes || {})[t] || null;
 }
-function reviewKey() { return "kafa-reviewed:" + (S.rows.length ? S.rows[0].key + "|" + S.rows.length : "none"); }
-function saveReviewed() { store.set(reviewKey(), [...S.reviewed]); }
+// 확정 표시 — 건마다("파일#행" → 거래일자|합계) 저장한다. 업로드본 만들기가 이 목록을 받아 확정한 건만 담당자 판단으로 배운다
+// (desk.finish reviewed). 예전처럼 시트 모양(첫 건 · 건수)에 묶으면 수임처 하나씩 만들 때 다른 수임처의 확정이 사라졌다.
+// 같은 파일 이름 · 행이 다른 거래로 다시 오면 거래일자 · 합계가 달라 이어지지 않는다.
+const REVIEWED_KEY = "kafa-reviewed-rows";
+function reviewKey() { return "kafa-reviewed:" + (S.rows.length ? S.rows[0].key + "|" + S.rows.length : "none"); }   // 예전 자리(옮겨 읽기만)
+function rowFp(r) { return `${r.date || ""}|${r.total || ""}`; }
+function loadReviewed() {
+  const saved = store.get(REVIEWED_KEY, {}) || {};
+  const old = store.get(reviewKey(), null);
+  const out = new Set();
+  for (const r of S.rows) {
+    if (saved[r.key] === rowFp(r) || (Array.isArray(old) && old.includes(r.key))) out.add(r.key);
+  }
+  return out;
+}
+function saveReviewed() {
+  const saved = store.get(REVIEWED_KEY, {}) || {};
+  const now = new Map(S.rows.map((r) => [r.key, r]));
+  for (const k of Object.keys(saved)) if (!now.has(k) || !S.reviewed.has(k)) delete saved[k];   // 전표 검토에 없는 건 · 취소한 건은 지운다
+  for (const k of S.reviewed) if (now.has(k)) saved[k] = rowFp(now.get(k));
+  store.set(REVIEWED_KEY, saved);
+}
 // 전표 검토의 건은 넷 중 하나다(겹치지 않는다): 계정 없음 · 추천 검토 · 확정 · 업로드 제외. 색도 칸마다 하나로 맞춘다.
 // '주의'(결제대행사 · 봉사료 같은 확인 표시)는 어느 칸에도 걸칠 수 있어 칩이 아니라 '주의 건만' 체크로 따로 거른다.
 function badAcct(r) { const e = S.errs.get(r.key); return !!e && e.field === "chosen"; }
@@ -3657,8 +3677,8 @@ async function doFinish(btn, client) {
   const v = veil(el("h2", { text: blank ? "⚠ 계정이 비어 있는 건이 있습니다" : client ? `${client} 업로드본을 만들까요?` : "업로드본을 만들까요?" }),
     el("p", { text: `${client ? client + " " : ""}전표 ${scope.length}건을 반영합니다. 업로드 제외 ${excl}건.` + (client ? " 다른 수임처는 그대로 둡니다." : "") }),
     blank ? el("p", { class: "warnbox", text: `계정이 비어 있는 ${blank}건은 계정 없이(미해소) 위하고에 올라가고, 위하고에서 다시 '미추천'으로 남습니다.` }) : null,
-    reco ? el("p", { class: "note", text: `확정하지 않은 추천 ${reco}건은 추천 계정 그대로 올라갑니다.` }) : null,
-    el("p", { style: "color:var(--fg3);font-size:.93em", text: "고른 계정과 유형은 다음 달부터 같은 거래처에 자동으로 쓰입니다." }),
+    reco ? el("p", { class: "note", text: `확정하지 않은 추천 ${reco}건은 추천 계정 그대로 올라갑니다(담당자가 정한 것으로 배우지는 않습니다).` }) : null,
+    el("p", { style: "color:var(--fg3);font-size:.93em", text: "고치거나 확정한 계정과 유형은 다음 달부터 같은 거래처에 자동으로 쓰입니다." }),
     el("div", { class: "row" },
       el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
       blank ? el("button", { class: "btn btn-sec", type: "button", text: "돌아가서 채우기", onclick: () => { v.remove(); S.chip = "pick"; renderDapji(); } }) : null,
@@ -3666,7 +3686,7 @@ async function doFinish(btn, client) {
         v.remove();
         await busy(btn, "만드는 중…", async () => {
           try {
-            const r = await api("/api/finish", client ? { client } : {});
+            const r = await api("/api/finish", { ...(client ? { client } : {}), reviewed: [...S.reviewed] });
             if (r.errors && r.errors.length) {                 // 고칠 행이 있어 만들지 않았다 — 첫 행으로
               for (const e of r.errors) S.errs.set(e.key, e);
               const first = problemRows().filter(mine)[0];
@@ -3692,6 +3712,7 @@ function showFinish(r) {
     el("td", { class: "num r", text: o.written }), el("td", { class: "num r", text: o.skipped }), el("td", { text: o.integrity })));
   const v = veil(el("h2", { text: r.ok ? "업로드본을 만들었습니다" : "일부 파일을 만들지 못했습니다" }),
     el("p", { text: `전표 검토에서 계정 ${r.answered}건, 업로드 제외 ${r.excluded}건을 반영했습니다.` }),
+    r.kept ? el("p", { class: "note", text: `그중 확정하지 않은 추천 ${r.kept}건은 추천 그대로 올렸습니다(담당자가 정한 것으로 배우지는 않습니다).` }) : null,
     r.outcomes.some((o) => o.dup) ? el("p", { class: "note", text: `이미 업로드본을 만들었거나 다른 파일과 겹치는 거래 ${r.outcomes.reduce((n, o) => n + (o.dup || 0), 0)}건은 위하고에 두 번 올라가지 않게 뺐습니다('스킵'에 들어 있습니다).` }) : null,
     rows.length ? el("table", {}, el("thead", {}, el("tr", {}, ["수임처", "기간", "업로드", "스킵", "대사"].map((h) => el("th", { text: h })))), el("tbody", {}, rows)) : null,
     (r.failures || []).length ? el("div", { class: "banner" }, el("strong", { text: "만들지 못한 파일" }), el("ul", {}, r.failures.map((f) => el("li", { text: `${f.file} — ${f.why}` })))) : null,

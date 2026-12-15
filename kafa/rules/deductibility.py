@@ -226,7 +226,7 @@ def apply_no_vat_rule(c, profile: dict | None = None, *, config_dir: str | None 
     알아볼 식별자가 없어 행의 세액으로 가른다. 공제로 판정된 행만 본다 — 봉사료 · 의심 업종 · 자동 불공제 ·
     접대비가 이미 정한 공제 여부는 그대로. 담당자가 정한 행(전표확정 · 전표 검토)도 그대로 둔다.
     """
-    from kafa.store.db import status_settings
+    from kafa.config_loader import as_shown_statuses
 
     cfg = (load_rules(config_dir).get("non_deductible") or {}).get("no_vat") or {}
     if not cfg.get("non_deductible") or c.skipped or c.source is None:
@@ -237,8 +237,7 @@ def apply_no_vat_rule(c, profile: dict | None = None, *, config_dir: str | None 
     targets = {vat_codes.get(str(t)) for t in (cfg.get("from_types") or [])} - {None}
     if c.유형코드 not in targets:
         return False
-    confirmed, desk = status_settings(config_dir)
-    if (c.source.전표상태 or "").strip() in confirmed | {desk}:
+    if (c.source.전표상태 or "").strip() in as_shown_statuses(config_dir):
         return False
     if not no_vat_row(c.source):
         return False

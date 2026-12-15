@@ -11,6 +11,7 @@ import json
 import re
 
 from kafa.rules.models import InputRow
+from kafa.security import mask_numbers, name_core
 
 # LLM 에 전달 가능한 비-PII 필드만. (거래처/사업자등록번호/Code/관리 등은 제외)
 ACCOUNT_FEATURE_FIELDS = ("업태", "종목", "품명", "유형")
@@ -19,26 +20,25 @@ ACCOUNT_FEATURE_FIELDS = ("업태", "종목", "품명", "유형")
 FORBIDDEN_PII_FIELDS = ("거래처", "사업자등록번호")
 
 
-# 품명 안의 긴 숫자열(카드·사업자·전화·주문번호)은 가린다 — 계정 판단에 쓸모가 없다.
-_LONG_DIGITS = re.compile(r"\d[\d\- ]{4,}\d")
-_CORP_MARKS = re.compile(r"\(주\)|\(유\)|\(사\)|㈜|주식회사|유한회사|\s+")
+# 품명 안의 번호 덩어리(카드·사업자·전화·주문번호 — 가림표 * 가 섞인 것까지)는 가린다 — 계정 판단에 쓸모가 없다
+# (kafa/security.mask_numbers).
 _SPACES = re.compile(r"\s+")
 
 
 def _core_name(name: str) -> str:
-    return _CORP_MARKS.sub("", name or "")
+    return name_core(name)
 
 
 def scrub_item(품명: str, 거래처: str = "") -> str:
     """품명에서 식별정보를 걷어낸다(방어선 — 품명은 대개 공란이다).
 
-    - 긴 숫자열 → `#`
+    - 번호 덩어리(숫자 · * 6자 이상, 붙임표 · 점 · 빗금 · 띄어쓰기로 이어진 것) → `#`
     - 가맹점 이름이 품명에 그대로 들어 있으면 → `(가맹점)` (법인 표기·공백 무시 비교)
     """
     text = _SPACES.sub(" ", (품명 or "").strip())
     if not text:
         return ""
-    text = _LONG_DIGITS.sub("#", text)
+    text = mask_numbers(text)
     core = _core_name(거래처)
     if len(core) < 2:
         return text
@@ -63,10 +63,11 @@ def account_features(row: InputRow) -> dict[str, str]:
 
 def make_features(*, 업태: str = "", 종목: str = "", 품명: str = "", 유형: str = "",
                   거래처: str = "") -> dict[str, str]:
-    """필드값 → 비-PII 특징. 거래처는 품명을 가리는 데만 쓰고 결과에 넣지 않는다."""
+    """필드값 → 비-PII 특징. 거래처는 품명을 가리는 데만 쓰고 결과에 넣지 않는다.
+    업태 · 종목도 번호 덩어리는 가린다(원천 칸에 전화 · 사업자번호가 섞여 와도 나가지 않게)."""
     feats = {
-        "업태": (업태 or "").strip(),
-        "종목": (종목 or "").strip(),
+        "업태": mask_numbers((업태 or "").strip()),
+        "종목": mask_numbers((종목 or "").strip()),
         "품명": scrub_item(품명 or "", 거래처 or ""),
         "유형": (유형 or "").strip(),
     }

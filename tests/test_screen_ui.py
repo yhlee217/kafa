@@ -1165,3 +1165,30 @@ def test_intake_collects_wehago_basics_with_a_fake_window(screen, monkeypatch):
     expect(sec).to_contain_text("다 받았습니다", timeout=15000)
     expect(sec).to_contain_text("받음")
     assert not screen.errors, screen.errors
+
+
+def test_confirm_marks_survive_finishing_another_client_and_reach_the_history(screen):
+    """확정 표시는 건마다 남는다 — 다른 수임처 업로드본을 먼저 만들어도(전표 검토가 다시 쓰여도) 사라지지 않고,
+    업로드본 만들기가 그 목록을 받아 확정한 건만 담당자 판단(전표상태 담당자확정)으로 남긴다(2026-12-15)."""
+    import sqlite3
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    key = p.evaluate("(S.rows.find(r => r.client === '가나상사' && r.chosen && !r.exclude && !r.problem) || {}).key")
+    assert key
+    p.evaluate(f"S.reviewed.add({key!r}); saveReviewed()")
+    other = p.evaluate("[...new Set(S.rows.map(r => r.client))].find(c => c !== '가나상사')")
+    assert other
+    r = p.evaluate(f"api('/api/finish', {{ client: {other!r}, reviewed: [...S.reviewed] }})")
+    assert r["ok"]
+    _review(screen, "가나상사")                                     # 전표 검토가 다른 수임처 행만 빠진 채 다시 읽힌다
+    assert p.evaluate(f"S.reviewed.has({key!r})")
+    r = p.evaluate("api('/api/finish', { client: '가나상사', reviewed: [...S.reviewed] })")
+    assert r["ok"]
+    con = sqlite3.connect(screen.base / "_내부" / "kafa.db")
+    try:
+        mine = con.execute("SELECT 전표상태, COUNT(*) FROM vouchers WHERE client_id='가나상사' "
+                           "AND 전표상태 IN ('담당자확정','추천그대로') GROUP BY 전표상태").fetchall()
+    finally:
+        con.close()
+    assert dict(mine).get("담당자확정") == 1                       # 확정한 한 건만 담당자 판단

@@ -291,3 +291,35 @@ def load_agent(config_dir: str | None = None) -> dict[str, Any]:
 def is_todo(value: Any) -> bool:
     """값이 미확정 자리표시자(TODO)인지."""
     return isinstance(value, str) and value.strip().upper() == TODO
+
+
+# ── 전표상태(누가 정했나) — config `confirm_source`. 규칙 · 처리 이력 · 전표 검토가 같이 쓴다 ──
+
+def status_settings(config_dir: str | None = None) -> tuple[frozenset[str], str]:
+    """(담당자가 확정한 위하고 전표상태들, 전표 검토로 정한 행에 붙이는 전표상태) — config `confirm_source`."""
+    cfg = load_rules(config_dir).get("confirm_source") or {}
+    return (frozenset(str(x) for x in (cfg.get("confirmed_status") or ["전표확정"])),
+            str(cfg.get("desk_status") or "담당자확정"))
+
+
+def desk_marks(config_dir: str | None = None) -> tuple[str, str]:
+    """(확정하지 않은 추천을 그대로 올린 행의 전표상태, 담당자가 확정 계정을 비운 행의 전표상태) — 업로드본 만들기가 붙인다.
+    앞의 것은 처리 이력에서 '추천'으로 남고(담당자 판단이 아니다), 뒤의 것은 계정 없이 올라간다(다시 추천하지 않는다)."""
+    cfg = load_rules(config_dir).get("confirm_source") or {}
+    return (str(cfg.get("kept_status") or "추천그대로"), str(cfg.get("blank_status") or "담당자비움"))
+
+
+def reference_statuses(config_dir: str | None = None) -> frozenset[str]:
+    """참고로만 읽을 위하고 전표상태 — 이미 전표확정(전송)한 행. config `confirm_source.reference_confirmed`."""
+    cfg = load_rules(config_dir).get("confirm_source") or {}
+    if not cfg.get("reference_confirmed", True):
+        return frozenset()
+    return status_settings(config_dir)[0]
+
+
+def as_shown_statuses(config_dir: str | None = None) -> frozenset[str]:
+    """유형 · 공제를 다시 정하지 않는 행의 전표상태 — 담당자가 확정한 것(위하고 전표확정 · 전표 검토)과, 전표 검토에서
+    보인 그대로 올린 행(확정하지 않은 추천 kept · 계정을 비운 blank — 유형은 화면에 보인 확정 유형). 처리 이력에서 '담당자'로
+    치는 것(배우는 재료)은 status_settings 쪽만이다."""
+    confirmed, desk = status_settings(config_dir)
+    return confirmed | {desk, *desk_marks(config_dir)}

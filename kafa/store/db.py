@@ -25,6 +25,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# 전표상태 설정은 config_loader 로 옮겼다(rules 가 store 를 부르지 않게) — 예전 import 자리(kafa.store.db)도 그대로 쓴다.
+from kafa.config_loader import desk_marks, reference_statuses, status_settings  # noqa: F401
 from kafa.rules.models import ClassifiedRow, Verdict
 from kafa.security import hash_id
 
@@ -87,6 +89,10 @@ _COLUMNS = [
     "전표상태", "확정출처", "원유형",
 ]
 
+# 전표 검토에서 확정하지 않은 추천을 그대로 올린 행(desk_marks kept) — 이력 · 시드 · 시험 정답 · 계정 통계로 배우지 않는다
+# (AI 추정이 '같은 가맹점 이력'으로 둔갑하지 않게 — 2026-12-15 검토). 업로드본 · 부가세 집계에는 그대로 든다.
+_NOT_KEPT = "AND COALESCE(전표상태,'') <> ?"
+
 # 확정출처 — 담당자 판단으로 치는 것과 아닌 것
 SOURCE_DESK = "담당자"        # kafa-desk 전표 검토에서 아버님이 정한 행
 SOURCE_CONFIRMED = "전표확정"  # 위하고에서 담당자가 확정·전송한 행
@@ -119,25 +125,8 @@ def _voucher_key(client_id: str, c: ClassifiedRow, occurrence: int = 0) -> str:
     return hash_id("|".join(parts), salt="voucher", length=20)
 
 
-def status_settings(config_dir: str | None = None) -> tuple[frozenset[str], str]:
-    """(담당자가 확정한 위하고 전표상태들, 전표 검토로 정한 행에 붙이는 전표상태) — config `confirm_source`."""
-    from kafa.config_loader import load_rules
-    cfg = load_rules(config_dir).get("confirm_source") or {}
-    return (frozenset(str(x) for x in (cfg.get("confirmed_status") or ["전표확정"])),
-            str(cfg.get("desk_status") or "담당자확정"))
-
-
 REFERENCE_REASON = "전표확정(참고)"   # 대사 · 리포트의 스킵 사유
 RULE_REFERENCE = "REF-001"
-
-
-def reference_statuses(config_dir: str | None = None) -> frozenset[str]:
-    """참고로만 읽을 위하고 전표상태 — 이미 전표확정(전송)한 행. config `confirm_source.reference_confirmed`."""
-    from kafa.config_loader import load_rules
-    cfg = load_rules(config_dir).get("confirm_source") or {}
-    if not cfg.get("reference_confirmed", True):
-        return frozenset()
-    return status_settings(config_dir)[0]
 
 
 def confirm_source(c: ClassifiedRow, config_dir: str | None = None) -> str:
@@ -149,6 +138,8 @@ def confirm_source(c: ClassifiedRow, config_dir: str | None = None) -> str:
     confirmed, desk = status_settings(config_dir)
     if status == desk:
         return SOURCE_DESK
+    if status == desk_marks(config_dir)[0]:      # 전표 검토에서 확정하지 않은 추천을 그대로 올린 행 — 담당자 판단이 아니다
+        return SOURCE_RECO
     if status in confirmed:
         return SOURCE_CONFIRMED
     if s is not None and (s.차변계정 or "").strip() and c.판정유형 == Verdict.RULE_CONFIRMED:
@@ -319,8 +310,8 @@ class VoucherStore:
         labels = {int(v): str(k) for k, v in
                   (load_rules(config_dir).get("vat_type_codes") or {}).items()}
         sql = ("SELECT 거래처, 업태, 종목, 품명, 유형코드, 차변계정코드 FROM vouchers "
-               "WHERE 차변계정코드 IS NOT NULL AND skipped=0 AND 판정유형='rule_confirmed'")
-        params: list = []
+               "WHERE 차변계정코드 IS NOT NULL AND skipped=0 AND 판정유형='rule_confirmed' " + _NOT_KEPT)
+        params: list = [desk_marks(config_dir)[0]]
         if father_only:          # 담당자가 정한 행만 — 그 밖은 위하고 자동 분류다
             sql += " AND 확정출처 IN (?,?)"
             params += list(FATHER_SOURCES)
@@ -335,9 +326,9 @@ class VoucherStore:
         대행사 거르기와 '처음 보는 가맹점' 세기에만 로컬에서 쓴다(PII — 밖으로 내보내지 않는다).
         """
         sql = ("SELECT client_id, 거래처, 사업자번호, 업태, 종목, 차변계정코드 FROM vouchers "
-               "WHERE 차변계정코드 IS NOT NULL AND skipped=0 AND 판정유형='rule_confirmed'")
+               "WHERE 차변계정코드 IS NOT NULL AND skipped=0 AND 판정유형='rule_confirmed' " + _NOT_KEPT)
         return [(r[0], r[1] or "", r[2] or "", r[3] or "", r[4] or "", int(r[5]))
-                for r in self._conn.execute(sql)]
+                for r in self._conn.execute(sql, (desk_marks()[0],))]
 
     def unresolved_records(self) -> list[tuple]:
         """지금 미해소인 행 [(client_id, 거래처, 업태, 종목)] — 채울 수 있는 건수 측정용."""
@@ -345,12 +336,22 @@ class VoucherStore:
                "AND skipped=0 AND 판정유형='unresolved'")
         return [(r[0], r[1] or "", r[2] or "", r[3] or "") for r in self._conn.execute(sql)]
 
+    def vendor_names(self, client_id: str | None = None) -> list[str]:
+        """거래처 이름(가리기용 — 밖으로 내보내지 않는다). client_id 가 없으면 모든 수임처."""
+        if client_id:
+            cur = self._conn.execute(
+                "SELECT DISTINCT 거래처 FROM vouchers WHERE client_id=? AND 거래처!=''", (client_id,))
+        else:
+            cur = self._conn.execute("SELECT DISTINCT 거래처 FROM vouchers WHERE 거래처!=''")
+        return [r[0] for r in cur.fetchall() if r[0]]
+
     def account_usage(self, client_id: str | None = None) -> dict[int, int]:
         """처리된 행의 차변계정 사용 횟수 {코드: 건수} — 이 사무실(client_id 를 주면 그 수임처)이 실제로 쓰는 계정."""
         sql = ("SELECT 차변계정코드, COUNT(*) FROM vouchers WHERE 차변계정코드 IS NOT NULL "
-               "AND skipped=0 AND 판정유형='rule_confirmed'" + (" AND client_id=?" if client_id else "")
+               "AND skipped=0 AND 판정유형='rule_confirmed' " + _NOT_KEPT + (" AND client_id=?" if client_id else "")
                + " GROUP BY 차변계정코드")
-        return {int(c): int(n) for c, n in self._conn.execute(sql, (client_id,) if client_id else ())}
+        params = (desk_marks()[0],) + ((client_id,) if client_id else ())
+        return {int(c): int(n) for c, n in self._conn.execute(sql, params)}
 
     def count(self, client_id: str | None = None) -> int:
         if client_id is not None:
@@ -370,7 +371,7 @@ class VoucherStore:
         처리했는지가 이번 달 미추천 해소의 가장 강한 근거다. 스킵·계정 미정 행은 제외.
         exclude_source: 지금 처리 중인 파일을 제외(재처리 시 자기 자신 참조 방지).
 
-        Claude 가 추정한 행(근거 `AI 추정` · 예전 `AI(Claude) 추정`)은 뺀다 — 이번 달의 추정이 다음 달엔
+        Claude 가 추정한 행(근거 `AI 추정` · 예전 `AI(Claude) 추정` · `LLM 추정`)과 전표 검토에서 확정하지 않고 올린 추천은 뺀다 — 이번 달의 추정이 다음 달엔
         '같은 가맹점 이력'으로 둔갑해 더 높은 신뢰도로 되돌아오면 안 된다. 같은 특징이면 같은
         답이 다시 적용되므로(AI 로 표시된 채) 빼도 결과는 같고, 표시만 정직해진다.
 
@@ -380,8 +381,9 @@ class VoucherStore:
         sql = ("SELECT 거래처, 사업자번호, 차변계정코드, 업태, 종목, client_id, 확정출처 FROM vouchers "
                "WHERE 차변계정코드 IS NOT NULL AND skipped=0 "
                "AND COALESCE(추천근거,'') NOT LIKE 'AI(Claude) 추정%' "
-               "AND COALESCE(추천근거,'') NOT LIKE 'AI 추정%'")
-        params: list = []
+               "AND COALESCE(추천근거,'') NOT LIKE 'AI 추정%' "
+               "AND COALESCE(추천근거,'') NOT LIKE 'LLM 추정%' " + _NOT_KEPT)
+        params: list = [desk_marks()[0]]
         if client_id is not None:
             sql += " AND client_id=?"
             params.append(client_id)

@@ -20,7 +20,8 @@ from kafa.recommend.seed import SeedIndex, build_seed_from_inputrows
 from kafa.rules.engine import classify_row, finalize_reversal
 from kafa.rules.models import InputRow, Verdict
 from kafa.rules.type_policy import apply_type_policy
-from kafa.store.db import REFERENCE_REASON, RULE_REFERENCE, reference_statuses
+from kafa.config_loader import desk_marks, reference_statuses
+from kafa.store.db import REFERENCE_REASON, RULE_REFERENCE
 
 
 def _needs_welfare_review(profile: dict | None, code, config_dir) -> bool:
@@ -128,13 +129,14 @@ def classify_rows(rows: list[InputRow], *,
     skipped = 0
     in_batch: dict[str, int] = {}
     reference = reference_statuses(config_dir)
+    blank_status = desk_marks(config_dir)[1]
     for row in rows:
         # 유형 추천 — 아직 처리 전인 행의 유형을 같은 가맹점 이력으로 채운다. 공제 여부는
         # 유형이 가르므로(담당자 확인 2026-11-23) 분류 전에 바꿔야 공제 판정이 따라온다.
         type_hint = None
         if (tset["enabled"] and type_index is not None and not type_index.empty
                 and not (row.차변계정 or "").strip()
-                and (row.전표상태 or "").strip() != "중복전표"):
+                and (row.전표상태 or "").strip() not in ("중복전표", blank_status)):   # 비운 행의 유형은 담당자가 본 그대로
             type_hint = type_index.suggest(row.거래처, row.사업자등록번호,
                                            min_support=tset["min_support"],
                                            min_share=tset["min_share"])
@@ -177,8 +179,10 @@ def classify_rows(rows: list[InputRow], *,
         # Phase 2: 미추천 해소 (호스트 Claude 추정 / 시드 — recommender 가 결정)
         # 위하고가 계정을 채웠는데 못 알아본 행(수임처가 따로 만든 계정 등)은 추측해 덮어쓰지 않는다 — 위하고가 적은 그대로
         # 전표 검토에 올려 그 수임처 계정으로 등록하게 한다(desk.sheet_row · 화면 '고칠 곳')
+        # 담당자가 전표 검토에서 확정 계정을 비운 행(업로드본 만들기가 표시)은 다시 추천하지 않는다 — 계정 없이 올라간다.
         if (c.판정유형 == Verdict.UNRESOLVED and c.차변계정코드 is None
-                and not (row.차변계정 or "").strip()):
+                and not (row.차변계정 or "").strip()
+                and (row.전표상태 or "").strip() != blank_status):
             rec = recommender.recommend_for(row)
             if rec.resolved and rec.account_code in load_credit_side_codes(config_dir):
                 rec.resolved = False                 # 대변 쪽 계정은 차변으로 추천하지 않는다(이력 · 답 어디서 왔든)
@@ -269,60 +273,69 @@ def process_rows(rows: list[InputRow], out_path: Path, *,
     if not tally.ok:
         tally_path.write_text(render_tally(tally), encoding="utf-8")
         raise IntegrityError(tally, tally_path)
-    files = write_upload_xls(out_rows, out_path, strict=False, config_dir=config_dir)
+    # 필수값(거래일자 · 합계)이 빈 행이 있으면 업로드본을 쓰지 않는다 — 위하고가 받지 않거나 빈 날짜로 들어간다(2026-12-15 설계 점검)
+    files = write_upload_xls(out_rows, out_path, strict=True, config_dir=config_dir)
     check_upload_files(tally, files)
     if not tally.ok:
         hold(files)
         tally_path.write_text(render_tally(tally, held=True), encoding="utf-8")
         raise IntegrityError(tally, tally_path)
-    if dup is not None and flush_dup:           # 대사를 통과한 뒤에만 중복 기록을 남긴다
-        dup.flush()
+    # 업로드본을 쓴 뒤 리포트에서 실패하면 그 업로드본도 보류한다 — 실패한 파일의 업로드본이 올릴 수 있는 이름으로 남지 않게.
+    try:
+        # 검토 리포트(.txt) + 중간 산출물 CSV(담당자 전용) 산출
+        report_text = render_report(rep)
+        report_path = out_path.with_name(out_path.stem + "_review.txt")
+        report_path.write_text(report_text, encoding="utf-8")
+        csv_path = out_path.with_name(out_path.stem + "_review.csv")
+        write_review_csv(classified, csv_path)
 
-    # 검토 리포트(.txt) + 중간 산출물 CSV(담당자 전용) 산출
-    report_text = render_report(rep)
-    report_path = out_path.with_name(out_path.stem + "_review.txt")
-    report_path.write_text(report_text, encoding="utf-8")
-    csv_path = out_path.with_name(out_path.stem + "_review.csv")
-    write_review_csv(classified, csv_path)
+        # 부가세 신고 보조 집계(세무대리인 서비스)
+        vat = build_vat_summary(classified)
+        vat_path = out_path.with_name(out_path.stem + "_vat.txt")
+        vat_path.write_text(render_vat_summary(vat), encoding="utf-8")
+        write_vat_summary_csv(vat, out_path.with_name(out_path.stem + "_vat.csv"))
 
-    # 부가세 신고 보조 집계(세무대리인 서비스)
-    vat = build_vat_summary(classified)
-    vat_path = out_path.with_name(out_path.stem + "_vat.txt")
-    vat_path.write_text(render_vat_summary(vat), encoding="utf-8")
-    write_vat_summary_csv(vat, out_path.with_name(out_path.stem + "_vat.csv"))
+        # 고객 제공용 요약 리포트(세무대리인 → 고객) — 선택(opt-in)
+        client_path = None
+        if client_report:
+            client_path = out_path.with_name(out_path.stem + "_client.txt")
+            client_path.write_text(build_client_report(classified, config_dir=config_dir),
+                                   encoding="utf-8")
 
-    # 고객 제공용 요약 리포트(세무대리인 → 고객) — 선택(opt-in)
-    client_path = None
-    if client_report:
-        client_path = out_path.with_name(out_path.stem + "_client.txt")
-        client_path.write_text(build_client_report(classified, config_dir=config_dir),
-                               encoding="utf-8")
+        # 증빙·리스크 점검(세무대리인)
+        evid = build_evidence_check(classified)
+        risk_path = out_path.with_name(out_path.stem + "_risk.txt")
+        risk_path.write_text(render_evidence_check(evid), encoding="utf-8")
 
-    # 증빙·리스크 점검(세무대리인)
-    evid = build_evidence_check(classified)
-    risk_path = out_path.with_name(out_path.stem + "_risk.txt")
-    risk_path.write_text(render_evidence_check(evid), encoding="utf-8")
+        # 신고 전 자가검증 체크리스트(세무대리인) — 항상. 이미 만든 evid 재사용(중복 스캔 방지)
+        prefile = build_prefile_check(classified, evidence=evid)
+        prefile_path = out_path.with_name(out_path.stem + "_prefile.txt")
+        prefile_path.write_text(render_prefile_check(prefile), encoding="utf-8")
 
-    # 신고 전 자가검증 체크리스트(세무대리인) — 항상. 이미 만든 evid 재사용(중복 스캔 방지)
-    prefile = build_prefile_check(classified, evidence=evid)
-    prefile_path = out_path.with_name(out_path.stem + "_prefile.txt")
-    prefile_path.write_text(render_prefile_check(prefile), encoding="utf-8")
+        # 사업자번호 일괄검증 — 행의 번호는 로컬에서만 처리, 요약은 마스킹
+        biznos = [c.source.사업자등록번호 for c in classified
+                  if c.source and c.source.사업자등록번호]
+        bizno = check_biznos(biznos)
+        bizno_path = out_path.with_name(out_path.stem + "_bizno.txt")
+        bizno_path.write_text(render_bizno_summary(bizno), encoding="utf-8")
 
-    # 사업자번호 일괄검증 — 행의 번호는 로컬에서만 처리, 요약은 마스킹
-    biznos = [c.source.사업자등록번호 for c in classified
-              if c.source and c.source.사업자등록번호]
-    bizno = check_biznos(biznos)
-    bizno_path = out_path.with_name(out_path.stem + "_bizno.txt")
-    bizno_path.write_text(render_bizno_summary(bizno), encoding="utf-8")
+        # 전월 대비 거래처/계정 변동 대사 — 기준선 저장소 지정 시에만(opt-in)
+        recon_obj = None
+        recon_path = None
+        if recon is not None:
+            recon_obj, new_base = reconcile(classified, recon.mapping)
+            recon.save(new_base)
+            recon_path = out_path.with_name(out_path.stem + "_recon.txt")
+            recon_path.write_text(render_recon(recon_obj), encoding="utf-8")
 
-    # 전월 대비 거래처/계정 변동 대사 — 기준선 저장소 지정 시에만(opt-in)
-    recon_obj = None
-    recon_path = None
-    if recon is not None:
-        recon_obj, new_base = reconcile(classified, recon.mapping)
-        recon.save(new_base)
-        recon_path = out_path.with_name(out_path.stem + "_recon.txt")
-        recon_path.write_text(render_recon(recon_obj), encoding="utf-8")
+        # 중복 기록은 맨 끝에 — 대사를 통과하고 리포트까지 다 쓴 뒤에만 남긴다. 중간에 실패한 파일의 키가 남으면
+        # 다시 돌릴 때 전 행이 '중복'으로 빠지고 업로드 0 + 스킵 N 으로 대사가 OK 가 되어 버린다. 저장이 실패하면
+        # 업로드본도 보류한다(기록 없이 올리면 다음 실행이 같은 거래를 또 올린다).
+        if dup is not None and flush_dup:
+            dup.flush()
+    except BaseException:
+        hold(files)
+        raise
 
     return {"report_obj": rep, "report": report_text,
             "report_path": report_path, "csv_path": csv_path,
@@ -377,6 +390,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[{fr.input_name}] 작성 {fr.written} / 스킵 {fr.skipped} "
               f"/ 자동처리율 {fr.automation_rate:.1%} → {parts}")
         print(f"  검토: {fr.review_path} / 중간산출물: {fr.csv_path}")
+        if fr.integrity:
+            print(f"  {fr.integrity}")
         print(render_report(fr.report_obj))
         if fr.accuracy_text:
             print(fr.accuracy_text)

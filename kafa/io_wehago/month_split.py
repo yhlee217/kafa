@@ -28,7 +28,7 @@ def months_in(rows) -> list[str]:
 def _no_key(config_dir=None) -> frozenset[str]:
     """처리하기가 중복 키를 매기지 않는 전표상태 — 건너뛰는 것(중복전표 · 담당자제외)과 참고 행(전표확정)."""
     from kafa.config_loader import load_rules
-    from kafa.store.db import reference_statuses
+    from kafa.config_loader import reference_statuses
     return frozenset(str(x) for x in (load_rules(config_dir).get("skip_status") or [])) | reference_statuses(config_dir)
 
 
