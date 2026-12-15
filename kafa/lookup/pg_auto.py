@@ -470,11 +470,21 @@ class BrowserSession:
             raise RuntimeError("조회 기능이 설치되지 않았습니다(pip install -e . 를 다시 해 주세요).") from e
         self._pw = sync_playwright().start()
         kw = {"headless": False}
-        try:
-            self.browser = self._pw.chromium.launch(channel="msedge", **kw) if sys.platform.startswith("win") \
-                else self._pw.chromium.launch(**kw)
-        except Exception:  # noqa: BLE001
-            self.browser = self._pw.chromium.launch(**kw)
+        # 보안 격리(샌드박스)를 켜서 연다(Playwright 기본은 --no-sandbox) — 켤 수 없는 환경이면 끈 채로. Windows 는 Edge.
+        chans = ["msedge", None] if sys.platform.startswith("win") else [None]
+        self.browser, err = None, None
+        for sb in (True, False):
+            for ch in chans:
+                try:
+                    opt = dict(kw, chromium_sandbox=sb)
+                    self.browser = self._pw.chromium.launch(channel=ch, **opt) if ch else self._pw.chromium.launch(**opt)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    err = e
+            if self.browser is not None:
+                break
+        if self.browser is None:
+            raise err
         self.context = self.browser.new_context(locale="ko-KR", viewport={"width": 1280, "height": 900})
         return self
 
