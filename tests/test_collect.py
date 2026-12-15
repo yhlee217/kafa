@@ -450,7 +450,7 @@ def test_wehago_window_opens_as_a_normal_window_with_a_kept_profile(monkeypatch,
     assert {"--enable-automation", "--disable-extensions"} <= set(seen["ignore_default_args"])
     assert "profile_dir" not in seen or seen["profile_dir"]               # 비우면 사용자 폴더의 .kafa\browser-profile(영구)
     opts = collect.browser_options({"browser": {"normal_window": False, "profile": str(tmp_path / "p")}})
-    assert opts == {"profile_dir": tmp_path / "p"}                         # 끄면 예전처럼
+    assert opts == {"profile_dir": tmp_path / "p", "sandbox": True}        # 보통 창을 끄면 예전처럼(보안 격리는 그대로)
 
 
 def test_normal_window_options_really_launch():
@@ -559,3 +559,49 @@ def test_notice_popup_is_closed_but_nothing_else_is_pressed():
         if "Executable doesn't exist" in str(e):
             pytest.skip("브라우저 없음")
         raise
+
+
+def test_window_opens_with_the_sandbox_and_falls_back_without_it(monkeypatch, tmp_path):
+    """Playwright 기본 --no-sandbox 대신 보안 격리를 켜서 연다 — 켤 수 없으면(리눅스 root 등) 끈 채로 다시."""
+    import playwright.sync_api as api
+
+    from kafa.fetch.session import browser_page
+    calls = []
+
+    class Ctx:
+        pages = []
+
+        def new_page(self):
+            return "page"
+
+        def close(self):
+            pass
+
+    class Chromium:
+        def __init__(self, fail_sandbox):
+            self.fail = fail_sandbox
+
+        def launch_persistent_context(self, profile, **kw):
+            calls.append((kw.get("channel"), kw.get("chromium_sandbox")))
+            if kw.get("chromium_sandbox") and self.fail:
+                raise RuntimeError("sandbox 불가")
+            return Ctx()
+
+    def fake(fail):
+        class PW:
+            def __enter__(self):
+                return type("P", (), {"chromium": Chromium(fail)})()
+
+            def __exit__(self, *a):
+                return False
+        return lambda: PW()
+    monkeypatch.setattr(api, "sync_playwright", fake(False))
+    with browser_page(profile_dir=tmp_path, sandbox=True) as _p:
+        pass
+    assert calls == [(None, True)]                                   # 켤 수 있으면 켠 채로 한 번에
+    calls.clear()
+    monkeypatch.setattr(api, "sync_playwright", fake(True))
+    with browser_page(profile_dir=tmp_path, sandbox=True, channel="msedge") as _p:
+        pass
+    assert calls == [("msedge", True), (None, True), ("msedge", None)]   # Edge · 샌드박스 → … → Edge 샌드박스 없이
+    assert collect.browser_options(collect._cfg())["sandbox"] is True

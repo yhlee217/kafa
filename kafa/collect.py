@@ -71,6 +71,8 @@ def browser_options(cfg: dict) -> dict:
     out: dict = {}
     if b.get("profile"):
         out["profile_dir"] = Path(os.path.expandvars(os.path.expanduser(str(b["profile"]))))
+    if b.get("sandbox", True):
+        out["sandbox"] = True                       # Playwright 기본 --no-sandbox 를 붙이지 않는다(보안 격리 · 경고 줄 없음)
     if b.get("normal_window", True):
         out["ignore_default_args"] = [str(x) for x in (b.get("drop_default_args") or [])]
         out["args"] = [str(x) for x in (b.get("args") or [])]

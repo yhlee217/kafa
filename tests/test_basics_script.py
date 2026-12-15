@@ -135,6 +135,8 @@ class BasicsPage:
         return Expect(self)
 
     def evaluate(self, js, heads=None):
+        if js is bs.GRID_JS:                     # 표 부품 객체는 없는 화면(글자로 그린 표) — 화면 글자로 읽는다
+            return None
         if self.screen == "accounts" and heads:
             return {"rows": ACC_PAGES[min(self.scrolled, len(ACC_PAGES) - 1)], "x": 10, "y": 10}
         return None
@@ -189,3 +191,95 @@ def test_downloaded_files_register_as_cards_general_finance_and_chart(tmp_path):
     assert [x["kind"] for x in rep] == ["일반", "금융", "카드", "계정과목"]
     assert [c["number"] for c in cards.load_cards()["가상상사"]] == [CARD]
     assert client_basics.get("가상상사")["금융"] and 811 in {int(k) for k in client_accounts.load("가상상사")["accounts"]}
+
+
+
+# ── 그림(canvas)으로 그린 표(2026-12-15 실제: 머리글 'Code' 를 화면 요소로 못 찾음) ──
+
+GRID_PAGE = """<!doctype html><body style="margin:0">
+<div id="MEMO" class="realgrid_z" style="position:absolute;top:20px;left:50px;width:600px;height:70px"><canvas width="600" height="70"></canvas></div>
+<div id="GRID_TOP" style="position:absolute;top:100px;left:50px;width:600px;height:300px"><canvas width="600" height="300"></canvas></div>
+<div id="menu" style="display:none;position:absolute;top:10px;left:10px"><span>엑셀변환</span></div>
+<script>
+  const rows = [{CD: '811', NM: '복리후생비', GB: '일반', USE: 'O', REL: ''}, {CD: '101', NM: '현금', GB: '일반', USE: 'O', REL: ''},
+                {CD: 'x', NM: '', GB: '', USE: '', REL: ''}];
+  const gridView = {
+    getColumns: () => [{fieldName: 'CD', header: {text: '코드'}}, {fieldName: 'NM', header: {text: '계정과목명'}},
+                       {fieldName: 'GB_CODE', header: {text: '구분'}, visible: false},
+                       {name: 'g', columns: [{fieldName: 'GB', header: {text: '구분'}}, {fieldName: 'USE', header: '사용'}]},
+                       {fieldName: 'REL', header: {text: '관계'}}],
+    getDataSource: () => ({getRowCount: () => rows.length, getValue: (i, f) => rows[i][f]}),
+  };
+  const host = document.getElementById("GRID_TOP");
+  // 실제 위하고처럼 React 안이 아니라 RealGrid 가 그릇마다 기억한다(getGridInstance) — 2026-12-15 콘솔 확인
+  // 실제 위하고: React 안 · getGridInstance 에는 없고, 칸을 누른 뒤 Grids.getActiveGrid() 로만 나온다(그림 표 RealGridJS — 2026-12-15 콘솔 확인)
+  let active = null;
+  window.RealGrid = {getGridInstance: () => null, getActiveGrid: () => null};
+  window.Grids = {getActiveGrid: () => active};
+  host.addEventListener('mousedown', () => { active = gridView; });
+  // 같은 화면의 다른 표(적요) — 누르면 그 표가 '지금 쓰는 표'가 된다(실제 계정과목 화면, 2026-12-15)
+  const memo = {getColumns: () => [{fieldName: 'cd', header: {text: 'Code'}}, {fieldName: 'nm', header: {text: '적요내용'}}],
+                getDataSource: () => ({getRowCount: () => 1, getValue: () => '1'})};
+  document.getElementById('MEMO').addEventListener('mousedown', () => { active = memo; });
+  host.addEventListener('contextmenu', (e) => { e.preventDefault(); window.rc = [e.clientX, e.clientY];
+    document.getElementById('menu').style.display = 'block'; });
+</script></body>"""
+
+
+def _grid_page():
+    pw_api = pytest.importorskip("playwright.sync_api")
+    pw = pw_api.sync_playwright().start()
+    try:
+        b = pw.chromium.launch()
+    except Exception as e:  # noqa: BLE001
+        pw.stop()                       # 멈추지 않고 건너뛰면 뒤 시험의 sync_playwright 가 'asyncio loop 안'으로 깨진다(CI)
+        pytest.skip(f"브라우저 없음: {e}")
+    page = b.new_context().new_page()
+    page.set_content(GRID_PAGE)
+    return pw, b, page
+
+
+def test_canvas_grid_account_table_is_read_from_the_grid_object():
+    pw, b, page = _grid_page()
+    try:
+        cfg = bs.settings()
+        assert "표 객체 0개" in bs.grid_probe(page)                       # 누르기 전엔 꺼낼 수 없다
+        rows = bs.read_accounts(page, cfg, timeout_ms=2000)
+        assert [r[0] for r in rows] == ["101", "811"] and rows[1][1] == "복리후생비" and rows[1][3] == "O"
+        assert rows[1][2] == "일반"                                       # '구분'이 두 칸이면 보이는 칸(숨은 코드 칸 말고)
+        assert "표 객체 1개" in bs.grid_probe(page)
+    finally:
+        b.close()
+        pw.stop()
+
+
+def test_canvas_grid_is_right_clicked_below_its_header():
+    pw, b, page = _grid_page()
+    try:
+        bs._right_click_first_row(page, "Code", timeout_ms=300, sleep=lambda _s: None, now=__import__("time").monotonic,
+                                  cfg=bs.settings())
+        x, y = page.evaluate("window.rc")
+        assert 50 < x < 650 and 100 + 30 < y < 100 + 80                   # 표 왼쪽 위에서 머리글 바로 아래 줄
+        assert bs.find_text(page, "엑셀변환", timeout_ms=500) is not None    # 우클릭 메뉴가 떴다
+    finally:
+        b.close()
+        pw.stop()
+
+
+def test_vendor_tab_without_context_menu_is_read_from_the_active_grid(tmp_path):
+    """우클릭 메뉴가 안 뜨는 화면 — 줄을 누른 그림 표를 머리글 그대로 엑셀로(실제 위하고: Grids.getActiveGrid, 2026-12-15)."""
+    pw, b, page = _grid_page()
+    try:
+        page.evaluate("document.getElementById('menu').remove(); const t = document.createElement('span'); t.textContent = '카드'; document.body.prepend(t)")
+        page.evaluate("document.getElementById('GRID_TOP').replaceWith(document.getElementById('GRID_TOP').cloneNode(true))")
+        page.evaluate("""() => { const h = document.getElementById('GRID_TOP');
+          h.addEventListener('mousedown', () => { window.Grids = {getActiveGrid: () => ({
+            getColumns: () => [{fieldName: 'CD', header: {text: 'Code'}}, {fieldName: 'NM', header: {text: '카드(사)명'}}],
+            getDataSource: () => ({getRowCount: () => 2, getValue: (i, f) => [{CD: '98001', NM: '가상카드'}, {CD: '98002', NM: '나카드'}][i][f]})})}; }); }""")
+        dest = bs.export_vendor_tab(page, bs.settings(), "카드", tmp_path, "가상상사", timeout_ms=300,
+                                    sleep=lambda _s: None, now=__import__("time").monotonic)
+        rows = list(openpyxl.load_workbook(dest).active.values)
+        assert dest.name == "가상상사_거래처등록_카드.xlsx" and rows[0] == ("Code", "카드(사)명") and rows[2] == ("98002", "나카드")
+    finally:
+        b.close()
+        pw.stop()

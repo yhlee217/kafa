@@ -21,12 +21,14 @@ DEFAULT_PROFILE = Path.home() / ".kafa" / "browser-profile"
 @contextmanager
 def browser_page(*, profile_dir=None, attach_port: int | None = None,
                  headless: bool = False, downloads_dir=None, channel: str | None = None,
-                 ignore_default_args=None, args=None, no_viewport: bool = False):
+                 ignore_default_args=None, args=None, no_viewport: bool = False, sandbox: bool = False):
     """Playwright 페이지를 열어 넘긴다(컨텍스트 매니저).
 
     headless 는 기본 False — 사람이 로그인하고 진행을 지켜봐야 하므로 창을 띄운다.
     ignore_default_args · args · no_viewport: 보통 창처럼 열 때(확장 · 창 크기 · '자동화' 표시 — collect.WehagoSession,
     설정 config/fetch/wehago.yaml browser).
+    sandbox: 브라우저 보안 격리(샌드박스)를 켠다 — Playwright 는 기본으로 --no-sandbox 를 붙인다(Edge 에 '지원되지 않는 명령줄
+    플래그' 경고). 켤 수 없는 환경(리눅스 root 등)이면 끈 채로 다시 연다.
     """
     from playwright.sync_api import sync_playwright
 
@@ -51,13 +53,19 @@ def browser_page(*, profile_dir=None, attach_port: int | None = None,
                 kw["args"] = list(args)
             if no_viewport:
                 kw["no_viewport"] = True
-            try:                          # Windows 는 Edge(설치돼 있음) — 없으면 Playwright 의 Chromium
-                ctx = pw.chromium.launch_persistent_context(str(profile), channel=channel, **kw) \
-                    if channel else pw.chromium.launch_persistent_context(str(profile), **kw)
-            except Exception:  # noqa: BLE001
-                if not channel:
-                    raise
-                ctx = pw.chromium.launch_persistent_context(str(profile), **kw)
+            # Windows 는 Edge(설치돼 있음) — 없으면 Playwright 의 Chromium. 샌드박스를 켤 수 없으면 끈 채로.
+            tries = [(c, sb) for sb in ([True, False] if sandbox else [False]) for c in ([channel, None] if channel else [None])]
+            ctx, err = None, None
+            for c, sb in tries:
+                opt = dict(kw, chromium_sandbox=True) if sb else kw
+                try:
+                    ctx = pw.chromium.launch_persistent_context(str(profile), channel=c, **opt) if c \
+                        else pw.chromium.launch_persistent_context(str(profile), **opt)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    err = e
+            if ctx is None:
+                raise err
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             try:
                 yield page

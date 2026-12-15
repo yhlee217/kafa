@@ -2962,9 +2962,11 @@ def collect_start(ctx, names=None, parts=None, month: str = "") -> dict:
     fcfg = _cfg(ctx.config_dir)
 
     def cards(pg, n, folder):
-        src = run_card(pg, n, Path(folder) / "신용카드_한해.xlsx", fcfg)
+        said: list[str] = []
+        src = run_card(pg, n, Path(folder) / "신용카드_한해.xlsx", fcfg, say=said.append)
         if src is None:
-            return [], [], ["신용카드 자료 없음"], False
+            why = next((m.split(":", 1)[1].strip() for m in reversed(said) if m.startswith("자료 없음:")), "")
+            return [], [], [f"신용카드 자료 없음({why})" if why else "신용카드 자료 없음"], False
         try:
             return [], [], [_save_card_month(ctx, n, Path(src), month)], True
         except ActionError as e:

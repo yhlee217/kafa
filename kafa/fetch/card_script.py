@@ -26,5 +26,6 @@ def run_card(page, client: str, dest: Path, cfg: dict, *, sleep=time.sleep, say=
     task = DownloadTask(client=client, period="whole", here=True)      # 수임처를 열고 확인하는 일은 이미 했다
     try:
         return fetch_one(P(), cfg, task, Path(dest), on_step=say, resolve=P, sleep=sleep)
-    except NoData:
+    except NoData as e:
+        say(f"자료 없음: {e}")                  # 왜 없다고 봤는지(자료 없음 문구 · 표가 안 그려짐 · 건수 0) — 화면 · 진행 기록에
         return None
