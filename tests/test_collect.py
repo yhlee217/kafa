@@ -426,3 +426,95 @@ def test_mail_logins_are_blocked_in_the_kafa_window():
         if "Executable doesn't exist" in str(e) or "BrowserType.launch" in str(e):
             pytest.skip("Chromium 없음")
         raise
+
+
+# ── 보통 창 · 수집 중단(2026-12-15 사용자: 시크릿 창처럼 열림 · 중단 버튼) ──
+
+def test_wehago_window_opens_as_a_normal_window_with_a_kept_profile(monkeypatch, tmp_path):
+    """kafa 전용 프로필(로그인 · 확장이 남는다)을 창 크기 그대로, 자동화 표시 · 확장 끄기 없이 연다."""
+    import contextlib
+
+    from kafa.fetch import session as sess
+    seen = {}
+
+    @contextlib.contextmanager
+    def fake(**kw):
+        seen.update(kw)
+        yield FakeWehago()
+    monkeypatch.setattr(sess, "browser_page", fake)
+    with collect.WehagoSession():
+        pass
+    assert seen["no_viewport"] is True and "--start-maximized" in seen["args"]
+    assert {"--enable-automation", "--disable-extensions"} <= set(seen["ignore_default_args"])
+    assert "profile_dir" not in seen or seen["profile_dir"]               # 비우면 사용자 폴더의 .kafa\browser-profile(영구)
+    opts = collect.browser_options({"browser": {"normal_window": False, "profile": str(tmp_path / "p")}})
+    assert opts == {"profile_dir": tmp_path / "p"}                         # 끄면 예전처럼
+
+
+def test_normal_window_options_really_launch():
+    pw_api = pytest.importorskip("playwright.sync_api")
+    import tempfile
+
+    from kafa.fetch.session import browser_page
+    opts = collect.browser_options(collect._cfg())
+    try:
+        with browser_page(profile_dir=tempfile.mkdtemp(), headless=True, **opts) as p:
+            p.goto("data:text/html,<p>x</p>")
+            assert p.evaluate("navigator.webdriver") is False               # 자동화 표시가 없다
+    except pw_api.Error as e:
+        if "Executable doesn't exist" in str(e):
+            pytest.skip("브라우저 없음")
+        raise
+
+
+def test_closing_the_wehago_window_stops_collecting():
+    pg = FakeWehago(login_after=10 ** 9)
+    pg.is_closed = lambda: True
+    pg.context.pages = [pg]
+    job = collect.CollectJob(clients=[{"name": "가상상사"}], flow={"steps": STEPS}, session_factory=Session(pg),
+                             sleep=lambda _s: None)
+    job.run()
+    assert "창이 닫혀" in job.message and job.snapshot()["가상상사"]["status"] == collect.STOPPED
+
+
+def test_stop_during_a_part_marks_the_client_stopped_and_skips_the_rest():
+    done = []
+
+    def first(pg, n, folder):
+        done.append(n)
+        job.stop = True                                   # 받는 동안 '수집 중단'
+        return [], [], ["신용카드 11월 새 건 1건"], True
+
+    job = collect.CollectJob(clients=[{"name": "가상상사"}, {"name": "나상사"}], parts=[("신용카드", first)],
+                             session_factory=Session(FakeWehago()), sleep=lambda _s: None)
+    job.run()
+    snap = job.snapshot()
+    assert done == ["가상상사"] and snap["가상상사"]["status"] == collect.STOPPED
+    assert snap["나상사"]["status"] == collect.STOPPED and job.message.startswith("멈췄습니다")
+
+
+def test_pause_between_clients_wakes_on_stop():
+    slept = []
+    job = collect.CollectJob(clients=[], session_factory=Session(FakeWehago()),
+                             sleep=lambda s: (slept.append(s), setattr(job, "stop", True)))
+    job._pause(3.0)
+    assert len(slept) == 1                                # 3초를 다 쉬지 않고 바로 깬다
+
+
+def test_basics_runner_stops_between_tabs(monkeypatch, tmp_path):
+    from kafa.fetch import basics_script as bs
+    monkeypatch.setattr(bs, "click_text", lambda *a, **k: None)
+    tabs = []
+
+    def export(page, cfg, tab, dest, client, **kw):
+        tabs.append(tab)
+        return tmp_path / f"{tab}.xlsx"
+    monkeypatch.setattr(bs, "export_vendor_tab", export)
+    files, probs = bs.run_basics(object(), "가상상사", tmp_path, sleep=lambda _s: None,
+                                 should_stop=lambda: len(tabs) >= 1)
+    assert tabs == ["일반"] and len(files) == 1 and not probs     # 첫 탭 뒤 중단 — 계정과목도 읽지 않는다
+
+
+def test_stop_when_nothing_runs_is_harmless(tmp_path):
+    ctx = _ctx(tmp_path)
+    assert a.collect_stop(ctx) == {"ok": True, "running": False}

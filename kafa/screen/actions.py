@@ -2971,11 +2971,12 @@ def collect_start(ctx, names=None, parts=None, month: str = "") -> dict:
             return [], [str(e)], [], False
 
     runs = {"cards": ("신용카드", cards),
-            "basics": ("기초정보", lambda pg, n, folder: run_basics(pg, n, folder, config_dir=ctx.config_dir))}
+            "basics": ("기초정보", lambda pg, n, folder: run_basics(pg, n, folder, config_dir=ctx.config_dir,
+                                                                    should_stop=lambda: job.stop))}
     job = CollectJob(clients=targets, on_files=lambda n, paths: _register_basics(ctx, n, paths),
                      parts=[runs[p] for p in want], save_dir=_paths(ctx).base / BASICS_FOLDER,
-                     session_factory=ctx.collect_session or WehagoSession, config_dir=ctx.config_dir,
-                     debug_dir=_paths(ctx).internal / "collect_debug")
+                     session_factory=ctx.collect_session or (lambda: WehagoSession(config_dir=ctx.config_dir)),
+                     config_dir=ctx.config_dir, debug_dir=_paths(ctx).internal / "collect_debug")
     ctx.collect_job = job
     job.start()
     return {"ok": True, "count": len(targets), "month": month, "parts": want}
@@ -2989,14 +2990,20 @@ def collect_record(ctx, name: str) -> dict:
     if not target:
         raise ActionError("기록할 수임처를 골라 주세요.")
     job = RecordJob(client=target[0], on_files=lambda n, paths: _register_basics(ctx, n, paths),
-                    session_factory=ctx.collect_session or WehagoSession, config_dir=ctx.config_dir)
+                    session_factory=ctx.collect_session or (lambda: WehagoSession(config_dir=ctx.config_dir)),
+                    config_dir=ctx.config_dir)
     ctx.collect_job = job
     job.start()
     return {"ok": True}
 
 
 def collect_stop(ctx) -> dict:
-    """멈춤(자동 받기) · 기록 끝(화면 기록 — 지금까지 받은 순서를 저장)."""
-    if ctx.collect_job is not None:
-        ctx.collect_job.stop = True
-    return {"ok": True}
+    """수집 중단(자동 받기 — 지금 단계가 끝나면 멈추고 위하고 창을 닫는다) · 기록 끝(화면 기록 — 지금까지 받은 순서를 저장)."""
+    job = ctx.collect_job
+    if job is None or not job.running:
+        return {"ok": True, "running": False}
+    job.stop = True
+    from kafa.collect import CollectJob
+    if isinstance(job, CollectJob):
+        job.message = "멈추는 중… 지금 단계가 끝나면 위하고 창을 닫습니다"
+    return {"ok": True, "running": True}

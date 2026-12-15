@@ -250,3 +250,26 @@ shot_mask_selectors:
   - "div#GRID_TOP"
   - "canvas"
   - "table tbody"
+
+# 위하고 창을 여는 방식(kafa/collect.py browser_options) — 2026-12-15 사용자: "시크릿 브라우저로 여는 거 같은데 그러면 위하고에서도
+# 수임처를 제대로 안 보여주네". 예전에는 Playwright 기본값 그대로 열어 창 크기가 1280×720 으로 고정되고, 확장 프로그램 · 동기화가 꺼지고
+# '자동화된 소프트웨어가 제어 중' 표시가 붙어 시크릿 창처럼 보였다. 이제 **보통 창**으로 연다:
+#  - kafa 전용 프로필(로그인 · 확장 · 설정이 남는다 — 시크릿 창이 아니다). 평소 쓰는 Edge 프로필 자체는 Edge 보안 정책상
+#    프로그램이 조작할 수 없어(원격 조작이 막혀 있다) 따로 둔다. 비우면 사용자 폴더의 .kafa\browser-profile.
+#  - 창을 최대화하고 페이지가 창 크기를 그대로 쓴다(고정 크기 없음).
+#  - 아래 Playwright 기본 옵션은 빼고 연다.
+browser:
+  normal_window: true
+  profile: ""                    # 다른 폴더를 쓰려면 여기에(예: '%USERPROFILE%\kafa-edge')
+  drop_default_args:
+    - "--enable-automation"                  # '자동화된 소프트웨어가 제어 중' 표시 · navigator.webdriver
+    - "--disable-extensions"                 # 확장 프로그램(위하고 보안 · 도우미 확장을 깔 수 있게)
+    - "--disable-component-extensions-with-background-pages"
+    - "--disable-default-apps"
+    - "--disable-sync"                       # Edge 동기화
+    - "--password-store=basic"
+    - "--disable-component-update"
+    - "--disable-background-networking"
+  args:
+    - "--start-maximized"
+    - "--disable-blink-features=AutomationControlled"

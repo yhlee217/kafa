@@ -1192,3 +1192,24 @@ def test_confirm_marks_survive_finishing_another_client_and_reach_the_history(sc
     finally:
         con.close()
     assert dict(mine).get("담당자확정") == 1                       # 확정한 한 건만 담당자 판단
+
+
+def test_collect_can_be_stopped_from_any_screen(screen, monkeypatch):
+    """받는 동안 위 띠에 '위하고 받는 중 · 수집 중단' — 다른 화면에서도 멈춘다(2026-12-15 사용자)."""
+    from kafa import collect
+    from tests.test_collect import FakeWehago, Session, _fast_cfg
+    monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
+    screen.ctx.collect_session = Session(FakeWehago(login_after=10 ** 9))      # 로그인을 끝내지 않은 채 기다린다
+    _open(screen, "intake")
+    p = screen.page
+    sec = p.locator("section.card", has=p.locator("h3", has_text="위하고에서 자동으로 받기"))
+    sec.get_by_role("button", name="이 수임처만 받기").click()
+    pill = p.locator("#nav [role=status]")
+    expect(pill).to_contain_text("위하고 받는 중", timeout=8000)
+    _go(screen, "home")
+    expect(pill).to_contain_text("위하고 받는 중")
+    pill.get_by_role("button", name="수집 중단").click()
+    expect(pill).to_have_count(0, timeout=10000)
+    assert screen.ctx.collect_job.stop and not screen.ctx.collect_job.running
+    assert screen.ctx.collect_job.message.startswith("멈췄습니다")
+    assert not screen.errors, screen.errors

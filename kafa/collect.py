@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 import tempfile
@@ -62,11 +63,27 @@ def save_flow(steps: list[dict], files: int, key: str = FLOW_KEY) -> dict:
 
 # ── 브라우저 ──
 
-class WehagoSession:
-    """위하고 창 — 로그인 상태가 남는 프로필로 연다(Windows 는 Edge). 받은 파일은 임시 폴더로."""
+def browser_options(cfg: dict) -> dict:
+    """위하고 창을 여는 방식 — config/fetch/wehago.yaml `browser`. 기본은 **보통 창**: kafa 전용 프로필(로그인 · 확장 · 설정이
+    남는다 — 시크릿 창이 아니다)을 창 크기 그대로(최대화) 열고, Playwright 가 붙이는 '자동화' 표시 · 확장 끄기 · 동기화 끄기
+    같은 기본 옵션은 뺀다(2026-12-15 사용자: 시크릿 창처럼 보이고 위하고가 수임처를 제대로 안 보여 줬다)."""
+    b = cfg.get("browser") or {}
+    out: dict = {}
+    if b.get("profile"):
+        out["profile_dir"] = Path(os.path.expandvars(os.path.expanduser(str(b["profile"]))))
+    if b.get("normal_window", True):
+        out["ignore_default_args"] = [str(x) for x in (b.get("drop_default_args") or [])]
+        out["args"] = [str(x) for x in (b.get("args") or [])]
+        out["no_viewport"] = True
+    return out
 
-    def __init__(self, profile_dir=None):
+
+class WehagoSession:
+    """위하고 창 — 로그인 상태가 남는 kafa 전용 프로필로, 보통 창처럼 연다(Windows 는 Edge). 받은 파일은 임시 폴더로."""
+
+    def __init__(self, profile_dir=None, config_dir: str | None = None):
         self.profile_dir = profile_dir
+        self.config_dir = config_dir
         self._cm = None
 
     def __enter__(self):
@@ -75,10 +92,14 @@ class WehagoSession:
         except ImportError as e:
             raise RuntimeError("자동 받기 기능이 설치되지 않았습니다(업데이트 확인을 눌러 주세요).") from e
         from kafa.fetch.session import browser_page
-        self._cm = browser_page(profile_dir=self.profile_dir, downloads_dir=tempfile.gettempdir(),
-                                channel="msedge" if sys.platform.startswith("win") else None)
+        cfg = _cfg(self.config_dir)
+        opts = browser_options(cfg)
+        if self.profile_dir:
+            opts["profile_dir"] = self.profile_dir
+        self._cm = browser_page(downloads_dir=tempfile.gettempdir(),
+                                channel="msedge" if sys.platform.startswith("win") else None, **opts)
         page = self._cm.__enter__()
-        guard_logins(page, _cfg().get("blocked_hosts") or [])
+        guard_logins(page, cfg.get("blocked_hosts") or [])
         return page
 
     def __exit__(self, *exc):
@@ -147,6 +168,9 @@ def wait_login(page, cfg: dict, *, should_stop, say, sleep=time.sleep, now=time.
     while now() < deadline:
         if should_stop():
             return False
+        if window_closed(page):
+            say("위하고 창이 닫혀 멈췄습니다.")
+            return False
         for pg in pages_of(page):                  # 수임처 검색 칸이 보이면 로그인이 끝난 것(주소만으로는 모른다)
             try:
                 if pg.query_selector(marker):
@@ -156,6 +180,17 @@ def wait_login(page, cfg: dict, *, should_stop, say, sleep=time.sleep, now=time.
         sleep(1.0)
     say("로그인을 기다리다 멈췄습니다(15분). 다시 눌러 주세요.")
     return False
+
+
+def window_closed(page) -> bool:
+    """사람이 위하고 창을 닫았나 — 닫았으면 수집을 멈춘다(창 닫기도 '수집 중단'이다)."""
+    try:
+        if page.is_closed():
+            ctx = getattr(page, "context", None)
+            return not (ctx and [p for p in ctx.pages if not p.is_closed()])
+        return False
+    except Exception:  # noqa: BLE001 — 브라우저가 이미 꺼졌다
+        return True
 
 
 def open_client(page, cfg: dict, name: str, cno: str, *, say, sleep=time.sleep):
@@ -240,20 +275,26 @@ class CollectJob:
                 self.phase = LOGIN
                 if not wait_login(page, cfg, should_stop=lambda: self.stop, say=self._say, sleep=self.sleep):
                     if self.stop:
-                        self.message = "멈췄습니다"
+                        self.message = "멈췄습니다(수집 중단)"
                     return
                 self.phase = RUNNING
                 for i, c in enumerate(self.clients, start=1):
                     if self.stop:
-                        self.message = "멈췄습니다"
+                        self.message = "멈췄습니다(수집 중단)"
+                        break
+                    if window_closed(page):
+                        self.stop = True
+                        self.message = "위하고 창이 닫혀 멈췄습니다"
                         break
                     name = c["name"]
                     self._set(name, status=RUNNING)
                     self.message = f"{i}/{len(self.clients)} {name} 받는 중"
                     self._client(page, cfg, i, c)
-                    self.sleep(float(cfg.get("delay_seconds", 3.0)))    # 위하고에 부담을 주지 않게
+                    self._pause(float(cfg.get("delay_seconds", 3.0)))   # 위하고에 부담을 주지 않게(중단은 바로)
                 else:
                     self.message = "다 받았습니다"
+                if self.stop and not self.message.startswith(("멈췄", "위하고 창이 닫혀")):
+                    self.message = "멈췄습니다(수집 중단)"
         except Exception as e:  # noqa: BLE001
             self.message = str(e) if isinstance(e, RuntimeError) else f"위하고 창을 열지 못했습니다({type(e).__name__})"
         finally:
@@ -262,6 +303,14 @@ class CollectJob:
                     self._set(k, status=STOPPED)
             self.phase = ""
             self.running = False
+
+    def _pause(self, seconds: float) -> None:
+        """수임처 사이 쉬기 — '수집 중단'을 누르면 바로 깬다."""
+        left = seconds
+        while left > 0 and not self.stop:
+            step = min(0.5, left)
+            self.sleep(step)
+            left -= step
 
     def _parts(self, cfg) -> list:
         """이 수임처에서 할 일들 — [(이름, (탭, 수임처, 폴더) → (파일, 안 된 것[, 알림]))]. 일마다 수임처를 새로 연다."""
@@ -284,7 +333,7 @@ class CollectJob:
         name = c["name"]
         names = [x["name"] for x in self.clients]
         parts = self._parts(cfg)
-        got_files, problems, notes, regs, ran, any_ok = 0, [], [], [], 0, False
+        got_files, problems, notes, regs, ran, any_ok, cut = 0, [], [], [], 0, False, False
         for label, run in parts:
             if self.stop:
                 break
@@ -295,6 +344,7 @@ class CollectJob:
                     pg = open_client(page, cfg, name, c.get("cno", ""), say=lambda m: None, sleep=self.sleep)
                     folder = Path(self.save_dir) / safe_name(name) if (self.save_dir and label != "신용카드") else Path(tmp)
                     out = run(pg, name, folder) or ([], [])
+                    cut = cut or self.stop                     # 이 일을 하는 동안 '수집 중단' — 받은 것까지만
                     files, probs = list(out[0] or []), list(out[1] or [])
                     notes += list(out[2]) if len(out) > 2 and out[2] else []
                     ok = bool(out[3]) if len(out) > 3 else bool(files)
@@ -312,7 +362,9 @@ class CollectJob:
                     write_debug(self.debug_dir, i, pg, e, self.flow or {}, names=names, label=label)
             close_extra_tabs(page, cfg)                        # 열린 회계 · 거래처등록 창을 닫는다
         note = " · ".join(notes + regs) + (f" · 안 된 것 {len(problems)}: {problems[0][:80]}" if problems else "")
-        if problems:
+        if cut:
+            status = STOPPED                                   # 수집 중단 — 받은 것까지만(파일 수 · 등록은 위에 그대로)
+        elif problems:
             status = PARTIAL if any_ok else FAILED
         elif ran < len(parts):
             status = STOPPED
