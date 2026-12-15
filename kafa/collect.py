@@ -207,8 +207,82 @@ def open_client(page, cfg: dict, name: str, cno: str, *, say, sleep=time.sleep):
             return state["pg"]
     _open_client(P, cfg, task, int(cfg.get("timeout_ms", 20000)), say)
     sleep(float(cfg.get("delay_seconds", 3.0)))
+    closed = dismiss_popups(state["pg"], cfg, sleep=sleep)     # 회계 화면이 열리며 뜨는 안내 · 공지 팝업
+    if closed:
+        say("팝업 닫음: " + " · ".join(closed))
     _verify_client(P, cfg, task, sleep, say)
     return P()
+
+
+# 수임처를 열면 뜨는 안내 · 공지 팝업 닫기(2026-12-15 사용자: "수임처로 이동했을 때 팝업도 못 닫고 있어").
+# 화면 안 팝업(대화상자 · 레이어)에서 **그 팝업 안의** 닫기 버튼만 누른다 — 글자는 config/fetch/wehago.yaml popups.close_texts.
+# 저장 · 전송 · 확인 같은 버튼은 누르지 않는다(닫는 글자만, 이름 전체가 같을 때).
+POPUP_JS = r"""(labels) => {
+  const norm = (t) => String(t || '').replace(/\s+/g, '');
+  const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
+  const sel = '[role=dialog],[role=alertdialog],[aria-modal=true],.modal,.popup,.dialog,.layer_popup,.layerPopup,'
+    + '[class*=popup],[class*=Popup],[class*=modal],[class*=Modal],[class*=dialog],[class*=Dialog],[class*=layer],[class*=Layer]';
+  const boxes = [...document.querySelectorAll(sel)].filter(vis);
+  const nameOf = (b) => norm(b.innerText || b.value || b.getAttribute('aria-label') || b.getAttribute('title') || b.getAttribute('alt'));
+  const want = labels.map(norm);
+  for (const w of want) {
+    for (const box of boxes) {
+      const hit = [...box.querySelectorAll('button,a,[role=button],input[type=button],label,span,i,img')]
+        .filter((x) => vis(x) && !x.closest('[data-kafa-pressed]')).find((x) => nameOf(x) === w);
+      if (hit) { hit.setAttribute('data-kafa-pressed', '1'); hit.click(); return w; }   // 같은 것을 두 번 누르지 않는다(체크 칸)
+    }
+  }
+  return null;
+}"""
+
+
+def dismiss_popups(page, cfg: dict, *, sleep=time.sleep) -> list[str]:
+    """열린 탭 · 프레임의 안내 팝업을 닫는다 → 누른 글자들. 팝업 창(새 브라우저 창)은 주소에 popups.window_url_parts 가 있으면 닫는다."""
+    from kafa.fetch.inspect import pages_of
+    pc = cfg.get("popups") or {}
+    labels = [str(x) for x in (pc.get("close_texts") or [])]
+    parts = [str(x).lower() for x in (pc.get("window_url_parts") or []) if str(x).strip()]
+    clicked: list[str] = []
+    try:
+        pages = [pg for pg in pages_of(page) if not pg.is_closed()]
+    except Exception:  # noqa: BLE001
+        return clicked
+    for pg in pages:
+        try:
+            url = (pg.url or "").lower()
+        except Exception:  # noqa: BLE001
+            continue
+        if parts and len(pages) > 1 and any(x in url for x in parts):
+            try:
+                pg.close()
+                clicked.append("팝업 창 닫음")
+            except Exception:  # noqa: BLE001
+                pass
+    if not labels:
+        return clicked
+    for _ in range(int(pc.get("rounds", 4))):
+        hit = None
+        for pg in pages:
+            try:
+                if pg.is_closed():
+                    continue
+                for fr in (getattr(pg, "frames", None) or [pg]):
+                    try:
+                        hit = fr.evaluate(POPUP_JS, labels)
+                    except Exception:  # noqa: BLE001 — 로딩 중 · 다른 출처 프레임
+                        hit = None
+                    if hit:
+                        break
+            except Exception:  # noqa: BLE001
+                continue
+            if hit:
+                break
+        if not hit:
+            break
+        clicked.append(hit)
+        sleep(float(pc.get("wait_seconds", 0.7)))
+    return clicked
 
 
 def close_extra_tabs(page, cfg: dict) -> None:
@@ -276,6 +350,11 @@ class CollectJob:
                 if not wait_login(page, cfg, should_stop=lambda: self.stop, say=self._say, sleep=self.sleep):
                     if self.stop:
                         self.message = "멈췄습니다(수집 중단)"
+                    if self.debug_dir and not window_closed(page):
+                        # 로그인 단계에서 넘어가지 못했다 — 그때 화면 구조(가린 것)를 남긴다(수임처 목록 · '회사명' 검색칸이 보였나)
+                        write_debug(self.debug_dir, 0, page, RuntimeError(
+                            "로그인 단계에서 멈춤 — 수임처 목록의 '회사명' 검색칸을 찾지 못했습니다"), self.flow or {},
+                            names=[c["name"] for c in self.clients], label="로그인")
                     return
                 self.phase = RUNNING
                 for i, c in enumerate(self.clients, start=1):
@@ -301,8 +380,28 @@ class CollectJob:
             for k, v in self.snapshot().items():
                 if v.get("status") in (WAITING, RUNNING):
                     self._set(k, status=STOPPED)
+            self._write_summary()
             self.phase = ""
             self.running = False
+
+    def _write_summary(self) -> None:
+        """다 받지 못했으면(멈춤 · 실패 · 로그인 단계) 진행 기록을 collect_debug 에 — 어디서 멈췄는지 · 수임처별 상태(순번만, 이름 가림)."""
+        snap = self.snapshot()
+        if not self.debug_dir or all(v.get("status") == DONE for v in snap.values()) and snap:
+            return
+        try:
+            from datetime import datetime
+            names = [c["name"] for c in self.clients]
+            lines = [f"[진행 기록] 마지막 단계: {self.phase or '-'} · 메시지: {self.message}"]
+            for i, c in enumerate(self.clients, start=1):
+                v = snap.get(c["name"], {})
+                lines.append(f"{i}번째 수임처: {v.get('status', '')} · 파일 {v.get('files', 0)} · {v.get('note', '')}")
+            d = Path(self.debug_dir)
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_진행기록.txt").write_text(
+                "\n".join(mask_lines(lines, names)), encoding="utf-8")
+        except Exception:  # noqa: BLE001 — 기록을 못 남겨도 그만
+            pass
 
     def _pause(self, seconds: float) -> None:
         """수임처 사이 쉬기 — '수집 중단'을 누르면 바로 깬다."""
