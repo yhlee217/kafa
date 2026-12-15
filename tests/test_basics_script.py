@@ -209,7 +209,8 @@ GRID_PAGE = """<!doctype html><body style="margin:0">
     getDataSource: () => ({getRowCount: () => rows.length, getValue: (i, f) => rows[i][f]}),
   };
   const host = document.getElementById("GRID_TOP");
-  host.__reactFiber$test = {stateNode: null, memoizedProps: {}, return: {stateNode: {state: {gridView}}, return: null}};
+  // 실제 위하고처럼 React 안이 아니라 RealGrid 가 그릇마다 기억한다(getGridInstance) — 2026-12-15 콘솔 확인
+  window.RealGrid = {getGridInstance: (c) => (c === host || c === 'GRID_TOP' ? gridView : null), getActiveGrid: () => null};
   host.addEventListener('contextmenu', (e) => { e.preventDefault(); window.rc = [e.clientX, e.clientY];
     document.getElementById('menu').style.display = 'block'; });
 </script></body>"""

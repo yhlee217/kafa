@@ -85,6 +85,11 @@ GRID_JS = r"""(arg) => {
   }
   // 창 전역의 표 모음(실제 위하고: Grids · RealGrid · RealGridJS — 2026-12-15 콘솔 확인)
   for (const k of Object.keys(window)) { if (/grid/i.test(k)) { try { scan(window[k], null); } catch (e) {} } }
+  // RealGrid 가 그릇마다 표를 기억한다 — RealGrid.getGridInstance(그릇) · getActiveGrid()(실제 위하고 2026-12-15 콘솔 확인)
+  const hosts = [...document.querySelectorAll('.realgrid_z,[id]')].filter((e) => shown(e) && e.querySelector('canvas'));
+  for (const h of hosts) for (const a of [h, h.id]) { if (!a) continue;
+    for (const ns of [window.RealGrid, window.Grids, window.RealGridJS]) { try { if (ns && ns.getGridInstance) add(ns.getGridInstance(a), h); } catch (e) {} } }
+  for (const ns of [window.RealGrid, window.Grids, window.RealGridJS]) { try { if (ns && ns.getActiveGrid) add(ns.getActiveGrid(), null); } catch (e) {} }
   const hostOf = (g) => { try { const c = g.getContainer && g.getContainer(); if (c && c.nodeType) return c; } catch (e) {}
     try { const id = g.containerId || g._containerId || (g.container && g.container.id); return id ? document.getElementById(id) : null; } catch (e) { return null; } };
   for (const x of grids) if (!x.el) x.el = hostOf(x.g);
@@ -97,22 +102,26 @@ GRID_JS = r"""(arg) => {
     if (live.length && live[0].el) return box(live[0].el);
     return canv.length ? box(canv[0]) : null;
   }
-  // data — 원하는 머리글(별칭 포함)의 칸만, 전체 줄
+  // data — 원하는 머리글(별칭 포함)의 칸이 다 있는 표에서, 그 칸만 전체 줄
   if (!live.length) return {error: 'no-grid', canvas: canv.length};
-  const g = live[0].g;
-  let cols = [];
-  try { cols = g.getColumns() || []; } catch (e) { return {error: 'no-columns'}; }
-  const flat = [];
-  const walk = (cs) => { for (const c of cs || []) { if (c && c.columns) walk(c.columns); else if (c) flat.push(c); } };
-  walk(cols);
   const label = (c) => { const h = c.header; return h && typeof h === 'object' ? (h.text || '') : (h || ''); };
-  const pick = [];
-  for (const names of arg.heads) {
-    const want = names.map(norm);
-    const c = flat.find((x) => want.includes(norm(label(x))) || want.includes(norm(x.fieldName)) || want.includes(norm(x.name)));
-    if (!c) return {error: 'no-column:' + names[0], columns: flat.length};
-    pick.push(c.fieldName || c.name);
+  let g = null, pick = null, why = '';
+  for (const cand of live) {
+    let cols = [];
+    try { cols = cand.g.getColumns() || []; } catch (e) { why = 'no-columns'; continue; }
+    const flat = [];
+    const walk = (cs) => { for (const c of cs || []) { if (c && c.columns) walk(c.columns); else if (c) flat.push(c); } };
+    walk(cols);
+    const p = [];
+    for (const names of arg.heads) {
+      const want = names.map(norm);
+      const c = flat.find((x) => want.includes(norm(label(x))) || want.includes(norm(x.fieldName)) || want.includes(norm(x.name)));
+      if (!c) { why = 'no-column:' + names[0] + ' (칸 ' + flat.map(label).filter(Boolean).slice(0, 12).join('/') + ')'; break; }
+      p.push(c.fieldName || c.name);
+    }
+    if (p.length === arg.heads.length) { g = cand.g; pick = p; break; }
   }
+  if (!g) return {error: why || 'no-grid'};
   const dp = g.getDataSource();
   const n = count(g);
   const rows = [];
