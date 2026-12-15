@@ -19,8 +19,7 @@ from typing import Iterable
 
 from kafa.config_loader import load_rules
 from kafa.recommend.seed import bizno_key, vendor_key
-
-RULE_TYPE_HIST = "TYPE-HIST"     # 같은 가맹점 이력으로 유형을 채움
+from kafa.rules.models import RULE_TYPE_HIST  # noqa: F401 — 같은 가맹점 이력으로 유형을 채움(규칙 쪽에 둔다)
 
 
 @dataclass(frozen=True)
@@ -78,7 +77,7 @@ def _processed(row) -> bool:
     """담당자가 정한 행 — 차변계정이 채워졌고, 전표상태가 담당자 확정(위하고 '전표확정' 또는
     kafa-desk 전표 검토)이다. 위하고가 채워 둔 '확정가능' 행의 유형은 기본값(≈ 국세청)이라 배우지 않는다
     (2026-11-26 실측, docs/domain_notes.md)."""
-    from kafa.store.db import status_settings
+    from kafa.config_loader import status_settings
     if not (row.차변계정 or "").strip():
         return False
     confirmed, desk = status_settings()

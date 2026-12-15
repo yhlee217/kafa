@@ -120,8 +120,9 @@ class AnthropicRecommender:
                                   f"LLM 선택 계정 미허용: {name!r}", resolved=False)
         conf = max(0.0, min(1.0, float(data.get("confidence", 0.0))))
         alts = [allowed[a] for a in (data.get("alternatives") or []) if a in allowed]
+        from kafa.recommend.host_picks import BASIS_PREFIX
         rec = Recommendation(code, round(conf, 3),
-                             "LLM 추정: " + (data.get("rationale") or "").strip(),
+                             BASIS_PREFIX + (data.get("rationale") or "").strip(),
                              alts, resolved=True)
 
         self._cache[sig] = {"account_code": code, "confidence": rec.confidence,

@@ -298,7 +298,7 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
     parts = [c.추천근거] if c.추천근거 else []
     if code and c.판정유형 != Verdict.RECOMMENDED:
         # 프로그램이 추정한 계정이 아니다 — 위하고가 이미 채웠거나 규칙(결제대행사 기본 계정 등)이 정했다. 확신은 없다.
-        from kafa.store.db import status_settings
+        from kafa.config_loader import status_settings
         confirmed, desk_status = status_settings()
         from kafa.rules.engine import RULE_AGENT_AUTO
         if not (r.차변계정 or "").strip() or RULE_AGENT_AUTO in c.판정근거:
@@ -691,6 +691,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
 class FinishReport:
     answered: int = 0
     excluded: int = 0
+    kept: int = 0                  # 확정하지 않은 추천을 그대로 올린 건(처리 이력 '추천')
     result: object = None          # PipelineResult
     copied: list = field(default_factory=list)
     archived: Path | None = None
@@ -756,9 +757,11 @@ def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
             problems.append({"file": r["file"], "row": r["row"], "field": "type_chosen",
                              "message": f"'{vat}': {'·'.join(TYPE_CHOICES)} 중에서 고르세요"})
             continue
-        if exclude or name:
-            answers[(r["file"], r["row"])] = {"name": name, "exclude": exclude,
-                                              "total": r["total"], "type": vat}
+        # 손대지 않았나 — 처리하기가 미리 채운 계정 · 유형 그대로(화면의 '확정' 표시는 finish 의 reviewed 로 따로 본다)
+        untouched = (r["chosen"] == r.get("suggested", "")
+                     and (not vat or vat == (r.get("type_suggested") or "").strip()))
+        answers[(r["file"], r["row"])] = {"name": name, "exclude": exclude, "blank": not (exclude or name),
+                                          "untouched": untouched, "total": r["total"], "type": vat}
     if errors:
         raise DeskError("전표 검토에서 고칠 곳이 있습니다(업로드본을 만들지 않았습니다):\n  "
                         + "\n  ".join(errors[:15])
@@ -774,9 +777,13 @@ def _same_amount(a: str, b) -> bool:
         return False
 
 
-def finish(base=None, *, config_dir: str | None = None, clients=None) -> FinishReport:
+def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=None) -> FinishReport:
     """업로드본 만들기. clients 가 있으면 그 수임처만 — 그 수임처의 전표 검토 행만 보고(다른 수임처의 고칠 곳에 막히지 않는다),
-    그 수임처의 받은 자료만 처리 · 보관하고, 전표 검토에서 그 수임처 행만 꺼내 _반영됨 에 따로 남긴다(2026-12-14)."""
+    그 수임처의 받은 자료만 처리 · 보관하고, 전표 검토에서 그 수임처 행만 꺼내 _반영됨 에 따로 남긴다(2026-12-14).
+
+    reviewed: 화면에서 '확정'을 누른 행의 키("파일#행") — 주면(화면) 손대지 않고 확정도 안 한 추천은 그대로 올리되 처리 이력에
+    '추천'으로 남긴다(담당자 판단으로 배우지 않게). None 이면(kafa-desk 명령) 예전처럼 전부 담당자가 정한 것으로 본다.
+    확정 계정 칸을 비운 행은 어느 쪽이든 계정 없이 올라간다(다시 추천하지 않는다 — 2026-12-15 설계 점검)."""
     from kafa.pipeline.runner import run_pipeline
 
     paths = Paths(base_dir(base)).ensure()
@@ -793,11 +800,13 @@ def finish(base=None, *, config_dir: str | None = None, clients=None) -> FinishR
             raise DeskError(f"{', '.join(sorted(only))} 의 받은 자료 파일이 없습니다. '자료 넣기'에서 파일을 넣고 '처리하기'를 눌러 주세요."
                             + (" (전표 검토의 그 수임처 건은 그대로 두었습니다.)" if rows_now else ""))
     answers = _answers_from_sheet(rows_now, config_dir)
+    seen = None if reviewed is None else {str(k) for k in reviewed}
     rep = FinishReport(answered=sum(1 for a in answers.values() if a["name"]),
                        excluded=sum(1 for a in answers.values() if a["exclude"]))
 
-    from kafa.store.db import status_settings
+    from kafa.config_loader import desk_marks, status_settings
     _, desk_status = status_settings(config_dir)
+    kept_status, blank_status = desk_marks(config_dir)
 
     def hook(file_rel, rows):
         for i, row in enumerate(rows):
@@ -809,6 +818,18 @@ def finish(base=None, *, config_dir: str | None = None, clients=None) -> FinishR
                                 "'처리하기'를 다시 눌러 전표 검토를 새로 만들어 주세요.")
             if a["exclude"]:
                 rows[i] = replace(row, 전표상태=EXCLUDED_STATUS)
+            elif a["blank"]:
+                # 담당자가 확정 계정을 비웠다 — 계정 없이 올린다(위하고가 채운 계정도 비운다). 업로드본 만들기 때 다시 추천하지 않는다.
+                rows[i] = replace(row, 차변계정="", 전표상태=blank_status, 유형=a.get("type") or row.유형)
+            elif seen is not None and a["untouched"] and f"{file_rel}#{row.raw_index}" not in seen:
+                # 손대지도 확정하지도 않았다 — 보인 그대로 올리되(2026-12-06 결정) 담당자 판단으로 치지 않는다.
+                # 위하고가 이미 채운 행은 그대로 둔다(처리 이력 '위하고'). 프로그램이 채운 계정은 '추천'으로 남는다.
+                if (row.차변계정 or "").strip():
+                    rows[i] = replace(row, 차변계정=a["name"], 유형=a.get("type") or row.유형)   # 전표상태 그대로
+                else:
+                    rows[i] = replace(row, 차변계정=a["name"], 전표상태=kept_status,
+                                      유형=a.get("type") or row.유형)
+                    rep.kept += 1
             else:
                 # 담당자가 정한 행 표시(전표상태) — 처리 이력의 확정출처 '담당자'가 되어 다음 달
                 # 같은 가맹점의 계정·유형을 정하는 데 쓰인다. 확정 유형이 있으면 그 유형으로.

@@ -28,6 +28,9 @@ class Deduct(str, Enum):
     REVIEW = "검토"   # 담당자 확인 필요 (자동 확정 금지)
 
 
+# 같은 가맹점 이력으로 유형을 채운 행의 규칙 ID(kafa/recommend/type_seed.py 가 붙이고 rules/type_policy.py 가 본다)
+RULE_TYPE_HIST = "TYPE-HIST"
+
 @dataclass
 class RuleResult:
     """단일 룰 함수의 산출. value + 판정유형 + 근거 규칙ID + (선택)신뢰도."""

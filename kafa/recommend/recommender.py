@@ -92,6 +92,22 @@ def recommend_account(
 # ── 통합 추천기 인터페이스 ────────────────────────────────────────────
 # 미추천 행 → Recommendation. LLM(비-PII 특징) 또는 시드/유사도(로컬, PII 로컬 처리).
 
+# 호스트 모델이 확신을 적지 않은 답 — 질문지 답(host_picks.merge_answers)과 같은 기본값
+DEFAULT_AI_CONFIDENCE = 0.6
+
+
+def _pick_confidence(value) -> float:
+    """호스트 모델이 적은 확신 — 안 적었으면 기본값, 숫자가 아니거나 NaN · 무한이면 0(적용하지 않음)."""
+    import math
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return DEFAULT_AI_CONFIDENCE
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return v if math.isfinite(v) else 0.0
+
+
 class Recommender:
     """공통 인터페이스: 입력 행 1건 → Recommendation."""
 
@@ -118,13 +134,15 @@ class PickRecommender(Recommender):
     """
 
     def __init__(self, picks: dict, allowed_codes: set[int],
-                 fallback: Optional[Recommender] = None):
+                 fallback: Optional[Recommender] = None, *, config_dir: str | None = None):
         self.picks = {int(k): v for k, v in (picks or {}).items()}
         self.allowed = set(allowed_codes)
         self.fallback = fallback
+        self.config_dir = config_dir
 
     def recommend_for(self, row: InputRow) -> Recommendation:
         p = self.picks.get(row.raw_index)
+        gated = None
         if p is not None:
             code = p.get("account_code")
             try:
@@ -132,16 +150,19 @@ class PickRecommender(Recommender):
             except (TypeError, ValueError):
                 code = None
             if code in self.allowed:
-                conf = p.get("confidence")
-                conf = float(conf) if conf is not None else 0.9
+                conf = _pick_confidence(p.get("confidence"))
                 from kafa.recommend.explain import plain
-                from kafa.recommend.host_picks import BASIS_PREFIX
+                from kafa.recommend.host_picks import BASIS_PREFIX, gate_ai
                 basis = BASIS_PREFIX + plain(str(p.get("rationale") or "").strip())
-                return Recommendation(code, round(max(0.0, min(1.0, conf)), 3),
-                                      basis, resolved=True)
+                gated = gate_ai(Recommendation(code, round(max(0.0, min(1.0, conf)), 3), basis, resolved=True),
+                                row, config_dir=self.config_dir)
+                if gated.resolved:
+                    return gated
         if self.fallback is not None:
-            return self.fallback.recommend_for(row)
-        return Recommendation(None, 0.0, "추천 없음 → 담당자 확인", resolved=False)
+            fb = self.fallback.recommend_for(row)
+            if fb.resolved or gated is None:
+                return fb
+        return gated or Recommendation(None, 0.0, "추천 없음 → 담당자 확인", resolved=False)
 
 
 class LLMRecommenderAdapter(Recommender):
@@ -155,9 +176,10 @@ class LLMRecommenderAdapter(Recommender):
         self.config_dir = config_dir
 
     def recommend_for(self, row: InputRow) -> Recommendation:
-        from kafa.recommend.features import account_features
+        from kafa.recommend.host_picks import question_features
+        feats, _found = question_features(row)          # 질문지와 같은 특징(찾은 실제 상품이 있으면 그 상품으로)
         try:
-            rec = self.llm.recommend(account_features(row), self.allowed)
+            rec = self.llm.recommend(feats, self.allowed)
         except Exception as e:  # noqa: BLE001 — LLM 실패가 배치를 막지 않음
             if self.fallback is not None:
                 fb = self.fallback.recommend_for(row)
@@ -165,8 +187,11 @@ class LLMRecommenderAdapter(Recommender):
                 return fb
             return Recommendation(None, 0.0, f"LLM 실패: {type(e).__name__}",
                                   resolved=False)
+        from kafa.recommend.host_picks import gate_ai
+        rec = gate_ai(rec, row, config_dir=self.config_dir)    # 질문지 답과 같은 기준(대행사 · 최소 확신 · 상한)
         if not rec.resolved and self.fallback is not None:
-            return self.fallback.recommend_for(row)
+            fb = self.fallback.recommend_for(row)
+            return fb if fb.resolved else rec
         return rec
 
 

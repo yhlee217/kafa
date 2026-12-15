@@ -108,7 +108,9 @@ def evaluate(rows: list[ClassifiedRow], truth: dict[str, TruthRecord],
         if r.skipped or r.source is None:
             continue
         res.total += 1
-        if r.판정유형 in (Verdict.RULE_CONFIRMED, Verdict.RECOMMENDED) and not r.needs_review:
+        from kafa.recommend.host_picks import is_ai_basis
+        ai = r.판정유형 == Verdict.RECOMMENDED and is_ai_basis(r.추천근거)   # AI 추정은 담당자가 보기 전엔 자동 처리가 아니다(검토 리포트와 같게)
+        if r.판정유형 in (Verdict.RULE_CONFIRMED, Verdict.RECOMMENDED) and not r.needs_review and not ai:
             res.auto_done += 1
 
         src = r.source

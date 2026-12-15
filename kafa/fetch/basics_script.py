@@ -219,8 +219,10 @@ def _safe(name: str) -> str:
 
 
 def run_basics(page, client: str, dest: Path, *, config_dir: str | None = None, sleep=time.sleep,
-               now=time.monotonic, on_step=None) -> tuple[list[Path], list[str]]:
-    """수임처 회계 화면에서 거래처등록(탭마다) · 계정과목을 받아 dest 에 저장 → (파일들, 안 된 것들). 탭 하나가 안 돼도 나머지는 계속."""
+               now=time.monotonic, on_step=None, should_stop=None) -> tuple[list[Path], list[str]]:
+    """수임처 회계 화면에서 거래처등록(탭마다) · 계정과목을 받아 dest 에 저장 → (파일들, 안 된 것들). 탭 하나가 안 돼도 나머지는 계속.
+    should_stop: '수집 중단'을 눌렀나 — 탭 사이마다 보고, 눌렀으면 받은 것까지만 돌려준다."""
+    stopped = should_stop or (lambda: False)
     cfg = settings(config_dir)
     say = on_step or (lambda _m: None)
     t = int(cfg.get("timeout_ms", 20000))
@@ -234,13 +236,15 @@ def run_basics(page, client: str, dest: Path, *, config_dir: str | None = None, 
     say("거래처등록")
     click_text(page, str(v.get("screen_text") or "거래처등록"), "거래처등록", timeout_ms=t, sleep=sleep, now=now)
     for tab in v.get("tabs") or ["일반", "금융", "카드"]:
+        if stopped():
+            return files, problems
         say(f"거래처등록 › {tab}")
         try:
             files.append(export_vendor_tab(page, cfg, str(tab), dest, client, timeout_ms=t, sleep=sleep, now=now))
         except StepFailed as e:
             problems.append(str(e))
     acc = cfg.get("accounts") or {}
-    if acc:
+    if acc and not stopped():
         say("계정과목및적요등록")
         try:
             click_text(page, menu, "기초정보관리", timeout_ms=t, sleep=sleep, now=now)

@@ -50,7 +50,7 @@ def test_llm_maps_name_to_code_and_clamps_confidence():
         account_features(_row()), allowed_accounts())
     assert rec.resolved and rec.account_code == 811
     assert rec.confidence == 1.0                # 1.4 → 1.0 클램프
-    assert rec.basis.startswith("LLM 추정:")
+    assert rec.basis.startswith("AI 추정:")        # 질문지 답과 같은 표기(is_ai_basis) — 리포트가 AI 추정으로 센다
     assert 822 in rec.alternatives
 
 

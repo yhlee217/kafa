@@ -164,10 +164,35 @@ def _final_text(response) -> str:
     return text
 
 
-def _ask_chunk(client, cfg: dict, accounts: list, questions: list) -> tuple[list, object]:
-    payload = {"accounts": accounts,
-               "questions": [{**{k: q.get(k, "") for k in ("id", "업태", "종목", "품명", "유형")},
-                              **({"note": q["note"]} if q.get("note") else {})} for q in questions]}
+# 보내는 칸 — 이 밖의 칸은 질문지 파일에 있어도 보내지 않는다(손으로 고친 파일 · 옛 파일이어도). 글 칸은 보내기 직전에
+# 번호 덩어리를 한 번 더 가린다(보안 제0원칙 — 거래처 · 사업자번호 · 카드번호는 처음부터 질문에 없다).
+SENT_QUESTION_KEYS = ("id", "업태", "종목", "품명", "유형")
+SENT_ACCOUNT_KEYS = ("code", "name", "used")
+
+
+def _sent_text(v, names=()) -> str:
+    """보내기 직전의 글 — 알려진 상호(names)와 번호 덩어리를 한 번 더 가린다(옛 · 손으로 고친 질문 파일이어도)."""
+    from kafa.security import mask_names, mask_numbers
+    return mask_numbers(mask_names(" ".join(str(v or "").split()), names))
+
+
+def outgoing(accounts: list, questions: list, names=()) -> dict:
+    """API 로 보낼 본문(질문 · 계정 목록) — 정한 칸만, 글은 다시 가려서. 업태 · 종목은 번호만(업종 낱말이라)."""
+    from kafa.security import mask_short_names
+    accs = [{k: a[k] for k in SENT_ACCOUNT_KEYS if k in a} for a in accounts if isinstance(a, dict)]
+    qs = []
+    for q in questions:
+        item = {"id": str(q.get("id") or "")}
+        for k in SENT_QUESTION_KEYS[1:]:
+            item[k] = _sent_text(q.get(k, ""), names if k == "품명" else ())
+        if q.get("note"):
+            item["note"] = mask_short_names(_sent_text(q["note"], names), names)[:500]
+        qs.append(item)
+    return {"accounts": accs, "questions": qs}
+
+
+def _ask_chunk(client, cfg: dict, accounts: list, questions: list, names=()) -> tuple[list, object]:
+    payload = outgoing(accounts, questions, names)
     request = dict(
         model=cfg["model"],
         max_tokens=cfg["max_tokens"],
@@ -188,8 +213,10 @@ def _ask_chunk(client, cfg: dict, accounts: list, questions: list) -> tuple[list
     return [a for a in data.get("answers", []) if isinstance(a, dict)], response
 
 
-def ask(question_file: Path, *, key: str | None = None, client=None, config_dir: str | None = None) -> AutoResult:
-    """질문지(kafa-questions JSON)를 묻고 답을 모은다. 문제가 생긴 묶음은 errors 에 남기고 계속한다."""
+def ask(question_file: Path, *, key: str | None = None, client=None, config_dir: str | None = None,
+        names=()) -> AutoResult:
+    """질문지(kafa-questions JSON)를 묻고 답을 모은다. 문제가 생긴 묶음은 errors 에 남기고 계속한다.
+    names: 보내기 직전에 한 번 더 가릴 상호(이 PC 가 아는 수임처 · 거래처 — host_picks.known_names)."""
     import anthropic
 
     cfg = settings(config_dir)
@@ -207,7 +234,7 @@ def ask(question_file: Path, *, key: str | None = None, client=None, config_dir:
     size = max(1, cfg["chunk"])
     for i in range(0, len(questions), size):
         try:
-            answers, response = _ask_chunk(client, cfg, accounts, questions[i:i + size])
+            answers, response = _ask_chunk(client, cfg, accounts, questions[i:i + size], names)
         except anthropic.AuthenticationError as e:
             raise ClaudeKeyError("API 키가 맞지 않습니다. '클로드 질문' 화면에서 키를 다시 등록해 주세요.") from e
         except anthropic.PermissionDeniedError as e:
@@ -256,7 +283,7 @@ def test_key(key: str | None = None, *, client=None, config_dir: str | None = No
     return getattr(r, "model", cfg["model"])
 
 
-def summarize_note(note: str, *, client=None, config_dir: str | None = None) -> str:
+def summarize_note(note: str, *, client=None, config_dir: str | None = None, names=()) -> str:
     """수임처 지시(이름 · 숫자는 이미 가린 글)를 한 줄로 요약 — 상세 화면에 보일 것. 실패하면 ClaudeKeyError."""
     import anthropic
     cfg = settings(config_dir)
@@ -270,7 +297,7 @@ def summarize_note(note: str, *, client=None, config_dir: str | None = None) -> 
             model=cfg["model"], max_tokens=1024, output_config={"effort": "low"},
             system=("세무사 사무실 담당자가 수임처 한 곳의 카드 매입 분류 기준을 적은 메모를 한국어 한 줄(60자 안팎)로 "
                     "요약한다. 어떤 결제를 어떤 계정으로 보는지 핵심만, 설명 없이 요약문만 쓴다."),
-            messages=[{"role": "user", "content": note}])
+            messages=[{"role": "user", "content": _sent_text(note, names)[:1000]}])
     except anthropic.AuthenticationError as e:
         raise ClaudeKeyError("API 키가 맞지 않습니다.") from e
     except anthropic.APIError as e:

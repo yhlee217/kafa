@@ -21,12 +21,14 @@ kafa/
   service.py          서비스 파사드: run_batch / analyze(미추천 비-PII 특징) / convert(picks 적용) / preview
   mcp_server.py       MCP 서버(Claude Desktop/Code) — preview/analyze/convert, 마스킹·비-PII만
   cli.py              입력폴더→출력폴더 파이프라인(service.run_batch 위의 출력기)
-  config_loader.py    YAML 로더(규칙/계정코드 외부화)
-  security.py         PII 마스킹/해시
+  config_loader.py    YAML 로더(규칙/계정코드 외부화) + 전표상태 설정(status_settings · desk_marks · as_shown_statuses — rules 가 store 를 부르지 않게)
+  security.py         PII 마스킹/해시 + 보내기 전 가림(mask_numbers 번호 덩어리 · mask_names 알려진 상호)
   validate.py         사업자번호 체크섬 / 부가율 이상 (순수 검증, Phase 4용)
   eval.py             정확도 검증 하니스(수작업 정답 대조, 자동처리율·불일치 사유별)
-  dup_guard.py        1.8 중복 2차 안전장치(해시 키 로컬 보존, 파일 안 순번 포함 — 같은 파일 재처리만 막는다)
-  integrity.py        행 수·금액 대사(하단 총계·분류·업로드 재확인·DB 적재) — 안 맞으면 실패·업로드본 보류
+  dup_guard.py        1.8 중복 2차 안전장치(해시 키 로컬 보존, 파일 안 순번 포함 — 수임처 dup.json 이라 다른 파일의 같은 거래도 뺀다).
+                      저장은 대사 · 리포트(파이프라인은 보관함 이동)까지 끝난 뒤에만
+  integrity.py        행 수·금액 대사(하단 총계·분류·업로드 재확인·DB 적재) — 안 맞으면 실패·업로드본 보류.
+                      업로드본 필수값(거래일자·합계)이 비면 쓰지 않는다(writer strict), 쓴 뒤 리포트가 실패해도 보류
   rules/              Phase 1 결정론적 룰 엔진(순수 함수 + 단위테스트)
     models.py         InputRow / ClassifiedRow / Verdict / Deduct
     vat_type.py       1.1 유형 라벨↔코드, 도출
@@ -51,7 +53,8 @@ kafa/
     type_seed.py      처리 전 전표의 유형(카과/일반) 추천 — 같은 수임처·같은 가맹점 처리 이력만
     host_picks.py     운영용 Claude 추천 — 특징 서명 단위 질문지↔답지(_ai/), 이력 다음 순위, 시험·채점
                       수임처 지시(clients.yaml prompt)가 있으면 그 수임처 몫으로 따로 묻고(id@범위, note=가린 지시) 그 수임처에만 적용
-    claude_auto.py    프로그램 처리하기의 클로드 자동 묻기(API) — 질문지 그대로 보내 구조화 출력으로 답, 같은 검증(merge_answers).
+    claude_auto.py    프로그램 처리하기의 클로드 자동 묻기(API) — 질문지의 정한 칸만(outgoing, 번호 다시 가림) 보내 구조화 출력으로 답,
+                      같은 검증(merge_answers). AI 답 기준(gate_ai — 대행사 제외 · 확신 0.5 · 상한 0.7)은 MCP picks · llm 에도 같다.
                       키는 ~/.kafa/claude_api_key(이 PC 에만), 설정 rules.yaml recommend.auto
     office_prior.py   사무실 전체 이력(다른 수임처가 같은 업종을 처리한 계정) — 기본 off, kafa-ask prior 로 측정 후 켬
     explain.py        규칙ID+맥락 → 한국어 근거 문장
@@ -87,6 +90,7 @@ kafa/
   run_cli.py          kafa-run — 수집→속성→처리를 한 명령으로(설정은 ~/.kafa/run.json)
   desk.py, desk_cli.py  아버님 PC(Windows)용 kafa-desk — 처리하기(엑셀 전표 검토·클로드 질문 파일) /
                       업로드본 만들기(전표 검토 → 업로드본, 답은 처리 이력으로 학습). 쓰는 법 docs/desk.md
+                      화면이 '확정' 누른 건(reviewed)을 보내면 손대지 않은 추천은 '추천그대로'(이력 '추천'), 비운 칸은 '담당자비움'(재추천 없음)
   update.py           자동 업데이트(CD) — CI 가 테스트 통과 커밋을 stable 로 올리면, 프로그램이 켜질 때 받아 적용(앞으로 감기 ·
                       바뀐 패키지만 설치). 고친 파일 · 개발 브랜치 · 오프라인이면 건드리지 않음. 설정 config/update.yaml
   quiet.py            명령 프로그램(git · pip · powershell)을 창 없이 — Windows 에서 검은 cmd 창이 깜박이지 않게(subprocess 에 **hidden())

@@ -27,7 +27,7 @@ def _xlsx(path, rows):
 
 
 def _row(raw_index):
-    return InputRow(raw_index=raw_index)
+    return InputRow(raw_index=raw_index, 업태="음식점", 종목="커피")   # 물을 거리(업태 · 종목)가 있는 행 — AI 답 관문(gate_ai)
 
 
 # ── PickRecommender ──

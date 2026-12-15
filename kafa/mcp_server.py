@@ -66,6 +66,7 @@ def _build_server():
         truth: Optional[str] = None,
         client_report: Optional[bool] = None,
         recon_store: Optional[str] = None,
+        dup_store: Optional[str] = None,
     ) -> dict:
         """위하고 신용카드 다운로드본(.xlsx)을 업로드용 .xls 로 변환한다.
 
@@ -82,10 +83,15 @@ def _build_server():
           사용자가 '고객 보고서/고객용 요약도 만들어줘'라고 할 때만 True 로 넘기세요.
         recon_store: 전월 대비 거래처/계정 대사 기준선 JSON 경로(선택). 매달 같은 경로를
           주면 신규 거래처·계정 변동을 누적 점검한다.
+        dup_store: 중복 기록 JSON 경로(선택). 매번 같은 경로를 주면 이미 변환한 거래를 업로드본에서 뺀다
+          (같은 자료를 두 번 올리지 않게).
+        결과의 ai_unreviewed: AI(호스트 모델 recommendations)로 정했고 담당자가 아직 보지 않은 건 —
+          업로드본에 그대로 들어 있으니 사용자에게 확인을 권하세요.
         """
         return service.convert(input_path, output_dir, client_type=client_type,
                                recommendations=recommendations, truth=truth,
-                               client_report=client_report, recon_store=recon_store)
+                               client_report=client_report, recon_store=recon_store,
+                               dup_store=dup_store)
 
     @mcp.tool()
     def withholding(payments: list) -> dict:

@@ -56,17 +56,24 @@ def classify_row(
         return out
 
     # 1.3 공제여부 (3단)
-    from kafa.store.db import status_settings
-    confirmed, desk = status_settings(config_dir)
+    from kafa.config_loader import as_shown_statuses, status_settings
+    shown = row.전표상태.strip() in as_shown_statuses(config_dir)
     ded = resolve_deductibility(row.국세청, row.업태, row.종목, row.품명,
                                 봉사료=row.비과세, 유형=row.유형,
-                                config_dir=config_dir,
-                                decided=row.전표상태.strip() in confirmed | {desk})
+                                config_dir=config_dir, decided=shown)
     out.공제여부 = ded.value
     out.add_rule(ded.rule_id)
     if ded.verdict == Verdict.REVIEW:
         out.needs_review = True
         out.review_reasons.append(ded.note or "공제여부 검토")
+    elif shown and row.전표상태.strip() not in status_settings(config_dir)[0] | {status_settings(config_dir)[1]}:
+        # 보인 그대로 올린 행(확정하지 않은 추천 · 비운 칸) — 공제 값은 보인 유형대로 두되, 봉사료 · 의심 업종 같은
+        # 확인 거리는 리포트에 남긴다(담당자가 확정한 것이 아니다)
+        chk = resolve_deductibility(row.국세청, row.업태, row.종목, row.품명, 봉사료=row.비과세, 유형=row.유형,
+                                    config_dir=config_dir, decided=False)
+        if chk.verdict == Verdict.REVIEW:
+            out.needs_review = True
+            out.review_reasons.append(chk.note or "공제여부 검토")
 
     taxation = _infer_taxation(row, config_dir=config_dir)
     prefilled_code = label_to_code(row.유형, config_dir=config_dir)
@@ -121,7 +128,9 @@ def classify_row(
             from kafa.config_loader import unusable_debit_codes
             if out.차변계정코드 in unusable_debit_codes(config_dir):
                 wrong = out.차변계정코드      # 위하고가 대변 쪽 계정(예: 255 부가세예수금)을 잡아 왔다 — 업로드할 수 없다
-        if auto and (out.차변계정코드 is None or wrong is not None):
+        from kafa.config_loader import desk_marks
+        blanked = row.전표상태.strip() == desk_marks(config_dir)[1]      # 담당자가 전표 검토에서 계정을 비웠다 — 채우지 않는다
+        if auto and not blanked and (out.차변계정코드 is None or wrong is not None):
             # 성격이 분명한 갈래(예: 교통 · 지로)는 기본 계정으로 자동 확정한다.
             # 위하고가 채운 값이 있으면 건드리지 않는다 — 차변에 쓸 수 없는 계정일 때만 바꾼다(replace_unusable).
             out.차변계정코드 = int(auto)

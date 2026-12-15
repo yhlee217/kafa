@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 
 from kafa.config_loader import load_account_codes, load_rules
-from kafa.recommend.type_seed import RULE_TYPE_HIST
+from kafa.rules.models import RULE_TYPE_HIST
 from kafa.rules.models import Deduct
 
 RULE_TYPE_POLICY = "TYPE-POLICY"
@@ -91,13 +91,12 @@ def decide_type(code: int | None, vat: bool, profile: dict, pol: dict,
 def apply_type_policy(c, profile: dict | None, *, config_dir: str | None = None) -> bool:
     """기준표가 켜져 있으면 유형·공제여부를 맞춘다. 바꿨으면 True."""
     from kafa.rules.vat_type import label_to_code
-    from kafa.store.db import status_settings
+    from kafa.config_loader import as_shown_statuses
 
     pol = policy(config_dir)
     if not pol.get("enabled") or c.skipped or c.source is None:
         return False
-    confirmed, desk = status_settings(config_dir)
-    if (c.source.전표상태 or "").strip() in confirmed | {desk}:
+    if (c.source.전표상태 or "").strip() in as_shown_statuses(config_dir):
         return False
     if RULE_TYPE_HIST in c.판정근거 or any(g in c.판정근거 for g in _GUARDS):
         return False

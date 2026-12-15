@@ -474,7 +474,7 @@ def claude_auto_ask(ctx) -> dict:
     if not qfile.exists():
         return {"asked": 0, "answered": 0, "unknown": 0, "line": "물을 것이 없습니다"}
     try:
-        res = ask(qfile, client=ctx.claude_client, config_dir=ctx.config_dir)
+        res = ask(qfile, client=ctx.claude_client, config_dir=ctx.config_dir, names=_known_names(ctx, ""))
     except ClaudeKeyError as e:
         return {"error": str(e)}
     if res.answers:
@@ -2229,6 +2229,21 @@ def _client_history(paths, name: str) -> dict:
         return store.client_summary(name)
 
 
+def _known_names(ctx, name: str) -> set:
+    """클로드에게 보내기 전에 가릴 상호 — 수임처 이름 전부 · 처리 이력의 거래처(name 이 있으면 그 수임처, 없으면 전부).
+    이력을 못 열면(잠김 · 깨짐) 수임처 이름만 — 지시 저장 · 자동 묻기 자체는 막지 않는다."""
+    from kafa.recommend.host_picks import known_names
+    from kafa.store.db import VoucherStore
+    db_path = _paths(ctx).internal / "kafa.db"
+    if db_path.exists():
+        try:
+            with VoucherStore(db_path) as store:
+                return known_names(name, db=store, config_dir=ctx.config_dir)
+        except Exception:  # noqa: BLE001
+            pass
+    return known_names(config_dir=ctx.config_dir)
+
+
 def client_prompt_save(ctx, name: str, prompt: str) -> dict:
     """수임처 지시(원문)를 저장하고 AI 요약을 만든다. 클로드에게는 이름 · 숫자를 가린 글만 간다.
     키가 없거나 요약이 안 되면 앞부분을 요약 대신 보인다."""
@@ -2244,9 +2259,9 @@ def client_prompt_save(ctx, name: str, prompt: str) -> dict:
     note_msg = ""
     if text:
         prof["prompt"] = text
-        sent = clean_note(text, name)
+        sent = clean_note(text, name, names=_known_names(ctx, name))
         try:
-            prof["prompt_summary"] = summarize_note(sent, client=ctx.claude_client, config_dir=ctx.config_dir)
+            prof["prompt_summary"] = summarize_note(sent, client=ctx.claude_client, config_dir=ctx.config_dir)   # sent 는 이미 가림
         except ClaudeKeyError as e:
             prof["prompt_summary"] = sent[:60] + ("…" if len(sent) > 60 else "")
             note_msg = f"AI 요약은 못 만들어 앞부분을 보입니다({e})"
@@ -2956,11 +2971,12 @@ def collect_start(ctx, names=None, parts=None, month: str = "") -> dict:
             return [], [str(e)], [], False
 
     runs = {"cards": ("신용카드", cards),
-            "basics": ("기초정보", lambda pg, n, folder: run_basics(pg, n, folder, config_dir=ctx.config_dir))}
+            "basics": ("기초정보", lambda pg, n, folder: run_basics(pg, n, folder, config_dir=ctx.config_dir,
+                                                                    should_stop=lambda: job.stop))}
     job = CollectJob(clients=targets, on_files=lambda n, paths: _register_basics(ctx, n, paths),
                      parts=[runs[p] for p in want], save_dir=_paths(ctx).base / BASICS_FOLDER,
-                     session_factory=ctx.collect_session or WehagoSession, config_dir=ctx.config_dir,
-                     debug_dir=_paths(ctx).internal / "collect_debug")
+                     session_factory=ctx.collect_session or (lambda: WehagoSession(config_dir=ctx.config_dir)),
+                     config_dir=ctx.config_dir, debug_dir=_paths(ctx).internal / "collect_debug")
     ctx.collect_job = job
     job.start()
     return {"ok": True, "count": len(targets), "month": month, "parts": want}
@@ -2974,14 +2990,20 @@ def collect_record(ctx, name: str) -> dict:
     if not target:
         raise ActionError("기록할 수임처를 골라 주세요.")
     job = RecordJob(client=target[0], on_files=lambda n, paths: _register_basics(ctx, n, paths),
-                    session_factory=ctx.collect_session or WehagoSession, config_dir=ctx.config_dir)
+                    session_factory=ctx.collect_session or (lambda: WehagoSession(config_dir=ctx.config_dir)),
+                    config_dir=ctx.config_dir)
     ctx.collect_job = job
     job.start()
     return {"ok": True}
 
 
 def collect_stop(ctx) -> dict:
-    """멈춤(자동 받기) · 기록 끝(화면 기록 — 지금까지 받은 순서를 저장)."""
-    if ctx.collect_job is not None:
-        ctx.collect_job.stop = True
-    return {"ok": True}
+    """수집 중단(자동 받기 — 지금 단계가 끝나면 멈추고 위하고 창을 닫는다) · 기록 끝(화면 기록 — 지금까지 받은 순서를 저장)."""
+    job = ctx.collect_job
+    if job is None or not job.running:
+        return {"ok": True, "running": False}
+    job.stop = True
+    from kafa.collect import CollectJob
+    if isinstance(job, CollectJob):
+        job.message = "멈추는 중… 지금 단계가 끝나면 위하고 창을 닫습니다"
+    return {"ok": True, "running": True}

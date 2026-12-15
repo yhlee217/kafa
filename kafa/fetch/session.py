@@ -20,10 +20,13 @@ DEFAULT_PROFILE = Path.home() / ".kafa" / "browser-profile"
 
 @contextmanager
 def browser_page(*, profile_dir=None, attach_port: int | None = None,
-                 headless: bool = False, downloads_dir=None, channel: str | None = None):
+                 headless: bool = False, downloads_dir=None, channel: str | None = None,
+                 ignore_default_args=None, args=None, no_viewport: bool = False):
     """Playwright 페이지를 열어 넘긴다(컨텍스트 매니저).
 
     headless 는 기본 False — 사람이 로그인하고 진행을 지켜봐야 하므로 창을 띄운다.
+    ignore_default_args · args · no_viewport: 보통 창처럼 열 때(확장 · 창 크기 · '자동화' 표시 — collect.WehagoSession,
+    설정 config/fetch/wehago.yaml browser).
     """
     from playwright.sync_api import sync_playwright
 
@@ -42,6 +45,12 @@ def browser_page(*, profile_dir=None, attach_port: int | None = None,
             profile = Path(profile_dir or DEFAULT_PROFILE)
             profile.mkdir(parents=True, exist_ok=True)
             kw = dict(headless=headless, accept_downloads=True, downloads_path=dl)
+            if ignore_default_args:
+                kw["ignore_default_args"] = list(ignore_default_args)
+            if args:
+                kw["args"] = list(args)
+            if no_viewport:
+                kw["no_viewport"] = True
             try:                          # Windows 는 Edge(설치돼 있음) — 없으면 Playwright 의 Chromium
                 ctx = pw.chromium.launch_persistent_context(str(profile), channel=channel, **kw) \
                     if channel else pw.chromium.launch_persistent_context(str(profile), **kw)

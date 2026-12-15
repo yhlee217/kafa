@@ -35,6 +35,7 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
         account_catalog,
         clean_note,
         client_scope,
+        known_names,
         load_picks,
         merge_answers,
         write_questions,
@@ -64,9 +65,10 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
                     recommender=ctx.recommender, dup=ctx.dup, profile=ctx.profile,
                     type_index=ctx.type_index, config_dir=config_dir)
                 prompt = str((ctx.profile or {}).get("prompt") or "").strip()
+                names = known_names(ctx.client, db=db, rows=ctx.rows, config_dir=config_dir)   # 가릴 상호(이 PC 안에서만)
                 qs.add(classified, picks, config_dir=config_dir,
                        scope=client_scope(ctx.client, prompt) if prompt else None,
-                       note=clean_note(prompt, ctx.client) if prompt else "")
+                       note=clean_note(prompt, ctx.client, names=names) if prompt else "", names=names)
                 if on_file is not None:
                     on_file(f.relative_to(inbox).as_posix(), ctx, classified)
             except Exception as e:  # noqa: BLE001 — 파일별 격리(처리 단계에서 다시 걸린다)
@@ -85,9 +87,14 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
         except (OSError, ValueError):
             old = []
         picks_now = load_picks(out_dir)
+        from kafa.recommend.host_picks import known_names, sent_features
+        names = known_names(config_dir=config_dir)
         for q in old:
             qid = q.get("id") if isinstance(q, dict) else None
             if qid and qid not in qs.questions and qid not in picks_now:
+                q = sent_features(q, names)                # 예전 질문도 지금 기준으로 다시 가린다(번호는 보내기 직전에 또)
+                if q.get("note"):
+                    q["note"] = clean_note(q["note"], names=names)
                 qs.questions[qid] = q
     res.questions = qs
     res.path = write_questions(out_dir, qs.questions,

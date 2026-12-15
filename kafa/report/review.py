@@ -19,7 +19,7 @@ from typing import Iterable, Optional
 
 from kafa.config_loader import load_rules
 from kafa.recommend.explain import explain
-from kafa.recommend.host_picks import is_hint
+from kafa.recommend.host_picks import is_ai_basis, is_hint
 from kafa.rules.models import ClassifiedRow, Deduct, Verdict
 from kafa.security import mask_bizno, mask_name
 from kafa.validate import valid_bizno, vat_rate_anomaly
@@ -43,6 +43,8 @@ class ReviewReport:
     deemed_candidates: int = 0
     auto_done: int = 0          # 사람 개입 없이 기계 확정(확정/추천, 검토·미해소 아님)
     needs_human: int = 0        # 미해소 또는 검토 — 담당자 손이 필요한 행
+    ai_unreviewed: int = 0      # AI 추정으로 정했고 담당자가 아직 보지 않은 행(사람 확인으로 센다) — 2026-12-15 설계 점검
+    kept_unconfirmed: int = 0   # 전표 검토에서 확정하지 않은 추천을 그대로 올린 행(전표상태 kept_status)
     review_lines: list[str] = field(default_factory=list)
     recommendation_lines: list[str] = field(default_factory=list)
     vat_anomaly_lines: list[str] = field(default_factory=list)
@@ -74,6 +76,8 @@ def build_review(
     vat_tol = float(rep_cfg.get("vat_rate_tol", 0.01))
     known = {("".join(c for c in (b or "") if c.isdigit())) for b in (known_biznos or [])}
 
+    from kafa.config_loader import desk_marks
+    kept_status = desk_marks(config_dir)[0]
     rep = ReviewReport(total=len(rows))
     seen_vat: set[str] = set()
     seen_suspect: set[str] = set()
@@ -94,8 +98,13 @@ def build_review(
             rep.reversals += 1
         if r.의제대상여부:
             rep.deemed_candidates += 1
-        if r.판정유형 == Verdict.UNRESOLVED or r.needs_review:
-            rep.needs_human += 1
+        ai = r.판정유형 == Verdict.RECOMMENDED and is_ai_basis(r.추천근거)
+        if ai and not r.needs_review:
+            rep.ai_unreviewed += 1
+        if r.source is not None and (r.source.전표상태 or "").strip() == kept_status:
+            rep.kept_unconfirmed += 1
+        if r.판정유형 == Verdict.UNRESOLVED or r.needs_review or ai:
+            rep.needs_human += 1          # AI 추정은 담당자가 보기 전엔 '자동 처리'로 치지 않는다
         else:
             rep.auto_done += 1
 
@@ -172,6 +181,10 @@ def render_report(rep: ReviewReport) -> str:
         checks.append(f"미해소 {rep.unresolved}건 계정 확정")
     if rep.needs_review:
         checks.append(f"검토 {rep.needs_review}건 공제/계정 판단")
+    if rep.ai_unreviewed:
+        checks.append(f"AI 추정 {rep.ai_unreviewed}건 — 담당자 확인 전(업로드본에 그대로 들어 있음)")
+    if rep.kept_unconfirmed:
+        checks.append(f"전표 검토에서 확정하지 않은 추천 {rep.kept_unconfirmed}건 그대로 올림")
     if rep.vat_anomaly_lines:
         checks.append(f"부가율 이상 {len(rep.vat_anomaly_lines)}거래처 확인")
     if rep.suspect_vendor_lines:

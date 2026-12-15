@@ -27,6 +27,7 @@ from pathlib import Path
 from kafa.recommend.features import feature_signature, make_features
 from kafa.recommend.recommender import Recommendation, Recommender
 from kafa.rules.models import InputRow, Verdict
+from kafa.security import mask_names, mask_numbers, mask_short_names
 
 AI_DIR = "_ai"
 QUESTIONS = "questions.json"
@@ -41,7 +42,7 @@ EXAM_REPORT = "exam_report.txt"
 BASIS_PREFIX = "AI 추정: "            # 2026-12-14 사용자: '(Claude)'는 빼고
 HINT_UNKNOWN = "판단 불가"            # 클로드가 판단하지 못한 행(code null) — 담당자가 직접 고른다
 HINT_LOW = "추정 불가"                # 답은 했지만 확신이 낮아 적용하지 않은 행
-LEGACY_BASIS = ("AI(Claude) 추정: ",)  # 예전 전표 검토 · 처리 이력의 근거
+LEGACY_BASIS = ("AI(Claude) 추정: ", "LLM 추정: ")  # 예전 전표 검토 · 처리 이력의 근거(LLM 추정 — recommend.llm 예전 표기)
 LEGACY_HINT = ("AI(Claude) 메모: ",)
 HINT_PREFIX = HINT_UNKNOWN            # (옛 이름 — is_hint 를 쓴다)
 from kafa.recommend.explain import plain  # noqa: E402
@@ -60,7 +61,6 @@ def is_hint(basis: str) -> bool:
 FEATURE_KEYS = ("업태", "종목", "품명", "유형")
 _UNKNOWN = {"", "모름", "unknown", "none", "null", "-"}
 _MARKER = re.compile(r"^[\(\[]\s*(제|판|도|관|분)\s*[\)\]]")
-_LONG_DIGITS = re.compile(r"\d[\d\- ]{4,}\d")
 
 HOW_TO_ANSWER = (
     "각 질문의 업태·종목·품명·유형만 보고, 이 카드 결제가 회계상 어떤 비용(차변계정)인지 "
@@ -138,13 +138,47 @@ def scoped_key(sig: str, scope: str | None) -> str:
 _CORP = re.compile(r"\(주\)|㈜|주식회사|\(유\)|유한회사|\(사\)|사단법인")
 
 
-def clean_note(text: str, client: str = "") -> str:
-    """수임처 지시 → 클로드에게 보낼 글. 수임처 이름(법인 표기를 뗀 것도)은 '이 수임처'로, 긴 숫자는 # 으로 가린다."""
+def clean_note(text: str, client: str = "", *, names=()) -> str:
+    """수임처 지시 → 클로드에게 보낼 글. 수임처 이름(법인 표기를 뗀 것도)은 '이 수임처'로, 번호 덩어리는 # 으로,
+    names(그 수임처의 거래처 · 다른 수임처 이름 — known_names)는 '(상호)'로 가린다. 질문에는 거래처 이름이 없어서
+    지시 속 상호는 클로드가 쓸 수도 없다(보안 제0원칙)."""
     t = " ".join(str(text or "").split())
-    names = {client.strip(), _CORP.sub("", client or "").strip()}
-    for n in sorted((n for n in names if len(n) >= 2), key=len, reverse=True):
+    own = {client.strip(), _CORP.sub("", client or "").strip()}
+    for n in sorted((n for n in own if len(n) >= 2), key=len, reverse=True):
         t = t.replace(n, "이 수임처")
-    return _LONG_DIGITS.sub("#", t)[:500]
+    others = [n for n in names if n not in own]
+    t = mask_short_names(mask_names(t, others), others)
+    return mask_numbers(t)[:500]
+
+
+def known_names(client: str = "", *, db=None, rows=(), config_dir: str | None = None) -> set[str]:
+    """이 PC 가 아는 상호 — 가릴 목록(밖으로 내보내지 않는다). 수임처 이름 전부(clients.yaml) + 거래처(처리 이력 db —
+    client 를 주면 그 수임처, 아니면 전부 · 지금 읽은 행 rows). 대행사 조회로 찾은 실제 가게 이름도."""
+    out: set[str] = set()
+    try:
+        from kafa.config_loader import load_clients
+        out |= {str(k) for k in ((load_clients(config_dir) or {}).get("clients") or {})}
+    except Exception:  # noqa: BLE001 — 수임처 파일이 없거나 깨졌으면 그것만 빠진다
+        pass
+    if db is not None:
+        try:
+            out |= set(db.vendor_names(client or None))      # client 가 없으면 모든 수임처의 거래처
+        except Exception:  # noqa: BLE001 — 이력이 없거나 잠겼으면 그것만 빠진다
+            pass
+    for r in rows or ():
+        for v in (getattr(r, "거래처", ""), getattr(r, "실제가맹점", "")):
+            if v:
+                out.add(str(v))
+    return {n.strip() for n in out if n and n.strip()}
+
+
+def sent_features(feats: dict, names) -> dict:
+    """밖으로 보낼 특징 — 품명의 알려진 상호를 가린다(id · 서명은 가리기 전 특징으로 따로 정한다).
+    업태 · 종목은 업종 분류 값이라 이름으로 가리지 않는다(업종 낱말과 같은 상호가 업종을 망가뜨리지 않게 — 번호는 이미 가렸다)."""
+    out = dict(feats)
+    if out.get("품명"):
+        out["품명"] = mask_names(out["품명"], names)
+    return out
 
 
 def has_info(feats: dict) -> bool:
@@ -237,7 +271,7 @@ def _confidence(value, default: float) -> float:
 
 def _clean_why(text) -> str:
     t = " ".join(str(text or "").split())
-    return _LONG_DIGITS.sub("#", t)[:120]
+    return mask_numbers(t)[:120]
 
 
 def _parse_answers(data) -> list[dict]:
@@ -377,6 +411,27 @@ class HostPickRecommender(Recommender):
                               resolved=True)
 
 
+def gate_ai(rec: Recommendation, row: InputRow, *, config_dir: str | None = None) -> Recommendation:
+    """AI 답(호스트 모델 convert · LLM API)을 적용하기 전에 — 질문지 답(HostPickRecommender)과 같은 기준.
+    결제대행사 건(찾은 실제 상품이 없으면)은 적용하지 않고, 확신이 최소보다 낮으면 적용하지 않고(근거 칸에 남김),
+    신뢰도는 상한으로 누른다 — 자기보고 확신은 보정되지 않았고, 0.85 를 넘으면 대행사 검토 표시가 풀린다(cli._settle_agent_review)."""
+    if not rec.resolved:
+        return rec
+    feats, found = question_features(row)
+    if not found and _is_agent(row.거래처, row.업태, row.종목, config_dir):
+        return Recommendation(None, 0.0, "결제대행사 건 — AI 답은 적용하지 않습니다(실제 가맹점 확인)", resolved=False)
+    if not has_info(feats):
+        return Recommendation(None, 0.0, HINT_UNKNOWN + ": 업태 · 종목 · 품명이 없어 AI 답을 적용하지 않았습니다",
+                              resolved=False)
+    s = settings(config_dir)
+    if float(rec.confidence or 0) < s["min_confidence"]:
+        name = account_names(config_dir).get(rec.account_code, rec.account_code)
+        return Recommendation(None, 0.0, HINT_LOW + f": {name}(으)로 보았지만 확신이 낮아({float(rec.confidence or 0):.1f}) "
+                              "적용하지 않았습니다", resolved=False)
+    rec.confidence = round(min(float(rec.confidence), s["confidence_cap"]), 3)
+    return rec
+
+
 def wrap(recommender: Recommender, picks: dict, *,
          config_dir: str | None = None, scope: str | None = None) -> Recommender:
     """설정이 켜져 있고 답이 있으면 Claude 답을 붙인 추천기, 아니면 그대로.
@@ -403,8 +458,12 @@ class QuestionSet:
         return sum(q["rows"] for q in self.questions.values())
 
     def add(self, classified, picks: dict, *, config_dir: str | None = None,
-            scope: str | None = None, note: str = "") -> None:
-        """scope · note: 수임처 지시가 있는 수임처 — 질문을 그 수임처 몫으로 따로 만들고 지시(note)를 붙인다."""
+            scope: str | None = None, note: str = "", names=None) -> None:
+        """scope · note: 수임처 지시가 있는 수임처 — 질문을 그 수임처 몫으로 따로 만들고 지시(note)를 붙인다.
+        names: 보내는 글에서 가릴 상호(known_names) — 없으면 이 파일 행들의 거래처 · 찾은 가게 이름. 질문 id(서명)는
+        가리기 전 특징으로 정해 적용(HostPickRecommender)과 같은 키가 된다 — 이름 가림은 보내는 글에만."""
+        if names is None:
+            names = known_names(rows=[c.source for c in classified if c.source is not None], config_dir=config_dir)
         for c in classified:
             if c.skipped or c.source is None:
                 continue
@@ -425,7 +484,7 @@ class QuestionSet:
                 continue
             q = self.questions.get(sig)
             if q is None:
-                q = self.questions[sig] = {"id": sig, **feats, "rows": 0, **({"note": note} if note else {})}
+                q = self.questions[sig] = {"id": sig, **sent_features(feats, names), "rows": 0, **({"note": note} if note else {})}
             q["rows"] += 1
 
     def lines(self) -> list[str]:
@@ -462,6 +521,7 @@ def build_exam(records, out_dir, *, n: int = 150, usage: dict | None = None,
     """
     names = account_names(config_dir)
     agg: dict[str, dict] = {}
+    hide = known_names(config_dir=config_dir) | {r[0] for r in records if r[0]}   # 보내는 글에서 가릴 상호(이 PC 안에서만)
     for 거래처, 업태, 종목, 품명, 유형, code in records:
         if code not in names or _is_agent(거래처, 업태, 종목, config_dir):
             continue
@@ -482,7 +542,7 @@ def build_exam(records, out_dir, *, n: int = 150, usage: dict | None = None,
     for sig in chosen:
         e = agg[sig]
         rows = sum(e["codes"].values())
-        questions[sig] = {"id": sig, **e["feats"], "rows": rows}
+        questions[sig] = {"id": sig, **sent_features(e["feats"], hide), "rows": rows}
         key[sig] = {"codes": {str(c): k for c, k in e["codes"].most_common()},
                     "answer": e["codes"].most_common(1)[0][0], "rows": rows}
     write_questions(out_dir, questions, account_catalog(usage, config_dir=config_dir),

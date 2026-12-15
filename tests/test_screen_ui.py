@@ -1165,3 +1165,51 @@ def test_intake_collects_wehago_basics_with_a_fake_window(screen, monkeypatch):
     expect(sec).to_contain_text("다 받았습니다", timeout=15000)
     expect(sec).to_contain_text("받음")
     assert not screen.errors, screen.errors
+
+
+def test_confirm_marks_survive_finishing_another_client_and_reach_the_history(screen):
+    """확정 표시는 건마다 남는다 — 다른 수임처 업로드본을 먼저 만들어도(전표 검토가 다시 쓰여도) 사라지지 않고,
+    업로드본 만들기가 그 목록을 받아 확정한 건만 담당자 판단(전표상태 담당자확정)으로 남긴다(2026-12-15)."""
+    import sqlite3
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    key = p.evaluate("(S.rows.find(r => r.client === '가나상사' && r.chosen && !r.exclude && !r.problem) || {}).key")
+    assert key
+    p.evaluate(f"S.reviewed.add({key!r}); saveReviewed()")
+    other = p.evaluate("[...new Set(S.rows.map(r => r.client))].find(c => c !== '가나상사')")
+    assert other
+    r = p.evaluate(f"api('/api/finish', {{ client: {other!r}, reviewed: [...S.reviewed] }})")
+    assert r["ok"]
+    _review(screen, "가나상사")                                     # 전표 검토가 다른 수임처 행만 빠진 채 다시 읽힌다
+    assert p.evaluate(f"S.reviewed.has({key!r})")
+    r = p.evaluate("api('/api/finish', { client: '가나상사', reviewed: [...S.reviewed] })")
+    assert r["ok"]
+    con = sqlite3.connect(screen.base / "_내부" / "kafa.db")
+    try:
+        mine = con.execute("SELECT 전표상태, COUNT(*) FROM vouchers WHERE client_id='가나상사' "
+                           "AND 전표상태 IN ('담당자확정','추천그대로') GROUP BY 전표상태").fetchall()
+    finally:
+        con.close()
+    assert dict(mine).get("담당자확정") == 1                       # 확정한 한 건만 담당자 판단
+
+
+def test_collect_can_be_stopped_from_any_screen(screen, monkeypatch):
+    """받는 동안 위 띠에 '위하고 받는 중 · 수집 중단' — 다른 화면에서도 멈춘다(2026-12-15 사용자)."""
+    from kafa import collect
+    from tests.test_collect import FakeWehago, Session, _fast_cfg
+    monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
+    screen.ctx.collect_session = Session(FakeWehago(login_after=10 ** 9))      # 로그인을 끝내지 않은 채 기다린다
+    _open(screen, "intake")
+    p = screen.page
+    sec = p.locator("section.card", has=p.locator("h3", has_text="위하고에서 자동으로 받기"))
+    sec.get_by_role("button", name="이 수임처만 받기").click()
+    pill = p.locator("#nav [role=status]")
+    expect(pill).to_contain_text("위하고 받는 중", timeout=8000)
+    _go(screen, "home")
+    expect(pill).to_contain_text("위하고 받는 중")
+    pill.get_by_role("button", name="수집 중단").click()
+    expect(pill).to_have_count(0, timeout=10000)
+    assert screen.ctx.collect_job.stop and not screen.ctx.collect_job.running
+    assert screen.ctx.collect_job.message.startswith("멈췄습니다")
+    assert not screen.errors, screen.errors
