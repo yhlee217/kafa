@@ -229,9 +229,14 @@ def export_vendor_tab(page, cfg: dict, tab: str, dest_base: Path, client: str, *
     click_text(page, tab, f"{tab} 탭", timeout_ms=timeout_ms, sleep=sleep, now=now)
     sleep(float(v.get("tab_wait_seconds", 2.0)))
     heads = list(v.get("header_texts") or ["Code"])
+    name = str(v.get("file_name") or "{client}_거래처등록_{tab}").format(client=_safe(client), tab=tab)
+    if str(v.get("mode") or "read") == "read":
+        # 표를 바로 읽는다(2026-12-15 사용자: "거래처등록에서 엑셀 다운로드가 안 되네. 여기도 그냥 읽어서 처리하게") —
+        # 표 그릇의 첫 줄을 눌러 '지금 쓰는 표'로 만들고, 머리글(Code)이 있는 표를 머리글 그대로 엑셀로. 값은 이 PC 안에서만.
+        return read_grid_to_xlsx(page, cfg, dest_base / f"{name}.xlsx", tab, need=heads[0],
+                                 timeout_ms=timeout_ms, sleep=sleep, now=now)
     pg = _right_click_first_row(page, heads[0], timeout_ms=timeout_ms, sleep=sleep, now=now, cfg=cfg)
     sleep(0.4)
-    name = str(v.get("file_name") or "{client}_거래처등록_{tab}").format(client=_safe(client), tab=tab)
     menu = find_text(page, str(v.get("context_menu_text") or "엑셀변환"), timeout_ms=5000, sleep=sleep, now=now)
     if menu is None:
         # 우클릭 메뉴가 안 뜨면 — 줄을 누른 표(지금 쓰는 표)를 그대로 읽어 같은 모양의 엑셀로(값은 이 PC 안에서만)
@@ -254,6 +259,47 @@ def export_vendor_tab(page, cfg: dict, tab: str, dest_base: Path, client: str, *
     sleep(0.5)
     _ = pg
     return dest
+
+
+def read_grid_to_xlsx(page, cfg: dict, dest: Path, tab: str, *, need: str = "Code", timeout_ms: int = 20000,
+                      sleep=time.sleep, now=time.monotonic) -> Path:
+    """화면의 표 그릇을 하나씩 눌러(그림 표는 누른 표만 꺼낼 수 있다) 머리글에 need(별칭 포함)가 있는 표 중 줄이 가장 많은 것을
+    머리글 그대로 엑셀로. 표가 그려지기를 timeout 까지 기다린다."""
+    import openpyxl
+    names = {_norm(x) for x in _aliases([need], cfg)[0]}
+    containers = [str(x) for x in (cfg.get("grid_containers") or [])]
+    deadline = now() + timeout_ms / 1000
+    best = None
+    while best is None:
+        gp, rects = _grid(page, "rects", containers=containers)
+        for rect in rects or []:
+            try:
+                gp.mouse.click(rect["x"] + min(rect["w"] * 0.25, 160), rect["y"] + float(cfg.get("grid_first_row_offset", 45)))
+                sleep(0.4)
+            except Exception:  # noqa: BLE001
+                continue
+            _pg, res = _grid(page, "all")
+            if res and res.get("rows") is not None and names & {_norm(h) for h in res.get("heads") or []}:
+                if best is None or len(res["rows"]) > len(best["rows"]):
+                    best = res
+        if best is not None or now() >= deadline:
+            break
+        sleep(0.5)
+    if best is None:
+        raise StepFailed(f"[{tab} 표 읽기] 머리글 '{need}' 이(가) 있는 표를 읽지 못했습니다({grid_probe(page)}).")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = tab[:31] or "Sheet1"
+    ws.append(list(best["heads"]))
+    for row in best["rows"]:
+        ws.append(list(row))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(dest)
+    return dest
+
+
+def _norm(t) -> str:
+    return "".join(str(t or "").split()).lower()
 
 
 def _grid_to_xlsx(page, dest: Path, tab: str) -> Path:

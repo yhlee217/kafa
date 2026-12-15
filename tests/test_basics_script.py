@@ -151,6 +151,18 @@ def _clock():
     return now
 
 
+@pytest.fixture(autouse=True)
+def _excel_mode(monkeypatch):
+    """이 파일의 가짜 화면(글자로 그린 표 · 우클릭 '엑셀변환')은 예전 방식(excel)으로 시험한다 — 바로 읽기(read)는 아래 따로."""
+    orig = bs.settings
+
+    def excel(config_dir=None):
+        cfg = orig(config_dir)
+        return {**cfg, "vendor": {**(cfg.get("vendor") or {}), "mode": "excel"}}
+    monkeypatch.setattr(bs, "settings", excel)
+    return orig
+
+
 def _fast(page, tmp_path, **kw):
     return bs.run_basics(page, "가상상사", tmp_path, sleep=lambda _s: None, now=_clock(), **kw)
 
@@ -280,6 +292,31 @@ def test_vendor_tab_without_context_menu_is_read_from_the_active_grid(tmp_path):
                                     sleep=lambda _s: None, now=__import__("time").monotonic)
         rows = list(openpyxl.load_workbook(dest).active.values)
         assert dest.name == "가상상사_거래처등록_카드.xlsx" and rows[0] == ("Code", "카드(사)명") and rows[2] == ("98002", "나카드")
+    finally:
+        b.close()
+        pw.stop()
+
+
+def test_vendor_tab_is_read_straight_from_the_grid_by_default(tmp_path, _excel_mode):
+    """기본(read) — 우클릭 · 엑셀변환 없이 탭의 표를 바로 읽는다. 머리글 Code 가 있는 표만(같은 화면의 다른 표는 건너뜀)."""
+    pw, b, page = _grid_page()
+    try:
+        cfg = _excel_mode()                                     # 원래 설정(vendor.mode: read)
+        assert cfg["vendor"]["mode"] == "read"
+        page.evaluate("const t = document.createElement('span'); t.textContent = '카드'; document.body.prepend(t)")
+        page.evaluate("""() => { const h = document.getElementById('GRID_TOP');
+          h.addEventListener('mousedown', () => { window.Grids = {getActiveGrid: () => ({
+            getColumns: () => [{fieldName: 'CD', header: {text: 'Code'}}, {fieldName: 'NM', header: {text: '카드(사)명'}},
+                               {fieldName: 'KEY', header: {text: 'key'}, visible: false}],
+            getDataSource: () => ({getRowCount: () => 2, getValue: (i, f) => [{CD: '98001', NM: '가상카드'}, {CD: '98002', NM: '나카드'}][i][f]})})}; });
+          document.getElementById('MEMO').addEventListener('mousedown', () => { window.Grids = {getActiveGrid: () => ({
+            getColumns: () => [{fieldName: 'x', header: {text: '적요내용'}}],
+            getDataSource: () => ({getRowCount: () => 5, getValue: () => '1'})})}; }); }""")
+        dest = bs.export_vendor_tab(page, cfg, "카드", tmp_path, "가상상사", timeout_ms=1000,
+                                    sleep=lambda _s: None, now=__import__("time").monotonic)
+        rows = list(openpyxl.load_workbook(dest).active.values)
+        assert dest.name == "가상상사_거래처등록_카드.xlsx" and rows[0] == ("Code", "카드(사)명") and len(rows) == 3
+        assert page.evaluate("window.rc") is None                       # 우클릭은 하지 않았다
     finally:
         b.close()
         pw.stop()
