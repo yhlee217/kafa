@@ -97,6 +97,13 @@ GRID_JS = r"""(arg) => {
   const count = (g) => { try { return g.getDataSource().getRowCount(); } catch (e) { return -1; } };
   const live = grids.filter((x) => !x.el || shown(x.el)).sort((a, b) => count(b.g) - count(a.g));
   if (arg.mode === 'probe') return {canvas: canv.length, grids: grids.length, rows: live.map((x) => count(x.g)).slice(0, 5)};
+  if (arg.mode === 'rects') {             // 보이는 표 그릇 전부(왼쪽 위부터) — 한 화면에 표가 여럿일 때 하나씩 눌러 본다
+    const seen = [];
+    for (const sel of (arg.containers || []).concat(['.realgrid_z'])) {
+      try { for (const c of document.querySelectorAll(sel)) if (shown(c) && !seen.includes(c)) seen.push(c); } catch (e) {}
+    }
+    return seen.map(box).sort((a, b) => (a.y - b.y) || (a.x - b.x));
+  }
   if (arg.mode === 'rect') {
     for (const sel of arg.containers || []) { try { const c = document.querySelector(sel); if (c && shown(c)) return box(c); } catch (e) {} }
     if (live.length && live[0].el) return box(live[0].el);
@@ -151,7 +158,7 @@ def _grid(page, mode: str, heads=None, containers=()):
                 r = fr.evaluate(GRID_JS, {"mode": mode, "heads": heads or [], "containers": list(containers)})
             except Exception:  # noqa: BLE001 — 로딩 중 · 다른 출처 프레임
                 continue
-            if mode == "rect" and r:
+            if mode in ("rect", "rects") and r:
                 return pg, r
             if mode in ("data", "all") and isinstance(r, dict):
                 if r.get("rows") is not None:
@@ -327,15 +334,22 @@ def read_accounts(page, cfg: dict, *, timeout_ms: int, sleep=time.sleep, now=tim
     while True:
         _pg, res = _grid(page, "data", _aliases(heads, cfg))
         if (res is None or res.get("rows") is None) and not clicked:
-            # 그림 표(RealGridJS)는 칸을 한 번 눌러 '지금 쓰는 표'가 되어야 Grids.getActiveGrid() 로 꺼낼 수 있다(2026-12-15 콘솔 확인)
-            gp, rect = _grid(page, "rect", containers=[str(x) for x in (cfg.get("grid_containers") or [])])
-            if rect:
-                clicked = True
+            # 그림 표(RealGridJS)는 칸을 한 번 눌러 '지금 쓰는 표'가 되어야 Grids.getActiveGrid() 로 꺼낼 수 있다(2026-12-15 콘솔 확인).
+            # 계정과목 화면에는 표가 둘(계정 목록 · 적요) — 표 그릇마다 눌러 보고 머리글이 맞는 표를 읽는다.
+            clicked = True
+            gp, rects = _grid(page, "rects", containers=[str(x) for x in (cfg.get("grid_containers") or [])])
+            for rect in rects or []:
                 try:
                     gp.mouse.click(rect["x"] + min(rect["w"] * 0.25, 160), rect["y"] + float(cfg.get("grid_first_row_offset", 45)))
                     sleep(0.4)
                 except Exception:  # noqa: BLE001
-                    pass
+                    continue
+                _pg2, res2 = _grid(page, "data", _aliases(heads, cfg))
+                if res2 is not None and res2.get("rows") is not None:
+                    res = res2
+                    break
+                last = res2 or last
+            if res is None or res.get("rows") is None:
                 continue
         if res is not None and res.get("rows") is not None:
             got = {}

@@ -197,6 +197,7 @@ def test_downloaded_files_register_as_cards_general_finance_and_chart(tmp_path):
 # ── 그림(canvas)으로 그린 표(2026-12-15 실제: 머리글 'Code' 를 화면 요소로 못 찾음) ──
 
 GRID_PAGE = """<!doctype html><body style="margin:0">
+<div id="MEMO" class="realgrid_z" style="position:absolute;top:20px;left:50px;width:600px;height:70px"><canvas width="600" height="70"></canvas></div>
 <div id="GRID_TOP" style="position:absolute;top:100px;left:50px;width:600px;height:300px"><canvas width="600" height="300"></canvas></div>
 <div id="menu" style="display:none;position:absolute;top:10px;left:10px"><span>엑셀변환</span></div>
 <script>
@@ -215,6 +216,10 @@ GRID_PAGE = """<!doctype html><body style="margin:0">
   window.RealGrid = {getGridInstance: () => null, getActiveGrid: () => null};
   window.Grids = {getActiveGrid: () => active};
   host.addEventListener('mousedown', () => { active = gridView; });
+  // 같은 화면의 다른 표(적요) — 누르면 그 표가 '지금 쓰는 표'가 된다(실제 계정과목 화면, 2026-12-15)
+  const memo = {getColumns: () => [{fieldName: 'cd', header: {text: 'Code'}}, {fieldName: 'nm', header: {text: '적요내용'}}],
+                getDataSource: () => ({getRowCount: () => 1, getValue: () => '1'})};
+  document.getElementById('MEMO').addEventListener('mousedown', () => { active = memo; });
   host.addEventListener('contextmenu', (e) => { e.preventDefault(); window.rc = [e.clientX, e.clientY];
     document.getElementById('menu').style.display = 'block'; });
 </script></body>"""
