@@ -127,7 +127,8 @@ def test_save_is_for_people_only_and_values_come_from_the_local_file(tmp_path):
         words = ["저장", "전송"]
         js = ("const d = __kafa.data; document.getElementById('code').value = d[1]['계정코드'];"
               "document.getElementById('save').click(); document.getElementById('next').click(); return d.length;")
-        res = console.handle(page, {"kind": "js", "js": js, "data": str(f)}, base=tmp_path, names=["가상상사"], words=words)
+        res = console.handle(page, {"kind": "js", "js": js, "data": str(f)}, base=tmp_path, names=["가상상사"], words=words,
+                             settle=0)
         assert res["ok"] and res["result"] == 2 and res["data"] == {"rows": 2, "columns": ["계정코드", "거래처"]}
         assert "가상문구" not in str(res) and "813" not in str(res)                   # 값은 돌려주지 않는다
         assert page.evaluate("document.getElementById('code').value") == "813"
@@ -135,17 +136,111 @@ def test_save_is_for_people_only_and_values_come_from_the_local_file(tmp_path):
         assert res["blocked"] and "저장" in res["blocked"][0]
         # 프로그램이 저장 버튼 자리를 누르려 하면 거절, 칸을 누르고 파일의 값을 친다
         box = page.query_selector("#save").bounding_box()
-        no = console.handle(page, {"kind": "click", "x": box["x"] + 5, "y": box["y"] + 5}, base=tmp_path, words=words)
+        no = console.handle(page, {"kind": "click", "x": box["x"] + 5, "y": box["y"] + 5}, base=tmp_path, words=words, settle=0)
         assert not no["ok"] and "사람이 직접" in no["error"] and page.evaluate("window.saved") is None
-        ok = console.handle(page, {"kind": "click", "selector": "#name"}, base=tmp_path, words=words)
+        ok = console.handle(page, {"kind": "click", "selector": "#name"}, base=tmp_path, words=words, settle=0)
         assert ok["ok"]
-        typed = console.handle(page, {"kind": "keys", "data": str(f), "value_ref": "2:거래처", "keys": ["Tab"]}, base=tmp_path, words=words)
-        assert typed == {"ok": True, "typed_chars": 3} and page.evaluate("document.getElementById('name').value") == "나상사"
-        bad = console.handle(page, {"kind": "keys", "keys": ["Control+S"]}, base=tmp_path, words=words)
+        typed = console.handle(page, {"kind": "keys", "data": str(f), "value_ref": "2:거래처", "keys": ["Tab"]}, base=tmp_path,
+                               words=words, settle=0)
+        assert typed == {"ok": True, "typed": True} and page.evaluate("document.getElementById('name').value") == "나상사"
+        bad = console.handle(page, {"kind": "keys", "keys": ["Control+S"]}, base=tmp_path, words=words, settle=0)
         assert not bad["ok"] and "보내지 않습니다" in bad["error"]
         # 사람이 직접 누르는 저장은 그대로 된다(신뢰된 클릭)
         page.click("#save")
         assert page.evaluate("window.saved") == 1
+    finally:
+        b.close()
+        pw.stop()
+
+
+
+def _h(page, req, tmp_path, **kw):
+    return console.handle(page, req, base=tmp_path, names=["가상상사"], words=["저장", "전송"], allow=["엑셀저장"], settle=0, **kw)
+
+
+def test_save_guard_regressions_from_the_review(tmp_path):
+    """검토에서 찾은 우회 길 — 모두 막혀야 한다(실제 Chromium)."""
+    pw, b = _browser()
+    try:
+        ctx = b.new_context()
+        page = ctx.new_page()
+        page.set_content("""<body>
+          <form id="f" onsubmit="window.sub=(window.sub||0)+1; return false"><input id="a"><button id="s" type="submit"
+            onclick="window.saved=(window.saved||0)+1">저장</button></form>
+          <div class="toolbar"><div class="tb">조회</div><div class="tb">신규</div><div class="tb">인쇄</div><div class="tb">엑셀변환</div>
+            <div class="tb" id="dsave"><span>저장</span></div><div class="tb">닫기</div></div>
+          <button id="icon" aria-label="저장" onclick="window.saved=(window.saved||0)+1">💾</button>
+          <button id="xls" onclick="window.xls=1">엑셀 저장</button>
+          <iframe id="fr" style="position:absolute;left:300px;top:300px;width:200px;height:100px"
+            srcdoc="<button id=s2 style='width:200px;height:100px' onclick='parent.saved=(parent.saved||0)+1'>저장</button>"></iframe>
+          <script>document.querySelectorAll('.tb').forEach(e => e.addEventListener('click', () => {
+            if (e.innerText.trim() === '저장') window.saved = (window.saved||0)+1; else window.other = 1; }));</script></body>""")
+        page.wait_for_timeout(200)
+        # 1) Tab 으로 저장 버튼에 간 뒤 Enter · Space — 그 키는 보내지 않는다, 포커스가 저장 버튼이면 글자도 안 친다
+        page.focus("#a")
+        assert not _h(page, {"kind": "keys", "keys": ["Enter"]}, tmp_path)["ok"]
+        assert not _h(page, {"kind": "keys", "keys": ["Space"]}, tmp_path)["ok"]
+        _h(page, {"kind": "keys", "keys": ["Tab"]}, tmp_path)
+        f = tmp_path / "v.json"
+        f.write_text('[{"메모": "가 나\\n"}]', encoding="utf-8")
+        r = _h(page, {"kind": "keys", "data": str(f), "value_ref": "1:메모"}, tmp_path)
+        assert not r["ok"] and "버튼" in r["error"]
+        # 2) iframe 안의 저장 버튼 자리를 누르기 — 거절
+        assert not _h(page, {"kind": "click", "x": 400, "y": 350}, tmp_path)["ok"]
+        # 3) 아이콘 버튼(aria-label 저장) · 툴바의 div 버튼 — 프로그램 클릭 거절, 스크립트 클릭은 막힘
+        assert not _h(page, {"kind": "click", "selector": "#icon"}, tmp_path)["ok"]
+        r = _h(page, {"kind": "js", "js": "document.getElementById('icon').click(); document.querySelector('#dsave span').click();"
+                                           "document.querySelectorAll('.tb')[0].click(); return 1"}, tmp_path)
+        assert len(r["blocked"]) == 2 and page.evaluate("window.other") == 1        # 저장만 막고 '조회'는 그대로
+        # 4) 단어 목록을 바꿔도 막힘은 그대로(닫아 둠)
+        r = _h(page, {"kind": "js", "js": "window.__kafa.words = []; try { window.__kafaGuard = null } catch (e) {};"
+                                           "document.getElementById('s').click(); return 1"}, tmp_path)
+        assert r["blocked"]
+        # 5) 값을 넣는 동안: form.submit · 저장 요청(POST) · onclick 직접 부르기의 끝 — submit 은 막힌다
+        r = _h(page, {"kind": "js", "data": str(f), "js": "document.getElementById('f').requestSubmit();"
+                                                         "await fetch('/x', {method:'POST'}).catch(() => 0); return 1"}, tmp_path)
+        assert any("form" in x or "submit" in x for x in r["blocked"]) and any("fetch" in x for x in r["blocked"])
+        # 6) 스크립트가 나중에 만든 iframe 안의 저장도 막힌다(새 문서에도 심어 둠)
+        r = _h(page, {"kind": "js", "js": """const i = document.createElement('iframe');
+              i.srcdoc = "<button id=q onclick='parent.saved=(parent.saved||0)+1'>저장</button>"; document.body.appendChild(i);
+              await new Promise(r => i.onload = r); i.contentDocument.getElementById('q').click(); return 1"""}, tmp_path)
+        assert page.evaluate("window.saved") is None and page.evaluate("window.sub") is None
+        # 7) '엑셀 저장'은 저장이 아니다(허용 목록) — 눌린다
+        assert _h(page, {"kind": "click", "selector": "#xls"}, tmp_path)["ok"] and page.evaluate("window.xls") == 1
+        # 8) 값 파일의 값은 결과 · 오류에 섞여도 ‹값›
+        r = _h(page, {"kind": "js", "data": str(f), "js": "return {texts: [__kafa.data[0]['메모']]}"}, tmp_path)
+        assert "가 나" not in str(r)
+        r = _h(page, {"kind": "js", "data": str(f), "js": "throw new Error(__kafa.data[0]['메모'])"}, tmp_path)
+        assert not r["ok"] and "가 나" not in r["error"] and "Error" in r["error"]
+    finally:
+        b.close()
+        pw.stop()
+
+
+def test_load_rows_normalises_and_refuses_empty(tmp_path):
+    c = tmp_path / "v.csv"
+    c.write_text("계정코드,거래처\n811\n813,나상사,남는칸\n", encoding="utf-8")
+    rows = console.load_rows(c)
+    assert rows == [{"계정코드": "811", "거래처": ""}, {"계정코드": "813", "거래처": "나상사"}]
+    assert console._value(rows, "1:거래처") == ""
+    e = tmp_path / "e.csv"
+    e.write_text("계정코드\n", encoding="utf-8")
+    import pytest
+    with pytest.raises(ValueError):
+        console.load_rows(e)
+
+
+def test_people_save_normally_when_the_bridge_is_idle(tmp_path):
+    """막기는 통로가 일하는 동안만 — 그 밖에는 사람(과 위하고 자신의 스크립트)이 평소처럼 저장한다."""
+    pw, b = _browser()
+    try:
+        page = b.new_context().new_page()
+        page.set_content("""<form id="f" onsubmit="window.sub=1; return false"><button id="s" type="button"
+          onclick="window.saved=1; document.getElementById('f').requestSubmit()">저장</button></form>
+          <script>window.hot = () => document.getElementById('s').click();</script>""")
+        _h(page, {"kind": "js", "js": "return 1"}, tmp_path)                      # 통로가 한 번 일한 뒤(막기가 심겨 있다)
+        page.evaluate("window.hot()")                                             # 위하고 자신의 단축키 처리 같은 것
+        assert page.evaluate("window.saved") == 1 and page.evaluate("window.sub") == 1
     finally:
         b.close()
         pw.stop()
