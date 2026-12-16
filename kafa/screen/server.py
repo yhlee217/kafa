@@ -377,11 +377,15 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     except Exception:  # noqa: BLE001
         before = set()
     paths = a._paths(ctx)
-    new_files = 0
+    new_files = unsupported = 0
     if paths.inbox.is_dir():
         for folder in paths.inbox.iterdir():
             if folder.is_dir() and (not only or folder.name in only):
-                new_files += sum(1 for f in a._waiting(folder) if f"{folder.name}/{f.name}" not in before)
+                for f in a._waiting(folder):
+                    if f.suffix.lower() != ".xlsx":         # 처리하기는 .xlsx 만 읽는다(pipeline.list_inbox) — 옛 형식은 따로 알린다
+                        unsupported += 1
+                    elif f"{folder.name}/{f.name}" not in before:
+                        new_files += 1
     rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)
     asked = None
     if rep.questions and (a.claude_auto_ready(ctx) if auto is None else auto):
@@ -393,7 +397,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     return {"ok": not rep.failures, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
-            "new_files": new_files, "by_client": _rows_by_client(ctx, only),
+            "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only),
             "failures": [{"file": k, "why": str(v)} for k, v in rep.failures.items()]}
 
 

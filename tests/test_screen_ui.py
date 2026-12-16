@@ -2016,6 +2016,9 @@ def test_round3_new_client_type_account_confirm_and_last_month(screen, monkeypat
 def test_round4_home_layout_and_prepare_flow(screen):
     """4차 — 좁은 창에서도 보드 다섯 칸이 다 보이고, 먼저 할 것은 접히며, 보드 위 수임처 찾기, 넣은 파일이 없으면 빈 전표 검토로 가지 않는다."""
     p = screen.page
+    from kafa.screen import actions as a
+    for i in range(6):                                                       # 7곳 넘으면 보드 위에 찾기 칸
+        a.client_save(screen.ctx, f"합성상회{i}", {}, new=True)
     p.set_viewport_size({"width": 1280, "height": 720})
     _open(screen, "home")
     cols = p.evaluate("[...document.querySelectorAll('.board .bcol')].map(c => { const r = c.getBoundingClientRect(); return r.right <= innerWidth + 1 && r.width > 80; })")
@@ -2027,9 +2030,10 @@ def test_round4_home_layout_and_prepare_flow(screen):
     p.locator(".todo-card").get_by_role("button", name="펼치기").click()
     _settled(screen)
     expect(p.locator(".todo-card.shut")).to_have_count(0)
-    p.evaluate("S.boardQ = '가나'; filterBoard()")                           # 보드 찾기(수임처가 많을 때 보이는 칸과 같은 일)
+    p.locator(".board-find").fill("가나")                                     # 보드 위 수임처 찾기
     assert p.evaluate("[...document.querySelectorAll('.bcard')].filter(c => c.style.display !== 'none').map(c => c.dataset.client)") == ["가나상사"]
-    p.evaluate("S.boardQ = ''; filterBoard()")
+    expect(p.locator(".bcol[data-col=wait] h3 .n")).to_have_text("0")      # 칸 숫자도 거른 수
+    p.locator(".board-find").fill("")
     for d in (screen.base / "1_받은자료").iterdir():                          # 넣은 파일이 하나도 없으면
         for f in d.iterdir():
             f.unlink()
@@ -2057,4 +2061,25 @@ def test_round4_finish_from_work_returns_to_work(screen):
     expect(p.locator(".veil h2")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
     assert p.evaluate("S.route") == "work"
     expect(p.locator(".veil")).to_contain_text("④의 '위하고에 올렸어요'")
+    assert not screen.errors, screen.errors
+
+
+def test_round4_review_fixes(screen):
+    """4차 검토 — 업로드본 만들기를 취소하면 돌아갈 곳을 잊는다 · 개인카드 단추 위에 놓은 파일은 위하고 자료로 넣지 않는다 ·
+    진행표 체크 뒤 그 줄 단계도 새로 · .xls 만 있으면 그렇게 알린다."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "work", "S.cSel = '가나상사'")
+    p = screen.page
+    p.evaluate("finishFrom('가나상사', null, 'work')")
+    _settled(screen)
+    p.locator(".veil").last.get_by_role("button", name="취소").click()
+    assert p.evaluate("S.finishBack") is None                                 # 취소하면 잊는다
+    _go(screen, "work", "S.cSel = '가나상사'")
+    before = sorted(f.name for f in (screen.base / "1_받은자료" / "가나상사").iterdir())
+    p.evaluate("""(() => { const dt = new DataTransfer(); dt.items.add(new File(['x'], '삼성카드_이용내역.xlsx'));
+      const b = [...document.querySelectorAll('.steps-w button')].find(x => x.textContent.includes('개인카드'));
+      b.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true })); })()""")
+    expect(p.locator("#banner-wrap")).to_contain_text("개인카드 넣기")
+    assert sorted(f.name for f in (screen.base / "1_받은자료" / "가나상사").iterdir()) == before   # 넣지 않았다
     assert not screen.errors, screen.errors
