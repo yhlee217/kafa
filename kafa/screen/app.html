@@ -643,7 +643,8 @@ function confNum(c) { const n = parseInt(String(c), 10); return isFinite(n) ? n 
 async function api(path, body, opts) {
   // 화면을 여는 중에 부른 것은 다 왔을 때 이미 다른 화면이면 끝내지 않는다(그 옛 화면이 지금 화면을 덮지 않게 — 사용성 점검).
   // 뒤에서 도는 확인(진행 · 수집 · 업데이트)은 opts.bg 로 이 규칙에서 뺀다
-  const seq = opts && opts.bg ? 0 : (S.loadingSeq || 0);
+  // 버리는 것은 화면을 그리려고 읽는 것(GET)뿐 — 저장 · 처리 같은 보내는 일(POST)은 늘 끝까지 기다린다(멈춘 저장이 다음 저장을 막지 않게)
+  const seq = body !== undefined || (opts && opts.bg) ? 0 : (S.loadingSeq || 0);
   const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Kafa": "1" }, body: JSON.stringify(body) };
   let res;
   try { res = await fetch(path, opt); }
