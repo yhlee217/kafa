@@ -604,7 +604,7 @@ def main(argv=None) -> int:
     from kafa.screen.server import Ctx
     ap = argparse.ArgumentParser(prog="python -m kafa.collect")
     ap.add_argument("cmd", choices=["record", "run", "show", "list", "console", "js", "inspect", "tabs", "save", "quit",
-                                    "click", "keys"])
+                                    "click", "keys", "cell"])
     ap.add_argument("--data", default=None, help="js · keys — 넣을 값 파일(엑셀 · CSV · JSON). 값은 창에만, 출력에는 건수 · 칸 이름만")
     ap.add_argument("--value", default=None, help="keys — 칠 값 '줄:칸'(예: 3:계정코드, --data 의 3번째 줄)")
     ap.add_argument("--keys", default="", help="keys — 칠 키(쉼표로: Tab,Enter …)")
@@ -620,6 +620,9 @@ def main(argv=None) -> int:
     ap.add_argument("--tab", type=int, default=None)
     ap.add_argument("--frame", type=int, default=None)
     ap.add_argument("--name", default="data")
+    ap.add_argument("--row", type=int, default=None, help="cell — 그림 표의 몇 번째 줄(1부터)")
+    ap.add_argument("--col", default=None, help="cell — 칸 이름(화면 머리글, 예: 비고)")
+    ap.add_argument("--text", default=None, help="keys · cell — 시험용으로 직접 칠 글자(실제 값은 --data · --value 로 이 PC 파일에서)")
     ap.add_argument("--port", type=int, default=None)
     ap.add_argument("--what", action="append", default=[], choices=["cards", "basics"],
                     help="run — 받을 것(신용카드 매입 · 기초정보, 기본 둘 다)")
@@ -639,7 +642,7 @@ def main(argv=None) -> int:
             print(f"없는 번호: {bad} (python -m kafa.collect list 로 번호를 보세요)")
             return 2
         args.client = list(args.client) + [targets[n - 1]["name"] for n in args.no]
-    if args.cmd in ("console", "js", "inspect", "tabs", "save", "quit", "click", "keys"):
+    if args.cmd in ("console", "js", "inspect", "tabs", "save", "quit", "click", "keys", "cell"):
         return _console_cmd(args)
     if args.cmd == "show":
         flow = load_flow()
@@ -725,8 +728,10 @@ def _console_cmd(args) -> int:
     req: dict = {"kind": args.cmd, "tab": args.tab, "frame": args.frame}
     if args.data:
         req["data"] = str(Path(args.data).expanduser().resolve())
-    if args.cmd == "keys":
-        req.update(keys=[k for k in args.keys.split(",") if k.strip()], value_ref=args.value)
+    if args.cmd in ("keys", "cell"):
+        req.update(keys=[k for k in args.keys.split(",") if k.strip()], value_ref=args.value, text=args.text)
+    if args.cmd == "cell":
+        req.update(row=args.row, col=args.col)
     if args.cmd == "click":
         req.update(x=args.x, y=args.y, selector=args.selector, right=args.right, double=args.double)
     if args.cmd in ("js", "save"):

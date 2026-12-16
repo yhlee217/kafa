@@ -446,12 +446,18 @@ def handle(page, req: dict, *, base: Path, names=(), words=None, allow=None, set
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"값 파일을 읽지 못했습니다: {e if isinstance(e, ValueError) else type(e).__name__}"}
     values = _values_of(rows)
-    writing = kind in ("keys", "click", "js", "save")              # 통로가 일하는 동안은 늘 막아 둔다(읽기 스크립트도 — 실수로 누르지 않게)
+    writing = kind in ("keys", "click", "cell", "js", "save")              # 통로가 일하는 동안은 늘 막아 둔다(읽기 스크립트도 — 실수로 누르지 않게)
     if writing:
         set_busy(page, True)
     try:
         if kind in ("keys", "click"):
             out = _input(pg, req, rows, words, names, vocab)
+        elif kind == "cell":
+            out = _cell(pg, req)
+            if out.get("ok") and (req.get("value_ref") or req.get("text") or req.get("keys")):
+                typed = _input(pg, {**req, "kind": "keys"}, rows, words, names, vocab)   # 그 칸에 이어서 친다(값은 이 PC 파일에서)
+                out.update({k: v for k, v in typed.items() if k != "ok"})
+                out["ok"] = bool(typed.get("ok"))
         else:
             try:
                 fr.evaluate("([d, c]) => { window.__kafa = window.__kafa || {}; window.__kafa.data = d; window.__kafa.cols = c;"
@@ -510,8 +516,9 @@ def _input(pg, req: dict, rows: list[dict], words, names, vocab=frozenset()) -> 
         if bad:
             return {"ok": False, "error": f"'{bad[0]}' 키는 보내지 않습니다(칸 이동 · 지우기 키만: {', '.join(sorted(SAFE_KEYS))})."}
         typed = False
-        if req.get("value_ref"):
-            v = _value(rows, req["value_ref"])
+        if req.get("value_ref") or req.get("text"):
+            # 값 파일의 값(--data · --value) — 또는 사람이 명령에 직접 적은 시험용 글자(--text)
+            v = _value(rows, req["value_ref"]) if req.get("value_ref") else _CTRL.sub("", str(req["text"]))
             if focus_hit(pg):
                 return {"ok": False, "error": "지금 입력이 가는 곳이 사람만 누르는 버튼이라 치지 않았습니다(칸을 먼저 누르세요)."}
             pg.keyboard.type(v, delay=20)
@@ -523,6 +530,85 @@ def _input(pg, req: dict, rows: list[dict], words, names, vocab=frozenset()) -> 
         return {"ok": False, "error": _mask_tokens(str(e), names, set(), set(vocab))}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": _mask_tokens(f"{type(e).__name__}: {e}"[:300], names, set(), set(vocab))}
+
+
+# 그림 표(RealGridJS — 위하고 거래처등록 · 계정과목 등)의 칸으로 커서 옮기기(2026-12-15 사용자: "클릭 작업은 자동으로 안 해?").
+# 그림 표는 칸에 이름이 없어 좌표 없이는 못 누른다 — 표 부품(Grids.getActiveGrid)에 '몇 번째 줄 · 어느 칸'으로 커서를 옮기고 편집 칸을 연다.
+# 줄 · 칸 이름(화면 머리글)만 주고받는다 — 칸의 값은 돌려주지 않는다.
+CELL_JS = r"""(arg) => {
+  const norm = (t) => String(t == null ? '' : t).replace(/\s+/g, '').toLowerCase();
+  let g = null;
+  for (const ns of [window.Grids, window.RealGridJS, window.RealGrid]) {
+    try { const a = ns && ns.getActiveGrid && ns.getActiveGrid(); if (a) { g = a; break; } } catch (e) {}
+  }
+  if (!g) return {error: 'no-grid'};
+  const flat = [];
+  const walk = (cs) => { for (const c of cs || []) { if (c && c.columns) walk(c.columns); else if (c) flat.push(c); } };
+  try { walk(g.getColumns()); } catch (e) { return {error: 'no-columns'}; }
+  const label = (c) => { const h = c.header; return h && typeof h === 'object' ? (h.text || '') : (h || ''); };
+  const want = norm(arg.col);
+  const hit = (c) => [label(c), c.fieldName, c.name].some((x) => norm(x) === want);
+  const c = flat.find((x) => hit(x) && x.visible !== false) || flat.find(hit);
+  const heads = flat.filter((x) => x.visible !== false).map((x) => label(x) || x.fieldName || x.name).filter(Boolean);
+  if (!c) return {error: 'no-column', columns: heads.slice(0, 30)};
+  let n = -1;
+  try { n = g.getDataSource().getRowCount(); } catch (e) {}
+  const i = Number(arg.row) - 1;
+  if (!(i >= 0) || (n >= 0 && i >= n)) return {error: 'no-row', rows: n};
+  try { g.setCurrent({itemIndex: i, column: c.name || c.fieldName, fieldName: c.fieldName}); } catch (e) { return {error: 'set-current'}; }
+  try { g.setFocus && g.setFocus(); } catch (e) {}
+  let editing = false;
+  try { if (g.showEditor) { g.showEditor(); editing = true; } } catch (e) {}
+  const ro = c.editable === false || c.readOnly === true || (c.editor && c.editor.readOnly === true);
+  return {ok: true, row: i + 1, col: label(c) || c.fieldName || c.name, rows: n, editing, read_only: !!ro};
+}"""
+
+
+def _cell(pg, req: dict, cfg: dict | None = None) -> dict:
+    """그 탭의 그림 표에서 '줄 · 칸'으로 커서를 옮긴다. 지금 쓰는 표에 그 칸이 없으면 화면의 표 그릇을 하나씩 눌러(첫 줄) 그 칸이 있는 표를 찾는다."""
+    from kafa.fetch.basics_script import _grid, settings
+    from kafa.fetch.inspect import _frames_of
+    cfg = cfg if cfg is not None else settings()
+    arg = {"row": req.get("row"), "col": str(req.get("col") or "").strip()}
+    if not arg["col"] or not req.get("row"):
+        return {"ok": False, "error": "줄(--row)과 칸 이름(--col)을 주세요(예: --row 3 --col 비고)."}
+
+    def attempt():
+        last = None
+        for fr in _frames_of(pg):
+            try:
+                r = fr.evaluate(CELL_JS, arg)
+            except Exception:  # noqa: BLE001 — 다른 출처 프레임 · 로딩 중
+                continue
+            if isinstance(r, dict) and r.get("ok"):
+                return r
+            if isinstance(r, dict) and (last is None or r.get("error") != "no-grid"):
+                last = r
+        return last or {"error": "no-grid"}
+
+    res = attempt()
+    if not res.get("ok") and res.get("error") in ("no-grid", "no-column"):
+        _gp, rects = _grid(pg, "rects", containers=[str(x) for x in (cfg.get("grid_containers") or [])])
+        for rect in rects or []:
+            x, y = rect["x"] + min(rect["w"] * 0.25, 160), rect["y"] + float(cfg.get("grid_first_row_offset", 45))
+            if _hit_at(pg, x, y):
+                continue                                   # 그 자리가 사람만 누르는 버튼이면 누르지 않는다
+            pg.mouse.click(x, y)
+            time.sleep(0.3)
+            res = attempt()
+            if res.get("ok") or res.get("error") not in ("no-grid", "no-column"):
+                break
+    if res.get("ok"):
+        out = {"ok": True, "row": res["row"], "col": res["col"], "rows": res.get("rows"), "editing": res.get("editing")}
+        if res.get("read_only"):
+            out["note"] = "그 칸은 고칠 수 없는 칸(읽기 전용)으로 보입니다"
+        return out
+    err = res.get("error")
+    if err == "no-column":
+        return {"ok": False, "error": f"'{arg['col']}' 칸이 없습니다", "columns": res.get("columns") or []}
+    if err == "no-row":
+        return {"ok": False, "error": f"{arg['row']}번째 줄이 없습니다(줄 수 {res.get('rows')})"}
+    return {"ok": False, "error": "그림 표를 찾지 못했습니다(그 화면에서 표가 보이는지 확인해 주세요)"}
 
 
 def _save(result, *, base: Path, client: str, name: str) -> dict:

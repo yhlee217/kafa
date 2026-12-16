@@ -27,6 +27,9 @@
   - `python -m kafa.collect save 파일.js --no [번호] --name 거래처등록_일반` — 스크립트가 `{"headers": [...], "rows": [[...], ...]}` 를
     돌려주면 kafa 폴더 `6_기초정보\<수임처>\<수임처>_<name>.xlsx` 로 쓴다(값은 파일에만, 나에게는 건수 · 칸 이름만).
   - `python -m kafa.collect quit` — 통로를 닫는다.
+  - **그림 표의 칸 고르기**: `cell --row 3 --col 비고` — 위하고 표(그림 표 · RealGridJS)는 칸에 이름이 없어 좌표 없이 못 누른다.
+    표 부품(Grids.getActiveGrid)으로 그 줄 · 칸(화면 머리글)으로 커서를 옮기고 편집 칸을 연다(지금 쓰는 표에 그 칸이 없으면 표 그릇을 하나씩 눌러 찾는다).
+    이어서 치려면 `--data 값.xlsx --value 3:비고 --keys Tab`(실제 값) 또는 `--text 시험`(시험용 글자). 칸이 없으면 그 표의 칸 이름 목록이 나온다.
   - **입력**(저장 · 전송은 사람만 — 통로가 막는다): `js 파일.js --data 값.xlsx` 는 값 파일의 행들을 창의 `__kafa.data` 로 넣고 스크립트가
     그것을 칸에 넣는다. `click --x X --y Y`(또는 `--selector`)로 칸을 누르고, `keys --data 값.xlsx --value 3:계정코드 --keys Tab` 으로
     그 줄 · 칸 값을 친 뒤 다음 칸으로(키는 Tab · 화살표 · Backspace · Delete · Esc 만 — Enter · Space 는 보내지 않는다). 값은 출력에 나오지 않는다. 통로가 일하는 동안에는 저장 요청(POST)도 막히니, 읽기에 필요하면 '막힘'을 보고 내게 부탁한다. **저장 · 전송 버튼은 누르지 말고**, 다 채우면 내게 "화면을 확인하고

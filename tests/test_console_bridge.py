@@ -244,3 +244,52 @@ def test_people_save_normally_when_the_bridge_is_idle(tmp_path):
     finally:
         b.close()
         pw.stop()
+
+
+GRID = """<body style="margin:0">
+<div id="LeftGrid0" class="realgrid_z" style="position:absolute;top:50px;left:20px;width:600px;height:300px"><canvas width="600" height="300"></canvas></div>
+<div style="position:absolute;width:0;height:0" aria-hidden="true"><input id="LeftGrid0_line"></div>
+<button id="save" style="position:absolute;top:400px;left:20px" onclick="window.saved=1">저장</button>
+<script>
+  const vals = [{CD: '101', NM: '가상상사', BG: ''}, {CD: '102', NM: '나상사', BG: ''}, {CD: '103', NM: '다상사', BG: ''}];
+  const ed = document.getElementById('LeftGrid0_line');
+  const gv = {
+    cur: null,
+    getColumns: () => [{name: 'CD', fieldName: 'CD', header: {text: 'Code'}}, {name: 'NM', fieldName: 'NM', header: {text: '거래처명'}},
+                       {name: 'BG', fieldName: 'BG', header: {text: '비고'}}],
+    getDataSource: () => ({getRowCount: () => vals.length, getValue: (i, f) => vals[i][f]}),
+    setCurrent(c) { this.cur = c; }, setFocus() {}, showEditor() { ed.value = ''; ed.focus(); },
+  };
+  // 실제 위하고처럼 — 표를 한 번 누르기 전에는 '지금 쓰는 표'가 없다
+  let active = null;
+  window.Grids = {getActiveGrid: () => active};
+  document.getElementById('LeftGrid0').addEventListener('mousedown', () => { active = gv; });
+  ed.addEventListener('keydown', (e) => { if (e.key === 'Tab') { e.preventDefault();
+    vals[gv.cur.itemIndex][gv.cur.fieldName] = ed.value; window.committed = [gv.cur.itemIndex, gv.cur.column]; } });
+  window.gv = gv;
+</script></body>"""
+
+
+def test_cell_moves_to_a_canvas_grid_cell_by_row_and_header_then_types(tmp_path):
+    """그림 표는 칸에 이름이 없어 좌표 없이 못 누른다 — 표 부품으로 '줄 · 칸 이름'의 칸으로 옮기고, 이어서 친다(값은 이 PC 파일 · 시험 글자)."""
+    pw, b = _browser()
+    try:
+        page = b.new_page()
+        page.set_content(GRID)
+        f = tmp_path / "v.csv"
+        f.write_text("값\n입력시험123\n", encoding="utf-8")
+        res = _h(page, {"kind": "cell", "row": 2, "col": "비고", "data": str(f), "value_ref": "1:값", "keys": ["Tab"]}, tmp_path)
+        assert res["ok"] and res["row"] == 2 and res["col"] == "비고" and res["rows"] == 3 and res["typed"]
+        assert page.evaluate("gv.cur") == {"itemIndex": 1, "column": "BG", "fieldName": "BG"}
+        assert page.evaluate("window.committed") == [1, "BG"] and page.evaluate("vals[1].BG") == "입력시험123"
+        assert "입력시험123" not in str(res) and "나상사" not in str(res)            # 값은 돌려주지 않는다
+        assert page.evaluate("window.saved") is None                                 # 저장은 사람만
+        t = _h(page, {"kind": "cell", "row": 3, "col": "비고", "text": "시험", "keys": ["Tab"]}, tmp_path)
+        assert t["ok"] and page.evaluate("vals[2].BG") == "시험"                     # 직접 적은 시험 글자(--text)
+        no = _h(page, {"kind": "cell", "row": 1, "col": "없는칸"}, tmp_path)
+        assert not no["ok"] and "Code" in no["columns"] and "비고" in no["columns"]   # 칸 이름(화면 머리글)만 알려 준다
+        far = _h(page, {"kind": "cell", "row": 9, "col": "비고"}, tmp_path)
+        assert not far["ok"] and "줄 수 3" in far["error"]
+    finally:
+        b.close()
+        pw.stop()
