@@ -1,0 +1,285 @@
+"""사무실 일정 · 자동 실행 예약 — 이 PC 의 `_내부/schedule.json` 한 파일(레포 밖, 수임처 이름이 들어간다).
+
+- 일정(events): 담당자가 적어 두는 사무실 일 — {id, date, time, title, client, memo, created}.
+  신고 기한(config/calendar.yaml)과 함께 홈 '다가오는 신고' · 달력에 보인다.
+- 자동 실행 예약(runs): 프로그램이 켜져 있는 동안 정한 때에 스스로 하는 일.
+  kind: prepare(처리하기 — 사람 없이 돈다) · collect(위하고 자동 받기 — 위하고 창을 열고, 로그인은 사람이).
+  when: {"repeat": "monthly", "day": 16, "time": "09:00"} 또는 {"repeat": "once", "date": "2026-12-20", "time": "09:00"}.
+  clients: [] 이면 모든 수임처. parts: collect 의 받을 것(cards · basics).
+- 프로그램이 꺼져 있던 동안의 예약은 켜질 때 따라잡는다(catch_up_days 안 — 너무 지난 것은 건너뛰고 기록만).
+업무 비서(kafa/assistant.py)와 화면의 일정 · 예약 목록이 이 모듈만 거쳐 바꾼다.
+"""
+from __future__ import annotations
+
+import calendar as _cal
+import re
+import threading
+import uuid
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+FILE = "schedule.json"
+KINDS = {"prepare": "처리하기", "collect": "위하고 자동 받기"}
+PARTS = ("cards", "basics")
+CATCH_UP_DAYS = 7
+_LOCK = threading.Lock()
+
+
+class ScheduleError(ValueError):
+    """화면에 그대로 보여 줄 말."""
+
+
+def _path(internal) -> Path:
+    return Path(internal) / FILE
+
+
+def load(internal) -> dict:
+    from kafa.jsonstore import load_json
+    data = load_json(_path(internal), {}) or {}
+    return {"events": [e for e in data.get("events") or [] if isinstance(e, dict)],
+            "runs": [r for r in data.get("runs") or [] if isinstance(r, dict)]}
+
+
+def _save(internal, data: dict) -> None:
+    from kafa.jsonstore import save_json
+    save_json(_path(internal), data)
+
+
+def _new_id(prefix: str) -> str:
+    return prefix + uuid.uuid4().hex[:8]
+
+
+# ── 값 고르기 ──
+
+def _date(v) -> str:
+    s = str(v or "").strip()
+    try:
+        return date.fromisoformat(s).isoformat()
+    except ValueError as e:
+        raise ScheduleError(f"날짜는 2026-12-20 처럼 적어 주세요('{s}').") from e
+
+
+def _time(v, *, required: bool = False) -> str:
+    s = str(v or "").strip()
+    if not s:
+        if required:
+            raise ScheduleError("시간을 09:00 처럼 적어 주세요.")
+        return ""
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", s)
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        raise ScheduleError(f"시간은 09:00 처럼 적어 주세요('{s}').")
+    return f"{int(m.group(1)):02d}:{m.group(2)}"
+
+
+def _text(v, limit: int = 200) -> str:
+    return " ".join(str(v or "").split())[:limit]
+
+
+# ── 일정 ──
+
+def add_event(internal, *, date_: str, title: str, time_: str = "", client: str = "", memo: str = "") -> dict:
+    title = _text(title, 120)
+    if not title:
+        raise ScheduleError("일정 이름을 적어 주세요.")
+    ev = {"id": _new_id("e"), "date": _date(date_), "time": _time(time_), "title": title,
+          "client": _text(client, 80), "memo": _text(memo, 500), "created": datetime.now().strftime("%Y-%m-%d %H:%M")}
+    with _LOCK:
+        data = load(internal)
+        data["events"].append(ev)
+        _save(internal, data)
+    return ev
+
+
+def _find(items: list, id_: str, what: str) -> dict:
+    for x in items:
+        if x.get("id") == id_:
+            return x
+    raise ScheduleError(f"그 {what}을(를) 찾지 못했습니다(이미 지웠을 수 있습니다).")
+
+
+def remove_event(internal, id_: str) -> dict:
+    with _LOCK:
+        data = load(internal)
+        ev = _find(data["events"], str(id_), "일정")
+        data["events"] = [e for e in data["events"] if e is not ev]
+        _save(internal, data)
+    return ev
+
+
+def move_event(internal, id_: str, *, date_: str, time_: str | None = None) -> dict:
+    with _LOCK:
+        data = load(internal)
+        ev = _find(data["events"], str(id_), "일정")
+        ev["date"] = _date(date_)
+        if time_ is not None:
+            ev["time"] = _time(time_)
+        _save(internal, data)
+    return ev
+
+
+def events_between(internal, start: date, end: date) -> list[dict]:
+    """start ≤ 날짜 ≤ end 인 일정 — 날짜 · 시간 순."""
+    out = []
+    for e in load(internal)["events"]:
+        try:
+            d = date.fromisoformat(str(e.get("date")))
+        except ValueError:
+            continue
+        if start <= d <= end:
+            out.append(e)
+    return sorted(out, key=lambda e: (e["date"], e.get("time") or "99:99", e.get("title") or ""))
+
+
+# ── 자동 실행 예약 ──
+
+def _when(when: dict) -> dict:
+    when = dict(when or {})
+    rep = str(when.get("repeat") or "").strip()
+    t = _time(when.get("time"), required=True)
+    if rep == "monthly":
+        try:
+            day = int(when.get("day"))
+        except (TypeError, ValueError) as e:
+            raise ScheduleError("매달 며칠에 할지 적어 주세요(1~31).") from e
+        if not 1 <= day <= 31:
+            raise ScheduleError("매달 며칠은 1~31 사이로 적어 주세요.")
+        return {"repeat": "monthly", "day": day, "time": t}
+    if rep == "once":
+        return {"repeat": "once", "date": _date(when.get("date")), "time": t}
+    raise ScheduleError("예약은 '매달' 또는 '한 번'만 됩니다.")
+
+
+def add_run(internal, *, kind: str, when: dict, clients=None, parts=None, now: datetime | None = None) -> dict:
+    if kind not in KINDS:
+        raise ScheduleError("예약할 수 있는 일은 처리하기 · 위하고 자동 받기뿐입니다.")
+    w = _when(when)
+    if w["repeat"] == "once" and _at(w["date"], w["time"]) <= (now or datetime.now()):
+        raise ScheduleError("이미 지난 때입니다 — 앞으로의 날짜 · 시간을 골라 주세요.")
+    ps = [p for p in (parts or PARTS) if p in PARTS] if kind == "collect" else []
+    if kind == "collect" and not ps:
+        raise ScheduleError("받을 것을 골라 주세요(신용카드 매입 · 기초정보).")
+    run = {"id": _new_id("r"), "kind": kind, "when": w,
+           "clients": sorted({_text(c, 80) for c in (clients or []) if _text(c, 80)}),
+           "parts": ps, "enabled": True, "created": (now or datetime.now()).strftime("%Y-%m-%d %H:%M"),
+           "last_due": "", "last_run": "", "last_result": "", "pending": ""}
+    with _LOCK:
+        data = load(internal)
+        data["runs"].append(run)
+        _save(internal, data)
+    return run
+
+
+def remove_run(internal, id_: str) -> dict:
+    with _LOCK:
+        data = load(internal)
+        run = _find(data["runs"], str(id_), "예약")
+        data["runs"] = [r for r in data["runs"] if r is not run]
+        _save(internal, data)
+    return run
+
+
+def update_run(internal, id_: str, **fields) -> dict:
+    with _LOCK:
+        data = load(internal)
+        run = _find(data["runs"], str(id_), "예약")
+        run.update(fields)
+        _save(internal, data)
+    return run
+
+
+def _at(d: str, t: str) -> datetime:
+    return datetime.fromisoformat(f"{d}T{t or '00:00'}")
+
+
+def _monthly_at(year: int, month: int, day: int, t: str) -> datetime:
+    return _at(date(year, month, min(day, _cal.monthrange(year, month)[1])).isoformat(), t)
+
+
+def last_due(run: dict, now: datetime) -> datetime | None:
+    """now 이전(같은 때 포함)의 가장 최근 예정 때."""
+    w = run.get("when") or {}
+    if w.get("repeat") == "once":
+        at = _at(w["date"], w["time"])
+        return at if at <= now else None
+    if w.get("repeat") == "monthly":
+        at = _monthly_at(now.year, now.month, int(w["day"]), w["time"])
+        if at > now:
+            y, m = (now.year - 1, 12) if now.month == 1 else (now.year, now.month - 1)
+            at = _monthly_at(y, m, int(w["day"]), w["time"])
+        return at
+    return None
+
+
+def next_due(run: dict, now: datetime) -> datetime | None:
+    """now 다음의 예정 때(꺼 둔 예약 · 끝난 한 번은 None)."""
+    if not run.get("enabled", True):
+        return None
+    w = run.get("when") or {}
+    if w.get("repeat") == "once":
+        at = _at(w["date"], w["time"])
+        return at if at > now and not run.get("last_due") else None
+    if w.get("repeat") == "monthly":
+        at = _monthly_at(now.year, now.month, int(w["day"]), w["time"])
+        if at <= now:
+            y, m = (now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)
+            at = _monthly_at(y, m, int(w["day"]), w["time"])
+        return at
+    return None
+
+
+def due_runs(internal, now: datetime | None = None, *, catch_up_days: int = CATCH_UP_DAYS) -> list[tuple[dict, datetime, bool]]:
+    """지금 할 예약 — [(예약, 예정 때, 너무 지났나)]. 예정 때가 만든 때 · 지난번 처리한 때보다 뒤인 것만.
+    너무 지난 것(catch_up_days 넘게)은 하지 않고 건너뛴 것으로 기록하게 stale=True 로 돌려준다."""
+    now = now or datetime.now()
+    out = []
+    for run in load(internal)["runs"]:
+        if not run.get("enabled", True) or run.get("kind") not in KINDS:
+            continue
+        try:
+            at = last_due(run, now)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if at is None:
+            continue
+        floor = str(run.get("last_due") or "")
+        created = str(run.get("created") or "")
+        if floor and at.strftime("%Y-%m-%d %H:%M") <= floor:
+            continue
+        if created and at.strftime("%Y-%m-%d %H:%M") < created:
+            continue
+        out.append((run, at, now - at > timedelta(days=catch_up_days)))
+    return out
+
+
+def describe_when(w: dict) -> str:
+    if w.get("repeat") == "monthly":
+        return f"매달 {w.get('day')}일 {w.get('time')}"
+    if w.get("repeat") == "once":
+        return f"{w.get('date')} {w.get('time')} 한 번"
+    return ""
+
+
+def describe_run(run: dict) -> str:
+    who = ", ".join(run.get("clients") or []) or "모든 수임처"
+    what = KINDS.get(run.get("kind"), run.get("kind"))
+    if run.get("kind") == "collect":
+        what += "(" + " · ".join({"cards": "신용카드", "basics": "기초정보"}[p] for p in run.get("parts") or PARTS) + ")"
+    return f"{describe_when(run.get('when') or {})} — {what} · {who}"
+
+
+def view(internal, now: datetime | None = None, *, days: int = 60) -> dict:
+    """화면 · 업무 비서가 보는 목록 — 오늘부터 days 일 안 일정과 모든 예약(다음 때 · 마지막 결과)."""
+    now = now or datetime.now()
+    today = now.date()
+    events = events_between(internal, today - timedelta(days=1), today + timedelta(days=days))
+    runs = []
+    for r in load(internal)["runs"]:
+        try:
+            nxt = next_due(r, now)
+            text = describe_run(r)
+        except (KeyError, TypeError, ValueError):
+            continue
+        runs.append({**r, "text": text, "next": nxt.strftime("%Y-%m-%d %H:%M") if nxt else ""})
+    for e in events:
+        e["days"] = (date.fromisoformat(e["date"]) - today).days
+    return {"events": events, "runs": runs}

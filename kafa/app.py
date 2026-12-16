@@ -176,6 +176,8 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
     threading.Thread(target=watchdog, daemon=True).start()
     if update and hasattr(updater, "check"):
         threading.Thread(target=watch_updates, args=(ctx, updater), daemon=True).start()
+    from kafa.screen.scheduler import loop as schedule_loop     # 자동 실행 예약(켜져 있는 동안 30초마다)
+    threading.Thread(target=schedule_loop, args=(ctx,), daemon=True).start()
     if window:
         threading.Timer(0.3, lambda: log.info("창: %s", opener(url))).start()
     if ready is not None:

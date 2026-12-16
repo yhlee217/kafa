@@ -1,0 +1,213 @@
+"""업무 비서 · 일정 · 자동 실행 예약 — 합성 자료만. CLI(Claude Code)는 부르지 않는다(runner 로 바꿔 끼운다)."""
+from __future__ import annotations
+
+import io
+import json
+import runpy
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from kafa import assistant, schedule
+from kafa.assistant_mcp import Server, serve
+
+MAKE_DEMO = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools" / "make_demo.py"))["make_demo"]
+
+
+@pytest.fixture
+def ctx(tmp_path):
+    from kafa.screen.server import Ctx
+    base = tmp_path / "kafa"
+    MAKE_DEMO(base)
+    return Ctx(base=base)
+
+
+def _internal(ctx):
+    return ctx.base / "_내부"
+
+
+# ── 이름 가리기 ──
+
+def test_names_mask_clients_vendors_numbers_but_keep_dates():
+    n = assistant.Names(["가나상사", "(주)다온인쇄"], ["가상식당"])
+    out = n.out("2026-12-18 10:00 가나상사 · 다온인쇄 미팅, 가상식당 결제, 사업자 123-45-67890, 카드 1234-5678-9012-3456, 기간 2026-12")
+    assert "가나상사" not in out and "다온인쇄" not in out and "가상식당" not in out
+    assert "123-45" not in out and "9012" not in out
+    assert "2026-12-18 10:00" in out and "2026-12" in out
+    assert n.back(out).startswith("2026-12-18 10:00 가나상사")
+    assert n.back("수임처12") == "수임처12"                       # 모르는 번호는 그대로
+
+
+# ── 일정 · 예약 ──
+
+def test_events_add_move_remove(ctx):
+    i = _internal(ctx)
+    ev = schedule.add_event(i, date_="2026-12-18", time_="9:30", title="  가나상사  미팅 ", client="가나상사")
+    assert ev["time"] == "09:30" and ev["title"] == "가나상사 미팅"
+    schedule.move_event(i, ev["id"], date_="2026-12-21", time_="14:00")
+    got = schedule.events_between(i, date(2026, 12, 1), date(2026, 12, 31))
+    assert [(e["date"], e["time"]) for e in got] == [("2026-12-21", "14:00")]
+    schedule.remove_event(i, ev["id"])
+    assert schedule.load(i)["events"] == []
+    with pytest.raises(schedule.ScheduleError):
+        schedule.add_event(i, date_="12월 18일", title="x")
+
+
+def test_monthly_run_due_once_per_month_and_catch_up(ctx):
+    i = _internal(ctx)
+    run = schedule.add_run(i, kind="prepare", when={"repeat": "monthly", "day": 16, "time": "09:00"},
+                           now=datetime(2026, 12, 1, 8, 0))
+    assert schedule.due_runs(i, datetime(2026, 12, 16, 8, 59)) == []
+    due = schedule.due_runs(i, datetime(2026, 12, 16, 9, 0))
+    assert len(due) == 1 and due[0][1] == datetime(2026, 12, 16, 9, 0) and not due[0][2]
+    schedule.update_run(i, run["id"], last_due="2026-12-16 09:00")
+    assert schedule.due_runs(i, datetime(2026, 12, 20)) == []
+    # 프로그램이 꺼져 있다가 1월 17일에 켜짐 — 1월 16일 것을 따라잡는다
+    assert schedule.due_runs(i, datetime(2027, 1, 17, 8))[0][1] == datetime(2027, 1, 16, 9, 0)
+    # 너무 오래 꺼져 있었으면 건너뛴 것으로(stale)
+    assert schedule.due_runs(i, datetime(2027, 1, 30))[0][2] is True
+    assert schedule.next_due(schedule.load(i)["runs"][0], datetime(2026, 12, 20)) == datetime(2027, 1, 16, 9, 0)
+
+
+def test_run_created_after_this_months_time_waits_for_next_month(ctx):
+    i = _internal(ctx)
+    schedule.add_run(i, kind="prepare", when={"repeat": "monthly", "day": 16, "time": "09:00"},
+                     now=datetime(2026, 12, 16, 10, 0))
+    assert schedule.due_runs(i, datetime(2026, 12, 16, 10, 1)) == []
+
+
+def test_once_run_rejects_past_and_validates(ctx):
+    i = _internal(ctx)
+    with pytest.raises(schedule.ScheduleError):
+        schedule.add_run(i, kind="prepare", when={"repeat": "once", "date": "2020-01-01", "time": "09:00"})
+    with pytest.raises(schedule.ScheduleError):
+        schedule.add_run(i, kind="delete_all", when={"repeat": "monthly", "day": 1, "time": "09:00"})
+    with pytest.raises(schedule.ScheduleError):
+        schedule.add_run(i, kind="prepare", when={"repeat": "monthly", "day": 40, "time": "09:00"})
+
+
+def test_scheduler_runs_prepare_and_holds_collect_when_window_closed(ctx):
+    from kafa.screen import scheduler
+    i = _internal(ctx)
+    schedule.add_run(i, kind="prepare", when={"repeat": "monthly", "day": 16, "time": "09:00"}, now=datetime(2026, 12, 1))
+    schedule.add_run(i, kind="collect", when={"repeat": "monthly", "day": 16, "time": "09:00"}, now=datetime(2026, 12, 1))
+    done = scheduler.tick(ctx, datetime(2026, 12, 16, 9, 1))
+    assert len(done) == 1 and "파일" in done[0]                     # 처리하기만 돌았다
+    runs = {r["kind"]: r for r in schedule.load(i)["runs"]}
+    assert runs["prepare"]["last_due"] == "2026-12-16 09:00" and runs["prepare"]["last_result"]
+    assert runs["collect"]["pending"] == "2026-12-16 09:00"         # 창이 닫혀 있어 기다린다(홈 '지금 하기')
+    assert scheduler.tick(ctx, datetime(2026, 12, 16, 9, 2)) == []  # 같은 때를 두 번 하지 않는다
+    assert (ctx.base / "3_전표검토" / "전표검토.xlsx").exists()
+
+
+def test_scheduler_waits_when_another_job_holds_the_lock(ctx):
+    from kafa.screen import scheduler
+    i = _internal(ctx)
+    schedule.add_run(i, kind="prepare", when={"repeat": "monthly", "day": 16, "time": "09:00"}, now=datetime(2026, 12, 1))
+    ctx.lock.acquire()
+    try:
+        assert scheduler.tick(ctx, datetime(2026, 12, 16, 9, 1)) == []
+    finally:
+        ctx.lock.release()
+    assert schedule.load(i)["runs"][0]["pending"] == "2026-12-16 09:00"
+    assert len(scheduler.tick(ctx, datetime(2026, 12, 16, 9, 2))) == 1
+
+
+# ── MCP 서버(CLI 가 부르는 도구) ──
+
+def _mcp(ctx, tmp_path, clients=("가나상사", "다온인쇄")):
+    d = tmp_path / "ask"
+    d.mkdir()
+    (d / "names.json").write_text(json.dumps({"clients": list(clients), "vendors": []}), encoding="utf-8")
+    return Server(ctx=ctx, ask_dir=d, ask_id="a1"), d
+
+
+def test_mcp_protocol_lists_tools_and_masks_results(ctx, tmp_path):
+    srv, d = _mcp(ctx, tmp_path)
+    schedule.add_event(_internal(ctx), date_=(date.today() + timedelta(days=1)).isoformat(), title="가나상사 대표 미팅",
+                       client="가나상사")
+    lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+             {"jsonrpc": "2.0", "method": "notifications/initialized"},
+             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_schedule", "arguments": {}}}]
+    out = io.StringIO()
+    serve(io.StringIO("\n".join(json.dumps(x) for x in lines) + "\n"), out, srv)
+    replies = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert [r["id"] for r in replies] == [1, 2, 3]                  # 알림에는 답하지 않는다
+    assert replies[0]["result"]["protocolVersion"] == "2025-06-18"
+    names = {t["name"] for t in replies[1]["result"]["tools"]}
+    assert {"list_schedule", "office_status", "voucher_stats", "propose_add_event", "propose_add_run"} <= names
+    text = replies[2]["result"]["content"][0]["text"]
+    assert "가나상사" not in text and "수임처1 대표 미팅" in text
+
+
+def test_mcp_proposal_is_written_not_applied(ctx, tmp_path):
+    srv, d = _mcp(ctx, tmp_path)
+    r = srv.call("propose_add_event", {"date": "2027-01-05", "time": "15:00", "title": "수임처2 부가세 상담", "client": "수임처2"})
+    assert not r.get("isError")
+    assert schedule.load(_internal(ctx))["events"] == []             # 아직 넣지 않았다
+    p = json.loads((d / "a1.jsonl").read_text(encoding="utf-8"))
+    assert p["args"]["client"] == "다온인쇄" and "다온인쇄 부가세 상담" in p["text"]
+    bad = srv.call("propose_add_run", {"kind": "prepare", "repeat": "once", "date": "2020-01-01", "time": "09:00"})
+    assert bad["isError"] and "지난" in bad["content"][0]["text"]
+
+
+def test_voucher_stats_and_status_have_no_vendor_names(ctx, tmp_path):
+    from kafa.desk import prepare
+    prepare(ctx.base)
+    srv, _ = _mcp(ctx, tmp_path)
+    r = srv.call("office_status", {})
+    assert not r.get("isError") and "가나상사" not in r["content"][0]["text"]
+
+
+# ── 묻기(CLI 대신 runner) ──
+
+def test_ask_masks_prompt_restores_names_and_collects_proposals(ctx, tmp_path):
+    seen = {}
+
+    def runner(system, prompt, names, ask_id):
+        seen["prompt"], seen["system"] = prompt, system
+        srv = Server(ctx=ctx, ask_dir=assistant._work_dir(ctx), ask_id=ask_id)
+        srv.names = names
+        srv.call("propose_add_event", {"date": "2027-01-05", "time": "15:00", "title": "수임처1 미팅", "client": "수임처1"})
+        return {"result": "2027-01-05 15:00 수임처1 미팅을 넣을까요?\n출처: 부가가치세법 https://www.law.go.kr/x\n"
+                          "출처: 다른곳 https://example.com/y", "is_error": False}
+    conv = assistant.Conversation()
+    r = assistant.ask(ctx, conv, "가나상사 1월 5일 3시 미팅 잡아줘 123-45-67890", runner=runner)
+    assert "가나상사" not in seen["prompt"] and "123-45-67890" not in seen["prompt"] and "수임처1" in seen["prompt"]
+    assert "law.go.kr" in seen["system"]
+    assert r["text"].startswith("2027-01-05 15:00 가나상사 미팅") and "출처" not in r["text"]
+    assert [s["url"] for s in r["sources"]] == ["https://www.law.go.kr/x"]   # 허용 사이트만
+    assert len(r["proposals"]) == 1
+    assistant.confirm(ctx, conv, r["proposals"][0]["id"])
+    evs = schedule.load(_internal(ctx))["events"]
+    assert [(e["date"], e["time"], e["title"], e["client"]) for e in evs] == [("2027-01-05", "15:00", "가나상사 미팅", "가나상사")]
+    assert assistant.confirm(ctx, conv, r["proposals"][0]["id"])["already"]       # 두 번 눌러도 한 번만
+
+
+def test_missing_cli_says_how_to_fix(ctx, monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda *_a, **_k: None)
+    with pytest.raises(assistant.AssistantError, match="Claude Code"):
+        assistant.ask(ctx, assistant.Conversation(), "안녕")
+
+
+def test_cli_args_restrict_tools(ctx, monkeypatch):
+    """CLI 는 웹 검색 · 웹 읽기(허용 사이트) · kafa 도구만, 허락 묻기 없이(dontAsk) — 파일 · 명령 도구는 없다."""
+    import subprocess
+    got = {}
+
+    def fake_run(args, **kw):
+        got["args"], got["kw"] = args, kw
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"result": "네", "is_error": False}), stderr="")
+    monkeypatch.setattr(assistant, "find_cli", lambda cfg: "claude")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    r = assistant.ask(ctx, assistant.Conversation(), "안녕")
+    a = got["args"]
+    assert r["text"] == "네"
+    assert a[a.index("--tools") + 1] == "WebSearch,WebFetch"
+    assert a[a.index("--permission-mode") + 1] == "dontAsk"
+    assert "--strict-mcp-config" in a and "WebFetch(domain:law.go.kr)" in a and "mcp__kafa" in a
+    assert got["kw"]["input"].endswith("지금 질문: 안녕")
+    mcp = json.loads((assistant._work_dir(ctx) / "mcp.json").read_text(encoding="utf-8"))
+    assert mcp["mcpServers"]["kafa"]["args"] == ["-m", "kafa.assistant_mcp"]

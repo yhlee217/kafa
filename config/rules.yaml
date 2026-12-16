@@ -201,6 +201,19 @@ recommend:
     chunk: 60                      # 한 번에 묻는 질문 수(답이 잘리지 않게)
     max_tokens: 16000
 
+# 업무 비서(kafa/assistant.py, decisions 2026-12-16) — 홈 오른쪽 칸. 일정 · 자동 실행 예약 · 우리 자료 집계 · 세무 질문.
+# 이 PC 의 Claude Code CLI(구독 로그인)가 답한다 — API 키 · 요금 없음(사용자 결정). 보내는 글은 수임처 이름 → '수임처N',
+# 거래처 → (상호), 번호 덩어리 → # 로 가린다. 일정 · 예약을 바꾸는 일은 제안만 — 담당자가 화면에서 눌러야 적용된다.
+assistant:
+  enabled: true
+  cli: ""                          # claude 실행 파일 경로 — 비우면 PATH 에서 찾는다(Windows 는 claude.cmd · claude.exe)
+  model: ""                        # 비우면 Claude Code 에 설정된 기본 모델. 바꾸려면 opus · sonnet 같은 별칭
+  effort: ""                       # 비우면 기본. low · medium · high
+  timeout: 240                     # 초 — 세법 질문은 웹 검색으로 오래 걸릴 수 있다
+  web_search:
+    enabled: true
+    allowed_domains: [law.go.kr, nts.go.kr]    # 국가법령정보센터 · 국세청만(웹 읽기도 이 사이트만 허락)
+
 # Phase 4 검토 리포트
 report:
   vat_rate_tol: 0.01               # 표준 부가율 10% 대비 허용 편차(절대). 초과 시 이상

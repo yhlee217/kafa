@@ -458,7 +458,7 @@ def test_typing_a_code_and_enter_fills_the_name_and_moves_down(screen):
 
 
 def test_home_todo_list_and_progress_board(screen):
-    """홈(2026-12-14 개편): 먼저 할 것 · 한꺼번에 할 일 · 다가오는 신고, 아래 수임처 보드(단계별 칸 · 카드마다 다음 할 일).
+    """홈(2026-12-14 개편): 먼저 할 것 · 한꺼번에 할 일 · 다가오는 신고(오른쪽 업무 비서 칸), 아래 수임처 보드(단계별 칸 · 카드마다 다음 할 일).
     '수임처별로 보기'는 그대로 진행표."""
     _prepare(screen)
     _open(screen, "home")
@@ -467,7 +467,7 @@ def test_home_todo_list_and_progress_board(screen):
     p.locator("#vh select.pick-sel").select_option("2026-11")                 # 가짜 자료의 달
     _settled(screen)
     expect(p.locator(".todo-card")).to_contain_text("부가세")                    # 다음 부가세 신고 준비
-    expect(p.locator(".todo-side", has_text="다가오는 신고")).to_contain_text("원천세")
+    expect(p.locator("aside.asst .asst-list")).to_contain_text("원천세")              # 다가오는 신고는 업무 비서 칸 목록에
     expect(p.locator(".batch", has_text="간편결제")).to_contain_text("1건")       # 한꺼번에 할 일 — 수임처에 물어볼 것
     review = p.locator(".bcol[data-col=review]")
     expect(review.locator(".bcard[data-client='가나상사']")).to_contain_text("계정 없음")
@@ -1011,7 +1011,7 @@ def test_personal_card_from_intake(screen, tmp_path):
 
 
 def test_clients_cleanup_marks_and_filters(screen):
-    """수임처 관리 — 해지한 곳은 '신고 ~까지', 같은 대표 · 지점은 '묶음 N곳', 칩으로 거른다."""
+    """수임처 관리 — 해지한 곳은 '신고 ~까지', 같은 대표 · 지점은 '사업장 N곳', 칩으로 거르면 대표 칸이 수임처 앞에."""
     from kafa import client_info as ci
     from kafa.screen import actions as a
     from kafa.screen.server import Ctx
@@ -1019,18 +1019,39 @@ def test_clients_cleanup_marks_and_filters(screen):
     for n in ("가상식당 1호점", "가상식당 2호점"):
         a.client_save(ctx, n, {}, new=True)
     ci.save("다라식당", {"engaged": "해지", "terminated_on": "2026-08-20"})
+    ci.save("가상식당 1호점", {"ceo": "홍길동"})
     p = screen.page
     _open(screen, "clients")
-    expect(p.locator("tr", has_text="가상식당 1호점")).to_contain_text("묶음 2곳")
+    expect(p.locator("tr", has_text="가상식당 1호점")).to_contain_text("사업장 2곳")
     expect(p.locator("tr", has_text="다라식당")).to_contain_text("해지")
-    p.locator("button.chip", has_text="같은 대표 묶음").click()
+    p.locator("button.chip", has_text="동일 대표 사업장").click()
     expect(p.locator("tbody")).not_to_contain_text("다라식당")
     expect(p.locator("tbody")).to_contain_text("가상식당 2호점")
+    expect(p.locator("thead th").nth(1)).to_have_text("대표")              # 대표 칸이 수임처 앞에
+    expect(p.locator("tbody tr", has_text="가상식당 2호점").locator("td").nth(1)).to_have_text("홍길동")
     p.locator("button.chip", has_text="해지 · 폐업").click()
     expect(p.locator("tbody")).to_contain_text("다라식당")
     expect(p.locator("tbody")).not_to_contain_text("가상식당")
     p.locator("tbody tr", has_text="다라식당").locator("td.vend").click()
     expect(p.locator("#vh")).to_contain_text("까지는 신고해 줘야 합니다")
+
+
+def test_clients_list_scrolls_inside(screen):
+    """수임처가 많으면 목록 표가 안에서 스크롤된다(2026-12-16: 표가 잘린 채 스크롤이 안 됐다) — 찾기 칸은 위에 남는다."""
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    ctx = Ctx(base=screen.base)
+    for i in range(60):
+        a.client_save(ctx, f"가상상회{i:02d}", {}, new=True)
+    p = screen.page
+    _open(screen, "clients")
+    box = p.locator(".card.list .scroll")
+    expect(p.locator("tbody")).to_contain_text("가상상회59")
+    assert box.evaluate("e => e.scrollHeight > e.clientHeight + 50")
+    box.evaluate("e => { e.scrollTop = e.scrollHeight; }")
+    p.locator("tbody tr", has_text="가상상회59").scroll_into_view_if_needed()
+    expect(p.locator("tbody tr", has_text="가상상회59")).to_be_in_viewport()
+    expect(p.locator("input[type=search]")).to_be_in_viewport()
 
 
 def test_one_client_is_processed_and_uploaded_alone(screen):
@@ -1064,10 +1085,14 @@ def test_one_client_is_processed_and_uploaded_alone(screen):
 
 
 def test_upcoming_deadlines_open_as_a_calendar(screen):
-    """홈의 '다가오는 신고'를 누르면 달력 — 앞 · 뒤 달로 넘긴다."""
+    """업무 비서 칸의 달력 그림 단추 → 달력(신고 기한 · 사무실 일정) — 앞 · 뒤 달로 넘긴다."""
+    from kafa import schedule
+    from datetime import date
+    schedule.add_event(screen.base / "_내부", date_=date.today().isoformat(), time_="10:00", title="가상 미팅")
     p = screen.page
     _open(screen, "home")
-    p.locator(".dl-card").click()
+    p.locator("aside.asst").get_by_role("button", name="달력으로 보기").click()
+    expect(p.locator(".veil.cal-veil .cal-d.today")).to_contain_text("10:00 가상 미팅")
     box = p.locator(".veil.cal-veil")
     expect(box.locator(".cal .cal-d.today")).to_have_count(1)
     title = box.locator("h2").inner_text()
@@ -1101,14 +1126,19 @@ def test_registered_card_rows_are_looked_up_after_processing(screen, monkeypatch
 
 
 def test_trash_lists_deleted_files_and_restores_them(screen):
-    """위 띠 '휴지통' — 지운 파일이 보이고 '되살리기'로 원래 자리로."""
+    """관리 › 휴지통(빨간 탭) — 지운 파일이 보이고 '되살리기'로 원래 자리로. 위 띠의 글자 크기 · 관리는 그림 단추."""
     p = screen.page
     _open(screen, "home")
     p.evaluate("api('/api/remove-file', { client: '가나상사', filename: '11월.xlsx' })")
     p.wait_for_timeout(300)
     assert not (screen.base / "1_받은자료" / "가나상사" / "11월.xlsx").exists()
-    p.locator("#nav").get_by_role("button", name="휴지통").click()
+    assert p.locator("#nav").get_by_role("button", name="휴지통").count() == 0      # 위 띠에는 없다
+    expect(p.locator("#nav").get_by_role("button", name="글자 크기")).to_have_text("")
+    p.locator("#nav").get_by_role("button", name="관리").click()
     _settled(screen)
+    p.locator("#subnav").get_by_role("button", name="휴지통").click()
+    _settled(screen)
+    expect(p.locator("#nav .crumb")).to_contain_text("관리")
     expect(p.locator("#vh h1")).to_have_text("휴지통")
     row = p.locator("tbody tr", has_text="11월.xlsx")
     expect(row).to_contain_text("가나상사")
@@ -1269,3 +1299,82 @@ def test_app_is_fixed_to_the_window_and_board_columns_scroll_inside(screen):
         _go(screen, route)
         assert p.evaluate("document.documentElement.scrollHeight") <= p.evaluate("innerHeight") + 2
         expect(p.locator("#nav")).to_be_in_viewport()
+
+
+def test_home_assistant_panel_asks_confirms_and_lists(screen):
+    """홈 오른쪽 업무 비서 — 위 목록(일정 · 신고 · 예약)과 대화가 한 칸. 제안은 '넣기'를 눌러야 들어가고 목록에 바로 보인다.
+    CLI 대신 runner 를 끼운다 — 보낸 글에 수임처 이름이 없어야 한다."""
+    from kafa.assistant_mcp import Server
+    seen = {}
+
+    def runner(system, prompt, names, ask_id):
+        from kafa import assistant
+        seen["prompt"] = prompt
+        srv = Server(ctx=screen.ctx, ask_dir=assistant._work_dir(screen.ctx), ask_id=ask_id)
+        srv.names = names
+        srv.call("propose_add_event", {"date": "2099-01-05", "time": "15:00", "title": "수임처1 대표 미팅", "client": "수임처1"})
+        return {"result": "2099-01-05 15:00 수임처1 대표 미팅을 넣을까요?", "is_error": False}
+    screen.ctx.assistant_runner = runner
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    expect(panel).to_contain_text("다가오는 일정 · 신고 · 예약")
+    expect(panel.get_by_role("button", name="달력으로 보기")).to_be_visible()
+    panel.locator("textarea").fill("가나상사 대표 미팅 잡아줘")
+    panel.get_by_role("button", name="보내기").click()
+    expect(panel.locator(".asst-log")).to_contain_text("가나상사 대표 미팅을 넣을까요?")
+    assert "가나상사" not in seen["prompt"]
+    panel.locator(".prop").get_by_role("button", name="넣기").click()
+    expect(panel.locator(".prop")).to_contain_text("일정을 넣었습니다")
+    from kafa import schedule
+    assert [e["title"] for e in schedule.load(screen.base / "_내부")["events"]] == ["가나상사 대표 미팅"]
+    # 직접 넣기 — 자동 실행 예약
+    panel.get_by_role("button", name="직접 넣기").click()
+    p.locator(".veil").get_by_role("button", name="자동 실행 예약").click()
+    p.locator(".veil").get_by_role("button", name="넣기", exact=True).click()
+    expect(panel.locator(".asst-list")).to_contain_text("매달 16일 09:00 — 처리하기 · 모든 수임처")
+    # 달력에 사무실 일정도
+    panel.get_by_role("button", name="달력으로 보기").click()
+    expect(p.locator(".veil h2")).to_contain_text("신고 기한 · 일정")
+
+
+def test_wehago_button_asks_twice_before_closing_a_plain_browser(screen):
+    """위 띠 파란 'Wehago' — 일반 브라우저에 위하고가 켜져 있으면 ① 알림(진행 · 취소) ② 닫힘 경고(닫고 진행 · 취소) 뒤에만 닫고 연다."""
+    class Page:
+        url = "https://www.wehago.com/#/main"
+
+        def is_closed(self):
+            return False
+
+        def bring_to_front(self):
+            pass
+
+    class Session:
+        def __call__(self):
+            return self
+
+        def __enter__(self):
+            return Page()
+
+        def __exit__(self, *exc):
+            return False
+    closed = []
+    screen.ctx.collect_session = Session()
+    screen.ctx.plain_wehago = (lambda: [] if closed else [(7, "WEHAGO")], lambda hs: closed.extend(hs) or len(hs))
+    p = screen.page
+    _open(screen, "home")
+    btn = p.locator("#nav").get_by_role("button", name="Wehago")
+    assert "btn-wehago" in btn.get_attribute("class")
+    btn.click()
+    expect(p.locator(".veil h2")).to_have_text("위하고가 일반 브라우저로 켜져 있습니다")
+    p.locator(".veil").get_by_role("button", name="취소").click()          # 취소하면 아무것도 닫지 않는다
+    assert not closed
+    btn.click()
+    p.locator(".veil").get_by_role("button", name="진행").click()
+    expect(p.locator(".veil h2")).to_have_text("지금 브라우저가 닫힙니다")
+    p.locator(".veil").get_by_role("button", name="닫고 진행").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("위하고 창을 엽니다")
+    assert closed == [7]
+    btn.click()                                                            # 이미 떠 있으면 앞으로만
+    expect(p.locator("#banner-wrap")).to_contain_text("켜져 있는 위하고 창을 앞으로")
+    screen.ctx.wehago.close()

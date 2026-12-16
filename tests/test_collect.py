@@ -605,3 +605,99 @@ def test_window_opens_with_the_sandbox_and_falls_back_without_it(monkeypatch, tm
         pass
     assert calls == [("msedge", True), (None, True), ("msedge", None)]   # Edge · 샌드박스 → … → Edge 샌드박스 없이
     assert collect.browser_options(collect._cfg())["sandbox"] is True
+
+
+class CountingSession(Session):
+    """창을 몇 번 열었는지 센다 — 켜져 있는 위하고 창을 이어서 쓰는지 본다."""
+    def __init__(self, page):
+        super().__init__(page)
+        self.opened = 0
+        self.closed = 0
+
+    def __enter__(self):
+        self.opened += 1
+        return self.page
+
+    def __exit__(self, *exc):
+        self.closed += 1
+        return False
+
+
+def _until(cond, n=400):
+    for _ in range(n):
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_collect_reuses_the_open_wehago_window_and_leaves_it_open(tmp_path, monkeypatch):
+    """위 띠 'Wehago' 로 연 창이 떠 있으면 자동 받기는 그 창에서 — 새 창을 열지 않고, 끝나도 닫지 않는다(2026-12-16 사용자)."""
+    monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
+    monkeypatch.setattr("kafa.fetch.basics_script.run_basics", fake_basics)
+    monkeypatch.setattr("kafa.fetch.card_script.run_card", lambda *_a, **_k: None)
+    ctx = _ctx(tmp_path)
+    sess = CountingSession(FakeWehago())
+    ctx.collect_session = sess
+    ctx.plain_wehago = (lambda: [], lambda hs: 0)
+    assert a.wehago_open(ctx) == {"ok": True}
+    assert _until(lambda: sess.opened == 1)
+    r = a.collect_start(ctx)
+    assert r["reused"] is True
+    _wait(ctx)
+    assert a.collect_state(ctx)["clients"][0]["status"] == collect.DONE
+    assert sess.opened == 1 and ctx.wehago.alive                       # 같은 창 · 그대로 열려 있다
+    assert a.wehago_open(ctx)["already"]
+    ctx.wehago.close()
+    assert _until(lambda: sess.closed == 1)
+
+
+def test_collect_opens_its_own_window_and_closes_it_after(tmp_path, monkeypatch):
+    monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
+    monkeypatch.setattr("kafa.fetch.basics_script.run_basics", fake_basics)
+    monkeypatch.setattr("kafa.fetch.card_script.run_card", lambda *_a, **_k: None)
+    ctx = _ctx(tmp_path)
+    sess = CountingSession(FakeWehago())
+    ctx.collect_session = sess
+    ctx.plain_wehago = (lambda: [], lambda hs: 0)
+    assert a.collect_start(ctx)["reused"] is False
+    _wait(ctx)
+    assert _until(lambda: sess.closed == 1) and not ctx.wehago.alive
+
+
+def test_plain_browser_wehago_asks_first_and_closes_only_when_forced(tmp_path, monkeypatch):
+    """일반 브라우저에 위하고가 켜져 있으면 먼저 묻고(plain), force 일 때만 그 창을 닫고 연다."""
+    monkeypatch.setattr(collect, "_cfg", lambda *_a: _fast_cfg())
+    monkeypatch.setattr("kafa.fetch.basics_script.run_basics", fake_basics)
+    monkeypatch.setattr("kafa.fetch.card_script.run_card", lambda *_a, **_k: None)
+    ctx = _ctx(tmp_path)
+    sess = CountingSession(FakeWehago())
+    ctx.collect_session = sess
+    closed = []
+    ctx.plain_wehago = (lambda: [(11, "WEHAGO - 위하고")], lambda hs: closed.extend(hs) or len(hs))
+    r = a.collect_start(ctx)
+    assert r == {"ok": False, "plain": 1, "message": r["message"]} and not closed
+    assert ctx.collect_job is None and sess.opened == 0                 # 묻기 전에는 아무것도 하지 않는다
+    assert a.wehago_open(ctx)["plain"] == 1
+    r = a.collect_start(ctx, force=True)
+    assert r["ok"] and closed == [11]
+    _wait(ctx)
+    assert sess.opened == 1
+
+
+def test_scheduled_collect_never_closes_a_plain_browser(tmp_path, monkeypatch):
+    """예약된 자동 받기는 사람 없이 일반 브라우저를 닫지 않는다 — 기다리는 예약으로 남긴다."""
+    from datetime import datetime
+
+    from kafa import schedule
+    from kafa.screen import scheduler
+    ctx = _ctx(tmp_path)
+    ctx.collect_session = CountingSession(FakeWehago())
+    closed = []
+    ctx.plain_wehago = (lambda: [(11, "WEHAGO")], lambda hs: closed.extend(hs) or len(hs))
+    ctx.last_ping = time.time()                                        # 창이 열려 있다
+    schedule.add_run(ctx.base / "_내부", kind="collect", when={"repeat": "monthly", "day": 16, "time": "09:00"},
+                     now=datetime(2026, 12, 1))
+    assert scheduler.tick(ctx, datetime(2026, 12, 16, 9, 1)) == []
+    run = schedule.load(ctx.base / "_내부")["runs"][0]
+    assert run["pending"] == "2026-12-16 09:00" and "일반 브라우저" in run["last_result"] and not closed

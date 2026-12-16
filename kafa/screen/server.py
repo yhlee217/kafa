@@ -58,6 +58,10 @@ class Ctx:
     code_version: dict = None          # 이 프로그램이 켜질 때의 코드 버전 — 디스크의 코드가 바뀌면(git pull) 다시 시작하라고 알린다
     collect_job: object = None         # 위하고 자동 받기 · 화면 기록(kafa/collect.py CollectJob · RecordJob)
     collect_session: object = None     # 테스트에서 위하고 창 대신 끼운다
+    wehago: object = None              # kafa 가 연 위하고 창(kafa/collect.py WehagoWindow) — 'Wehago' 단추 · 자동 받기 · 기록이 함께
+    plain_wehago: object = None        # 시험에서 일반 브라우저 위하고 창 찾기 · 닫기 대신((찾기, 닫기) 한 쌍)
+    assistant: object = None           # 업무 비서 대화(kafa/assistant.py Conversation — 메모리에만)
+    assistant_runner: object = None    # 시험에서 Claude Code CLI 대신 끼운다(system, prompt, names, ask_id → CLI json)
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()
@@ -373,6 +377,7 @@ def _page() -> bytes:
 
 def _get_routes(ctx: Ctx, query: dict):
     from kafa.screen import actions as a
+    from kafa.screen import assistant_actions as asst
     q = {k: v[0] for k, v in query.items()}
     return {"/api/state": lambda: sheet_state(ctx),
             "/api/overview": lambda: a.overview(ctx),
@@ -398,11 +403,13 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/pg-sites": lambda: a.pg_sites(ctx),
             "/api/pg-one": lambda: a.pg_one_state(ctx),
             "/api/cards": lambda: a.cards_of(ctx, q.get("client", "")),
-            "/api/collect": lambda: a.collect_state(ctx)}
+            "/api/collect": lambda: a.collect_state(ctx),
+            "/api/assistant": lambda: asst.state(ctx)}
 
 
 def _post_routes(ctx: Ctx, body: dict):
     from kafa.screen import actions as a
+    from kafa.screen import assistant_actions as asst
     heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
              "/api/prepare": lambda: run_prepare(ctx, client=body.get("client", "")),
              "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", "")),
@@ -468,12 +475,23 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/card-add-many": lambda: a.card_add_many(ctx, body.get("client", ""), body.get("text", "")),
              "/api/card-import": lambda: a.card_import(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", "")),
              "/api/basics-import": lambda: a.basics_import(ctx, body.get("client", ""), body.get("files") or []),
-             "/api/collect-start": lambda: a.collect_start(ctx, body.get("clients"), body.get("parts"), body.get("month", "")),
-             "/api/collect-record": lambda: a.collect_record(ctx, body.get("client", "")),
+             "/api/collect-start": lambda: a.collect_start(ctx, body.get("clients"), body.get("parts"), body.get("month", ""),
+                                                           force=bool(body.get("force"))),
+             "/api/collect-record": lambda: a.collect_record(ctx, body.get("client", ""), force=bool(body.get("force"))),
+             "/api/wehago-open": lambda: a.wehago_open(ctx, force=bool(body.get("force"))),
              "/api/collect-stop": lambda: a.collect_stop(ctx),
              "/api/card-add": lambda: a.card_add(ctx, body.get("client", ""), body.get("number", ""),
                                                  body.get("label", "")),
-             "/api/card-remove": lambda: a.card_remove(ctx, body.get("client", ""), body.get("index", -1))}
+             "/api/card-remove": lambda: a.card_remove(ctx, body.get("client", ""), body.get("index", -1)),
+             # 업무 비서 — 묻기는 AI 를 기다리는 동안 다른 작업을 막지 않게 가벼운 쪽(대화마다 따로 잠금)
+             "/api/assistant-ask": lambda: asst.ask(ctx, body.get("text", "")),
+             "/api/assistant-confirm": lambda: asst.confirm(ctx, body.get("id", ""), body.get("ok", True) is not False),
+             "/api/assistant-reset": lambda: asst.reset(ctx),
+             "/api/schedule-add-event": lambda: asst.add_event(ctx, body.get("fields") or {}),
+             "/api/schedule-add-run": lambda: asst.add_run(ctx, body.get("fields") or {}),
+             "/api/schedule-remove": lambda: asst.remove(ctx, body.get("kind", ""), body.get("id", "")),
+             "/api/schedule-toggle": lambda: asst.toggle_run(ctx, body.get("id", ""), bool(body.get("enabled"))),
+             "/api/schedule-run-now": lambda: asst.run_now(ctx, body.get("id", ""))}
     return heavy, light
 
 
@@ -586,9 +604,11 @@ def _fail(ctx: Ctx, e: Exception) -> dict:
 
 
 def _known(e: Exception) -> bool:
+    from kafa.assistant import AssistantError
     from kafa.desk import DeskError
+    from kafa.schedule import ScheduleError
     from kafa.screen.actions import ActionError
-    return isinstance(e, (ScreenError, DeskError, ActionError))
+    return isinstance(e, (ScreenError, DeskError, ActionError, AssistantError, ScheduleError))
 
 
 def _say(e: Exception) -> str:

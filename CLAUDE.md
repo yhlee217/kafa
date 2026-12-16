@@ -70,7 +70,7 @@ kafa/
   client_basics.py    위하고 기초정보 가져오기 — 회계 › 기초정보 엑셀(거래처등록 일반 · 금융 · 카드, 회사등록, 계정과목)을 수임처마다 한꺼번에.
                       시트마다 알아봄(칸 이름 config/fetch/wehago_basics.yaml + 카드번호 · 사업자번호 값 모양). ~/.kafa/wehago_basics.yaml(0600).
                       카드 → cards.yaml(신용 · 체크 — 대행사 조회가 결제 쪽에 맞는 카드부터), 일반 → 이름 없는 건의 이름, 회사등록 → 기본 정보 빈 칸
-  collect.py          위하고 자동 받기(자료 넣기 화면 버튼) — 사람이 로그인(이메일 인증까지), 프로그램은 수임처마다 '회계'를 열고(cno) 화면 확인 뒤
+  collect.py          위하고 자동 받기(자료 넣기 화면 버튼) — 위하고 창은 WehagoWindow 하나(위 띠 'Wehago' · 자동 받기 · 기록이 함께, 떠 있으면 이어서) — 사람이 로그인(이메일 인증까지), 프로그램은 수임처마다 '회계'를 열고(cno) 화면 확인 뒤
                       fetch/basics_script.py 순서(기초정보관리 › 거래처등록 일반 · 금융 · 카드 우클릭 '엑셀변환' · 계정과목및적요등록 표 읽기,
                       글자는 config/fetch/wehago_basics_flow.yaml)로 받아 6_기초정보/<수임처>/ 에 남기고 등록. 실패하면 가린 화면 구조를
                       _내부/collect_debug 에. 2026-12-14 사용자 결정으로 11-26 의 '자동 수집 안 함'을 바꿈. 다듬기: docs/cowork_collect_tune.md
@@ -86,6 +86,13 @@ kafa/
   ocr.py              스캔 · 사진의 글자 읽기 — 이 PC 안에서만(Windows 내장 Windows.Media.Ocr 를 PowerShell 로, 개발은 tesseract).
                       단어 상자를 같은 높이끼리 한 줄로 다시 묶고 숫자 오독만 고친다. 읽은 건은 관리 칸 '(글자 읽기)' · 전표 검토에 '원본과 맞춰 보세요'
   office.py           사무실 이름(보내는 사람) — ~/.kafa/office.yaml(레포 밖). 수임처에 보내는 글 · 자료요청서에만 쓴다
+  assistant.py        업무 비서(홈 오른쪽 칸) — 이 PC 의 Claude Code CLI(구독, `claude -p`)가 답한다. 도구는 웹 검색 · 웹 읽기
+                      (law.go.kr · nts.go.kr 만)과 assistant_mcp.py(일정 · 예약 보기 · 진행 · 처리 건수 · 바꾸는 일은 '제안'만)뿐.
+                      보내는 글: 수임처 → 수임처N(되돌림), 거래처 → (상호), 번호 → #(날짜 · 시각은 남김). 제안은 화면 단추로만 적용
+  assistant_mcp.py    업무 비서 전용 MCP 서버(stdio, 의존 패키지 없음) — 질문마다 names.json · 제안 파일(_내부/업무비서/)
+  schedule.py         사무실 일정 · 자동 실행 예약(_내부/schedule.json). screen/scheduler.py 가 켜져 있는 동안 30초마다 실행
+                      (처리하기는 사람 없이, 위하고 자동 받기는 창이 열려 있을 때만 — 아니면 홈 '지금 하기'). 7일 안 따라잡기
+  winfocus.py         Windows — 연 탐색기 창을 kafa 창 앞으로(Alt 눌렀다 뗀 것으로 치고 SetForegroundWindow) · 일반 브라우저에 켜진 위하고 창 찾기 · 닫기
   progress.py         홈의 수임처 진행표(그 달 단계 · '위하고 올림' 표시 _내부/progress.json) · 다가오는 신고(config/calendar.yaml)
   run_cli.py          kafa-run — 수집→속성→처리를 한 명령으로(설정은 ~/.kafa/run.json)
   desk.py, desk_cli.py  아버님 PC(Windows)용 kafa-desk — 처리하기(엑셀 전표 검토·AI 질문 파일 2_AI/) /
@@ -97,7 +104,7 @@ kafa/
   app.py              kafa 프로그램 실행기(kafa-app — Windows 에선 콘솔 없는 kafa-app.exe, 바탕화면 'kafa 세무').
                       Edge 앱 창으로 열고, 이미 떠 있으면 창만 다시, 창을 닫으면 스스로 끔. 배치 파일 없음.
                       바탕화면 아이콘은 kafa-desk setup 이 만든다(아이콘 kafa/screen/kafa.ico ← tools/make_icon.py)
-  screen/             프로그램 화면(표준 http.server, 127.0.0.1 전용). 2026-12-14 개편: 위 띠(지금 위치 · 글자 크기 · 휴지통 · 관리 · 위하고 열기) ·
+  screen/             프로그램 화면(표준 http.server, 127.0.0.1 전용). 2026-12-14 개편: 위 띠(지금 위치 · 글자 크기 · 관리 · 파란 Wehago — 휴지통은 관리 탭 안) ·
                       홈(먼저 할 것 · 한꺼번에 할 일 · 수임처 보드 — 카드마다 다음 할 일) · 수임처 작업(그 달 4칸) · 전표 검토(수임처 안에서 한 건씩 /
                       표로 보기, 간편결제 건은 그 자리에서 수임처에 묻기) · 관리 탭(수임처 · 계정과목 · AI · 설정 — 화면에는 '클로드' 대신 'AI', 폴더 2_AI) · 자료 넣기 · 대행사 조회 · 업로드본(actions.py).
                       처리하기 · 업로드본 만들기는 수임처 하나씩도(desk.prepare/finish clients — 다른 수임처 행은 전표 검토에 그대로). 전표 검토 저장소는 그 엑셀(3_전표검토/전표검토.xlsx) 그대로 — 옛 이름 3_답지 는 켜질 때 옮긴다. 글꼴 Pretendard(OFL)는 screen/fonts 에 함께
