@@ -114,7 +114,8 @@ def test_every_screen_draws_without_errors(screen):
         _assert_not_broken(screen, route)
     _go(screen, "client", "S.cSel = '가나상사'")
     _assert_not_broken(screen, "client")
-    expect(screen.page.locator("#vh h1")).to_have_text("가나상사")
+    expect(screen.page.locator(".cl-veil h2")).to_have_text("가나상사")          # 수임처 상세는 모달(수임처 목록 위)
+    assert screen.page.evaluate("S.route") == "clients"
 
 
 def test_prepare_button_opens_the_review(screen):
@@ -233,7 +234,7 @@ def test_missing_folder_and_duplicate_file(screen, tmp_path):
 
     _go(screen, "client", "S.cSel = '다온인쇄'")
     p.locator("section.card", has=p.locator("h3", has_text="처리 전 파일")).locator("input[type=file]").set_input_files(str(again))      # '처리 전 파일'의 파일 넣기
-    expect(p.locator(".veil")).to_contain_text("이미 있는 자료와 겹칩니다")
+    expect(p.locator(".veil").last).to_contain_text("이미 있는 자료와 겹칩니다")
     p.get_by_role("button", name="넣지 않기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("넣지 않았습니다")
     assert len(list(screen.base.joinpath("1_받은자료", "다온인쇄").glob("*.xlsx"))) == 1
@@ -258,7 +259,7 @@ def test_client_account_is_added_and_offered_only_for_that_client(screen):
     p.get_by_role("button", name="계정 추가").click()
     p.get_by_label("계정 이름").fill("촬영비")
     p.get_by_label("계정 코드").fill("810")
-    p.locator(".veil .btn-pri").click()
+    p.locator(".veil").last.locator(".btn-pri").click()
     expect(p.locator("#banner-wrap")).to_contain_text("추가했습니다")
     expect(p.locator("section.card", has_text="직접 추가한 계정")).to_contain_text("810 · (판)촬영비")
     _go(screen, "dapji")
@@ -658,7 +659,7 @@ def test_client_detail_and_pg_screen_register_cards(screen):
     sec = p.locator("section.card", has=p.locator("h3", has_text="사업용 카드"))
     expect(sec).to_contain_text("등록된 카드가 없습니다")
     sec.get_by_role("button", name="카드 등록").click()
-    veil = p.locator(".veil")
+    veil = p.locator(".veil").last                                            # 수임처 상세 모달 위의 카드 창
     veil.get_by_label("카드번호").fill("9410000000001111")
     veil.get_by_label("카드번호").press("Enter")                              # Enter 로도 등록
     expect(veil).to_contain_text("9410-****-****-1111")
@@ -1049,7 +1050,7 @@ def test_clients_cleanup_marks_and_filters(screen):
     expect(p.locator("tbody")).to_contain_text("다라식당")
     expect(p.locator("tbody")).not_to_contain_text("가상식당")
     p.locator("tbody tr", has_text="다라식당").locator("td.vend").click()
-    expect(p.locator("#vh")).to_contain_text("까지는 신고해 줘야 합니다")
+    expect(p.locator(".cl-veil")).to_contain_text("까지는 신고해 줘야 합니다")
 
 
 def test_clients_list_scrolls_inside(screen):
@@ -1189,8 +1190,7 @@ def test_client_detail_imports_wehago_basics(screen, tmp_path):
     _open(screen, "home")
     _go(screen, "client", "S.cSel = '가나상사'")
     p = screen.page
-    expect(p.locator("#vh .crumb")).to_contain_text("상세 정보")              # 상세 화면도 위 한 줄에 지금 위치 · 받는 중 자리
-    expect(p.locator("#vh #vh-pill")).to_have_count(1)
+    expect(p.locator(".cl-veil h2")).to_have_text("가나상사")
     files = []
     for name, rows in (("카드.xlsx", [["코드", "카드번호", "카드사", "구분"], ["99601", "9410000000001111", "가상카드", "체크"]]),
                        ("일반.xlsx", [["코드", "거래처명", "사업자등록번호"], ["00101", "가상문구", "222-22-22227"]])):
@@ -1537,3 +1537,34 @@ def test_put_data_only_for_open_vat_months_and_auto_collect_button(screen):
     p.locator(".steps-w > li").nth(0).get_by_role("button", name="위하고에서 자동 받기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("신용카드 매입을 받아")
     assert sent and sent[0]["clients"] == [c["client"]] and sent[0]["parts"] == ["cards"] and sent[0]["month"] == d["current"]
+
+
+def test_client_detail_opens_as_a_modal_over_the_work_screen(screen):
+    """수임처 작업 › 처리 기준 '상세 정보' — 화면을 옮기지 않고 모달로, 닫으면 보던 화면 그대로(2026-12-16 사용자:
+    누르면 한 번 제자리로 돌아오는 것처럼 보였다). 고친 게 있으면 닫을 때 보던 화면도 새로. 자료 넣기에는 Wehago 단추가 없다."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "work", "S.cSel = '가나상사'")
+    p = screen.page
+    p.locator("section.card", has=p.locator("h3", has_text="처리 기준")).get_by_role("button", name="상세 정보").click()
+    modal = p.locator(".cl-veil")
+    expect(modal.locator("h2")).to_have_text("가나상사")
+    assert p.evaluate("S.route") == "work" and p.evaluate("location.hash") == "#work"
+    expect(p.locator("#vh h1")).to_have_text("가나상사")                       # 뒤의 화면은 그대로
+    p.keyboard.press("Escape")                                                # Esc 로 닫힘
+    expect(modal).to_have_count(0)
+    p.locator("#vh").get_by_role("button", name="상세 정보").click()          # 위 한 줄의 '상세 정보'도 같은 모달
+    expect(modal.locator("h2")).to_have_text("가나상사")
+    modal.locator("section.card", has=p.locator("h3", has_text="처리 기준")).get_by_role("button", name="수정").click()
+    dlg = p.locator(".veil").last
+    dlg.get_by_role("button", name="없음").first.click()
+    dlg.locator(".btn-pri").click()
+    expect(p.locator(".veil")).to_have_count(1)
+    expect(modal.locator("section.card", has=p.locator("h3", has_text="처리 기준"))).to_contain_text("없음")   # 모달 안에서 바로
+    modal.get_by_role("button", name="닫기").click()
+    _settled(screen)
+    expect(modal).to_have_count(0)
+    expect(p.locator("#vh .sub")).to_contain_text("직원 없음")                 # 닫을 때 작업 화면도 새로
+    _go(screen, "intake")
+    assert p.locator("#vh").get_by_role("button", name="Wehago").count() == 0  # 자동 받기가 있고 왼쪽 막대에도 있으니 뺐다
+    assert not screen.errors, screen.errors
