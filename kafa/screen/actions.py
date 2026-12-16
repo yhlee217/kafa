@@ -1346,13 +1346,20 @@ def remove_client(ctx, name: str) -> dict:
     group = _ClientTrash(ctx, name, dirname)
     info = remove_info(name)                                  # 주민등록번호는 휴지통에도 남기지 않는다
     from kafa import client_accounts
+    from kafa.payroll import store as payroll_store
     chart = client_accounts.remove(name)
+    pay = payroll_store.load(name) if payroll_store.path_for(name).exists() else None
     prof = profiles.pop(name, None)
-    if prof is not None or info or chart:
-        group.record.update({"clients": {name: prof or {}}, "info": {name: info or {}}, "accounts": {name: chart or {}}})
+    if prof is not None or info or chart or pay:
+        group.record.update({"clients": {name: prof or {}}, "info": {name: info or {}}, "accounts": {name: chart or {}},
+                             "payroll": {name: pay or {}}})
         group.save()                                           # 지우기 전에 휴지통에 먼저 적는다
-        _save(out, profiles, defaults)
-        removed.append("조사표 속성" + (" · 기본 정보" if info else "") + (" · 계정과목" if chart else ""))
+        if pay:
+            payroll_store.remove(name)                         # 사원별 계정 · 급여 맞추기 — 휴지통에서 되살린다
+        if prof is not None:
+            _save(out, profiles, defaults)
+        removed.append(" · ".join(x for x in ("조사표 속성" if prof is not None else "", "기본 정보" if info else "",
+                                              "계정과목" if chart else "", "급여" if pay else "") if x))
     cards = load_cards()
     if cards.pop(name, None) is not None:
         save_cards(cards)
@@ -1678,6 +1685,8 @@ def rename_client(ctx, old: str, new: str) -> dict:
     client_accounts.rename(old, new)
     from kafa import client_basics
     client_basics.rename(old, new)
+    from kafa.payroll import store as payroll_store
+    payroll_store.rename(old, new)
     from kafa.screen import wehago_clients
     wl = wehago_clients.load_links()
     if old in wl:                                               # 위하고 바로가기 번호
@@ -1822,6 +1831,8 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
     client_accounts.remove(drop)
     client_basics.rename(drop, keep)
     client_basics.remove(drop)
+    from kafa.payroll import store as payroll_store
+    payroll_store.merge(drop, keep)                            # 사원 · 맞추기 달 — keep 에 있는 것은 keep 것
     wl = wehago_clients.load_links()
     if drop in wl:
         wl.setdefault(keep, wl[drop])
@@ -1912,7 +1923,87 @@ def client_detail(ctx, name: str) -> dict:
             "restaurant": bool(prof.get("restaurant")), "cards": masked_list(name),
             "waiting": len(_waiting(folder)), "folder_missing": not folder.is_dir(),
             "vat_cycle": str(prof.get("vat_cycle") or ""), "vat_cycle_now": _vat_cycle_now(prof, ctx),
-            "accounts": client_accounts_summary(ctx, name), "basics": _basics_summary(name)}
+            "accounts": client_accounts_summary(ctx, name), "basics": _basics_summary(name),
+            "payroll": _payroll_summary(ctx, name)}
+
+
+def _payroll_summary(ctx, name: str) -> dict:
+    from kafa.payroll import people, reconcile
+    try:
+        return {"people": people.people(name, ctx.config_dir), "accounts": people.salary_accounts(name, ctx.config_dir),
+                "months": reconcile.months(name, ctx.config_dir)[:6]}
+    except Exception:  # noqa: BLE001 — 파일이 깨져도 상세 화면은 열린다
+        return {"people": [], "accounts": [], "months": [], "broken": True}
+
+
+# ── 급여 — 사원별 급여 계정표 · 급여 맞추기(kafa/payroll/) ──
+
+def _payroll_client(ctx, client: str) -> str:
+    client = str(client or "").strip()
+    if not client or client not in {c["name"] for c in clients_overview(ctx)}:
+        raise ActionError("수임처를 찾지 못했습니다.")
+    return client
+
+
+def payroll_person_save(ctx, client: str, code, name="", account=None, note="", old_code=None) -> dict:
+    from kafa.payroll.people import PayrollError, people, save_person
+    client = _payroll_client(ctx, client)
+    try:
+        got = save_person(client, code, name, account, note, old_code=old_code, config_dir=ctx.config_dir)
+    except PayrollError as e:
+        raise ActionError(str(e)) from None
+    return {"ok": True, **got, "people": people(client, ctx.config_dir)}
+
+
+def payroll_person_remove(ctx, client: str, code) -> dict:
+    from kafa.payroll.people import PayrollError, people, remove_person
+    client = _payroll_client(ctx, client)
+    try:
+        if not remove_person(client, code):
+            raise ActionError("그 사원을 찾지 못했습니다.")
+    except PayrollError as e:
+        raise ActionError(str(e)) from None
+    return {"ok": True, "people": people(client, ctx.config_dir)}
+
+
+def _recon_sources(ctx) -> list:
+    from kafa.payroll.people import settings
+    return [{"key": k, "label": v.get("label", k), "hint": v.get("hint", ""), "items": [[i, lab] for i, lab in (v.get("items") or {}).items()]}
+            for k, v in (settings(ctx.config_dir).get("sources") or {}).items()]
+
+
+def payroll_recon(ctx, client: str, month) -> dict:
+    from kafa.payroll import reconcile
+    from kafa.payroll.people import PayrollError
+    client = _payroll_client(ctx, client)
+    try:
+        key = reconcile.month_key(month)
+    except PayrollError as e:
+        raise ActionError(str(e)) from None
+    vals = reconcile.get_month(client, key)
+    return {"client": client, "month": key, "values": vals, **reconcile.check(vals, ctx.config_dir),
+            "sources": _recon_sources(ctx), "months": reconcile.months(client, ctx.config_dir)}
+
+
+def payroll_recon_save(ctx, client: str, month, values: dict) -> dict:
+    from kafa.payroll import reconcile
+    from kafa.payroll.people import PayrollError
+    client = _payroll_client(ctx, client)
+    try:
+        got = reconcile.save_month(client, month, values or {}, ctx.config_dir)
+    except PayrollError as e:
+        raise ActionError(str(e)) from None
+    return {"ok": True, "client": client, **got, "months": reconcile.months(client, ctx.config_dir)}
+
+
+def payroll_recon_period(ctx, client: str, start, end) -> dict:
+    from kafa.payroll import reconcile
+    from kafa.payroll.people import PayrollError
+    client = _payroll_client(ctx, client)
+    try:
+        return {"client": client, **reconcile.period(client, start, end, ctx.config_dir), "sources": _recon_sources(ctx)}
+    except PayrollError as e:
+        raise ActionError(str(e)) from None
 
 
 def _basics_summary(name: str) -> dict:
@@ -2939,7 +3030,7 @@ def _restore_group(ctx, g: Path) -> dict:
         raise ActionError("휴지통의 수임처 기록을 읽지 못했습니다.") from e
     dirname = str(rec.get("dirname") or _split_stamp(g.name)[1])
     name = str(rec.get("name") or dirname)
-    names = {name, *(rec.get("clients") or {}), *(rec.get("info") or {}), *(rec.get("accounts") or {})}
+    names = {name, *(rec.get("clients") or {}), *(rec.get("info") or {}), *(rec.get("accounts") or {}), *(rec.get("payroll") or {})}
     for n in names:
         _set_removed(ctx, n, False)                            # 먼저 — 아래에서 멈춰도 목록에는 다시 나온다
     done: list[str] = []
@@ -2958,6 +3049,11 @@ def _restore_group(ctx, g: Path) -> dict:
         if chart and not client_accounts.load(n):
             client_accounts.save(n, chart)
             done.append("계정과목")
+    from kafa.payroll import store as payroll_store
+    for n, pay in (rec.get("payroll") or {}).items():
+        if pay and not payroll_store.path_for(n).exists():
+            payroll_store.save(n, pay)
+            done.append("급여")
     ask_dir = paths.base / FOLDER / PG_ASK_FOLDER
     for part, dest, label in (("폴더", paths.inbox / dirname, "받은자료 폴더"), ("업로드본", paths.uploads / dirname, "업로드본"),
                               ("처리중간", paths.internal / dirname, "처리 중간 파일"), ("자료요청", ask_dir, "자료요청서 · 받은 답")):

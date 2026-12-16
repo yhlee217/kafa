@@ -497,6 +497,14 @@ body.asst-drag { cursor: ew-resize; user-select: none; }
 .info-group legend { padding: 0 6px; }
 .info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .cl-veil .box.cl-box { max-width: 1180px; max-height: 92vh; background: var(--bg); gap: 16px; }
+.recon-f { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.recon-src { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--white); }
+.recon-src h4 { margin: 0 0 8px; font-size: .98em; }
+.recon-items { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.recon-items .field { gap: 2px; }
+.recon-items .field span { font-size: .85em; }
+.recon-items input { width: 100%; box-sizing: border-box; text-align: right; }
+.recon-t td:first-child { white-space: normal; min-width: 220px; }
 .cl-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px; }
 .cl-head h2 { margin: 0; }
 .cl-head .tools { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
@@ -2822,6 +2830,7 @@ async function viewClient() {
       : el("p", { class: "note", style: "margin:0", text: "등록된 카드가 없습니다. 위하고 · 홈택스에 등록한 사업용 카드번호를 넣으면 '대행사 조회'가 그 카드로 결제대행사 건의 실제 가게 · 상품을 찾습니다." }),
     el("p", { class: "note", style: "margin:0", text: "카드번호는 이 PC 에만 저장되고 화면에는 가린 번호로만 보입니다." }));
   const accounts = accountsCard(d, card, small, refresh);
+  const payroll = payrollCard(d, card, small, refresh);
   const basicsSec = basicsCard(d, card, small, refresh);
   const prompt = card("AI 지시", small(d.prompt ? "지시 편집" : "지시 쓰기", () => promptDialog(d, refresh)),
     d.prompt_summary ? el("div", { class: "ai" }, el("b", { text: "AI 요약 · " }), d.prompt_summary)
@@ -2872,7 +2881,7 @@ async function viewClient() {
       el("span", { text: `${u.period} · ${u.name}` }), small("폴더 열기", () => openFolder("uploads"))))
     : [el("p", { class: "note", style: "margin:0", text: "아직 만든 업로드본이 없습니다." })]));
   v.querySelector(".box").replaceChildren(head, el("div", { class: "cl-grid" },
-    el("div", { class: "cl-col" }, basic, info, basicsSec, cardsSec, accounts, prompt, hist),
+    el("div", { class: "cl-col" }, basic, info, basicsSec, cardsSec, accounts, payroll, prompt, hist),
     el("div", { class: "cl-col" }, todo, files, ups)));
   v.querySelector(".box").scrollTop = keep;
 }
@@ -2919,6 +2928,154 @@ function basicsCard(d, card, small, refresh) {
 }
 // 수임처 계정과목 — 같은 코드라도 수임처마다 이름이 다르거나(SmartA 에서 고쳐 씀) 따로 만든 계정(회사설정 칸)이 있다
 const CHART_KIND = { smarta: "SmartA 계정과목 추출", template: "업로드 양식", simple: "계정표" };
+// ── 급여 — 사원별 급여 계정표 · 급여 맞추기(kafa/payroll/, 계획 docs/proposals/급여_일반전표_자동화_계획.md) ──
+const RECON_MARK = { ok: ["b-ok", "✓ 맞음"], diff: ["b-bad", "차이 있음"], wait: ["b-mute", "자료 기다림"], empty: ["b-mute", "비어 있음"] };
+function lastMonth() { const t = new Date(); t.setDate(1); t.setMonth(t.getMonth() - 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}`; }
+function payrollCard(d, card, small, refresh) {
+  const pay = d.payroll || { people: [], accounts: [], months: [] };
+  const actions = el("span", { style: "display:flex;gap:6px" },
+    small("사원 추가", () => personDialog(d, null, refresh)), small("급여 맞추기", () => reconDialog(d, refresh)));
+  const kids = [];
+  if (pay.broken) kids.push(el("p", { class: "warnbox", style: "margin:0", text: "급여 파일을 읽지 못했습니다 — 화면을 닫았다 다시 열어 보세요." }));
+  if (!pay.people.length) {
+    kids.push(el("p", { class: "note", style: "margin:0", text: d.has_employees
+      ? "사원마다 급여 계정을 한 번 정해 둡니다 — 같은 급여라도 사람마다 계정이 다릅니다(제조 5xx · 공사 6xx · 판관 8xx). '사원 추가'로 넣으세요."
+      : "처리 기준에 '직원 없음'으로 되어 있습니다. 직원이 있으면 '사원 추가'로 넣으세요." }));
+  } else {
+    const bad = pay.people.filter((x) => x.problem).length;
+    kids.push(el("p", { style: "margin:0" }, `사원 ${pay.people.length}명`, bad ? el("span", { class: "badge b-bad", style: "margin-left:8px", text: `계정 확인 ${bad}명` }) : null));
+    kids.push(modalGrid({ placeholder: "사원 찾기 — 코드 · 이름 · 계정", height: "30vh", rows: pay.people, empty: "사원이 없습니다",
+      cols: [{ h: "사원코드", text: (x) => x.code, cls: "num", w: "72px" }, { h: "이름", text: (x) => x.name || "" },
+        { h: "급여 계정", text: (x) => x.account ? `${x.account} ${x.account_name}` : "",
+          cell: (x) => x.problem ? el("span", { style: "color:var(--bad)", text: x.account ? `${x.account} — ${x.problem}` : x.problem }) : `${x.account} ${x.account_name}` },
+        { h: "구분", text: (x) => x.band, w: "70px" },
+        { h: "", text: () => "", w: "124px", cell: (x) => el("span", { style: "display:flex;gap:4px" },
+          small("수정", () => personDialog(d, x, refresh)),
+          small("삭제", async () => {
+            if (!await askOk("사원 삭제", `${d.name}의 사원 ${x.code}${x.name ? " " + x.name : ""}을(를) 급여 계정표에서 뺍니다.`, "삭제")) return;
+            try { await api("/api/payroll-person-remove", { client: d.name, code: x.code }); refresh(); } catch (e) { banner("bad", e.message); } }, true)) }] }));
+  }
+  if (pay.months.length) {
+    kids.push(el("div", { style: "display:flex;flex-wrap:wrap;gap:6px;align-items:center" }, el("span", { class: "note", text: "급여 맞추기:" }),
+      ...pay.months.map((m) => { const [cls, t] = RECON_MARK[m.status] || RECON_MARK.wait;
+        return el("button", { class: `badge ${cls}`, type: "button", style: "cursor:pointer", title: `${m.checked}/${m.total}가지 맞춰 봄`,
+          text: `${m.month} ${t}`, onclick: () => reconDialog(d, refresh, m.month) }); })));
+  }
+  kids.push(el("p", { class: "note", style: "margin:0;font-size:.85em", text: "사원 이름 · 급여는 이 PC 에만 둡니다(AI 에 보내지 않음). 급여 일반전표 만들기는 담당자 확인 뒤에 붙습니다." }));
+  return card("급여", actions, ...kids);
+}
+function personDialog(d, x, after) {
+  const pay = d.payroll || { accounts: [] };
+  const listId = "paylist";
+  let dl = document.getElementById(listId);
+  if (!dl) { dl = el("datalist", { id: listId }); document.body.append(dl); }
+  dl.replaceChildren(...pay.accounts.map(([c, n, b]) => el("option", { value: `${c} ${n}`, label: b })));
+  const code = el("input", { type: "text", class: "big-in", value: x ? x.code : "", placeholder: "예: 1001", "aria-label": "사원코드", style: "width:140px" });
+  const name = el("input", { type: "text", class: "big-in", value: x ? x.name : "", placeholder: "이 PC 화면에만 보입니다", "aria-label": "사원 이름" });
+  const acc = el("input", { type: "text", class: "big-in", list: listId, value: x && x.account ? `${x.account} ${x.account_name}` : "",
+    placeholder: "예: 802 (판)직원급여 — 코드만 적어도 됩니다", "aria-label": "급여 계정" });
+  const note = el("input", { type: "text", class: "big-in", value: x ? x.note : "", placeholder: "예: 대표이사, 현장 직원", "aria-label": "메모" });
+  const msg = el("p", { class: "warnbox", role: "alert", style: "display:none" });
+  const save = async () => {
+    try {
+      await api("/api/payroll-person-save", { client: d.name, code: code.value, name: name.value, account: acc.value, note: note.value, old_code: x ? x.code : null });
+      v.remove(); after();
+    } catch (e) { msg.textContent = e.message; msg.style.display = ""; }
+  };
+  for (const i of [code, name, acc, note]) i.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+  const v = veil(el("h2", { text: `${d.name} — ${x ? "사원 수정" : "사원 추가"}` }),
+    el("p", { class: "note", text: "위하고 사원등록의 사원코드와 그 사람의 급여 계정을 정해 둡니다. 원가가 있는 곳은 직원이 제조(5xx) · 공사(6xx), 대표 등 한두 명만 판관(8xx)인 경우가 많습니다 — 이 수임처 계정표에 있는 계정만 고를 수 있습니다." }),
+    el("div", { style: "display:flex;gap:10px" }, el("div", { class: "field" }, el("span", { text: "사원코드" }), code),
+      el("div", { class: "field", style: "flex:1" }, el("span", { text: "이름 (선택)" }), name)),
+    el("div", { class: "field" }, el("span", { text: "급여 계정" }), acc),
+    el("div", { class: "field" }, el("span", { text: "메모 (선택)" }), note),
+    msg,
+    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
+      el("button", { class: "btn btn-pri", type: "button", text: "저장", onclick: save })));
+  setTimeout(() => (x ? acc : code).focus(), 0);
+}
+function reconTable(r) {
+  // 맞춰 본 결과 — 항목 · 왼쪽 · 오른쪽 · 차이 · 상태
+  const cell = (n) => n === null || n === undefined ? "—" : won(n);
+  return el("div", { class: "scroll" }, el("table", { class: "wgrid recon-t" },
+    el("thead", {}, el("tr", {}, ["맞춰 볼 것", "앞", "뒤", "차이", ""].map((h) => el("th", { text: h })))),
+    el("tbody", {}, r.rows.map((x) => { const [cls, t] = RECON_MARK[x.status] || RECON_MARK.wait;
+      return el("tr", { "data-key": x.key }, el("td", { text: x.label }), el("td", { class: "num", text: cell(x.left) }), el("td", { class: "num", text: cell(x.right) }),
+        el("td", { class: "num", style: x.status === "diff" ? "color:var(--bad);font-weight:600" : "", text: x.diff ? won(x.diff) : x.status === "ok" ? "0" : "—" }),
+        el("td", {}, el("span", { class: `badge ${cls}`, text: t }))); }))));
+}
+async function reconDialog(d, after, month) {
+  let changed = false;
+  const mIn = el("input", { type: "month", class: "big-in", value: month || lastMonth(), "aria-label": "귀속월", style: "width:180px" });
+  const form = el("div", { class: "recon-f" });
+  const result = el("div", {});
+  const monthsBox = el("div", { style: "display:flex;flex-wrap:wrap;gap:6px;align-items:center" });
+  const msg = el("p", { class: "warnbox", role: "alert", style: "display:none" });
+  const inputs = {};
+  const status = el("span", {});
+  const half = (m) => { const [y, mm] = m.split("-").map(Number); return mm <= 6 ? [`${y}-01`, `${y}-06`] : [`${y}-07`, `${y}-12`]; };
+  const pS = el("input", { type: "month", class: "big-in", "aria-label": "기간 시작", style: "width:170px" });
+  const pE = el("input", { type: "month", class: "big-in", "aria-label": "기간 끝", style: "width:170px" });
+  const pOut = el("div", {});
+  const showResult = (r) => { const [cls, t] = RECON_MARK[r.status] || RECON_MARK.wait;
+    status.replaceChildren(el("span", { class: `badge ${cls}`, text: t }), el("span", { class: "note", style: "margin-left:8px", text: `${r.checked}/${r.total}가지 맞춰 봄` }));
+    result.replaceChildren(reconTable(r)); };
+  const showMonths = (ms) => monthsBox.replaceChildren(el("span", { class: "note", text: ms.length ? "넣어 둔 달:" : "아직 넣어 둔 달이 없습니다." }),
+    ...ms.map((m) => { const [cls, t] = RECON_MARK[m.status] || RECON_MARK.wait;
+      return el("button", { class: `badge ${cls}`, type: "button", style: "cursor:pointer" + (m.month === mIn.value ? ";outline:2px solid var(--accent)" : ""),
+        text: `${m.month} ${t}`, onclick: () => { mIn.value = m.month; load(); } }); }));
+  const fmt = (i) => { const t = i.value.replace(/[^\d-]/g, ""); if (t && /^-?\d+$/.test(t)) i.value = Number(t).toLocaleString("ko-KR"); };
+  async function load() {
+    msg.style.display = "none";
+    try {
+      const r = await api(`/api/payroll-recon?client=${encodeURIComponent(d.name)}&month=${encodeURIComponent(mIn.value)}`);
+      form.replaceChildren(...r.sources.map((src) => el("section", { class: "recon-src" },
+        el("h4", {}, src.label, el("span", { class: "note", style: "font-weight:400;margin-left:6px;font-size:.85em", text: src.hint })),
+        el("div", { class: "recon-items" }, src.items.map(([k, label]) => {
+          const v = (r.values[src.key] || {})[k];
+          const i = el("input", { type: "text", inputmode: "numeric", class: "big-in num", value: v === undefined ? "" : won(v), "aria-label": `${src.label} ${label}`,
+            onblur: (e) => fmt(e.target) });
+          i.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+          inputs[`${src.key}.${k}`] = i;
+          return el("label", { class: "field" }, el("span", { text: label }), i); })))));
+      form.dataset.month = r.month;                     // 그린 달(바꾼 뒤 다 그렸는지 알아보게)
+      showResult(r); showMonths(r.months);
+      if (!pS.value) { const [a, b] = half(r.month); pS.value = a; pE.value = b; }
+    } catch (e) { msg.textContent = e.message; msg.style.display = ""; }
+  }
+  async function save() {
+    const values = {};
+    for (const [key, i] of Object.entries(inputs)) { const [src, item] = key.split("."); (values[src] = values[src] || {})[item] = i.value; }
+    try {
+      const r = await api("/api/payroll-recon-save", { client: d.name, month: mIn.value, values });
+      changed = true; msg.style.display = "none"; showResult(r); showMonths(r.months);
+    } catch (e) { msg.textContent = e.message; msg.style.display = ""; }
+  }
+  async function period() {
+    try {
+      const r = await api(`/api/payroll-period?client=${encodeURIComponent(d.name)}&start=${encodeURIComponent(pS.value)}&end=${encodeURIComponent(pE.value)}`);
+      pOut.replaceChildren(el("p", { class: "note", style: "margin:0", text: r.months.length ? `넣어 둔 달 ${r.months.length}개(${r.months.join(", ")})의 합계로 맞춰 봤습니다.` : "그 기간에 넣어 둔 달이 없습니다." }),
+        r.months.length ? reconTable(r) : null);
+    } catch (e) { pOut.replaceChildren(el("p", { class: "warnbox", style: "margin:0", text: e.message })); }
+  }
+  mIn.addEventListener("change", () => { for (const k of Object.keys(inputs)) delete inputs[k]; delete form.dataset.month; load(); });
+  const close = () => { v.remove(); if (changed) after(); };
+  const v = veil(el("h2", { text: `${d.name} — 급여 맞추기` }),
+    el("p", { class: "note", text: "그달(귀속월) 합계를 넣으면 서로 맞는지 봅니다 — 급여 검산, 4대보험 근로자분(급여 공제 ↔ 고지), 소득세(급여 공제 ↔ 원천세 신고), 차인지급액(↔ 통장 이체). 있는 것만 넣어도 됩니다. 사원별 금액은 넣지 않습니다." }),
+    el("div", { style: "display:flex;gap:10px;align-items:end;flex-wrap:wrap" }, el("label", { class: "field" }, el("span", { text: "귀속월" }), mIn), status),
+    form, msg,
+    el("div", { class: "row" }, el("button", { class: "btn btn-pri", type: "button", text: "저장하고 맞춰 보기", onclick: save })),
+    result, monthsBox,
+    el("details", { class: "recon-period" }, el("summary", { text: "기간 합계로 맞추기 — 원천세를 반기에 한 번 신고하는 곳" }),
+      el("div", { style: "display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-top:8px" },
+        el("label", { class: "field" }, el("span", { text: "시작" }), pS), el("label", { class: "field" }, el("span", { text: "끝" }), pE),
+        el("button", { class: "btn btn-sec", type: "button", text: "기간 합계로 맞춰 보기", onclick: period })), pOut),
+    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: close })));
+  v._close = close;
+  v.querySelector(".box").classList.add("wide");
+  await load();
+  const first = form.querySelector("input"); if (first) first.focus();
+}
 function accountsCard(d, card, small, refresh) {
   const a = d.accounts;
   const pickFile = el("input", { type: "file", accept: ".xlsx,.xls", style: "display:none", onchange: async (e) => {
