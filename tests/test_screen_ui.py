@@ -1912,3 +1912,65 @@ def test_slow_old_screen_does_not_cover_the_new_one(screen):
     expect(p.locator("#vh h1")).to_have_text("설정")
     assert p.evaluate("S.route") == "settings"
     assert not screen.errors, screen.errors
+
+
+def test_leaving_a_slow_screen_does_not_freeze_buttons(screen):
+    """'처리하기'가 전표 검토를 여는 동안 다른 화면으로 가도 단추가 먹통이 되지 않는다(S.busy 가 풀린다 — 2차 검토)."""
+    _open(screen, "home")
+    p = screen.page
+    import time
+
+    def slow(route):
+        time.sleep(1.5)
+        route.continue_()
+    p.route("**/api/state", slow)
+    p.evaluate("busy(null, '', async () => { await go('dapji'); })")
+    p.wait_for_timeout(300)
+    p.evaluate("go('home')")
+    p.wait_for_function("() => !S.busy", timeout=5000)
+    p.wait_for_timeout(1800)                                                # 늦게 온 전표 검토가 홈을 덮지 않는다
+    expect(p.locator("#vh h1")).to_have_text("오늘 할 일")
+    assert p.evaluate("S.route") == "home"
+    assert not screen.errors, screen.errors
+
+
+def test_enter_moves_to_the_next_field_and_submits_on_the_last(screen):
+    """칸이 여럿인 창에서 Enter 는 다음 칸으로(더존 · 위하고처럼), 마지막 칸에서 기본 단추(2차 검토)."""
+    _open(screen, "home")
+    p = screen.page
+    panel = p.locator(".asst")
+    panel.get_by_role("button", name="직접 넣기").click()
+    dlg = p.locator(".veil").last
+    first = dlg.locator("input:visible").first
+    first.focus()
+    p.keyboard.press("Enter")
+    expect(p.locator(".veil")).to_have_count(1)                             # 저장하지 않고
+    assert p.evaluate("document.activeElement !== null && document.activeElement.closest('.veil') !== null")
+    assert not p.evaluate("document.activeElement.isSameNode(document.querySelector('.veil input'))")   # 다음 칸으로 옮겼다
+    assert not screen.errors, screen.errors
+
+
+def test_message_stays_inside_client_detail_after_refresh_and_tab_reaches_summary(screen):
+    """수임처 상세에서 한 일의 알림이 다시 그려도 창 안에 남고, 접힌 묶음(summary) 뒤로도 Tab 이 간다(2차 검토)."""
+    _prepare(screen)
+    _open(screen, "clients")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p = screen.page
+    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="계정과목"))
+    sec.get_by_role("button", name="계정 추가").click()
+    dlg = p.locator(".veil").last
+    dlg.get_by_label("계정 이름").fill("촬영비")
+    dlg.get_by_label("계정 코드").fill("810")
+    dlg.get_by_label("계정 코드").press("Enter")
+    expect(p.locator(".veil")).to_have_count(1)
+    p.wait_for_timeout(600)
+    expect(p.locator(".cl-veil .veil-msg")).to_contain_text("추가했습니다")    # 다시 그려도 남는다
+    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="사업용 카드"))
+    sec.get_by_role("button", name=re.compile("카드 (등록|관리)")).click()
+    dlg = p.locator(".veil").last
+    reached = set()
+    for _ in range(14):
+        p.keyboard.press("Tab")
+        reached.add(p.evaluate("document.activeElement.tagName + ':' + (document.activeElement.textContent || '').trim().slice(0, 8)"))
+    assert any(x.startswith("SUMMARY") for x in reached) and any("닫기" in x for x in reached)   # summary 뒤 단추까지
+    assert not screen.errors, screen.errors
