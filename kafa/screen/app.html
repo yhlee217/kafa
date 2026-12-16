@@ -313,9 +313,16 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
   padding: 16px 28px; background: var(--head); border-bottom: 1px solid var(--line); }
 .view { padding: 18px 28px 32px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .view.dapji { padding: 0; gap: 0; }
-/* 전표 검토는 창 높이에 맞춘다 — 표 · 상세 칸 안에서만 스크롤(창 전체가 내려가지 않게, 2026-12-16 사용자: "앱 자체 수직 스크롤이 제한이 없는") */
-.shell:has(.view.dapji) { height: 100vh; min-height: 0; overflow: hidden; }
-.shell:has(.view.dapji) .page { min-height: 0; }
+/* 앱은 창 크기에 고정 — 위 띠 · 화면 제목은 늘 보이고, 스크롤은 화면 안에서만(2026-12-16 사용자: "앱의 사이즈를 화면 해상도에 맞게 고정 …
+   스크롤은 내부에서"). 전표 검토는 표 · 상세 칸 안에서, 홈은 수임처 보드의 칸마다 안에서, 그 밖의 화면은 화면 몸통 안에서. */
+html, body { overflow: hidden; }
+.shell { height: 100vh; min-height: 0; overflow: hidden; }
+.page { min-height: 0; }
+.view { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.view.dapji { overflow: hidden; }
+.view.home .board { flex: 1 1 auto; min-height: 260px; align-items: stretch; overflow-y: hidden; }
+.view.home .bcol { min-height: 0; overflow-y: auto; }
+.view.home .bcol > h3 { position: sticky; top: -10px; z-index: 1; background: #e9eeeb; margin: -10px -10px 0; padding: 10px 14px 4px; }
 .view.dapji { flex: 1 1 auto; min-height: 0; }
 .view.dapji .main { min-height: 0; align-items: stretch; }
 .view.dapji .grid { max-height: none; min-height: 0; }
@@ -845,7 +852,7 @@ async function go(route) {
   banner();
   renderNav();
   const v = $("view");
-  v.className = "view" + (route === "dapji" ? " dapji" : "");
+  v.className = "view" + (route === "dapji" ? " dapji" : route === "home" ? " home" : "");
   // 불러오는 동안 위쪽 제목은 가는 화면의 이름으로(앞 화면 제목 · 단추가 남아 있지 않게) — 화면이 다 뜨면 그 화면이 다시 그린다
   const name = ROUTES.flatMap(([, items]) => items).find(([k]) => k === route);
   if (name) header(route === "work" && S.cSel ? S.cSel : name[1], "불러오는 중…");

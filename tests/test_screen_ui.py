@@ -1252,3 +1252,20 @@ def test_review_screen_fits_the_window_even_with_many_rows(screen):
     assert p.evaluate("document.documentElement.scrollHeight") <= p.evaluate("innerHeight") + 2
     box = p.evaluate("(() => { const s = document.querySelector('.grid .scroll'); return [s.clientHeight, s.scrollHeight]; })()")
     assert box[1] > box[0] > 200                                             # 표 안에서 스크롤
+
+
+def test_app_is_fixed_to_the_window_and_board_columns_scroll_inside(screen):
+    """앱은 창 크기에 고정 — 홈의 수임처 보드는 칸마다 안에서 스크롤, 위(먼저 할 것 · 다가오는 신고)는 그대로 보인다(2026-12-16 사용자)."""
+    _open(screen, "home")
+    p = screen.page
+    p.evaluate("for (const col of document.querySelectorAll('.bcol')) { const c = col.querySelector('.bcard'); if (c) for (let i = 0; i < 15; i++) col.append(c.cloneNode(true)); }")
+    assert p.evaluate("document.documentElement.scrollHeight") <= p.evaluate("innerHeight") + 2
+    cols = p.evaluate("[...document.querySelectorAll('.bcol')].map(c => [c.clientHeight, c.scrollHeight])")
+    assert any(sh > ch for ch, sh in cols)                                    # 카드가 많은 칸은 그 안에서 스크롤
+    col = p.locator(".bcol").filter(has=p.locator(".bcard")).first
+    col.evaluate("c => { c.scrollTop = c.scrollHeight; }")
+    expect(p.locator(".home-top")).to_be_in_viewport()                        # 위는 그대로
+    for route in ("intake", "clients", "accounts"):
+        _go(screen, route)
+        assert p.evaluate("document.documentElement.scrollHeight") <= p.evaluate("innerHeight") + 2
+        expect(p.locator("#nav")).to_be_in_viewport()
