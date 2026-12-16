@@ -30,6 +30,15 @@ def _paths(ctx):
     return Paths(ctx.base).ensure()
 
 
+def _usable_name(name: str) -> str:
+    """수임처 이름으로 쓸 수 있는지 — 폴더 이름과 같아야 한다('/' 등이 있으면 목록 이름과 폴더 이름이 갈라져 수임처가 둘로 보였다, H9)."""
+    name = (name or "").strip()
+    safe = _client_dir_name(name)
+    if safe != name:
+        raise ActionError(f"이름에 \\ / : * ? \" < > | 같은 글자는 쓸 수 없습니다 — '{safe}' 처럼 바꿔 적어 주세요.")
+    return name
+
+
 def _client_dir_name(name: str) -> str:
     from kafa.fetch.plan import safe_name
     name = (name or "").strip()
@@ -39,6 +48,50 @@ def _client_dir_name(name: str) -> str:
     if not safe or safe in (".", ".."):
         raise ActionError("쓸 수 없는 수임처 이름입니다.")
     return safe
+
+
+_MONTHS: dict = {}
+
+
+def file_months(paths, f: Path) -> dict[str, int]:
+    """넣어 둔 파일의 거래 달별 건수 {YYYY-MM: 건수} — 위하고 다운로드본으로 못 읽으면 {}.
+    한 번 읽은 것은 이 PC 에 기억한다(_내부/file_months.json — 고친 때 · 크기가 같으면 다시 읽지 않는다. 진행표가 느려지지 않게)."""
+    from kafa.jsonstore import load_json
+    try:
+        st = f.stat()
+    except OSError:
+        return {}
+    key = str(f.relative_to(paths.inbox)) if paths.inbox in f.parents else str(f)
+    sig = [st.st_mtime_ns, st.st_size]
+    store = paths.internal / "file_months.json"
+    if not _MONTHS:
+        _MONTHS.update(load_json(store, {}) or {})
+    hit = _MONTHS.get(key)
+    if hit and hit.get("sig") == sig:
+        return dict(hit.get("months") or {})
+    months: dict[str, int] = {}
+    if f.suffix.lower() == ".xlsx":
+        try:
+            from kafa.io_wehago.month_split import month_of
+            from kafa.io_wehago.reader import read_download_xlsx
+            for r in read_download_xlsx(f):
+                m = month_of(r)
+                if m:
+                    months[m] = months.get(m, 0) + 1
+        except Exception:  # noqa: BLE001 — 형식이 다르면 모른다(처리하기가 알린다)
+            months = {}
+    _MONTHS[key] = {"sig": sig, "months": months}
+    try:
+        store.write_text(json.dumps(_MONTHS, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return months
+
+
+def file_month(paths, f: Path) -> str:
+    """그 파일의 달 — 거래가 가장 많은 달(모르면 '')."""
+    m = file_months(paths, f)
+    return max(m.items(), key=lambda kv: (kv[1], kv[0]))[0] if m else ""
 
 
 def _waiting(folder: Path) -> list[Path]:
@@ -159,7 +212,7 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
         dest = folder / f"{Path(name).stem} ({n}){Path(name).suffix}"
         n += 1
     dest.write_bytes(raw)
-    return {"ok": True, "client": folder.name, "file": dest.name}
+    return {"ok": True, "client": folder.name, "file": dest.name, "months": file_months(paths, dest)}
 
 
 def personal_card_add(ctx, client: str, filename: str, data_b64: str, *, preview: bool = False, force: bool = False) -> dict:
@@ -1614,6 +1667,7 @@ def rename_client(ctx, old: str, new: str) -> dict:
         raise ActionError("새 이름을 적어 주세요.")
     if new == old:
         raise ActionError("지금 이름과 같습니다.")
+    _usable_name(new)
     old_dir, new_dir = _client_dir_name(old), _client_dir_name(new)
     paths = _paths(ctx)
     out, defaults, profiles = _client_store()
@@ -1735,15 +1789,18 @@ def _merge_tree(src: Path, dst: Path) -> int:
 def duplicate_clients(ctx, rows: list | None = None) -> list[dict]:
     """이름 앞 코드 표시 · 법인 표기만 다른 수임처 짝 — [{keep, drop}]. 남길 쪽은 코드 표시가 없는 이름(둘 다면 사업자번호가 있는 쪽)."""
     from kafa.clients import prefix_key, strip_code_prefix
+    from kafa.fetch.plan import safe_name
     rows = rows if rows is not None else clients_overview(ctx)
     by: dict[str, list] = {}
     for c in rows:
-        by.setdefault(prefix_key(c["name"]), []).append(c)          # 앞 코드 표시 · 띄어쓰기만 다른 것('(주)'가 다르면 다른 곳)
+        # 앞 코드 표시 · 띄어쓰기만 다른 것('(주)'가 다르면 다른 곳), 폴더 이름이 같은 것('가상/치킨' ↔ '가상_치킨')
+        by.setdefault(prefix_key(safe_name(c["name"])), []).append(c)
     out = []
     for group in by.values():
         if len(group) < 2:
             continue
-        group = sorted(group, key=lambda c: (strip_code_prefix(c["name"]) != c["name"], not c.get("bizno"), len(c["name"]), c["name"]))
+        group = sorted(group, key=lambda c: (safe_name(c["name"]) != c["name"], strip_code_prefix(c["name"]) != c["name"],
+                                             not c.get("bizno"), len(c["name"]), c["name"]))
         keep = group[0]
         for c in group[1:]:
             b1, b2 = re.sub(r"\D", "", keep.get("bizno") or ""), re.sub(r"\D", "", c.get("bizno") or "")
@@ -1795,7 +1852,7 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
             for row in cells[1:]:
                 f = _txt(row[fi]) if fi is not None and fi < len(row) else ""
                 cl = _txt(row[ci_]) if ci_ is not None and ci_ < len(row) else ""
-                if cl == drop or f.startswith(ddir + "/"):
+                if cl == drop or (ddir != kdir and f.startswith(ddir + "/")):
                     rows.append(row)
         if rows:
             raise ActionError(f"'{drop}' 건 {len(rows)}건이 지금 전표 검토에 있습니다 — 그 건의 업로드본을 먼저 만들고(또는 처리하기를 다시 한 뒤) 합쳐 주세요.")
@@ -1805,14 +1862,14 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
     try:
         for root in (paths.inbox, paths.internal, paths.internal / "_archive", paths.uploads):
             src = root / ddir
-            if src.is_dir():
+            if src.is_dir() and ddir != kdir:                 # 폴더 이름이 같으면('가상/치킨' ↔ '가상_치킨') 이미 한 폴더
                 files += _merge_tree(src, root / kdir)
     except OSError as e:
         raise ActionError("폴더가 다른 프로그램(탐색기 · 엑셀)에서 열려 있어 다 옮기지 못했습니다. 닫고 다시 '합치기'를 눌러 주세요.") from e
     # 3) 처리 이력
     history = 0
     dbp = paths.internal / "kafa.db"
-    if dbp.exists():
+    if dbp.exists() and ddir != kdir:
         with VoucherStore(dbp) as store:
             history = store.merge_client(ddir, kdir)
     # 4) 조사표 속성 — keep 에 없는 항목만
@@ -1910,7 +1967,13 @@ def client_detail(ctx, name: str) -> dict:
             code, got = resolve_account_text(str(meal), ctx.config_dir)
         meal_name = got if code is not None else str(meal)
     paths = _paths(ctx)
-    files = [{"name": p.name, "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M")}
+    try:
+        from kafa.screen.server import sheet_state
+        done_files = {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}
+    except Exception:  # noqa: BLE001
+        done_files = set()
+    files = [{"name": p.name, "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M"),
+              "month": file_month(paths, p), "processed": f"{folder.name}/{p.name}" in done_files}
              for p in _waiting(folder)]
     from kafa.client_info import get as get_info
     from kafa.client_info import masked as mask_info
@@ -2188,6 +2251,7 @@ def progress(ctx, period: str = "") -> dict:
         rows = []
     sheet_by: dict[str, list] = {}
     sheet_months: set[tuple] = set()                      # (수임처, 달) — 전표 검토에 행이 있는 달
+    sheet_files = {str(r.get("file") or "") for r in rows}   # 처리해서 전표 검토에 들어간 파일 — '처리 전'으로 세지 않는다
     periods = {current, period}
     for r in rows:
         p = str(r.get("date") or "")[:7]
@@ -2228,11 +2292,22 @@ def progress(ctx, period: str = "") -> dict:
             return "done"
         if p > current:
             return "future"
-        if (name, p) in sheet_months or (folder, p) in upload_months or (p == current and waiting) \
+        if (name, p) in sheet_months or (folder, p) in upload_months or waiting \
                 or processed_in(p).get(name):
             return "doing"
         return "none"
+    def waiting_by_month(folder: str) -> dict[str, int]:
+        """그 수임처의 처리 전 파일을 파일의 거래 달로 센다(2026-12-16 사용성 점검 H6 — 전에는 늘 '이번 차례' 달로 셌다).
+        거래 달을 모르는 파일은 이번 차례 달로."""
+        got: dict[str, int] = {}
+        for f in _waiting(paths.inbox / folder):
+            if f"{folder}/{f.name}" in sheet_files:
+                continue
+            m = file_month(paths, f) or current
+            got[m] = got.get(m, 0) + 1
+        return got
     out = []
+    behind: dict[str, set] = {}                           # 지난 달 → 덜 끝난 수임처(전표 검토 · 업로드본 · 처리 전 파일이 남음)
     for c in clients_overview(ctx):
         if c.get("engaged") == "해지":
             continue
@@ -2240,14 +2315,19 @@ def progress(ctx, period: str = "") -> dict:
         mine = sheet_by.get(name, [])
         pick = sum(1 for r in mine if not r.get("chosen") and not r.get("exclude"))
         problems = sum(1 for r in mine if r.get("problem"))
-        waiting = c["waiting"] if period == current else 0
+        wm = waiting_by_month(folder)
+        waiting = wm.get(period, 0)
+        for p in {m for m in wm if m < current} | {p for (n, p) in sheet_months if n == name and p < current} \
+                | {p for (f, p) in upload_months if f == folder and p < current}:
+            if not all_marks.get(p, {}).get(name):
+                behind.setdefault(p, set()).add(name)
         stage, label = pg.stage_of(waiting=waiting, sheet_rows=len(mine), sheet_pick=pick,
                                    uploads=uploads.get(folder, 0), processed=processed.get(name, 0),
                                    marked=marks.get(name, ""), problems=problems)
         cycle, auto = pg.vat_cycle(client_profile(name, ctx.config_dir), ctx.config_dir)
         vat = pg.next_vat(cycle, config_dir=ctx.config_dir)
         if vat:
-            months = [{"period": p, "state": month_state(name, folder, p, c["waiting"])} for p in vat["months"]]
+            months = [{"period": p, "state": month_state(name, folder, p, wm.get(p, 0))} for p in vat["months"]]
             vat = {**vat, "cycle": cycle, "auto": auto, "months": months,
                    "left": sum(1 for m in months if m["state"] in ("none", "doing")),
                    "future": sum(1 for m in months if m["state"] == "future")}
@@ -2268,7 +2348,8 @@ def progress(ctx, period: str = "") -> dict:
         g["future"] += 1 if v["future"] else 0
     return {"period": period, "current": current, "vat": sorted(vat_due.values(), key=lambda g: (g["due"], g["name"])),
             "periods": sorted((p for p in periods if len(p) == 7 and p[4] == "-"), reverse=True)[:12],
-            "clients": out, "deadlines": pg.upcoming(config_dir=ctx.config_dir)}
+            "clients": out, "deadlines": pg.upcoming(config_dir=ctx.config_dir),
+            "behind": [{"period": p, "clients": sorted(n)} for p, n in sorted(behind.items(), reverse=True)]}
 
 
 def calendar(ctx, month: str = "") -> dict:
@@ -2473,8 +2554,26 @@ def client_accounts_import(ctx, name: str, filename: str, data_b64: str) -> dict
             "accounts": client_accounts_summary(ctx, name)}
 
 
-def client_accounts_add(ctx, name: str, account: str, code) -> dict:
+def client_accounts_add(ctx, name: str, account: str, code, force: bool = False) -> dict:
+    """직접 추가 — 이미 그 수임처 계정표(기본표 + 가져온 표)에 있는 코드면 바로 쓰지 않고 묻는다(force 로 다시) — 전에는 811 (판)복리후생비 같은
+    기본 계정을 말없이 덮어써 그 수임처에서 사라졌다(H7). 대변 쪽 계정(미지급비용 · 현금 등)의 코드는 비용 계정으로 쓰지 않는다."""
     from kafa import client_accounts
+    from kafa.config_loader import load_account_codes, load_credit_side_codes, using_client
+    client = str(name or "").strip()
+    try:
+        probe = int(str(code).strip())
+    except (ValueError, TypeError):
+        probe = None
+    if probe is not None:
+        with using_client(client):
+            codes = load_account_codes(ctx.config_dir)
+            credit = set(load_credit_side_codes(ctx.config_dir) or [])
+        if probe in credit:
+            raise ActionError(f"{probe} 은(는) 대변 쪽 계정(미지급비용 · 현금 같은 것)의 코드라 비용 계정으로 쓸 수 없습니다 — 다른 코드를 적어 주세요.")
+        same = sorted({n for n, c in codes.items() if c == probe and n.startswith("(")} or {n for n, c in codes.items() if c == probe})
+        want = re.sub(r"\s+", "", str(account or ""))
+        if same and not force and not any(re.sub(r"\s+", "", n).endswith(want) for n in same):
+            return {"ok": False, "exists": {"code": probe, "name": same[0]}}
     try:
         num = int(str(code).strip())
         data = client_accounts.add_custom(str(name or "").strip(), str(account or ""), num)
@@ -2604,6 +2703,8 @@ def client_save(ctx, name: str, fields: dict, *, new: bool = False) -> dict:
     from kafa.clients_cli import _save
     from kafa.config_loader import load_clients, using_client
     name = str(name or "").strip()
+    if new:
+        _usable_name(name)
     folder = _paths(ctx).inbox / _client_dir_name(name)
     out, defaults, profiles = _client_store()
     load_clients.cache_clear()

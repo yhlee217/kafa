@@ -81,9 +81,15 @@ def _digits(v: str) -> str:
 
 
 def _date(v: str) -> tuple[str, str]:
+    """'2026-01-31' · '20260131' · '2026.8.20' · '2026/8/20' · '2026. 8. 20.' → '2026-08-20'(2026-12-16 사용성 점검 — 점으로 쓰면 받지 않았다)."""
     d = _digits(v)
     if not v.strip():
         return "", ""
+    m = re.match(r"^\s*(\d{4})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})\s*[.일]?\s*$", v)
+    if m:
+        y, mo, da = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= mo <= 12 and 1 <= da <= 31:
+            return f"{y:04d}-{mo:02d}-{da:02d}", ""
     if len(d) == 8:
         return f"{d[:4]}-{d[4:6]}-{d[6:]}", ""
     return v.strip(), "날짜는 2026-01-31 처럼 적어 주세요"
