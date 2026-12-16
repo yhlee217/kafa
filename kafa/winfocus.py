@@ -108,13 +108,16 @@ def _process_name(hwnd: int) -> str:
         kernel32.CloseHandle(h)
 
 
-def browser_windows(words, processes=BROWSER_PROCESSES, *, wins=None, proc=None) -> list[tuple[int, str]]:
+def browser_windows(words, processes=BROWSER_PROCESSES, *, exclude=("Claude",), wins=None, proc=None) -> list[tuple[int, str]]:
     """제목에 words 중 하나가 든 **브라우저 프로그램**의 창 [(hwnd, 제목)] — 지금 보이는 탭의 제목만 알 수 있다.
     창 종류(Chrome_WidgetWin_1)만으로는 안 된다: Claude · 슬랙 · VS Code 같은 앱도 같은 종류라, 제목에 'Wehago' 가 든 Claude 대화 창을
     위하고 창으로 알고 닫은 일이 있다(2026-12-16). 그래서 창을 만든 프로그램 이름(msedge.exe …)까지 본다. Windows 가 아니면 []."""
     if wins is None and not sys.platform.startswith("win"):
         return []
-    words = [str(w).lower() for w in words or () if str(w).strip()]
+    # 제목 글자는 대소문자까지 그대로 본다 — 위하고 화면의 제목은 'WEHAGO'. 'Wehago 세션 - Claude' 같은 브라우저 탭(claude.ai)은
+    # 걸리지 않게 하고, exclude 글자가 든 제목은 아예 보지 않는다(2026-12-16 검토)
+    words = [str(w) for w in words or () if str(w).strip()]
+    skip = [str(x).lower() for x in exclude or () if str(x).strip()]
     allowed = {str(x).lower() for x in processes or ()}
     proc = proc or _process_name
     try:
@@ -123,7 +126,7 @@ def browser_windows(words, processes=BROWSER_PROCESSES, *, wins=None, proc=None)
         return []
     out = []
     for h, (c, t) in wins.items():
-        if c not in BROWSER_CLASSES or not any(w in t.lower() for w in words):
+        if c not in BROWSER_CLASSES or not any(w in t for w in words) or any(x in t.lower() for x in skip):
             continue
         try:
             name = proc(h)

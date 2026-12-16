@@ -1467,3 +1467,39 @@ def test_loading_card_is_short_first_then_explains_when_slow(screen):
     expect(card.locator(".ld-hint")).to_contain_text("엑셀에서 열려 있으면 닫아")
     expect(card.get_by_role("button", name="홈으로")).to_be_visible()
     p.evaluate("document.getElementById('ld-test').remove()")
+
+
+def test_put_data_only_for_open_vat_months_and_auto_collect_button(screen):
+    """[자료 넣기]는 이번 차례 달과 이번 부가세 신고에 들어가는 지난 달에만(이미 신고한 기간 · 아직 안 나온 달은 없음).
+    수임처 작업 '① 자료 넣기'에 [위하고에서 자동 받기] — 그 수임처 · 그 달 신용카드 매입만(2026-12-16 사용자)."""
+    import json as _json
+    p = screen.page
+    _open(screen, "home")
+    d = p.evaluate("api('/api/progress?period=' + encodeURIComponent(document.querySelector('#vh select.pick-sel').value))")
+    c = d["clients"][0]
+    months = [m["period"] for m in (c["vat"] or {}).get("months", []) if m["state"] != "future"]
+    past_open = next((m for m in months if m != d["current"]), None)
+    y, mo = (int(x) for x in d["current"].split("-"))
+    closed = f"{y if mo > 6 else y - 1}-{'05' if mo > 6 else '11'}"            # 이미 신고가 끝난 기간의 달
+    assert closed not in months
+    p.evaluate(f"S.progPeriod = '{closed}'; viewHome()")
+    _settled(screen)
+    expect(p.locator(".bcol[data-col=wait] .bcard").first).to_be_visible()
+    assert p.locator(".bcol[data-col=wait]").get_by_role("button", name="자료 넣기").count() == 0
+    assert past_open, months                                                  # 가짜 자료: 분기 · 반기 모두 이번 신고에 지난 달이 있다
+    p.evaluate(f"S.progPeriod = '{past_open}'; viewHome()")
+    _settled(screen)
+    expect(p.locator(f".bcard[data-client='{c['client']}']").get_by_role("button", name="자료 넣기")).to_be_visible()
+    sent = []
+
+    def fake(route):
+        sent.append(_json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=200, content_type="application/json",
+                      body=_json.dumps({"ok": True, "count": 1, "month": sent[-1].get("month"), "parts": ["cards"], "reused": True}))
+    p.route("**/api/collect-start", fake)
+    p.evaluate(f"S.progPeriod = '{d['current']}'")
+    p.evaluate(f"openWork('{c['client']}')")
+    _settled(screen)
+    p.locator(".steps-w > li").nth(0).get_by_role("button", name="위하고에서 자동 받기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("신용카드 매입을 받아")
+    assert sent and sent[0]["clients"] == [c["client"]] and sent[0]["parts"] == ["cards"] and sent[0]["month"] == d["current"]

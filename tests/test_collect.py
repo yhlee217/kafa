@@ -723,3 +723,12 @@ def test_close_warning_lists_the_window_titles(tmp_path, monkeypatch):
     ctx.plain_wehago = (lambda: [(11, "WEHAGO - 개인 - Microsoft Edge")], lambda hs: len(hs))
     r = a.wehago_open(ctx)
     assert r["plain"] == 1 and r["titles"] == ["WEHAGO - 개인 - Microsoft Edge"]
+
+
+def test_claude_tab_in_a_browser_is_not_a_wehago_window():
+    from kafa.winfocus import browser_windows
+    wins = {1: ("Chrome_WidgetWin_1", "WEHAGO - 개인 - Microsoft Edge"),
+            2: ("Chrome_WidgetWin_1", "Wehago 자동 받기 - Claude - Microsoft Edge"),
+            3: ("Chrome_WidgetWin_1", "WEHAGO 정리 - Claude - Chrome")}
+    got = browser_windows(["WEHAGO"], wins=wins, proc=lambda h: "msedge.exe" if h < 3 else "chrome.exe")
+    assert [h for h, _ in got] == [1]

@@ -457,10 +457,18 @@ def login_status_quick(cfg: dict, *, wait: float = 0.3) -> bool | None:
     th = _LOGIN_BG.get(cli)
     if th is None or not th.is_alive():
         def work():
-            ok = login_status(cfg)
-            if not ok:
+            try:
+                ok = login_status(cfg)
+            except Exception:  # noqa: BLE001 — 모르면 막지 않는다(질문 때 알린다)
+                ok = True
+            finally:
+                _LOGIN_BG.pop(cli, None)
+            # 결과를 꼭 남긴다 — 오래된 CLI · 시간 초과로 login_status 가 '모름 → True' 를 돌려줘도(기록 없이) 화면이
+            # '확인하는 중'에 영영 머물지 않게(2026-12-16 검토)
+            if ok:
+                _LOGIN_OK[cli] = _time.time()
+            else:
                 _LOGIN_NO[cli] = _time.time()
-            _LOGIN_BG.pop(cli, None)
         th = threading.Thread(target=work, daemon=True)
         _LOGIN_BG[cli] = th
         th.start()

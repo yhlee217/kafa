@@ -265,6 +265,8 @@ browser:
   plain_titles: ["WEHAGO"]
   # 그 창을 만든 프로그램이 이 중 하나일 때만(제목만 보면 Claude · 슬랙 같은 앱 창도 걸린다 — 2026-12-16 Claude 앱을 닫은 일)
   plain_processes: [msedge.exe, chrome.exe, whale.exe, firefox.exe, brave.exe, opera.exe]
+  # 제목 글자는 대소문자까지 본다(위하고 화면 제목은 'WEHAGO'). 이 글자가 든 제목은 아예 보지 않는다(claude.ai 탭 등)
+  plain_exclude: [Claude]
   # 보안 격리(샌드박스) 켜기 — Playwright 는 기본으로 --no-sandbox 를 붙여 Edge 위에 '지원되지 않는 명령줄 플래그' 경고 줄이 뜨고
   # 보안이 약해진다(2026-12-15 사용자: "no sandbox인 점이 로딩을 엄청 느리게"). 켤 수 없는 환경이면 끈 채로 다시 연다.
   sandbox: true

@@ -290,3 +290,25 @@ def test_slow_login_check_does_not_hold_the_home_screen(ctx, monkeypatch):
         time.sleep(0.05)
     assert asst.state(ctx)["ready"] is True
     assistant._LOGIN_OK.clear()
+
+
+def test_login_check_that_cannot_tell_does_not_stay_checking(ctx, monkeypatch):
+    """오래된 CLI · 시간 초과로 로그인을 알 수 없으면(login_status 가 True) '확인하는 중'에 머물지 않고 쓸 수 있게(2026-12-16 검토)."""
+    import subprocess
+    import time
+
+    from kafa.screen import assistant_actions as asst
+    assistant._LOGIN_OK.clear()
+    assistant._LOGIN_NO.clear()
+    monkeypatch.setattr(assistant, "find_cli", lambda cfg: "claude")
+
+    def boom(args, **kw):
+        raise subprocess.TimeoutExpired(args, 20)
+    monkeypatch.setattr(subprocess, "run", boom)
+    for _ in range(20):
+        st = asst.state(ctx)
+        if not st["checking"]:
+            break
+        time.sleep(0.05)
+    assert st["ready"] is True and not st["checking"]
+    assistant._LOGIN_OK.clear()

@@ -3125,7 +3125,8 @@ def _plain_wehago(ctx) -> list:
     from kafa.collect import _cfg
     from kafa.winfocus import BROWSER_PROCESSES, browser_windows
     b = _cfg(ctx.config_dir).get("browser") or {}
-    return browser_windows(b.get("plain_titles") or ["WEHAGO"], b.get("plain_processes") or BROWSER_PROCESSES)
+    return browser_windows(b.get("plain_titles") or ["WEHAGO"], b.get("plain_processes") or BROWSER_PROCESSES,
+                           exclude=b.get("plain_exclude") or ("Claude",))
 
 
 def _close_plain(ctx, wins) -> int:
