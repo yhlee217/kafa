@@ -136,3 +136,12 @@ def test_two_month_file_uses_the_same_month_as_the_upload(ctx):
     f = b / "1_받은자료" / "고객A" / "걸친.xlsx"
     _xlsx(f, [_todo(일자="10-30"), _todo(vendor="나", bizno="333-33-33336", 일자="11-02")])
     assert a.file_month(P(b).ensure(), f) == "2026-10"                    # 건수가 같으면 먼저 나온 달(업로드본 기간과 같게)
+
+
+def test_prepare_tells_old_xls_files_apart(ctx):
+    from kafa.screen.server import run_prepare
+    d = ctx.base / "1_받은자료" / "고객X"
+    d.mkdir(parents=True)
+    (d / "카드.xls").write_bytes(b"old")
+    r = run_prepare(ctx, client="고객X")
+    assert r["files"] == 0 and r["unsupported"] == 1 and r["new_files"] == 0
