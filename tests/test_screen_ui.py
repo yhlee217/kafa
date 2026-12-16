@@ -1156,8 +1156,19 @@ def test_trash_lists_deleted_files_and_restores_them(screen):
     expect(pop.get_by_role("button", name="보통")).to_have_attribute("aria-pressed", "true")
     pop.get_by_role("button", name="크게").click()
     assert p.evaluate("document.documentElement.classList.contains('big')")
-    p.keyboard.press("Escape")                                                 # Esc 로 닫는다
+    p.keyboard.press("Escape")                                                 # Esc 로 닫고 막대 단추로 돌아간다
     expect(p.locator(".rail-pop")).to_have_count(0)
+    assert p.evaluate("document.activeElement.dataset.rail") == "f"
+    p.keyboard.press("Enter")                                                  # 글쇠로 열면 커서가 작은 창 안에
+    expect(p.locator(".rail-pop")).to_be_visible()
+    assert p.evaluate("!!document.activeElement.closest('.rail-pop')")
+    p.evaluate("veil(el('h2', { text: '시험' }))")                             # 가운데 창이 뜨면 작은 창은 닫힌다
+    expect(p.locator(".rail-pop")).to_have_count(0)
+    p.evaluate("document.querySelector('.veil').remove()")
+    p.locator("#nav").get_by_role("button", name="관리").click()
+    p.keyboard.press("ArrowDown")                                              # 메뉴는 위아래 화살표로
+    expect(p.locator(".rail-pop [role=menuitem]").nth(1)).to_be_focused()
+    p.keyboard.press("Escape")
     p.locator("#nav").get_by_role("button", name="관리").click()
     p.locator(".rail-pop").get_by_role("menuitem", name="휴지통").click()
     _settled(screen)
@@ -1178,6 +1189,8 @@ def test_client_detail_imports_wehago_basics(screen, tmp_path):
     _open(screen, "home")
     _go(screen, "client", "S.cSel = '가나상사'")
     p = screen.page
+    expect(p.locator("#vh .crumb")).to_contain_text("상세 정보")              # 상세 화면도 위 한 줄에 지금 위치 · 받는 중 자리
+    expect(p.locator("#vh #vh-pill")).to_have_count(1)
     files = []
     for name, rows in (("카드.xlsx", [["코드", "카드번호", "카드사", "구분"], ["99601", "9410000000001111", "가상카드", "체크"]]),
                        ("일반.xlsx", [["코드", "거래처명", "사업자등록번호"], ["00101", "가상문구", "222-22-22227"]])):
