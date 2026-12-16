@@ -1835,3 +1835,80 @@ def test_discard_with_a_bad_cell_does_not_ask(screen):
     expect(p.locator("#banner-wrap")).to_contain_text("삭제했습니다")
     assert p.evaluate("S.route") == "home" and p.locator(".veil").count() == 0
     assert not screen.errors, screen.errors
+
+
+def test_dialogs_escape_enter_focus_and_errors_inside(screen):
+    """가운데 창 공통(사용성 점검 2차) — Enter = 기본 단추, 오류는 그 창 안에도, Tab 은 창 안에서만, 닫으면 커서 제자리,
+    알림 닫기 단추, 영어 오류 이름은 빼고, '프로그램이 꺼져 있습니다'는 Esc 로 안 닫힘."""
+    _prepare(screen)
+    _open(screen, "clients")
+    p = screen.page
+    opener = p.locator("#vh").get_by_role("button", name="새 수임처")
+    opener.focus()
+    opener.click()
+    dlg = p.locator(".veil").last
+    name = dlg.get_by_label("수임처 이름")
+    expect(name).to_be_focused()                                            # 열면 커서가 창 안으로
+    name.fill("가나상사")                                                    # 이미 있는 이름 — 오류
+    name.press("Enter")                                                      # Enter = 기본 단추(추가)
+    expect(dlg.locator(".veil-msg")).to_contain_text("이미 있는 수임처")        # 오류가 창 안에 보인다
+    for _ in range(12):                                                      # Tab 은 창 안에서만 돈다
+        p.keyboard.press("Tab")
+        assert p.evaluate("!!document.activeElement.closest('.veil')")
+    p.keyboard.press("Escape")
+    expect(p.locator(".veil")).to_have_count(0)
+    expect(opener).to_be_focused()                                           # 닫으면 연 단추로
+    p.locator("#banner-wrap .banner-x").click()                              # 알림 닫기
+    expect(p.locator("#banner-wrap .banner")).to_have_count(0)
+    assert p.evaluate("plain('위하고 창을 열지 못했습니다(TargetClosedError)')") == "위하고 창을 열지 못했습니다"
+    assert p.evaluate("plain('ValueError: invalid literal')") == "invalid literal"
+    p.evaluate("programDown()")
+    p.keyboard.press("Escape")
+    expect(p.locator(".veil h2")).to_have_text("kafa 프로그램이 꺼져 있습니다")   # Esc 로 닫히지 않는다
+    assert not screen.errors, screen.errors
+
+
+def test_escape_on_duplicate_question_keeps_putting_the_rest(screen, tmp_path):
+    """파일 여러 개를 넣다가 '겹칩니다' 창을 Esc 로 닫으면 그 파일만 빼고 나머지는 넣는다(H10 — 전에는 '넣는 중'에서 멈췄다)."""
+    import shutil
+    _open(screen, "clients")
+    p = screen.page
+    src = next(screen.base.joinpath("1_받은자료", "다온인쇄").glob("*.xlsx"))
+    dup = tmp_path / "다시" / "11월.xlsx"
+    dup.parent.mkdir()
+    shutil.copy(src, dup)
+    other = tmp_path / "다른" / "12월 개인카드.xlsx"
+    other.parent.mkdir()
+    shutil.copy(next(screen.base.joinpath("1_받은자료", "가나상사").glob("*.xlsx")), other)
+    _go(screen, "client", "S.cSel = '다온인쇄'")
+    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="처리 전 파일"))
+    sec.locator("input[type=file]").set_input_files([str(dup), str(other)])
+    asked = 0
+    for _ in range(2):                                                       # 두 파일 다 겹친다 — 창마다 Esc(= 넣지 않기)로 이어 간다
+        ask = p.locator(".veil h2", has_text="이미 있는 자료와 겹칩니다")
+        expect(ask).to_have_count(1)
+        p.keyboard.press("Escape")
+        asked += 1
+        p.wait_for_timeout(300)
+    expect(p.locator("#banner-wrap")).to_contain_text("겹치는 파일 2개는 넣지 않았습니다")   # 멈추지 않고 끝까지
+    expect(p.locator(".veil")).to_have_count(1)                              # 수임처 상세 창만 남는다
+    assert not screen.errors, screen.errors
+
+
+def test_slow_old_screen_does_not_cover_the_new_one(screen):
+    """화면이 느릴 때 다른 화면으로 가면, 늦게 온 옛 화면이 지금 화면을 덮지 않는다."""
+    _open(screen, "home")
+    p = screen.page
+    import time
+
+    def slow(route):
+        time.sleep(1.5)
+        route.continue_()
+    p.route("**/api/clients", slow)
+    p.evaluate("go('clients')")
+    p.wait_for_timeout(200)
+    p.evaluate("go('settings')")
+    p.wait_for_timeout(2500)
+    expect(p.locator("#vh h1")).to_have_text("설정")
+    assert p.evaluate("S.route") == "settings"
+    assert not screen.errors, screen.errors
