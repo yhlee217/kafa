@@ -113,7 +113,9 @@ _CORP = re.compile(r"\(주\)|㈜|주식회사|\(유\)|유한회사|\(합\)|합�
 
 
 def norm_name(name: str) -> str:
-    return _CORP.sub("", str(name or "")).lower()
+    """맞출 때의 이름 — 앞의 코드 표시('[(109)] 갈비왕')와 법인 표기를 떼고(kafa.clients.name_key 와 같은 기준)."""
+    from kafa.clients import strip_code_prefix
+    return _CORP.sub("", strip_code_prefix(name)).lower()
 
 
 def _digits(v) -> str:
@@ -231,7 +233,8 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None, re
         rdata = {str(k): " ".join(str(v or "").split()) for k, v in (rec.get("data") or {}).items()}
         name = next((raw[k] for k in name_labels if raw.get(k)), "") or " ".join(str(rec.get("name") or "").split()) \
             or _name_from_item(rec.get("item", ""))
-        name = name.strip()[:60]
+        from kafa.clients import strip_code_prefix
+        name = strip_code_prefix(name.strip())[:60]           # '[(109)] 갈비왕' → '갈비왕'(새 수임처로 더할 때도 이 이름)
         if not name:
             p.unnamed += 1
             continue

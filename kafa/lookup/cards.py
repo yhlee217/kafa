@@ -44,6 +44,38 @@ def mask(number: str) -> str:
     return "-".join(hidden[i:i + 4] for i in range(0, len(hidden), 4))
 
 
+def same_card(a: str, b: str) -> bool:
+    """같은 카드인가 — 번호가 같거나, 한쪽이 가운데를 * 로 가린 번호이고 앞 6 · 뒤 4자리와 보이는 자리가 모두 같을 때."""
+    a, b = str(a or ""), str(b or "")
+    if a == b:
+        return True
+    if len(a) != len(b) or a[:6] != b[:6] or a[-4:] != b[-4:]:
+        return False
+    if is_full(a) and is_full(b):
+        return False
+    return all(x == y or "*" in (x, y) for x, y in zip(a, b))
+
+
+def dedupe(items: list[dict]) -> list[dict]:
+    """한 수임처의 카드 목록에서 같은 카드를 하나로(2026-12-16 사용자: 저장된 자료 스스로 중복을 막게) — 전체 번호가 가린 번호를
+    이기고, 이름 · 신용/체크 · 거래처 코드는 빈 쪽을 채운다. 들어온 차례는 그대로."""
+    out: list[dict] = []
+    for it in items or []:
+        num = str(it.get("number") or "")
+        if not num:
+            continue
+        hit = next((o for o in out if same_card(o["number"], num)), None)
+        if hit is None:
+            out.append(dict(it))
+            continue
+        if is_full(num) and not is_full(hit["number"]):
+            hit["number"] = num
+        for k in ("label", "kind", "code"):
+            if it.get(k) and not hit.get(k):
+                hit[k] = it[k]
+    return out
+
+
 def load_cards() -> dict[str, list[dict]]:
     import yaml
     p = cards_path()
@@ -52,7 +84,7 @@ def load_cards() -> dict[str, list[dict]]:
     data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     out = {}
     for client, items in (data.get("cards") or {}).items():
-        out[str(client)] = [dict(i) for i in (items or []) if isinstance(i, dict) and i.get("number")]
+        out[str(client)] = dedupe([dict(i) for i in (items or []) if isinstance(i, dict) and i.get("number")])
     return out
 
 
@@ -60,6 +92,7 @@ def save_cards(cards: dict[str, list[dict]]) -> Path:
     import yaml
     p = cards_path()
     p.parent.mkdir(parents=True, exist_ok=True)
+    cards = {c: dedupe(items) for c, items in cards.items() if dedupe(items)}   # 어느 길로 넣었든 같은 카드는 하나로
     head = ("# 수임처별 사업용 카드번호 — 결제대행사 조회용. 이 PC 에만 둔다. git·메일·클로드에 올리지 않는다.\n")
     p.write_text(head + yaml.safe_dump({"cards": cards}, allow_unicode=True, sort_keys=True),
                  encoding="utf-8")
@@ -77,8 +110,15 @@ def add_card(client: str, number: str, label: str = "") -> dict:
     num = normalize_number(number)
     cards = load_cards()
     items = cards.setdefault(client, [])
-    if any(i["number"] == num for i in items):
-        raise CardError("이미 등록된 카드입니다.")
+    have = next((i for i in items if same_card(i["number"], num)), None)
+    if have is not None:
+        if is_full(num) and not is_full(have["number"]):          # 가려 넣었던 카드의 전체 번호 — 바꿔 넣는다(새 카드가 아니다)
+            have["number"] = num
+            if label and not have.get("label"):
+                have["label"] = str(label).strip()[:30]
+            save_cards(cards)
+            return {"masked": mask(num), "label": have.get("label", ""), "full": True, "upgraded": True}
+        raise CardError("이미 등록된 카드입니다" + ("(전체 번호로 등록돼 있습니다)." if is_full(have["number"]) and not is_full(num) else "."))
     items.append({"number": num, "label": str(label or "").strip()[:30]})
     save_cards(cards)
     return {"masked": mask(num), "label": items[-1]["label"], "full": is_full(num)}
@@ -139,18 +179,19 @@ def add_many(client: str, pairs: list[tuple[str, str]]) -> dict:
         raise CardError("수임처를 고르세요.")
     cards = load_cards()
     items = cards.setdefault(client, [])
-    have = {i["number"] for i in items}
     added, dup = [], 0
     for num, label in pairs:
-        if num in have:
+        hit = next((i for i in items if same_card(i["number"], num)), None)
+        if hit is not None:
+            if is_full(num) and not is_full(hit["number"]):
+                hit["number"] = num                                  # 가린 번호 → 전체 번호(같은 카드)
             dup += 1
             continue
-        have.add(num)
         items.append({"number": num, "label": str(label or "").strip()[:30]})
         added.append(mask(num))
     if not items:
         cards.pop(client, None)
-    if added:
+    if added or dup:
         save_cards(cards)
     return {"added": added, "duplicates": dup}
 
@@ -163,20 +204,21 @@ def upsert_many(client: str, items: list[dict]) -> dict:
         raise CardError("수임처를 고르세요.")
     cards = load_cards()
     cur = cards.setdefault(client, [])
-    by_num = {i["number"]: i for i in cur}
     added, updated, dup = [], 0, 0
     for it in items:
         num = it.get("number")
         if not num:
             continue
-        have = by_num.get(num)
+        have = next((i for i in cur if same_card(i["number"], num)), None)
+        if have is not None and is_full(num) and not is_full(have["number"]):
+            have["number"] = num                                     # 가린 번호 → 전체 번호(같은 카드)
+            updated += 1
         if have is None:
             new = {"number": num, "label": str(it.get("label") or "").strip()[:30]}
             for k in ("kind", "code"):
                 if it.get(k):
                     new[k] = str(it[k])
             cur.append(new)
-            by_num[num] = new
             added.append(mask(num))
             continue
         changed = False

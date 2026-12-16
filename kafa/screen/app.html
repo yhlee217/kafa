@@ -978,9 +978,10 @@ function modalGrid({ cols, rows, find, empty, height, placeholder, onRow, isOn }
   const body = el("tbody", {});
   let data = rows || [];
   const words = (r) => (find ? find(r) : cols.map((c) => c.text ? c.text(r) : "").join(" ")).toLowerCase();
+  let shown = data;
   function draw() {
     const ws = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const shown = data.filter((r) => { const t = words(r); return ws.every((w) => t.includes(w)); });
+    shown = data.filter((r) => { const t = words(r); return ws.every((w) => t.includes(w)); });
     count.textContent = ws.length ? `${shown.length} / ${data.length}건` : `${data.length}건`;
     body.replaceChildren(...(shown.length ? shown.map((r) => el("tr", { class: [onRow ? "pick" : "", isOn && isOn(r) ? "on" : ""].join(" ").trim() || null,
         onclick: onRow ? (e) => { if (!e.target.closest("button,input,a,select")) onRow(r); } : null },
@@ -992,6 +993,7 @@ function modalGrid({ cols, rows, find, empty, height, placeholder, onRow, isOn }
     el("div", { class: "scroll", style: `max-height:${height || "52vh"};overflow:auto` }, el("table", { class: "wgrid mg-t" },
       el("thead", {}, el("tr", {}, cols.map((c) => el("th", { text: c.h, style: c.w ? `width:${c.w}` : null })))), body)));
   box.set = (next) => { data = next || []; draw(); };
+  box.visible = () => shown.slice();                    // 찾기로 거른 지금 보이는 줄만
   box.redraw = draw;
   box.focusSearch = () => q.focus();
   draw();
@@ -1483,15 +1485,16 @@ async function calendarDialog(month, vat) {
 function markDialog(period, clients) {
   // 위하고에 올리고 전송한 수임처를 표시 — kafa 는 알 수 없어 직접
   const boxes = clients.map((c) => [c, el("input", { type: "checkbox", checked: true, "aria-label": `${c.client} 올렸음` })]);
+  let grid = null;
   const v = veil(el("h2", { text: "위하고에 올렸음 표시" }),
     el("p", { class: "note", text: `${ym(period)} — 위하고 '신용카드 매입 엑셀 업로드'에서 올리고 전송까지 한 수임처를 고르세요.` }),
-    modalGrid({ rows: boxes, height: "48vh", placeholder: "수임처 찾기", onRow: ([, b]) => { b.checked = !b.checked; }, cols: [
+    grid = modalGrid({ rows: boxes, height: "48vh", placeholder: "수임처 찾기", onRow: ([, b]) => { b.checked = !b.checked; }, cols: [
       { h: "올림", cell: ([, b]) => b, w: "54px" },
       { h: "수임처", text: ([c]) => c.client, cls: "l" },
       { h: "업로드본", text: ([c]) => c.uploads ? `${c.uploads}개` : "" }] }),
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
       el("button", { class: "btn btn-pri", type: "button", text: "표시", onclick: async () => {
-        for (const [c, b] of boxes) if (b.checked) {
+        for (const [c, b] of grid.visible()) if (b.checked) {   // 찾기로 숨긴 줄은 표시하지 않는다(보이는 것만 — 2026-12-16 검토)
           try { await api("/api/progress-mark", { client: c.client, period, on: true }); } catch (x) { banner("bad", x.message); }
         }
         v.remove(); viewHome();
@@ -2306,7 +2309,7 @@ function openClient(name) {
   S.cSel = name; store.set("kafa-client", name); go("client");
 }
 async function viewClients() {
-  const { clients, undo } = await api("/api/clients");
+  const { clients, undo, duplicates } = await api("/api/clients");
   const picked = new Set();                          // 삭제하려고 고른 수임처
   const input = el("input", { type: "file", accept: ".xlsx,.xls", style: "display:none", onchange: async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -2387,7 +2390,14 @@ async function viewClients() {
   }
   drawChips();
   drawList();
+  // 이름 앞 코드 표시('[(109)] 갈비왕')나 법인 표기만 다른 같은 수임처 — 합치기(2026-12-16 사용자)
+  const dupBox = (duplicates || []).length ? el("div", { class: "warnbox", style: "display:flex;flex-direction:column;gap:6px" },
+    el("strong", { text: `같은 수임처로 보이는 이름 ${duplicates.length}쌍 — 이름 앞의 코드 표시 · 법인 표기만 다릅니다` }),
+    ...duplicates.map((x) => el("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" },
+      el("span", {}, el("b", { text: x.drop }), " → ", el("b", { text: x.keep })),
+      el("button", { class: "btn btn-sec btn-sm", type: "button", text: "합치기", onclick: () => mergeClientsDialog(x.drop, x.keep) })))) : null;
   $("view").replaceChildren(
+    dupBox,
     el("div", { class: "toolbar" }, q, el("span", { class: "note", text: `수임처 ${clients.length}곳` }), bulkBtn, clearBtn),
     kindChips,
     el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
@@ -2411,6 +2421,20 @@ async function viewClients() {
       await viewClients();
     } catch (e) { banner("bad", e.message); }
   }
+}
+async function mergeClientsDialog(drop, keep) {
+  const ok = await choose("같은 수임처 합치기",
+    `'${drop}'을(를) '${keep}'(으)로 합칩니다 — 넣은 파일 · 업로드본 · 처리 이력 · 지금 전표 검토의 건 · 카드(겹친 번호는 하나로) · 계정과목 · 위하고 바로가기를 옮기고, ` +
+    `기본 정보(사업자등록번호 · 대표자 …)와 처리 기준은 '${keep}'에 비어 있는 칸만 채웁니다. 합친 뒤 '${drop}'은(는) 목록에서 없어집니다.`, "합치기");
+  if (!ok) return;
+  try {
+    const r = await api("/api/client-merge", { drop, keep });
+    banner("info", `'${drop}'을(를) '${keep}'(으)로 합쳤습니다.`, [r.files ? `파일 ${r.files}개를 옮겼습니다` : "", r.history ? `처리 이력 ${r.history}건` : "",
+      r.sheet_rows ? `전표 검토 ${r.sheet_rows}건` : ""].filter(Boolean));
+    if (S.cSel === drop) { S.cSel = keep; store.set("kafa-client", keep); }
+    refreshOverview();
+    await viewClients();
+  } catch (e) { banner("bad", e.message); }
 }
 async function importUndoDialog(undo) {
   const ok = await askOk("가져오기 되돌리기",

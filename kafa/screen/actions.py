@@ -545,6 +545,21 @@ def remove_upload(ctx, client: str, period: str, name: str) -> dict:
 
 # ── 조사표 가져오기 ──
 
+def _same_names(ctx, profiles: dict) -> dict:
+    """가져온 이름 → kafa 에 이미 있는 같은 수임처 이름(앞 코드 표시 · 법인 표기만 다른 것 — kafa.clients.name_key).
+    맞는 곳이 꼭 하나일 때만 바꾸고, 없으면 앞 코드 표시만 뗀다."""
+    from kafa.clients import name_key, strip_code_prefix
+    by_key: dict[str, list] = {}
+    for c in clients_overview(ctx):
+        by_key.setdefault(name_key(c["name"]), []).append(c["name"])
+    out: dict = {}
+    for name, prof in profiles.items():
+        hit = by_key.get(name_key(name)) or []
+        target = name if name in hit else (hit[0] if len(hit) == 1 else strip_code_prefix(name))
+        out[target] = {**out.get(target, {}), **prof}
+    return out
+
+
 def import_survey(ctx, filename: str, data_b64: str) -> dict:
     """아버님이 채운 수임처 조사표(엑셀) → 수임처 속성(~/.kafa/clients.yaml). 받은자료 폴더도 만든다."""
     from kafa.clients import merge_profiles, parse_template
@@ -566,6 +581,7 @@ def import_survey(ctx, filename: str, data_b64: str) -> dict:
             raise ActionError("조사표를 읽지 못했습니다. 보내 드린 조사표 양식인지 확인해 주세요.") from e
     if not profiles:
         raise ActionError("조사표에서 읽은 수임처가 없습니다(이름 칸이 비어 있는지 확인).")
+    profiles = _same_names(ctx, profiles)                  # '[(109)] 갈비왕' ↔ 이미 있는 '갈비왕' — 같은 수임처로
     gone = _removed_clients(ctx)
     skipped = sorted(n for n in profiles if n in gone)     # kafa 에서 지운 수임처 — 조사표에 남아 있어도 다시 더하지 않는다
     profiles = {n: v for n, v in profiles.items() if n not in gone}
@@ -1663,6 +1679,154 @@ def rename_client(ctx, old: str, new: str) -> dict:
         wehago_clients.write_links(wl)
     load_clients.cache_clear()
     return {"ok": True, "name": new, "folders": len(moved), "history": history, "sheet_rows": sheet_rows}
+
+
+def _merge_tree(src: Path, dst: Path) -> int:
+    """src 폴더의 것을 dst 로 옮긴다(같은 이름 파일이 있으면 ' (합침)' 을 붙여서, dup.json 은 합쳐서). 옮긴 파일 수."""
+    import json as _json
+    n = 0
+    dst.mkdir(parents=True, exist_ok=True)
+    for item in list(src.iterdir()):
+        target = dst / item.name
+        if item.is_dir():
+            n += _merge_tree(item, target)
+            continue
+        if target.exists():
+            if item.name == "dup.json":                        # 이미 업로드본을 만든 거래 키 — 둘을 합친다
+                try:
+                    a = set(_json.loads(target.read_text(encoding="utf-8")) or [])
+                    b = set(_json.loads(item.read_text(encoding="utf-8")) or [])
+                    target.write_text(_json.dumps(sorted(a | b), ensure_ascii=False), encoding="utf-8")
+                    item.unlink()
+                    continue
+                except (OSError, ValueError, TypeError):
+                    pass
+            k = 2
+            while target.exists():
+                target = dst / f"{item.stem} (합침{'' if k == 2 else k}){item.suffix}"
+                k += 1
+        item.rename(target)
+        n += 1
+    try:
+        src.rmdir()
+    except OSError:
+        pass
+    return n
+
+
+def duplicate_clients(ctx, rows: list | None = None) -> list[dict]:
+    """이름 앞 코드 표시 · 법인 표기만 다른 수임처 짝 — [{keep, drop}]. 남길 쪽은 코드 표시가 없는 이름(둘 다면 사업자번호가 있는 쪽)."""
+    from kafa.clients import name_key, strip_code_prefix
+    rows = rows if rows is not None else clients_overview(ctx)
+    by: dict[str, list] = {}
+    for c in rows:
+        by.setdefault(name_key(c["name"]), []).append(c)
+    out = []
+    for group in by.values():
+        if len(group) < 2:
+            continue
+        group = sorted(group, key=lambda c: (strip_code_prefix(c["name"]) != c["name"], not c.get("bizno"), len(c["name"]), c["name"]))
+        keep = group[0]
+        for c in group[1:]:
+            b1, b2 = re.sub(r"\D", "", keep.get("bizno") or ""), re.sub(r"\D", "", c.get("bizno") or "")
+            if len(b1) == 10 and len(b2) == 10 and b1 != b2:
+                continue                                       # 사업자번호가 서로 다르면 다른 사업자다
+            out.append({"keep": keep["name"], "drop": c["name"]})
+    return out
+
+
+def merge_clients(ctx, drop: str, keep: str) -> dict:
+    """같은 수임처가 두 이름으로 갈라진 것을 keep 하나로 — drop 의 받은자료 · 내부 · 보관함 · 업로드본 폴더, 지금 전표 검토의 건,
+    처리 이력, 조사표 속성(빈 것만), 기본 정보(빈 칸만 — 사업자번호 등), 카드(겹친 번호는 하나로), 계정과목 · 위하고 기초정보 ·
+    위하고 바로가기(keep 에 없을 때)를 옮기고 drop 은 없앤다. 사업자번호가 서로 다르면 합치지 않는다."""
+    import openpyxl
+
+    from kafa import client_accounts, client_basics
+    from kafa import client_info as ci
+    from kafa.clients_cli import _save
+    from kafa.config_loader import load_clients
+    from kafa.desk import SHEET, _txt, find_sheet
+    from kafa.lookup.cards import load_cards, save_cards
+    from kafa.screen import wehago_clients
+    from kafa.store.db import VoucherStore
+    drop, keep = str(drop or "").strip(), str(keep or "").strip()
+    names = {c["name"] for c in clients_overview(ctx)}
+    if not drop or not keep or drop == keep or drop not in names or keep not in names:
+        raise ActionError("합칠 두 수임처를 골라 주세요.")
+    a, b = re.sub(r"\D", "", ci.get(keep).get("bizno", "")), re.sub(r"\D", "", ci.get(drop).get("bizno", ""))
+    if len(a) == 10 and len(b) == 10 and a != b:
+        raise ActionError("두 수임처의 사업자등록번호가 달라 합치지 않습니다(다른 사업자입니다).")
+    paths = _paths(ctx)
+    ddir, kdir = _client_dir_name(drop), _client_dir_name(keep)
+    # 1) 지금 전표 검토의 drop 건 — 엑셀에서 열려 있으면 여기서 멈춘다(아무것도 바꾸기 전에)
+    sheet = find_sheet(paths)
+    sheet_rows = 0
+    if sheet is not None and sheet.suffix.lower() == ".xlsx":
+        try:
+            wb = openpyxl.load_workbook(sheet)
+            ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
+            head = {_txt(c.value): c.column for c in ws[1] if _txt(c.value)}
+            for r in range(2, ws.max_row + 1):
+                f = _txt(ws.cell(r, head["파일"]).value) if "파일" in head else ""
+                cl = _txt(ws.cell(r, head["수임처"]).value) if "수임처" in head else ""
+                if cl == drop or f.startswith(ddir + "/"):
+                    if "수임처" in head:
+                        ws.cell(r, head["수임처"]).value = keep
+                    if f.startswith(ddir + "/"):
+                        ws.cell(r, head["파일"]).value = kdir + f[len(ddir):]
+                    sheet_rows += 1
+            if sheet_rows:
+                wb.save(sheet)
+        except OSError as e:
+            raise ActionError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 해 주세요.") from e
+    # 2) 폴더(받은자료 · 내부 · 보관함 · 업로드본)
+    files = 0
+    try:
+        for root in (paths.inbox, paths.internal, paths.internal / "_archive", paths.uploads):
+            src = root / ddir
+            if src.is_dir():
+                files += _merge_tree(src, root / kdir)
+    except OSError as e:
+        raise ActionError("폴더가 다른 프로그램(탐색기 · 엑셀)에서 열려 있어 다 옮기지 못했습니다. 닫고 다시 '합치기'를 눌러 주세요.") from e
+    # 3) 처리 이력
+    history = 0
+    dbp = paths.internal / "kafa.db"
+    if dbp.exists():
+        with VoucherStore(dbp) as store:
+            history = store.merge_client(ddir, kdir)
+    # 4) 조사표 속성 — keep 에 없는 항목만
+    out, defaults, profiles = _client_store()
+    if drop in profiles:
+        dp = profiles.pop(drop) or {}
+        kp = profiles.setdefault(keep, {})
+        for k, v in dp.items():
+            if k not in kp or kp.get(k) in (None, ""):
+                kp[k] = v
+        _save(out, profiles, defaults)
+    # 5) 기본 정보 — keep 의 빈 칸만 drop 값으로(사업자번호 · 대표자 …)
+    di = ci.get(drop)
+    if di:
+        ki = ci.get(keep)
+        ci.save(keep, {**{k: v for k, v in di.items() if v}, **{k: v for k, v in ki.items() if v}})
+        ci.remove(drop)
+    # 6) 카드 — 합치고 겹친 번호는 하나로(cards.py 가 저장할 때 다시 본다)
+    cards = load_cards()
+    if drop in cards:
+        cards[keep] = (cards.get(keep) or []) + cards.pop(drop)
+        save_cards(cards)
+    # 7) 계정과목 · 위하고 기초정보 · 바로가기 — keep 에 없을 때만 옮기고, 있으면 drop 것은 지운다
+    client_accounts.rename(drop, keep)
+    client_accounts.remove(drop)
+    client_basics.rename(drop, keep)
+    client_basics.remove(drop)
+    wl = wehago_clients.load_links()
+    if drop in wl:
+        wl.setdefault(keep, wl[drop])
+        wl.pop(drop)
+        wehago_clients.write_links(wl)
+    _set_removed(ctx, drop, True)                             # 이력만으로 drop 이름이 되살아나지 않게
+    load_clients.cache_clear()
+    return {"ok": True, "keep": keep, "drop": drop, "files": files, "history": history, "sheet_rows": sheet_rows}
 
 
 def client_detail(ctx, name: str) -> dict:

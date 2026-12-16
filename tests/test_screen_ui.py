@@ -1388,3 +1388,21 @@ def test_wehago_button_asks_twice_before_closing_a_plain_browser(screen):
     btn.click()                                                            # 이미 떠 있으면 앞으로만
     expect(p.locator("#banner-wrap")).to_contain_text("켜져 있는 위하고 창을 앞으로")
     screen.ctx.wehago.close()
+
+
+def test_clients_with_a_code_prefix_offer_merge(screen):
+    """'[(109)] 갈비왕' 과 '갈비왕' — 수임처 관리 위에 같은 수임처로 보인다고 알리고 '합치기'로 하나로(2026-12-16 사용자)."""
+    from kafa import client_info as ci
+    from kafa.screen import actions as a
+    a.client_save(screen.ctx, "갈비왕", {}, new=True)
+    a.client_save(screen.ctx, "[(109)] 갈비왕", {}, new=True)
+    ci.save("[(109)] 갈비왕", {"bizno": "111-11-11119"})
+    p = screen.page
+    _open(screen, "clients")
+    box = p.locator(".warnbox", has_text="같은 수임처로 보이는 이름 1쌍")
+    expect(box).to_contain_text("[(109)] 갈비왕 → 갈비왕")
+    box.get_by_role("button", name="합치기").click()
+    p.locator(".veil").get_by_role("button", name="합치기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("'[(109)] 갈비왕'을(를) '갈비왕'(으)로 합쳤습니다")
+    expect(p.locator(".warnbox", has_text="같은 수임처로 보이는")).to_have_count(0)
+    expect(p.locator("tbody tr", has_text="갈비왕")).to_contain_text("111-11-11119")
