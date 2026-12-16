@@ -1213,3 +1213,29 @@ def test_collect_can_be_stopped_from_any_screen(screen, monkeypatch):
     assert screen.ctx.collect_job.stop and not screen.ctx.collect_job.running
     assert screen.ctx.collect_job.message.startswith("멈췄습니다")
     assert not screen.errors, screen.errors
+
+
+def test_type_cell_takes_a_name_or_code_and_enter_moves_down(screen):
+    """확정 유형 칸도 확정 계정과 같게 — 이름이나 코드(57 → 카과 · 3 → 일반)를 치고 Enter, 다음 줄 유형 칸으로. 모르는 말은 되돌린다."""
+    _prepare(screen)
+    _open(screen, "dapji")
+    p = screen.page
+    p.locator("button.chip", has_text="전체").click()
+    if not p.evaluate("S.hasType"):
+        pytest.skip("이 전표 검토에는 확정 유형 칸이 없다")
+    first, second = p.locator("tbody tr input.ty").nth(0), p.locator("tbody tr input.ty").nth(1)
+    code, name = ("57", "카과") if first.input_value() != "카과" else ("3", "일반")   # 지금 값과 다른 유형으로
+    first.click()
+    first.fill(code)
+    p.keyboard.press("Enter")
+    expect(first).to_have_value(name)
+    expect(p.locator("#save")).to_contain_text("저장됨")
+    assert p.evaluate("document.activeElement === document.querySelectorAll('tbody tr input.ty')[1]")
+    second.fill("99")
+    p.keyboard.press("Enter")
+    expect(p.locator("#banner-wrap")).to_contain_text("없습니다")
+    assert p.evaluate("document.activeElement === document.querySelectorAll('tbody tr input.ty')[1]")   # 그 자리에
+    second.fill("57")
+    p.keyboard.press("Enter")
+    expect(second).to_have_value("카과")
+    assert name in _sheet_cells(screen, "확정 유형")
