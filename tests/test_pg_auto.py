@@ -278,6 +278,17 @@ def test_closed_browser_stops_and_leaves_the_rest_waiting(tmp_path, fast):
     assert snap["a#2"]["status"] == snap["a#3"]["status"] == "대기"          # 실패로 남지 않는다
     assert "창이 닫혀" in job.message and "TargetClosed" not in job.message and not job.running
 
+    class TabClosing(FakeDriver):                          # 이 건의 창(탭)만 닫았다 — 다음 건은 계속
+        def fill(self, page, t, number):
+            if t.key == "c#1":
+                raise TargetClosedError("Page.wait_for_timeout: Target page, context or browser has been closed")
+            super().fill(page, t, number)
+    job = LookupJob(base=tmp_path, targets=[_t("c#1", amount=90000), _t("c#2")],
+                    drivers={"toss": TabClosing({CARD_A: HIT})}, session_factory=FakeSession)
+    job.run()
+    snap = job.snapshot()
+    assert snap["c#1"]["status"] == "대기" and snap["c#2"]["status"] == FOUND and job.message.startswith("다 했습니다")
+
     class Boom(FakeDriver):
         def fill(self, page, t, number):
             raise ValueError("selector #x not found")
