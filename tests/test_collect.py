@@ -676,7 +676,7 @@ def test_plain_browser_wehago_asks_first_and_closes_only_when_forced(tmp_path, m
     closed = []
     ctx.plain_wehago = (lambda: [(11, "WEHAGO - 위하고")], lambda hs: closed.extend(hs) or len(hs))
     r = a.collect_start(ctx)
-    assert r == {"ok": False, "plain": 1, "message": r["message"]} and not closed
+    assert r == {"ok": False, "plain": 1, "titles": ["WEHAGO - 위하고"], "message": r["message"]} and not closed
     assert ctx.collect_job is None and sess.opened == 0                 # 묻기 전에는 아무것도 하지 않는다
     assert a.wehago_open(ctx)["plain"] == 1
     r = a.collect_start(ctx, force=True)
@@ -701,3 +701,25 @@ def test_scheduled_collect_never_closes_a_plain_browser(tmp_path, monkeypatch):
     assert scheduler.tick(ctx, datetime(2026, 12, 16, 9, 1)) == []
     run = schedule.load(ctx.base / "_내부")["runs"][0]
     assert run["pending"] == "2026-12-16 09:00" and "일반 브라우저" in run["last_result"] and not closed
+
+
+def test_plain_wehago_is_only_a_real_browser_window():
+    """창 종류(Chrome_WidgetWin_1)만으로는 Claude · 슬랙 같은 앱 창도 걸린다 — 제목에 'Wehago' 가 든 Claude 대화 창을 닫은 일(2026-12-16).
+    창을 만든 프로그램이 브라우저일 때만 위하고 창으로 본다."""
+    from kafa.winfocus import browser_windows
+    wins = {1: ("Chrome_WidgetWin_1", "WEHAGO - 개인 - Microsoft Edge"),
+            2: ("Chrome_WidgetWin_1", "Wehago 세션 정리 - Claude"),
+            3: ("Chrome_WidgetWin_1", "kafa 세무"),
+            4: ("MozillaWindowClass", "WEHAGO — Mozilla Firefox"),
+            5: ("Chrome_WidgetWin_1", "wehago 채널 - Slack")}
+    procs = {1: "msedge.exe", 2: "claude.exe", 3: "msedge.exe", 4: "firefox.exe", 5: "slack.exe"}
+    got = browser_windows(["WEHAGO"], wins=wins, proc=procs.get)
+    assert [h for h, _ in got] == [1, 4]
+
+
+def test_close_warning_lists_the_window_titles(tmp_path, monkeypatch):
+    ctx = _ctx(tmp_path)
+    ctx.collect_session = CountingSession(FakeWehago())
+    ctx.plain_wehago = (lambda: [(11, "WEHAGO - 개인 - Microsoft Edge")], lambda hs: len(hs))
+    r = a.wehago_open(ctx)
+    assert r["plain"] == 1 and r["titles"] == ["WEHAGO - 개인 - Microsoft Edge"]

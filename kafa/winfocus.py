@@ -85,16 +85,53 @@ def open_folder_front(path, *, wait: float = 4.0) -> None:
 BROWSER_CLASSES = ("Chrome_WidgetWin_1", "MozillaWindowClass")      # Edge · Chrome · 웨일 · 파이어폭스의 창
 
 
-def browser_windows(words) -> list[tuple[int, str]]:
-    """제목에 words 중 하나가 든 브라우저 창 [(hwnd, 제목)] — 지금 보이는 탭의 제목만 알 수 있다. Windows 가 아니면 []."""
-    if not sys.platform.startswith("win"):
+BROWSER_PROCESSES = ("msedge.exe", "chrome.exe", "whale.exe", "firefox.exe", "brave.exe", "opera.exe")
+
+
+def _process_name(hwnd: int) -> str:
+    """창을 만든 프로그램의 파일 이름(소문자) — 모르면 ''."""
+    import ctypes
+    from ctypes import wintypes
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    h = kernel32.OpenProcess(0x1000, False, pid.value)          # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(520)
+        n = wintypes.DWORD(520)
+        if not kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+            return ""
+        return buf.value.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def browser_windows(words, processes=BROWSER_PROCESSES, *, wins=None, proc=None) -> list[tuple[int, str]]:
+    """제목에 words 중 하나가 든 **브라우저 프로그램**의 창 [(hwnd, 제목)] — 지금 보이는 탭의 제목만 알 수 있다.
+    창 종류(Chrome_WidgetWin_1)만으로는 안 된다: Claude · 슬랙 · VS Code 같은 앱도 같은 종류라, 제목에 'Wehago' 가 든 Claude 대화 창을
+    위하고 창으로 알고 닫은 일이 있다(2026-12-16). 그래서 창을 만든 프로그램 이름(msedge.exe …)까지 본다. Windows 가 아니면 []."""
+    if wins is None and not sys.platform.startswith("win"):
         return []
     words = [str(w).lower() for w in words or () if str(w).strip()]
+    allowed = {str(x).lower() for x in processes or ()}
+    proc = proc or _process_name
     try:
-        wins = _windows()
+        wins = wins if wins is not None else _windows()
     except Exception:  # noqa: BLE001
         return []
-    return [(h, t) for h, (c, t) in wins.items() if c in BROWSER_CLASSES and any(w in t.lower() for w in words)]
+    out = []
+    for h, (c, t) in wins.items():
+        if c not in BROWSER_CLASSES or not any(w in t.lower() for w in words):
+            continue
+        try:
+            name = proc(h)
+        except Exception:  # noqa: BLE001 — 프로그램을 모르면 닫지 않는다
+            continue
+        if name in allowed:
+            out.append((h, t))
+    return out
 
 
 def close_windows(hwnds) -> int:

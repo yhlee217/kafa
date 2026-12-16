@@ -3123,9 +3123,9 @@ def _plain_wehago(ctx) -> list:
     if ctx.plain_wehago is not None:
         return list(ctx.plain_wehago[0]())
     from kafa.collect import _cfg
-    from kafa.winfocus import browser_windows
-    words = ((_cfg(ctx.config_dir).get("browser") or {}).get("plain_titles")) or ["WEHAGO"]
-    return browser_windows(words)
+    from kafa.winfocus import BROWSER_PROCESSES, browser_windows
+    b = _cfg(ctx.config_dir).get("browser") or {}
+    return browser_windows(b.get("plain_titles") or ["WEHAGO"], b.get("plain_processes") or BROWSER_PROCESSES)
 
 
 def _close_plain(ctx, wins) -> int:
@@ -3143,7 +3143,7 @@ def _need_window(ctx, force: bool) -> dict | None:
         return None
     plain = _plain_wehago(ctx)
     if plain and not force:
-        return {"ok": False, "plain": len(plain),
+        return {"ok": False, "plain": len(plain), "titles": [str(t)[:120] for _, t in plain],    # 닫힐 창 — 화면에서 보고 고른다
                 "message": "위하고가 일반 브라우저로 켜져 있습니다 — 그 창은 프로그램이 다룰 수 없어 자동 수집에 쓸 수 없습니다."}
     if plain:
         _close_plain(ctx, plain)

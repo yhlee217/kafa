@@ -19,11 +19,26 @@ def default_period(today: date | None = None) -> str:
 
 # ── 신고 기한 ──
 
+_CAL_CACHE: dict = {}
+
+
 def _load_calendar(config_dir: str | None) -> dict:
+    """config/calendar.yaml — 파일이 바뀌지 않았으면 읽어 둔 것(진행표가 수임처마다 불러 화면이 1초 넘게 걸렸다 — 2026-12-16).
+    돌려준 dict 는 고치지 않는다(같은 것을 함께 쓴다)."""
     import yaml
     base = Path(config_dir) if config_dir else Path(__file__).resolve().parents[1] / "config"
     p = base / "calendar.yaml"
-    return (yaml.safe_load(p.read_text(encoding="utf-8")) or {}) if p.exists() else {}
+    try:
+        st = p.stat()
+    except OSError:
+        return {}
+    key = (str(p), st.st_mtime_ns, st.st_size)
+    hit = _CAL_CACHE.get(str(p))
+    if hit and hit[0] == key:
+        return hit[1]
+    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    _CAL_CACHE[str(p)] = (key, data)
+    return data
 
 
 def holiday_names(cfg: dict) -> dict:

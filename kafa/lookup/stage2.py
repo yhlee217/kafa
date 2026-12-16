@@ -45,8 +45,22 @@ class Task:
 
 
 def route_for(대행사: str, *, config_dir: str | None = None) -> tuple[str, dict]:
-    """이 대행사는 어디서 찾나 — (경로, 창구 정보)."""
+    """이 대행사는 어디서 찾나 — (경로, 창구 정보). 같은 이름은 기억해 둔 답(전표 검토 수천 줄에서 줄마다 불러
+    대행사 조회 화면이 1초 넘게 걸렸다 — 2026-12-16). 설정 파일이 바뀌면 다시 본다."""
     spec = load_pg_sites(config_dir) or {}
+    key = (str(대행사 or ""), config_dir, id(spec))
+    hit = _ROUTE_CACHE.get(key)
+    if hit is None:
+        if len(_ROUTE_CACHE) > 4096:
+            _ROUTE_CACHE.clear()
+        hit = _ROUTE_CACHE[key] = _route_for(대행사, spec)
+    return hit[0], dict(hit[1])
+
+
+_ROUTE_CACHE: dict = {}
+
+
+def _route_for(대행사: str, spec: dict) -> tuple[str, dict]:
     routes = spec.get("routes") or {}
     key = normalize(대행사 or "")
     if not key:

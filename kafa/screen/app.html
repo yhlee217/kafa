@@ -714,7 +714,7 @@ function choose(title, text, okLabel, danger) {
   // 진행 · 취소를 묻는 창 — 진행이면 true
   return new Promise((done) => {
     const close = (v) => { box.remove(); done(v); };
-    const box = veil(el("h2", { text: title }), el("p", { text }),
+    const box = veil(el("h2", { text: title }), el("p", { text, style: "white-space:pre-line" }),
       el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => close(false) }),
         el("button", { class: "btn btn-pri", type: "button", style: danger ? "background:var(--bad)" : null, text: okLabel || "진행", onclick: () => close(true) })));
     box.querySelector(".btn-sec").focus();
@@ -727,8 +727,10 @@ async function withWehago(call) {
   if (!r || !r.plain) return r;
   if (!await choose("위하고가 일반 브라우저로 켜져 있습니다",
     "자동 수집은 kafa 가 여는 위하고 창에서만 됩니다 — 지금 켜진 위하고는 평소 쓰는 브라우저라 프로그램이 다룰 수 없습니다. 진행하면 kafa 위하고 창을 새로 엽니다(로그인은 다시 직접).", "진행")) return null;
+  const names = (r.titles || []).map((t) => `· ${t}`).join("\n");
   if (!await choose("지금 브라우저가 닫힙니다",
-    `진행하면 위하고가 켜진 브라우저 창 ${r.plain}개가 닫힙니다. 그 창의 다른 탭도 함께 닫히고, 저장하지 않은 입력은 사라집니다. 닫아도 되는지 확인한 뒤 눌러 주세요.`, "닫고 진행", true)) return null;
+    `진행하면 아래 브라우저 창 ${r.plain}개가 닫힙니다. 그 창의 다른 탭도 함께 닫히고, 저장하지 않은 입력은 사라집니다. 닫아도 되는지 확인한 뒤 눌러 주세요.` +
+    (names ? `\n\n${names}` : ""), "닫고 진행", true)) return null;
   return await call(true);
 }
 async function openWehago() {
@@ -1274,6 +1276,9 @@ function assistantPanel(a) {
   }
   const quick = (t) => el("button", { type: "button", text: t, disabled: !a.ready, onclick: () => send(t) });
   drawList(); drawLog();
+  if (a.checking) setTimeout(async () => {                     // Claude 연결 확인이 뒤에서 끝나면 칸을 다시 그린다(홈은 기다리지 않는다)
+    try { const n = await api("/api/assistant"); if (!n.checking && box.isConnected && S.route === "home") box.replaceWith(assistantPanel(n)); } catch (e) { /* 다음에 */ }
+  }, 1500);
   box.append(
     el("div", { class: "asst-h" }, el("strong", { text: "업무 비서" }),
       el("button", { class: "btn btn-sec btn-sm", type: "button", text: "점검", title: "업무 비서가 안 될 때 — 어느 단계에서 막히는지 봅니다",

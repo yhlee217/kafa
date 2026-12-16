@@ -1382,6 +1382,7 @@ def test_wehago_button_asks_twice_before_closing_a_plain_browser(screen):
     btn.click()
     p.locator(".veil").get_by_role("button", name="진행").click()
     expect(p.locator(".veil h2")).to_have_text("지금 브라우저가 닫힙니다")
+    expect(p.locator(".veil")).to_contain_text("· WEHAGO")                    # 닫힐 창의 제목을 보여 준다
     p.locator(".veil").get_by_role("button", name="닫고 진행").click()
     expect(p.locator("#banner-wrap")).to_contain_text("위하고 창을 엽니다")
     assert closed == [7]

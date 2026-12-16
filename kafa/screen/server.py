@@ -228,6 +228,41 @@ def _accounts(ctx: Ctx, client: str = "") -> list[str]:
         return account_list(ctx.config_dir, _usage(ctx))
 
 
+_WB_CACHE: dict = {}
+
+
+def _stat_key(path: Path):
+    try:
+        st = Path(path).stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _open_sheet(sheet: Path, openpyxl):
+    """저장용 전표 검토 통 — 지난번 저장 뒤 파일이 그대로면(고친 때 · 크기) 메모리에 둔 것을 다시 쓴다.
+    칸을 고칠 때마다 수천 줄을 다시 읽어 저장이 0.5초 넘게 걸렸다(2026-12-16). 다른 곳(처리하기 · 엑셀)이 고쳤으면 파일에서 다시 읽는다."""
+    hit = _WB_CACHE.get("sheet")
+    if hit and hit[0] == str(sheet) and hit[1] == _stat_key(sheet):
+        return hit[2]
+    _WB_CACHE.clear()
+    return openpyxl.load_workbook(sheet)
+
+
+def _remember_sheet(sheet: Path, wb) -> None:
+    """방금 저장한 통을 기억하고, 읽기 쪽(desk._cells)에도 그 값을 넘긴다 — 저장 뒤 화면이 수천 줄을 다시 읽지 않게."""
+    from kafa import desk
+    key = _stat_key(sheet)
+    if key is None:
+        return
+    _WB_CACHE["sheet"] = (str(sheet), key, wb)
+    ws = wb[desk.SHEET] if desk.SHEET in wb.sheetnames else wb.worksheets[0]
+    if any(isinstance(c.value, str) and c.value.startswith("=") for row in ws.iter_rows(max_row=2) for c in row):
+        return                                               # 수식이 있으면 계산값이 필요하다 — 읽기 쪽은 파일에서
+    desk._CELLS_CACHE.clear()
+    desk._CELLS_CACHE[str(sheet)] = (key, [tuple(r) for r in ws.iter_rows(values_only=True)])
+
+
 def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
     """고친 칸을 전표 검토 엑셀의 같은 칸에 쓴다. 하나라도 틀리면 아무것도 쓰지 않는다."""
     import openpyxl
@@ -275,10 +310,11 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
     if errors:
         return {"ok": False, "errors": errors, "saved": 0}
 
-    wb = openpyxl.load_workbook(sheet)
+    wb = _open_sheet(sheet, openpyxl)
     ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
     head = {_txt(c.value): c.column for c in ws[1] if _txt(c.value)}
     if "파일" not in head or "행" not in head:
+        _WB_CACHE.clear()
         raise ScreenError("전표 검토의 칸 이름이 바뀌었습니다. '처리하기'를 다시 눌러 주세요.")
     saved = 0
     for r in range(2, ws.max_row + 1):
@@ -297,7 +333,9 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
     try:
         wb.save(sheet)
     except PermissionError as e:
+        _WB_CACHE.clear()                                    # 메모리의 것은 저장하지 못한 채 바뀌었다 — 다음엔 파일에서 다시
         raise ScreenError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 저장해 주세요.") from e
+    _remember_sheet(sheet, wb)
     return {"ok": True, "errors": [], "saved": saved}
 
 

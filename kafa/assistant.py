@@ -439,6 +439,40 @@ def login_status(cfg: dict, *, now: float | None = None) -> bool:
     return logged
 
 
+_LOGIN_BG: dict = {}                 # CLI 경로 → 뒤에서 확인 중인 스레드
+_LOGIN_NO: dict = {}                 # CLI 경로 → 로그인 안 됨을 본 때(5초 동안은 다시 묻지 않는다 — 로그인 기다리는 동안 자주 본다)
+
+
+def login_status_quick(cfg: dict, *, wait: float = 0.3) -> bool | None:
+    """화면용 — 기다리지 않는 로그인 확인. 아는 값이 있으면 바로, 없으면 뒤에서 확인하며 wait 초만 기다리고
+    그래도 모르면 None(화면은 '확인하는 중'으로 그리고 곧 다시 묻는다). 홈을 열 때 claude 프로그램을 기다리지 않게(2026-12-16)."""
+    import threading
+    import time as _time
+    cli = find_cli(cfg)
+    t = _time.time()
+    if t - _LOGIN_OK.get(cli, -1e9) < 60:
+        return True
+    if t - _LOGIN_NO.get(cli, -1e9) < 5:
+        return False
+    th = _LOGIN_BG.get(cli)
+    if th is None or not th.is_alive():
+        def work():
+            ok = login_status(cfg)
+            if not ok:
+                _LOGIN_NO[cli] = _time.time()
+            _LOGIN_BG.pop(cli, None)
+        th = threading.Thread(target=work, daemon=True)
+        _LOGIN_BG[cli] = th
+        th.start()
+    th.join(wait)
+    if th.is_alive():
+        return None
+    t = _time.time()
+    if t - _LOGIN_OK.get(cli, -1e9) < 60:
+        return True
+    return False if t - _LOGIN_NO.get(cli, -1e9) < 5 else None
+
+
 def start_login(cfg: dict) -> None:
     """구독 계정 로그인 — `claude auth login --claudeai` 를 보이는 창으로 띄운다(브라우저가 열리고, 사람이 로그인한다)."""
     import subprocess
@@ -595,6 +629,7 @@ def diagnose(ctx) -> list[dict]:
         add("버전", False, e)
         return out
     _LOGIN_OK.pop(cli, None)
+    _LOGIN_NO.pop(cli, None)
     if not add("로그인", login_status(cfg), "" if login_status(cfg) else "로그인되어 있지 않습니다 — 'Claude 로그인'을 눌러 주세요"):
         return out
     try:                                                    # kafa 도구 서버를 이 PC 에서 직접 — 시작 · 도구 목록
