@@ -724,10 +724,11 @@ function versionLine() {
   const title = stale ? "받아 둔 새 버전으로 다시 시작합니다" : avail ? `바뀐 것: ${avail.subjects.slice(0, 5).join(" · ")} — 하던 일을 마치고 잠시 손을 떼면 저절로 업데이트합니다`
     : checked === "failed" ? `업데이트를 확인하지 못했습니다${a.check_reason ? ` — ${a.check_reason}` : ""}. 누르면 다시 확인합니다`
     : "새 버전이 있는지 보고, 있으면 받아서 다시 시작합니다";
+  // 버전은 단추에 마우스를 올리면 보인다(2026-12-16 사용자: 단추 위에 따로 띄우지 않는다)
+  const ver = `버전 ${a.version.commit}${a.version.date ? ` (${a.version.date})` : ""}`;
   return el("div", { class: "upd" },
-    el("p", { class: "path", style: "margin:0", text: `버전 ${a.version.commit}`, title: a.version.date }),
     el("button", { class: "btn btn-sm " + (avail || stale ? "btn-pri" : "btn-sec"), type: "button", style: "width:100%",
-      title, text, disabled: !!S.updChecking, onclick: checkUpdate }));
+      title: `${ver}\n${title}`, "aria-label": `${text} — ${ver}`, text, disabled: !!S.updChecking, onclick: checkUpdate }));
 }
 async function loadApp() {
   try { S.app = await api("/api/app"); } catch (e) { S.app = null; return; }
