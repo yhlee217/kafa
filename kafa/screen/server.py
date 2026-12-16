@@ -668,11 +668,19 @@ def _known(e: Exception) -> bool:
 
 
 def _say(e: Exception) -> str:
+    """화면에 보일 말 — 알아듣는 말로. 영어 오류 이름은 로그에만 남긴다(2026-12-16 사용성 점검: 오류에 영어 · 개발 용어)."""
     if _known(e):
         return str(e)
     import logging
+    import zipfile
     logging.getLogger("kafa.screen").error("예기치 못한 오류", exc_info=e)   # 이 PC 의 로그 파일에만
-    return f"처리 중 문제가 생겼습니다({type(e).__name__}). 화면을 사진으로 찍어 아드님께 보내 주세요."
+    if isinstance(e, PermissionError):
+        return "파일이 다른 프로그램(엑셀 등)에서 열려 있어 쓰지 못했습니다. 그 파일을 닫고 다시 해 주세요."
+    if isinstance(e, FileNotFoundError):
+        return "파일을 찾지 못했습니다 — 지워졌거나 다른 곳으로 옮겨졌습니다. 화면을 다시 열어 보세요."
+    if isinstance(e, zipfile.BadZipFile) or type(e).__name__ in ("InvalidFileException", "XLRDError"):
+        return "엑셀로 열리지 않는 파일입니다 — 위하고에서 받은 엑셀이 맞는지 확인해 주세요."
+    return "처리 중 문제가 생겼습니다. 화면을 사진으로 찍어 아드님께 보내 주세요(자세한 내용은 이 PC 의 기록에 남았습니다)."
 
 
 def make_server(base, *, port: int = 0, config_dir: str | None = None,

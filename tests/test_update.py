@@ -250,7 +250,7 @@ def test_unexpected_error_on_a_stale_program_says_restart(tmp_path, monkeypatch)
         assert code == 500 and r["stale"] and "다시 시작" in r["error"] and "ImportError" not in r["error"]
         srv.kafa_ctx.code_version = {"commit": "new1234", "date": "2026-12-06"}       # 최신으로 켜져 있으면 원래 말 그대로
         code, r = _call(url + "/api/overview")
-        assert code == 500 and not r.get("stale") and "ImportError" in r["error"]
+        assert code == 500 and not r.get("stale") and "아드님께" in r["error"] and "ImportError" not in r["error"]   # 오류 이름은 로그에만
     finally:
         srv.shutdown()
         srv.server_close()

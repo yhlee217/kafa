@@ -257,6 +257,11 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 /* 알림 · 확인 창 */
 .banner { margin: 0 28px; padding: 12px 16px; border-radius: 10px; border: 1px solid var(--bad-line); background: var(--bad-bg); color: #6b1a12; }
 .banner.info { border-color: var(--ok-line); background: var(--ok-bg); color: #134a2c; }
+.banner { position: relative; padding-right: 44px; }
+.banner-x { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent;
+  color: inherit; font-size: 15px; cursor: pointer; opacity: .7; }
+.banner-x:hover, .banner-x:focus-visible { opacity: 1; background: rgba(0, 0, 0, .06); }
+.veil-msg { margin: 0; }
 .banner ul { margin: 6px 0 0; padding-left: 1.2em; }
 .veil { position: fixed; inset: 0; background: rgba(31, 42, 38, .38); display: flex; align-items: center; justify-content: center; padding: 24px; z-index: 40; }
 .box { background: var(--panel); border-radius: 16px; border: 1px solid var(--line); max-width: 640px; width: 100%; padding: 26px; display: flex; flex-direction: column; gap: 14px; max-height: 90vh; overflow: auto; }
@@ -635,7 +640,11 @@ const store = {
 function won(v) { const n = Number(String(v).replace(/,/g, "")); return isFinite(n) ? n.toLocaleString("ko-KR") : v; }
 function confNum(c) { const n = parseInt(String(c), 10); return isFinite(n) ? n : null; }
 
-async function api(path, body) {
+async function api(path, body, opts) {
+  // 화면을 여는 중에 부른 것은 다 왔을 때 이미 다른 화면이면 끝내지 않는다(그 옛 화면이 지금 화면을 덮지 않게 — 사용성 점검).
+  // 뒤에서 도는 확인(진행 · 수집 · 업데이트)은 opts.bg 로 이 규칙에서 뺀다
+  // 버리는 것은 화면을 그리려고 읽는 것(GET)뿐 — 저장 · 처리 같은 보내는 일(POST)은 늘 끝까지 기다린다(멈춘 저장이 다음 저장을 막지 않게)
+  const seq = body !== undefined || (opts && opts.bg) ? 0 : (S.loadingSeq || 0);
   const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Kafa": "1" }, body: JSON.stringify(body) };
   let res;
   try { res = await fetch(path, opt); }
@@ -643,7 +652,8 @@ async function api(path, body) {
   let data = {};
   try { data = await res.json(); } catch (e) { data = { error: "응답을 읽지 못했습니다." }; }
   if (!res.ok && data.stale) staleRestart();          // 코드만 새것 — ImportError 같은 오류 대신 다시 시작
-  if (!res.ok && !data.errors) throw new Error(data.error || "문제가 생겼습니다.");
+  if (seq && seq !== S.navSeq) return new Promise(() => {});   // 그 사이 다른 화면으로 갔다 — 옛 화면의 일은 여기서 멈춘다
+  if (!res.ok && !data.errors) throw new Error(plain(data.error || "문제가 생겼습니다."));
   return data;
 }
 // 프로그램이 꺼졌을 때(절전 뒤 · 강제 종료 · 다시 시작 실패): 알아듣게 알리고, 다시 켜지면 화면을 다시 읽는다
@@ -659,19 +669,38 @@ function programDown() {
       try { window.close(); } catch (e) { /* 닫지 못한다 */ }
       setTimeout(() => { hint.style.display = ""; }, 300);       // 브라우저가 막으면(앱 창에서 화면을 옮겨 다닌 뒤) ✕ 로 닫게 알린다
     } })));
+  v.dataset.sticky = "1";                                    // Esc 로 닫혀 꺼진 화면에서 계속 일하지 않게
   const poll = async () => {
     try { const p = await fetch("/api/ping"); if (p.ok) { v.remove(); location.reload(); return; } } catch (e) { /* 아직 꺼져 있다 */ }
     setTimeout(poll, 3000);
   };
   setTimeout(poll, 3000);
 }
+// 영어 오류 이름 · 개발 용어를 화면에서 뺀다(로그에는 남아 있다) — 예: '창을 열지 못했습니다(TargetClosedError)' → '창을 열지 못했습니다'
+function plain(text) {
+  return String(text == null ? "" : text)
+    .replace(/\s*\((?:[A-Za-z_.]+\.)?[A-Z][A-Za-z]*(?:Error|Exception|Exit|Interrupt)\b[^)]*\)/g, "")
+    .replace(/\b(?:[A-Za-z_.]+\.)?[A-Z][A-Za-z]*(?:Error|Exception):\s*/g, "")
+    .replace(/Failed to fetch|NetworkError when attempting to fetch resource\.?/g, "프로그램에 연결하지 못했습니다");
+}
 function banner(kind, title, items) {
   const wrap = $("banner-wrap");
   wrap.replaceChildren();
+  document.querySelectorAll(".veil .veil-msg").forEach((x) => x.remove());
   if (!title) return;
-  const b = el("div", { class: "banner" + (kind === "info" ? " info" : ""), role: kind === "info" ? "status" : "alert" }, el("strong", { text: title }));
-  if (items && items.length) b.append(el("ul", {}, items.map((t) => el("li", { text: t }))));
+  title = plain(title); items = (items || []).map(plain);
+  const close = el("button", { class: "banner-x", type: "button", "aria-label": "알림 닫기", title: "닫기", text: "✕", onclick: () => banner() });
+  const b = el("div", { class: "banner" + (kind === "info" ? " info" : ""), role: kind === "info" ? "status" : "alert" }, close, el("strong", { text: title }));
+  if (items.length) b.append(el("ul", {}, items.map((t) => el("li", { text: t }))));
   wrap.append(el("div", { style: "padding:12px 28px 0" }, b));
+  // 가운데 창이 열려 있으면 그 창 맨 위에도 — 뒤쪽 어두운 화면에 가려 못 보던 것(H11)
+  const top = topVeil();
+  const box = top && top.querySelector(".box");
+  if (box) {
+    const m = el("div", { class: "veil-msg " + (kind === "info" ? "note" : "warnbox"), role: kind === "info" ? "status" : "alert" },
+      el("strong", { text: title }), items.length ? el("ul", { style: "margin:4px 0 0;padding-left:1.2em" }, items.map((t) => el("li", { text: t }))) : null);
+    box.prepend(m);
+  }
 }
 function header(title, sub, ...actions) {
   // 위 한 줄 — 왼쪽: 지금 위치(작게) · 제목 · 설명(한 줄, 넘치면 …), 오른쪽: 수집 중 표시 · 그 화면의 단추
@@ -967,7 +996,7 @@ function versionLine() {
       title: `${ver}\n${title}`, "aria-label": `${text} — ${ver}`, text, disabled: !!S.updChecking, onclick: checkUpdate }));
 }
 async function loadApp() {
-  try { S.app = await api("/api/app"); } catch (e) { S.app = null; return; }
+  try { S.app = await api("/api/app", undefined, { bg: true }); } catch (e) { S.app = null; return; }
   renderNav();
   watchCollect();                          // 받는 중이면(창을 다시 열었어도) 위 띠에 '수집 중단'
 
@@ -992,7 +1021,7 @@ async function checkUpdate() {
   if (S.app && S.app.stale) return staleRestart();
   let c;
   S.updChecking = true; renderNav();
-  try { c = await api("/api/update-check", {}); } catch (e) { c = { state: "failed", reason: e.message }; }
+  try { c = await api("/api/update-check", {}, { bg: true }); } catch (e) { c = { state: "failed", reason: e.message }; }
   S.updChecking = false;
   if (c.state === "available") return applyUpdate(c.subjects);
   // 최신이거나 확인하지 못했으면 — 단추 글자로만 알린다
@@ -1036,7 +1065,7 @@ function idleEnough() {
 async function updateTick() {
   if (S.restarting || Date.now() - (S.lastTick || 0) < 50 * 1000) return;
   S.lastTick = Date.now();
-  try { S.app = await api("/api/app"); } catch (e) { return; }
+  try { S.app = await api("/api/app", undefined, { bg: true }); } catch (e) { return; }
   renderNav();                             // 일하는 중이면 미룬다 — 메뉴의 단추가 '새 버전 업데이트' · '다시 시작해 적용'
   if (S.app.stale) return idleEnough() ? staleRestart() : undefined;
   if (S.app.available) return idleEnough() ? applyUpdate(S.app.available.subjects) : undefined;
@@ -1051,7 +1080,7 @@ async function reconnect() {
   banner("bad", "다시 시작하지 못했습니다. 창을 닫았다 바탕화면 아이콘으로 다시 열어 주세요.");
 }
 async function refreshOverview() {
-  try { S.ov = await api("/api/overview"); } catch (e) { /* 메뉴 숫자만 못 그린다 */ }
+  try { S.ov = await api("/api/overview", undefined, { bg: true }); } catch (e) { /* 메뉴 숫자만 못 그린다 */ }
   renderNav();
 }
 // 화면마다 '무엇을 하는 중인지'(2초가 넘을 때) · 오래 걸릴 때 볼 것(20초가 넘을 때) — 지어낸 단계 대신 실제로 하는 일만
@@ -1106,6 +1135,8 @@ async function go(route) {
   clearTimeout(S.pgTimer);
   clearTimeout(S.colTimer); S.colTimer = null;
   if (location.hash.slice(1) !== route) { S.skipHash = true; location.hash = route; }   // 주소만 맞춘다
+  const seq = S.navSeq = (S.navSeq || 0) + 1;
+  S.loadingSeq = seq;
   S.route = route;
   banner();
   renderNav();
@@ -1119,7 +1150,9 @@ async function go(route) {
   try {
     await ({ home: viewHome, work: viewWork, intake: viewIntake, claude: () => { S.toAI = true; return viewSettings(); }, dapji: viewDapji, pg: viewPg, uploads: viewUploads,
       clients: viewClients, client: viewClient, accounts: viewAccounts, settings: viewSettings, trash: viewTrash }[route] || viewHome)();
-  } catch (e) { await screenError(e); }
+  } catch (e) { if (!(e && e.stale)) await screenError(e); }
+  finally { if (S.loadingSeq === seq) S.loadingSeq = 0; }
+  if (seq !== S.navSeq) return;                       // 늦게 끝난 옛 화면 — 지금 화면은 다른 go 가 그린다
   refreshOverview();
 }
 function oldProgram() {
@@ -1132,13 +1165,13 @@ async function screenError(e) {
   const v = $("view");
   if (v && v.querySelector(":scope > .loading")) v.replaceChildren();   // 불러오는 판 지우기
   if (!(e instanceof TypeError || e instanceof ReferenceError)) return banner("bad", e.message);
-  try { S.app = await api("/api/app"); } catch (x) { /* 프로그램이 꺼졌으면 programDown 이 알린다 */ }
+  try { S.app = await api("/api/app", undefined, { bg: true }); } catch (x) { /* 프로그램이 꺼졌으면 programDown 이 알린다 */ }
   if (S.app && S.app.stale) return oldProgram();
   banner("bad", "화면을 그리다 문제가 생겼습니다. 창을 닫았다 다시 열어 보세요.",
     ["그래도 같으면 이 화면을 사진으로 찍어 아드님께 보내 주세요.", `(자세히: ${e.message})`]);
 }
 // 단추를 눌러 생긴 오류(어느 화면이든)도 영어 문구가 그냥 묻히지 않게
-window.addEventListener("unhandledrejection", (ev) => { const e = ev.reason; if (e instanceof Error) { ev.preventDefault(); screenError(e); } });
+window.addEventListener("unhandledrejection", (ev) => { const e = ev.reason; if (e instanceof Error) { ev.preventDefault(); if (!e.stale) screenError(e); } });
 window.addEventListener("hashchange", () => { if (S.skipHash) { S.skipHash = false; return; } go(location.hash.slice(1) || "home");
 loadApp(); });
 
@@ -1172,8 +1205,42 @@ function modalGrid({ cols, rows, find, empty, height, placeholder, onRow, isOn }
   draw();
   return box;
 }
+// ── 가운데 창(모달) 공통 — 2026-12-16 사용성 점검 2차 ──
+// 열면 커서를 창 안으로(Tab 은 창 안에서만 돈다), 닫으면 연 자리로. Esc 는 그 창의 '취소 · 닫기' 단추와 같은 길(_close 가 있으면 그것) —
+// 기다리던 일(파일 여러 개 넣기 등)도 이어서 끝난다. Enter 는 한 줄 칸에서 기본 단추(btn-pri). 기본 단추를 연달아 두 번 눌러도 한 번만.
+const CANCEL_WORDS = /^(취소|닫기|넣지 않기|아니요|그대로 두기|나중에)$/;
+function veilFocusables(v) {
+  return [...v.querySelectorAll("button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])")]
+    .filter((x) => !x.disabled && x.offsetParent !== null);
+}
+function topVeil() { return [...document.querySelectorAll(".veil")].pop() || null; }
+function closeVeil(v) {
+  if (!v || v.dataset.sticky) return;                       // 닫으면 안 되는 창(프로그램이 꺼져 있습니다)
+  if (v._close) return v._close();
+  const btns = [...v.querySelectorAll(".row .btn-sec, .row .btn")].filter((b) => !b.disabled && b.offsetParent !== null);
+  const cancel = btns.find((b) => CANCEL_WORDS.test(b.textContent.trim()));
+  if (cancel) return cancel.click();
+  v.remove();
+}
 function veil(...kids) {
   if (S.railOpen) { S.railOpen = ""; document.querySelectorAll(".rail-pop").forEach((x) => x.remove()); renderNav(); }   // 막대 작은 창은 닫고
+  const from = document.activeElement;
+  const v = veilBox(...kids);
+  const rm = v.remove.bind(v);
+  v.remove = () => {
+    rm();
+    const top = topVeil();
+    if (top) { const f = veilFocusables(top)[0]; if (f && !top.contains(document.activeElement)) f.focus({ preventScroll: true }); return; }
+    if (from && from !== document.body && document.contains(from)) { try { from.focus({ preventScroll: true }); } catch (e) { /* 그냥 둔다 */ } }
+  };
+  setTimeout(() => {                                         // 부른 쪽이 커서를 따로 두지 않았으면 창의 첫 칸으로
+    if (!document.contains(v) || v.contains(document.activeElement)) return;
+    const f = veilFocusables(v).find((x) => /^(INPUT|TEXTAREA|SELECT)$/.test(x.tagName)) || veilFocusables(v).find((x) => x.classList.contains("btn-pri")) || veilFocusables(v)[0];
+    if (f) f.focus({ preventScroll: true });
+  }, 0);
+  return v;
+}
+function veilBox(...kids) {
   const v = el("div", { class: "veil", role: "dialog", "aria-modal": "true" }, el("div", { class: "box" }, ...kids)); document.body.append(v); return v; }
 async function busy(btn, label, fn) {
   if (S.busy) return;
@@ -1412,7 +1479,7 @@ function assistantPanel(a) {
   drawList(); drawLog();
   if (a.checking) setTimeout(async () => {                     // Claude 연결 확인이 뒤에서 끝나면 칸을 다시 그린다(홈은 기다리지 않는다)
     // 아직 확인 중이어도 다시 그린다 — 새 칸이 또 1.5초 뒤에 묻는다(느린 PC 에서 멈춰 있지 않게)
-    try { const n = await api("/api/assistant"); if (box.isConnected && S.route === "home") box.replaceWith(assistantPanel(n)); } catch (e) { /* 다음에 */ }
+    try { const n = await api("/api/assistant", undefined, { bg: true }); if (box.isConnected && S.route === "home") box.replaceWith(assistantPanel(n)); } catch (e) { /* 다음에 */ }
   }, 1500);
   box.append(
     el("div", { class: "asst-h" }, el("strong", { text: "업무 비서" }),
@@ -2049,7 +2116,7 @@ async function stopCollect() {
 async function watchCollect() {
   clearTimeout(S.colWatch); S.colWatch = null;
   let st;
-  try { st = await api("/api/collect"); } catch (e) { return; }
+  try { st = await api("/api/collect", undefined, { bg: true }); } catch (e) { return; }
   const list = st.clients || [];
   const done = list.filter((c) => !["대기", "받는 중"].includes(c.status)).length;
   const run = st.running && st.kind === "collect" ? { progress: list.length ? `${done}/${list.length}` : "", stopping: /멈추는 중/.test(st.message || "") } : null;
@@ -2087,7 +2154,7 @@ async function collectCard(box, clients) {
   const startBtn = el("button", { class: "btn btn-pri btn-sm", type: "button", text: `모두 받기 (${live.length}곳)`,
     disabled: st.running || !st.ready, onclick: async () => {
       if (!parts().length) { banner("bad", "받을 것을 골라 주세요(신용카드 매입 · 기초정보)."); return; }
-      if (!await askOk("위하고에서 받기", `위하고 창이 열리면 직접 로그인해 주세요. 이메일 인증번호는 휴대폰 메일 앱이나 평소 쓰는 브라우저에서 확인하고 번호만 넣으세요 — 그 창에서 네이버 · 구글 메일에 로그인하면 계정이 잠길 수 있습니다. 그다음 프로그램이 수임처 ${live.length}곳을 차례로 열어 ${what()}을(를) 받습니다. 위하고 이용약관 확인은 사용하는 분의 몫입니다.`, "시작")) return;
+      if (!await choose("위하고에서 받기", `위하고 창이 열리면 직접 로그인해 주세요. 이메일 인증번호는 휴대폰 메일 앱이나 평소 쓰는 브라우저에서 확인하고 번호만 넣으세요 — 그 창에서 네이버 · 구글 메일에 로그인하면 계정이 잠길 수 있습니다. 그다음 프로그램이 수임처 ${live.length}곳을 차례로 열어 ${what()}을(를) 받습니다. 위하고 이용약관 확인은 사용하는 분의 몫입니다.`, "시작")) return;
       try {
         const r = await withWehago((force) => api("/api/collect-start", { parts: parts(), month: S.colMonth, force }));
         if (!r) return;
@@ -2774,7 +2841,11 @@ function newClientDialog() {
     el("div", { class: "field" }, el("span", { text: "직원" }), segPick([[true, "있음"], [false, "없음"]], f.has_employees, (x) => { f.has_employees = x; })),
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
       el("button", { class: "btn btn-pri", type: "button", text: "추가", onclick: async () => {
-        try { const r = await api("/api/client-add", { client: nm.value, fields: f }); v.remove(); banner("info", `${r.name}: 추가했습니다.`); refreshOverview(); openClient(r.name); }
+        try {
+          const r = await api("/api/client-add", { client: nm.value, fields: f }); v.remove(); banner("info", `${r.name}: 추가했습니다.`); refreshOverview();
+          await openClient(r.name);
+          const m = document.querySelector(".veil.cl-veil"); if (m) m.dataset.changed = "1";   // 상세를 닫으면 목록에도 새 수임처가 보이게
+        }
         catch (e) { banner("bad", e.message); } } })));
   nm.focus();
 }
@@ -2965,7 +3036,7 @@ function payrollCard(d, card, small, refresh) {
         { h: "", text: () => "", w: "124px", cell: (x) => el("span", { style: "display:flex;gap:4px" },
           small("수정", () => personDialog(d, x, refresh)),
           small("삭제", async () => {
-            if (!await askOk("사원 삭제", `${d.name}의 사원 ${x.code}${x.name ? " " + x.name : ""}을(를) 급여 계정표에서 뺍니다.`, "삭제")) return;
+            if (!await askOk("사원 삭제", `${d.name}의 사원 ${x.code}${x.name ? " " + x.name : ""}을(를) 급여 계정표에서 뺍니다.`, "삭제", true)) return;
             try { await api("/api/payroll-person-remove", { client: d.name, code: x.code }); refresh(); } catch (e) { banner("bad", e.message); } }, true)) }] }));
   }
   if (pay.months.length) {
@@ -4252,7 +4323,7 @@ function pgChip() {
     onclick: pgStartDialog }, `대행사 조회 ${p.todo}건 →`);
 }
 async function pgRefresh() {
-  try { S.pgInfo = await api("/api/pg-results"); } catch (e) { S.pgInfo = S.pgInfo || {}; }
+  try { S.pgInfo = await api("/api/pg-results", undefined, { bg: true }); } catch (e) { S.pgInfo = S.pgInfo || {}; }
   S.pg = S.pgInfo.results || {};
   S.pgAsk = new Set(S.pgInfo.asks || []);
 }
@@ -4770,7 +4841,27 @@ function showFinish(r) {
 
 // ── 글쇠 · 시작 ──
 document.addEventListener("keydown", (e) => {
-  if (document.querySelector(".veil")) { if (e.key === "Escape") { const x = [...document.querySelectorAll(".veil")].pop(); if (x._close) x._close(); else x.remove(); } return; }
+  if (document.querySelector(".veil")) {
+    const v = topVeil();
+    if (e.key === "Escape") { if (!e.defaultPrevented) { e.preventDefault(); closeVeil(v); } return; }
+    if (e.key === "Tab") {                                   // 커서는 창 안에서만 돈다(뒤 화면으로 빠지지 않게)
+      const fs = veilFocusables(v);
+      if (!fs.length) { e.preventDefault(); return; }
+      const i = fs.indexOf(document.activeElement);
+      if (i === -1) { e.preventDefault(); fs[e.shiftKey ? fs.length - 1 : 0].focus(); }
+      else if (!e.shiftKey && i === fs.length - 1) { e.preventDefault(); fs[0].focus(); }
+      else if (e.shiftKey && i === 0) { e.preventDefault(); fs[fs.length - 1].focus(); }
+      return;
+    }
+    // 한 줄 칸에서 Enter = 기본 단추(그 칸이 Enter 를 따로 쓰지 않을 때 — 찾기 칸 · 계정 목록이 열린 칸은 빼고)
+    const t = e.target;
+    if (e.key === "Enter" && !e.defaultPrevented && !e.isComposing && t && t.tagName === "INPUT" && v.contains(t)
+        && !["search", "checkbox", "radio", "file", "button", "submit"].includes(t.type) && t.getAttribute("aria-expanded") !== "true") {
+      const pri = [...v.querySelectorAll(".btn-pri")].filter((b) => !b.disabled && b.offsetParent !== null).pop();
+      if (pri) { e.preventDefault(); pri.click(); }
+    }
+    return;
+  }
   if (S.railOpen && e.key === "Escape") {                   // 작은 창 닫고 그 막대 단추로 돌아간다
     const k = S.railOpen; S.railOpen = ""; renderNav();
     const b = document.querySelector(`.rail-b[data-rail="${k}"]`); if (b) b.focus();
@@ -4812,6 +4903,15 @@ document.addEventListener("keydown", (e) => {
     }
   }
 });
+// 가운데 창의 기본 단추를 연달아 두 번 누르면 한 번만(두 번 저장 · '이미 있습니다' 오류가 나던 것)
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest(".veil .btn-pri");
+  if (!b) return;
+  const now = Date.now();
+  if (b._lastClick && now - b._lastClick < 700 && !(S.lastEdit > b._lastClick)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  b._lastClick = now;                                  // 그 사이 칸을 고쳤으면 막지 않는다(고친 뒤 바로 다시 저장)
+}, true);
+document.addEventListener("input", () => { S.lastEdit = Date.now(); }, true);
 // 화면 밖에 파일을 놓아도 브라우저가 그 파일을 열지 않게
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => { e.preventDefault(); if (S.route === "intake") banner("bad", "파일은 수임처 줄 위에 놓아 주세요."); });
