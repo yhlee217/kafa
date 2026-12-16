@@ -109,7 +109,7 @@ def _sheet_cells(s, column):
 def test_every_screen_draws_without_errors(screen):
     _prepare(screen)
     _open(screen, "home")
-    for route in ("home", "intake", "dapji", "pg", "uploads", "clients", "claude"):
+    for route in ("home", "intake", "dapji", "pg", "uploads", "clients", "settings", "claude"):
         _go(screen, route)
         _assert_not_broken(screen, route)
     _go(screen, "client", "S.cSel = '가나상사'")
@@ -1428,3 +1428,18 @@ def test_assistant_panel_width_can_be_changed_and_is_remembered(screen):
     assert p.locator("aside.asst").evaluate("e => e.offsetWidth") == w1 - 30
     p.locator("aside.asst .asst-grip").dblclick()                               # 두 번 누르면 처음 너비
     assert p.locator("aside.asst").evaluate("e => e.offsetWidth") == 350
+
+
+def test_ai_settings_live_in_the_settings_tab(screen):
+    """관리 탭에 'AI' 는 없고, 설정 안에 AI(처음 보는 가맹점 묻기) 칸 — 예전 주소 #claude 도 그리로(2026-12-16 사용자)."""
+    p = screen.page
+    _open(screen, "settings")
+    expect(p.locator("#subnav")).not_to_contain_text("AI")
+    expect(p.locator("#set-ai")).to_contain_text("AI — 처음 보는 가맹점의 계정 묻기")
+    expect(p.locator("#set-ai")).to_contain_text("API 키")
+    _open(screen, "claude")
+    assert p.evaluate("S.route") == "settings"
+    expect(p.locator("#subnav button[aria-current=page]")).to_have_text("설정")
+    expect(p.locator("aside.asst")).to_have_count(0)
+    _open(screen, "home")
+    assert "구독" not in p.locator("aside.asst").inner_text()                  # 업무 비서 칸의 안내 글은 뺐다
