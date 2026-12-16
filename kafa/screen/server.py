@@ -386,7 +386,10 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
                         unsupported += 1
                     elif f"{folder.name}/{f.name}" not in before:
                         new_files += 1
+    from kafa.pipeline.runner import list_inbox
+    read = list_inbox(paths.inbox, paths.internal, clients=only)   # 이번에 읽는 파일 — 처리한 뒤 '처리함'으로
     rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)
+    a.record_processed(paths, [f for f in read if str(f.relative_to(paths.inbox)) not in rep.failures])
     asked = None
     if rep.questions and (a.claude_auto_ready(ctx) if auto is None else auto):
         asked = a.claude_auto_ask(ctx)

@@ -58,7 +58,7 @@ def test_intake_warns_about_waiting_done_and_other_client_overlaps(tmp_path):
     ctx = Ctx(base=b)
     assert a.save_upload(ctx, "고객A", "3월.xlsx", _bytes(A))["ok"]
     r = a.save_upload(ctx, "고객A", "3월 다시.xlsx", _bytes(A))              # 넣어 둔 파일과 같다
-    assert not r["ok"] and r["duplicate"] == {"rows": 3, "other_client": False, "found": [
+    assert not r["ok"] and r["duplicate"] == {"rows": 3, "other_client": False, "other_any": False, "found": [
         {"kind": "waiting", "client": "고객A", "file": "3월.xlsx", "rows": 3}]}
     assert not (b / "1_받은자료" / "고객A" / "3월 다시.xlsx").exists()
     prepare(b)

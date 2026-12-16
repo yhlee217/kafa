@@ -17,7 +17,8 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-DATA_EXT = (".xlsx", ".xls")
+DATA_EXT = (".xlsx", ".xls")          # 받은자료 목록 · 지우기(옛 형식도 보이고 지울 수 있게)
+UPLOAD_EXT = (".xlsx",)                # 넣기 — 처리하기는 .xlsx 만 읽는다(pipeline.list_inbox)
 MAX_FILE = 40 * 1024 * 1024          # 위하고 신용카드 파일 한 개 상한
 
 
@@ -88,6 +89,43 @@ def file_months(paths, f: Path) -> dict[str, int]:
     except OSError:
         pass
     return months
+
+
+PROCESSED_FILE = "processed_files.json"
+
+
+def record_processed(paths, files) -> None:
+    """처리하기가 읽은 파일(받은자료 기준 상대 경로 → 고친 때 · 크기) — 전표 검토에 남을 건이 없던 파일(위하고가 다 정함 ·
+    전표확정만 · 겹쳐서 다 빠짐)도 '처리함'으로 보이게(2026-12-16 사용성 점검 5차 검토)."""
+    from kafa.jsonstore import load_json
+    store = paths.internal / PROCESSED_FILE
+    data = load_json(store, {}) or {}
+    for f in files:
+        f = Path(f)
+        try:
+            st = f.stat()
+            data[str(f.relative_to(paths.inbox)).replace("\\", "/")] = [st.st_mtime_ns, st.st_size]
+        except (OSError, ValueError):
+            continue
+    live = {k: v for k, v in data.items() if (paths.inbox / k).exists()}   # 지운 · 보관한 파일은 정리
+    try:
+        store.write_text(json.dumps(live, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def processed_files(paths) -> set:
+    """처리하기가 읽은 뒤 바뀌지 않은 파일(상대 경로 '수임처/파일')."""
+    from kafa.jsonstore import load_json
+    out = set()
+    for k, sig in (load_json(paths.internal / PROCESSED_FILE, {}) or {}).items():
+        try:
+            st = (paths.inbox / k).stat()
+        except OSError:
+            continue
+        if [st.st_mtime_ns, st.st_size] == list(sig or []):
+            out.add(k)
+    return out
 
 
 def file_month(paths, f: Path) -> str:
@@ -208,7 +246,7 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
     folder = paths.inbox / _client_dir_name(client)
     name = Path(str(filename or "").replace("\\", "/")).name
     if not name or Path(name).suffix.lower() not in DATA_EXT:
-        raise ActionError("위하고에서 받은 엑셀 파일(.xlsx · .xls)만 넣을 수 있습니다.")
+        raise ActionError("위하고 '신용카드' 화면에서 받은 엑셀 파일(.xlsx)만 넣을 수 있습니다.")
     try:
         raw = base64.b64decode(data_b64 or "", validate=True)
     except (ValueError, TypeError) as e:
@@ -222,7 +260,11 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
         found = _overlaps(ctx, raw, Path(name).suffix.lower(), keys)
         if found and found["found"]:
             # 다른 수임처에 넣어 둔 · 처리한 자료와만 겹치면 — 수임처를 잘못 고른 것일 수 있다(사용성 점검 5차)
-            found["other_client"] = all(x["client"] != folder.name for x in found["found"])
+            mine = [x for x in found["found"] if x["client"] == folder.name]
+            others = [x for x in found["found"] if x["client"] != folder.name]
+            # 우연한 한두 건(정기결제 등)이 아니라 새 파일 거래의 절반 넘게 다른 수임처 것과 같을 때만(5차 검토)
+            found["other_client"] = not mine and bool(others) and max(x["rows"] for x in others) * 2 >= found["rows"]
+            found["other_any"] = bool(others)
             return {"ok": False, "duplicate": found, "file": name, "client": _client_dir_name(client)}
     folder.mkdir(parents=True, exist_ok=True)
     dest = folder / name
@@ -425,16 +467,28 @@ def _drop_sheet_rows(ctx, match) -> int:
 
 
 def _sheet_rows_of(ctx, names: set) -> dict:
-    """그 파일들에서 나온 지금 전표 검토 건 — {rows, edited(고친 칸 · 확정 표시가 있을 수 있는 건: 추천과 다른 계정 · 메모 · 업로드 제외)}."""
+    """그 파일들에서 나온 지금 전표 검토 건 — 지우기와 같은 가벼운 길(전표 검토 엑셀만)로 센다.
+    {rows, edited(고친 칸: 추천과 다르거나 비운 계정 · 유형 · 메모 · 업로드 제외), keys(화면이 확정 표시를 더 센다),
+    legacy(옛 형식이라 지워도 빠지지 않음), unknown(읽지 못함 — 0 이라고 하지 않는다)}."""
+    from kafa.desk import _cells, _txt, find_sheet
+    sheet = find_sheet(_paths(ctx))
+    if sheet is None:
+        return {"rows": 0, "edited": 0, "keys": []}
+    if sheet.suffix.lower() == ".xls":
+        return {"rows": 0, "edited": 0, "keys": [], "legacy": True}
     try:
-        from kafa.screen.server import sheet_state
-        rows = [r for r in sheet_state(ctx)["rows"] if str(r.get("file") or "") in names]
+        cells = _cells(sheet)
     except Exception:  # noqa: BLE001
-        return {"rows": 0, "edited": 0}
-    edited = sum(1 for r in rows if r.get("memo") or r.get("exclude")
-                 or (r.get("chosen") and r.get("chosen") != r.get("suggested"))
-                 or (r.get("type_chosen") and r.get("type_chosen") != r.get("type_suggested")))
-    return {"rows": len(rows), "edited": edited}
+        return {"rows": None, "edited": None, "keys": [], "unknown": True}
+    if not cells:
+        return {"rows": 0, "edited": 0, "keys": []}
+    head = {_txt(h): i for i, h in enumerate(cells[0]) if _txt(h)}
+    get = lambda row, k: _txt(row[head[k]]) if k in head and head[k] < len(row) else ""   # noqa: E731
+    rows = [row for row in cells[1:] if get(row, "파일") in names]
+    edited = sum(1 for row in rows if get(row, "메모") or get(row, "올리지 않음")
+                 or get(row, "확정 계정") != get(row, "추천 계정") or get(row, "확정 유형") != get(row, "추천 유형"))
+    keys = [f"{get(row, '파일')}#{get(row, '행')}" for row in rows]
+    return {"rows": len(rows), "edited": edited, "keys": keys}
 
 
 def remove_waiting(ctx, client: str, filename: str, preview: bool = False) -> dict:
@@ -475,6 +529,7 @@ def waiting_files(ctx, client: str) -> list[dict]:
         done = {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}
     except Exception:  # noqa: BLE001
         done = set()
+    done |= processed_files(paths)
     return [{"name": p.name, "size": p.stat().st_size, "month": file_month(paths, p),
              "processed": f"{folder.name}/{p.name}" in done,
              "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M")}
@@ -2054,6 +2109,7 @@ def client_detail(ctx, name: str) -> dict:
         done_files = {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}
     except Exception:  # noqa: BLE001
         done_files = set()
+    done_files |= processed_files(paths)
     from kafa import progress as pg
     current = pg.default_period()
     marked = {p for p, m in pg.load_marks(paths.internal).items() if m.get(name)}
@@ -2339,7 +2395,7 @@ def progress(ctx, period: str = "") -> dict:
         rows = []
     sheet_by: dict[str, list] = {}
     sheet_months: set[tuple] = set()                      # (수임처, 달) — 전표 검토에 행이 있는 달
-    sheet_files = {str(r.get("file") or "") for r in rows}   # 처리해서 전표 검토에 들어간 파일 — '처리 전'으로 세지 않는다
+    sheet_files = {str(r.get("file") or "") for r in rows} | processed_files(paths)   # 처리한 파일 — '처리 전'으로 세지 않는다
     periods = {current, period}
     for r in rows:
         p = str(r.get("date") or "")[:7]
