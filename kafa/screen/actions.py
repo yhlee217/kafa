@@ -2890,6 +2890,7 @@ def collect_state(ctx) -> dict:
     out = {"ready": importlib.util.find_spec("playwright") is not None,
            "flow": {"steps": len(flow["steps"]), "files": flow.get("files", 0), "recorded_at": flow.get("recorded_at", "")}
            if flow else None,
+           "wehago": {"open": bool(ctx.wehago and ctx.wehago.alive), "error": getattr(ctx.wehago, "error", "") or ""},
            "running": bool(job and job.running), "phase": getattr(job, "phase", "") if job else "",
            "message": getattr(job, "message", "") if job else "", "kind": "",
            "clients": []}
@@ -2901,6 +2902,62 @@ def collect_state(ctx) -> dict:
         out["kind"] = "record"
         out["record"] = {"client": job.client["name"], "steps": len(job.steps), "files": job.files, "saved": job.saved}
     return out
+
+
+def _wehago_window(ctx):
+    """kafa 가 연 위하고 창(하나) — 'Wehago' 단추 · 자동 받기 · 화면 기록이 함께 쓴다."""
+    from kafa.collect import WehagoSession, WehagoWindow
+    if ctx.wehago is None:
+        ctx.wehago = WehagoWindow(session_factory=ctx.collect_session or (lambda: WehagoSession(config_dir=ctx.config_dir)),
+                                  config_dir=ctx.config_dir)
+    return ctx.wehago
+
+
+def _plain_wehago(ctx) -> list:
+    """일반 브라우저에 켜진 위하고 창 [(hwnd, 제목)] — 프로그램이 다룰 수 없는 창(kafa 창이 떠 있으면 보지 않는다)."""
+    if ctx.plain_wehago is not None:
+        return list(ctx.plain_wehago[0]())
+    from kafa.collect import _cfg
+    from kafa.winfocus import browser_windows
+    words = ((_cfg(ctx.config_dir).get("browser") or {}).get("plain_titles")) or ["WEHAGO"]
+    return browser_windows(words)
+
+
+def _close_plain(ctx, wins) -> int:
+    if ctx.plain_wehago is not None:
+        return ctx.plain_wehago[1]([h for h, _ in wins])
+    from kafa.winfocus import close_windows
+    return close_windows([h for h, _ in wins])
+
+
+def _need_window(ctx, force: bool) -> dict | None:
+    """kafa 위하고 창이 없을 때 — 일반 브라우저에 위하고가 켜져 있으면 먼저 묻는다(화면이 진행 · 취소 → 닫힘 경고 → 다시 force 로).
+    force 면 그 창을 닫고 연다. 물어야 하면 화면에 돌려줄 값, 아니면 None."""
+    win = _wehago_window(ctx)
+    if win.alive:
+        return None
+    plain = _plain_wehago(ctx)
+    if plain and not force:
+        return {"ok": False, "plain": len(plain),
+                "message": "위하고가 일반 브라우저로 켜져 있습니다 — 그 창은 프로그램이 다룰 수 없어 자동 수집에 쓸 수 없습니다."}
+    if plain:
+        _close_plain(ctx, plain)
+        import time as _t
+        _t.sleep(0.8)                                     # 브라우저가 창을 닫을 틈
+    return None
+
+
+def wehago_open(ctx, force: bool = False) -> dict:
+    """위 띠 'Wehago' — kafa 가 다룰 수 있는 위하고 창을 연다(이미 떠 있으면 앞으로). 로그인은 사람이."""
+    win = _wehago_window(ctx)
+    if win.alive:
+        win.open()
+        return {"ok": True, "already": True}
+    ask = _need_window(ctx, force)
+    if ask:
+        return ask
+    win.open()
+    return {"ok": True}
 
 
 def _collect_busy(ctx) -> None:
@@ -2950,7 +3007,7 @@ def _save_card_month(ctx, name: str, src: Path, month: str) -> str:
     return f"신용카드 {int(m)}월 새 건 {new}건" + (f"(이미 있는 {dup}건은 처리하기가 뺌)" if dup else "")
 
 
-def collect_start(ctx, names=None, parts=None, month: str = "") -> dict:
+def collect_start(ctx, names=None, parts=None, month: str = "", force: bool = False) -> dict:
     """위하고 창이 뜨면 사람이 로그인하고, 수임처마다 신용카드 매입(그 달 · 새 건만 → 받은자료) · 기초정보(→ 6_기초정보 · 등록)를 받는다."""
     from kafa.collect import CollectJob, WehagoSession, _cfg
     from kafa.fetch.basics_script import run_basics
@@ -2966,6 +3023,11 @@ def collect_start(ctx, names=None, parts=None, month: str = "") -> dict:
     if not targets:
         raise ActionError("받을 수임처가 없습니다.")
     fcfg = _cfg(ctx.config_dir)
+    ask = _need_window(ctx, force)
+    if ask:
+        return ask
+    win = _wehago_window(ctx)
+    own = win.open()                                       # 켜져 있는 kafa 위하고 창이 있으면 그 창에서(사용자 2026-12-16)
 
     def cards(pg, n, folder):
         said: list[str] = []
@@ -2984,22 +3046,28 @@ def collect_start(ctx, names=None, parts=None, month: str = "") -> dict:
     job = CollectJob(clients=targets, on_files=lambda n, paths: _register_basics(ctx, n, paths),
                      parts=[runs[p] for p in want], save_dir=_paths(ctx).base / BASICS_FOLDER,
                      session_factory=ctx.collect_session or (lambda: WehagoSession(config_dir=ctx.config_dir)),
-                     config_dir=ctx.config_dir, debug_dir=_paths(ctx).internal / "collect_debug")
+                     config_dir=ctx.config_dir, debug_dir=_paths(ctx).internal / "collect_debug",
+                     window=win, own_window=own)
     ctx.collect_job = job
     job.start()
-    return {"ok": True, "count": len(targets), "month": month, "parts": want}
+    return {"ok": True, "count": len(targets), "month": month, "parts": want, "reused": not own}
 
 
-def collect_record(ctx, name: str) -> dict:
+def collect_record(ctx, name: str, force: bool = False) -> dict:
     """처음 한 번 — 위하고 창에서 한 수임처의 기초정보 엑셀을 사람이 직접 받는 동안 순서를 기록한다."""
     from kafa.collect import RecordJob, WehagoSession
     _collect_busy(ctx)
     target = _collect_targets(ctx, [str(name or "").strip()])
     if not target:
         raise ActionError("기록할 수임처를 골라 주세요.")
+    ask = _need_window(ctx, force)
+    if ask:
+        return ask
+    win = _wehago_window(ctx)
+    own = win.open()
     job = RecordJob(client=target[0], on_files=lambda n, paths: _register_basics(ctx, n, paths),
                     session_factory=ctx.collect_session or (lambda: WehagoSession(config_dir=ctx.config_dir)),
-                    config_dir=ctx.config_dir)
+                    config_dir=ctx.config_dir, window=win, own_window=own)
     ctx.collect_job = job
     job.start()
     return {"ok": True}
@@ -3013,5 +3081,6 @@ def collect_stop(ctx) -> dict:
     job.stop = True
     from kafa.collect import CollectJob
     if isinstance(job, CollectJob):
-        job.message = "멈추는 중… 지금 단계가 끝나면 위하고 창을 닫습니다"
+        job.message = ("멈추는 중… 지금 단계가 끝나면 위하고 창을 닫습니다" if job.own_window
+                       else "멈추는 중… 지금 단계가 끝나면 멈춥니다(위하고 창은 그대로)")
     return {"ok": True, "running": True}

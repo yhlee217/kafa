@@ -13,7 +13,9 @@
 """
 from __future__ import annotations
 
+import logging
 import os
+import queue
 import re
 import sys
 import tempfile
@@ -106,6 +108,95 @@ class WehagoSession:
 
     def __exit__(self, *exc):
         return self._cm.__exit__(*exc) if self._cm else False
+
+
+class WehagoWindow:
+    """kafa 가 연 위하고 창 하나 — 위 띠 'Wehago' 단추 · 자동 받기 · 화면 기록이 함께 쓴다(2026-12-16 사용자: 켜져 있는 위하고를 먼저).
+    Playwright 창은 연 스레드에서만 다룰 수 있어, 창마다 스레드 하나가 일(fn(page))을 받아 차례로 한다. 창이 닫히면 남은 일에는
+    page=None 을 넘긴다(그 일이 '창이 닫혀 멈춤'으로 끝나게)."""
+
+    def __init__(self, session_factory=None, config_dir: str | None = None):
+        self.session_factory = session_factory or (lambda: WehagoSession(config_dir=config_dir))
+        self.config_dir = config_dir
+        self.error = ""
+        self.busy = False
+        self._q: queue.Queue = queue.Queue()
+        self._thread = None
+        self._closing = False
+
+    @property
+    def alive(self) -> bool:
+        return self._thread is not None and self._thread.is_alive() and not self._closing
+
+    def open(self) -> bool:
+        """창을 연다(이미 떠 있으면 앞으로만) — 새로 열었으면 True."""
+        if self.alive:
+            self.submit(_bring_front)
+            return False
+        self._closing, self.error = False, ""
+        self._q = queue.Queue()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+        return True
+
+    def submit(self, fn) -> None:
+        self._q.put(fn)
+
+    def close(self) -> None:
+        self._closing = True
+        self._q.put(None)
+
+    def _loop(self) -> None:
+        page = None
+        try:
+            with self.session_factory() as page:
+                cfg = _cfg(self.config_dir)
+                try:
+                    if str(getattr(page, "url", "") or "about:blank").startswith("about:"):
+                        from kafa.fetch.wehago import _goto
+                        _goto(page, str(cfg.get("dashboard_url") or "https://www.wehago.com/#/main"),
+                              int(cfg.get("timeout_ms", 20000)), cfg)
+                except Exception:  # noqa: BLE001 — 로그인 화면으로 돌려보내질 수 있다
+                    pass
+                while not self._closing:
+                    try:
+                        fn = self._q.get(timeout=0.5)
+                    except queue.Empty:
+                        if window_closed(page):
+                            break
+                        continue
+                    if fn is None:
+                        break
+                    self.busy = True
+                    try:
+                        fn(page)
+                    except Exception:  # noqa: BLE001 — 일 하나가 깨져도 창은 그대로
+                        logging.getLogger("kafa.collect").exception("위하고 창 작업 실패")
+                    finally:
+                        self.busy = False
+                    if window_closed(page):
+                        break
+        except Exception as e:  # noqa: BLE001
+            self.error = _why(e) if isinstance(e, RuntimeError) else f"위하고 창을 열지 못했습니다({type(e).__name__})"
+        finally:
+            self._closing = True
+            while True:                                    # 창이 닫혔다 — 남은 일은 '창이 닫혀 멈춤'으로
+                try:
+                    fn = self._q.get_nowait()
+                except queue.Empty:
+                    break
+                if fn is not None:
+                    try:
+                        fn(None)
+                    except Exception:  # noqa: BLE001
+                        pass
+
+
+def _bring_front(page) -> None:
+    try:
+        page.bring_to_front()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 GUARD_HTML = """<!doctype html><meta charset="utf-8"><title>kafa — 여기서는 열지 않습니다</title>
@@ -320,6 +411,8 @@ class CollectJob:
     session_factory: object = WehagoSession
     config_dir: str | None = None
     sleep: object = time.sleep
+    window: object = None                           # 켜져 있는 위하고 창(WehagoWindow) — 있으면 그 창에서 한다
+    own_window: bool = False                        # 이 일이 연 창이면 끝나고 닫는다(사람이 'Wehago' 로 연 창은 둔다)
     state: dict = field(default_factory=dict)
     message: str = ""
     phase: str = ""
@@ -343,48 +436,67 @@ class CollectJob:
         self.message = m
 
     def run(self) -> None:
-        from kafa.fetch.flow import replay
         self.running = True
         try:
-            cfg = _cfg(self.config_dir)
             with self.session_factory() as page:
-                self.phase = LOGIN
-                if not wait_login(page, cfg, should_stop=lambda: self.stop, say=self._say, sleep=self.sleep):
-                    if self.stop:
-                        self.message = "멈췄습니다(수집 중단)"
-                    if self.debug_dir and not window_closed(page):
-                        # 로그인 단계에서 넘어가지 못했다 — 그때 화면 구조(가린 것)를 남긴다(수임처 목록 · '회사명' 검색칸이 보였나)
-                        write_debug(self.debug_dir, 0, page, RuntimeError(
-                            "로그인 단계에서 멈춤 — 수임처 목록의 '회사명' 검색칸을 찾지 못했습니다"), self.flow or {},
-                            names=[c["name"] for c in self.clients], label="로그인")
-                    return
-                self.phase = RUNNING
-                for i, c in enumerate(self.clients, start=1):
-                    if self.stop:
-                        self.message = "멈췄습니다(수집 중단)"
-                        break
-                    if window_closed(page):
-                        self.stop = True
-                        self.message = "위하고 창이 닫혀 멈췄습니다"
-                        break
-                    name = c["name"]
-                    self._set(name, status=RUNNING)
-                    self.message = f"{i}/{len(self.clients)} {name} 받는 중"
-                    self._client(page, cfg, i, c)
-                    self._pause(float(cfg.get("delay_seconds", 3.0)))   # 위하고에 부담을 주지 않게(중단은 바로)
-                else:
-                    self.message = "다 받았습니다"
-                if self.stop and not self.message.startswith(("멈췄", "위하고 창이 닫혀")):
-                    self.message = "멈췄습니다(수집 중단)"
+                self._work(page)
         except Exception as e:  # noqa: BLE001
             self.message = str(e) if isinstance(e, RuntimeError) else f"위하고 창을 열지 못했습니다({type(e).__name__})"
         finally:
-            for k, v in self.snapshot().items():
-                if v.get("status") in (WAITING, RUNNING):
-                    self._set(k, status=STOPPED)
-            self._write_summary()
-            self.phase = ""
-            self.running = False
+            self._finish()
+
+    def run_on(self, page) -> None:
+        """켜져 있는 위하고 창(WehagoWindow)에서 — 창 스레드가 부른다. page=None 이면 창이 먼저 닫혔다."""
+        try:
+            if page is None:
+                self.message = "위하고 창이 닫혀 멈췄습니다" if not self.window.error else self.window.error
+                return
+            self._work(page)
+        except Exception as e:  # noqa: BLE001
+            self.message = str(e) if isinstance(e, RuntimeError) else f"위하고 창에서 문제가 생겼습니다({type(e).__name__})"
+        finally:
+            self._finish()
+            if self.own_window and self.window is not None:
+                self.window.close()
+
+    def _finish(self) -> None:
+        for k, v in self.snapshot().items():
+            if v.get("status") in (WAITING, RUNNING):
+                self._set(k, status=STOPPED)
+        self._write_summary()
+        self.phase = ""
+        self.running = False
+
+    def _work(self, page) -> None:
+        cfg = _cfg(self.config_dir)
+        self.phase = LOGIN
+        if not wait_login(page, cfg, should_stop=lambda: self.stop, say=self._say, sleep=self.sleep):
+            if self.stop:
+                self.message = "멈췄습니다(수집 중단)"
+            if self.debug_dir and not window_closed(page):
+                # 로그인 단계에서 넘어가지 못했다 — 그때 화면 구조(가린 것)를 남긴다(수임처 목록 · '회사명' 검색칸이 보였나)
+                write_debug(self.debug_dir, 0, page, RuntimeError(
+                    "로그인 단계에서 멈춤 — 수임처 목록의 '회사명' 검색칸을 찾지 못했습니다"), self.flow or {},
+                    names=[c["name"] for c in self.clients], label="로그인")
+            return
+        self.phase = RUNNING
+        for i, c in enumerate(self.clients, start=1):
+            if self.stop:
+                self.message = "멈췄습니다(수집 중단)"
+                break
+            if window_closed(page):
+                self.stop = True
+                self.message = "위하고 창이 닫혀 멈췄습니다"
+                break
+            name = c["name"]
+            self._set(name, status=RUNNING)
+            self.message = f"{i}/{len(self.clients)} {name} 받는 중"
+            self._client(page, cfg, i, c)
+            self._pause(float(cfg.get("delay_seconds", 3.0)))   # 위하고에 부담을 주지 않게(중단은 바로)
+        else:
+            self.message = "다 받았습니다"
+        if self.stop and not self.message.startswith(("멈췄", "위하고 창이 닫혀")):
+            self.message = "멈췄습니다(수집 중단)"
 
     def _write_summary(self) -> None:
         """다 받지 못했으면(멈춤 · 실패 · 로그인 단계) 진행 기록을 collect_debug 에 — 어디서 멈췄는지 · 수임처별 상태(순번만, 이름 가림)."""
@@ -474,6 +586,10 @@ class CollectJob:
         self._set(name, status=status, files=got_files, note=note.strip(" ·"))
 
     def start(self) -> None:
+        if self.window is not None:                    # 켜져 있는(또는 방금 연) 위하고 창에서
+            self.running = True
+            self.window.submit(self.run_on)
+            return
         threading.Thread(target=self.run, daemon=True).start()
 
 
@@ -486,6 +602,8 @@ class RecordJob:
     session_factory: object = WehagoSession
     config_dir: str | None = None
     sleep: object = time.sleep
+    window: object = None                           # 켜져 있는 위하고 창(WehagoWindow) — 있으면 그 창에서
+    own_window: bool = False
     message: str = ""
     phase: str = ""
     steps: list = field(default_factory=list)
@@ -495,51 +613,72 @@ class RecordJob:
     stop: bool = False
 
     def run(self) -> None:
-        from kafa.fetch.flow import record_steps, trim
         self.running = True
         try:
-            cfg = _cfg(self.config_dir)
             with self.session_factory() as page:
-                self.phase = LOGIN
-                if not wait_login(page, cfg, should_stop=lambda: self.stop, say=lambda m: setattr(self, "message", m),
-                                  sleep=self.sleep):
-                    return
-                self.phase = "기록"
-                pg = open_client(page, cfg, self.client["name"], self.client.get("cno", ""), say=lambda m: None,
-                                 sleep=self.sleep)
-                self.message = (f"{self.client['name']} 회계 화면을 열었습니다. 기초정보에서 받을 화면(거래처등록 일반 · 금융 · 카드, "
-                                "회사등록, 계정과목)의 엑셀을 차례로 직접 받은 뒤, 프로그램의 '기록 끝'을 누르세요.")
-                steps, downloads = record_steps(pg, should_stop=lambda: self.stop,
-                                                on_event=lambda m: setattr(self, "message", f"기록 중 — {m}"),
-                                                sleep=self.sleep)
-                self.steps = trim(steps)
-                self.files = len(downloads)
-                if not self.files:
-                    self.message = "받은 파일이 없어 기록하지 않았습니다. 엑셀을 직접 받아 본 뒤 '기록 끝'을 눌러 주세요."
-                    return
-                save_flow(self.steps, self.files)
-                self.saved = True
-                note = ""
-                if self.on_files:
-                    with tempfile.TemporaryDirectory() as tmp:
-                        paths = []
-                        for i, d in enumerate(downloads, start=1):
-                            dest = Path(tmp) / f"{i:02d}_{Path(str(getattr(d, 'suggested_filename', '') or 'file.xlsx')).name}"
-                            try:
-                                d.save_as(str(dest))
-                                paths.append(dest)
-                            except Exception:  # noqa: BLE001
-                                continue
-                        note = str((self.on_files(self.client["name"], paths) or {}).get("note") or "") if paths else ""
-                self.message = f"기록했습니다 — 클릭 {len(self.steps)}번 · 파일 {self.files}개." + (f" {note}" if note else "")
+                self._work(page)
         except Exception as e:  # noqa: BLE001
             self.message = _why(e)
         finally:
             self.phase = ""
             self.running = False
 
+    def run_on(self, page) -> None:
+        try:
+            if page is None:
+                self.message = "위하고 창이 닫혀 멈췄습니다" if not self.window.error else self.window.error
+                return
+            self._work(page)
+        except Exception as e:  # noqa: BLE001
+            self.message = _why(e)
+        finally:
+            self.phase = ""
+            self.running = False
+            if self.own_window and self.window is not None:
+                self.window.close()
+
     def start(self) -> None:
+        if self.window is not None:
+            self.running = True
+            self.window.submit(self.run_on)
+            return
         threading.Thread(target=self.run, daemon=True).start()
+
+    def _work(self, page) -> None:
+        from kafa.fetch.flow import record_steps, trim
+        cfg = _cfg(self.config_dir)
+        self.phase = LOGIN
+        if not wait_login(page, cfg, should_stop=lambda: self.stop, say=lambda m: setattr(self, "message", m),
+                          sleep=self.sleep):
+            return
+        self.phase = "기록"
+        pg = open_client(page, cfg, self.client["name"], self.client.get("cno", ""), say=lambda m: None,
+                         sleep=self.sleep)
+        self.message = (f"{self.client['name']} 회계 화면을 열었습니다. 기초정보에서 받을 화면(거래처등록 일반 · 금융 · 카드, "
+                        "회사등록, 계정과목)의 엑셀을 차례로 직접 받은 뒤, 프로그램의 '기록 끝'을 누르세요.")
+        steps, downloads = record_steps(pg, should_stop=lambda: self.stop,
+                                        on_event=lambda m: setattr(self, "message", f"기록 중 — {m}"),
+                                        sleep=self.sleep)
+        self.steps = trim(steps)
+        self.files = len(downloads)
+        if not self.files:
+            self.message = "받은 파일이 없어 기록하지 않았습니다. 엑셀을 직접 받아 본 뒤 '기록 끝'을 눌러 주세요."
+            return
+        save_flow(self.steps, self.files)
+        self.saved = True
+        note = ""
+        if self.on_files:
+            with tempfile.TemporaryDirectory() as tmp:
+                paths = []
+                for i, d in enumerate(downloads, start=1):
+                    dest = Path(tmp) / f"{i:02d}_{Path(str(getattr(d, 'suggested_filename', '') or 'file.xlsx')).name}"
+                    try:
+                        d.save_as(str(dest))
+                        paths.append(dest)
+                    except Exception:  # noqa: BLE001
+                        continue
+                note = str((self.on_files(self.client["name"], paths) or {}).get("note") or "") if paths else ""
+        self.message = f"기록했습니다 — 클릭 {len(self.steps)}번 · 파일 {self.files}개." + (f" {note}" if note else "")
 
 
 _BIZ = re.compile(r"\d{3}-?\d{2}-?\d{5}")
@@ -676,9 +815,12 @@ def main(argv=None) -> int:
         threading.Thread(target=_enter, daemon=True).start()
     else:
         try:
-            a.collect_start(ctx, names, args.what or None, args.month)
+            r = a.collect_start(ctx, names, args.what or None, args.month)
         except a.ActionError as e:
             print(str(e))
+            return 2
+        if r.get("plain"):                                  # 일반 브라우저의 위하고는 명령에서 닫지 않는다
+            print(r["message"] + " 그 브라우저 창을 닫고 다시 실행해 주세요.")
             return 2
     last = ""
     while ctx.collect_job.running:

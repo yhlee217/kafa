@@ -1336,3 +1336,45 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     # 달력에 사무실 일정도
     panel.get_by_role("button", name="달력으로 보기").click()
     expect(p.locator(".veil h2")).to_contain_text("신고 기한 · 일정")
+
+
+def test_wehago_button_asks_twice_before_closing_a_plain_browser(screen):
+    """위 띠 파란 'Wehago' — 일반 브라우저에 위하고가 켜져 있으면 ① 알림(진행 · 취소) ② 닫힘 경고(닫고 진행 · 취소) 뒤에만 닫고 연다."""
+    class Page:
+        url = "https://www.wehago.com/#/main"
+
+        def is_closed(self):
+            return False
+
+        def bring_to_front(self):
+            pass
+
+    class Session:
+        def __call__(self):
+            return self
+
+        def __enter__(self):
+            return Page()
+
+        def __exit__(self, *exc):
+            return False
+    closed = []
+    screen.ctx.collect_session = Session()
+    screen.ctx.plain_wehago = (lambda: [] if closed else [(7, "WEHAGO")], lambda hs: closed.extend(hs) or len(hs))
+    p = screen.page
+    _open(screen, "home")
+    btn = p.locator("#nav").get_by_role("button", name="Wehago")
+    assert "btn-wehago" in btn.get_attribute("class")
+    btn.click()
+    expect(p.locator(".veil h2")).to_have_text("위하고가 일반 브라우저로 켜져 있습니다")
+    p.locator(".veil").get_by_role("button", name="취소").click()          # 취소하면 아무것도 닫지 않는다
+    assert not closed
+    btn.click()
+    p.locator(".veil").get_by_role("button", name="진행").click()
+    expect(p.locator(".veil h2")).to_have_text("지금 브라우저가 닫힙니다")
+    p.locator(".veil").get_by_role("button", name="닫고 진행").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("위하고 창을 엽니다")
+    assert closed == [7]
+    btn.click()                                                            # 이미 떠 있으면 앞으로만
+    expect(p.locator("#banner-wrap")).to_contain_text("켜져 있는 위하고 창을 앞으로")
+    screen.ctx.wehago.close()

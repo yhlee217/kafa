@@ -78,3 +78,33 @@ def open_folder_front(path, *, wait: float = 4.0) -> None:
                     pass
                 return
     threading.Thread(target=follow, daemon=True).start()
+
+
+# ── 일반 브라우저에 켜진 위하고 ──
+
+BROWSER_CLASSES = ("Chrome_WidgetWin_1", "MozillaWindowClass")      # Edge · Chrome · 웨일 · 파이어폭스의 창
+
+
+def browser_windows(words) -> list[tuple[int, str]]:
+    """제목에 words 중 하나가 든 브라우저 창 [(hwnd, 제목)] — 지금 보이는 탭의 제목만 알 수 있다. Windows 가 아니면 []."""
+    if not sys.platform.startswith("win"):
+        return []
+    words = [str(w).lower() for w in words or () if str(w).strip()]
+    try:
+        wins = _windows()
+    except Exception:  # noqa: BLE001
+        return []
+    return [(h, t) for h, (c, t) in wins.items() if c in BROWSER_CLASSES and any(w in t.lower() for w in words)]
+
+
+def close_windows(hwnds) -> int:
+    """창 닫기(사람이 ✕ 를 누른 것과 같다 — 그 브라우저 창의 다른 탭도 닫힌다). 닫으라고 보낸 수."""
+    if not sys.platform.startswith("win"):
+        return 0
+    import ctypes
+    WM_CLOSE = 0x0010
+    n = 0
+    for h in hwnds:
+        if ctypes.windll.user32.PostMessageW(int(h), WM_CLOSE, 0, 0):
+            n += 1
+    return n

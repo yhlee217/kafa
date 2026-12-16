@@ -61,6 +61,9 @@ h1 { margin: 0; font-size: 1.45em; line-height: 1.3; font-weight: 700; letter-sp
 .btn-pri:hover { background: #0b5750; }
 .btn-sec { background: #f9faf9; color: var(--fg); border-color: var(--input); }
 .btn-sec:hover { background: var(--white); }
+/* 위하고 — 파란 단추(2026-12-16 사용자: 'Wehago' 로, 파란색 계열) */
+.btn-wehago { background: #1f6feb; color: #ffffff; border-color: #1f6feb; font-weight: 600; letter-spacing: .01em; }
+.btn-wehago:hover { background: #1858c4; border-color: #1858c4; }
 .btn[disabled] { opacity: .55; cursor: default; }
 .btn-sm { min-height: 36px; padding: 5px 12px; font-size: .88em; }
 .save { font-size: .9em; color: var(--fg3); min-width: 9em; text-align: right; }
@@ -686,12 +689,38 @@ function askDuplicate(name, dup) {
     box.querySelector(".btn-pri").focus();
   });
 }
+function choose(title, text, okLabel, danger) {
+  // 진행 · 취소를 묻는 창 — 진행이면 true
+  return new Promise((done) => {
+    const close = (v) => { box.remove(); done(v); };
+    const box = veil(el("h2", { text: title }), el("p", { text }),
+      el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => close(false) }),
+        el("button", { class: "btn btn-pri", type: "button", style: danger ? "background:var(--bad)" : null, text: okLabel || "진행", onclick: () => close(true) })));
+    box.querySelector(".btn-sec").focus();
+  });
+}
+async function withWehago(call) {
+  // 위하고 창이 필요한 일 — call(force) 는 서버에 보내는 것. kafa 위하고 창이 없고 일반 브라우저에 위하고가 켜져 있으면
+  // ① 알림(진행 · 취소) → ② 그 브라우저가 닫힌다는 경고(닫고 진행 · 취소) → 그다음에만 force 로 다시(2026-12-16 사용자)
+  const r = await call(false);
+  if (!r || !r.plain) return r;
+  if (!await choose("위하고가 일반 브라우저로 켜져 있습니다",
+    "자동 수집은 kafa 가 여는 위하고 창에서만 됩니다 — 지금 켜진 위하고는 평소 쓰는 브라우저라 프로그램이 다룰 수 없습니다. 진행하면 kafa 위하고 창을 새로 엽니다(로그인은 다시 직접).", "진행")) return null;
+  if (!await choose("지금 브라우저가 닫힙니다",
+    `진행하면 위하고가 켜진 브라우저 창 ${r.plain}개가 닫힙니다. 그 창의 다른 탭도 함께 닫히고, 저장하지 않은 입력은 사라집니다. 닫아도 되는지 확인한 뒤 눌러 주세요.`, "닫고 진행", true)) return null;
+  return await call(true);
+}
 async function openWehago() {
-  try { await api("/api/open-link", { what: "wehago" }); banner("info", "위하고를 브라우저로 엽니다 — 로그인은 직접 해 주세요."); }
-  catch (e) { banner("bad", e.message); }
+  // 위 띠 'Wehago' — kafa 가 다룰 수 있는 위하고 창(로그인은 직접). 자동 받기 · 기록은 이 창이 떠 있으면 그 창에서 이어서
+  try {
+    const r = await withWehago((force) => api("/api/wehago-open", { force }));
+    if (!r) return;
+    banner("info", r.already ? "켜져 있는 위하고 창을 앞으로 가져왔습니다." : "위하고 창을 엽니다 — 로그인은 직접 해 주세요. 자동 받기는 이 창에서 이어서 합니다.");
+  } catch (e) { banner("bad", e.message); }
 }
 function wehagoBtn(cls) {
-  return el("button", { class: "btn " + (cls || "btn-sec"), type: "button", title: "위하고를 브라우저로 엽니다", onclick: openWehago }, "위하고 열기 ↗");
+  const size = /btn-sm/.test(cls || "") ? " btn-sm" : "";
+  return el("button", { class: "btn btn-wehago" + size, type: "button", title: "위하고 창을 엽니다(로그인은 직접 — 자동 받기도 이 창에서)", onclick: openWehago }, "Wehago");
 }
 async function openFolder(what, client) {
   try { await api("/api/open", { what, client: client || "" }); } catch (e) { banner("bad", e.message); }
@@ -769,8 +798,8 @@ function renderNav() {
       el("button", { class: "btn btn-sec btn-sm icon-btn", type: "button", title: "관리 — 수임처 · 계정과목 · AI · 설정 · 휴지통", "aria-label": "관리",
         "aria-current": manage ? "page" : false, onclick: () => go("clients") },
         icon("manage"), !ov.claude_auto && ov.questions ? el("span", { class: "nav-n", text: ov.questions, title: "AI에게 물을 것" }) : null),
-      el("button", { class: "btn btn-sec btn-sm", type: "button", title: "위하고를 브라우저로 엽니다(로그인은 직접)", onclick: openWehago },
-        icon("wehago"), "위하고 열기"),
+      el("button", { class: "btn btn-wehago btn-sm", type: "button", title: "위하고 창을 엽니다(로그인은 직접 — 자동 받기도 이 창에서)", onclick: openWehago },
+        icon("wehago"), "Wehago"),
       versionLine()));
   // 관리 탭 — 수임처 · 계정과목 · AI · 설정
   $("subnav").replaceChildren(...(manage ? MANAGE.map((id) => el("button", { type: "button", class: id === "trash" ? "trash-tab" : null,
@@ -1757,11 +1786,21 @@ async function collectCard(box, clients) {
     disabled: st.running || !st.ready, onclick: async () => {
       if (!parts().length) { banner("bad", "받을 것을 골라 주세요(신용카드 매입 · 기초정보)."); return; }
       if (!await askOk("위하고에서 받기", `위하고 창이 열리면 직접 로그인해 주세요. 이메일 인증번호는 휴대폰 메일 앱이나 평소 쓰는 브라우저에서 확인하고 번호만 넣으세요 — 그 창에서 네이버 · 구글 메일에 로그인하면 계정이 잠길 수 있습니다. 그다음 프로그램이 수임처 ${live.length}곳을 차례로 열어 ${what()}을(를) 받습니다. 위하고 이용약관 확인은 사용하는 분의 몫입니다.`, "시작")) return;
-      try { await api("/api/collect-start", { parts: parts(), month: S.colMonth }); collectCard(box, clients); watchCollect(); } catch (e) { banner("bad", e.message); } } });
+      try {
+        const r = await withWehago((force) => api("/api/collect-start", { parts: parts(), month: S.colMonth, force }));
+        if (!r) return;
+        if (r.reused) banner("info", "켜져 있는 위하고 창에서 이어서 받습니다.");
+        collectCard(box, clients); watchCollect();
+      } catch (e) { banner("bad", e.message); } } });
   const oneBtn = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "이 수임처만 받기",
     title: "처음에는 수임처 하나로 먼저 받아 보세요", disabled: st.running || !st.ready, onclick: async () => {
       if (!parts().length) { banner("bad", "받을 것을 골라 주세요(신용카드 매입 · 기초정보)."); return; }
-      try { await api("/api/collect-start", { clients: [pick.value], parts: parts(), month: S.colMonth }); collectCard(box, clients); watchCollect(); } catch (e) { banner("bad", e.message); } } });
+      try {
+        const r = await withWehago((force) => api("/api/collect-start", { clients: [pick.value], parts: parts(), month: S.colMonth, force }));
+        if (!r) return;
+        if (r.reused) banner("info", "켜져 있는 위하고 창에서 이어서 받습니다.");
+        collectCard(box, clients); watchCollect();
+      } catch (e) { banner("bad", e.message); } } });
   const stopBtn = st.running ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "수집 중단",
     style: "color:var(--bad);border-color:var(--bad)", title: "지금 단계가 끝나면 멈추고 위하고 창을 닫습니다(받은 것은 남습니다)",
     onclick: async () => { await stopCollect(); collectCard(box, clients); } }) : null;

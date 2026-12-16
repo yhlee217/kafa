@@ -58,6 +58,8 @@ class Ctx:
     code_version: dict = None          # 이 프로그램이 켜질 때의 코드 버전 — 디스크의 코드가 바뀌면(git pull) 다시 시작하라고 알린다
     collect_job: object = None         # 위하고 자동 받기 · 화면 기록(kafa/collect.py CollectJob · RecordJob)
     collect_session: object = None     # 테스트에서 위하고 창 대신 끼운다
+    wehago: object = None              # kafa 가 연 위하고 창(kafa/collect.py WehagoWindow) — 'Wehago' 단추 · 자동 받기 · 기록이 함께
+    plain_wehago: object = None        # 시험에서 일반 브라우저 위하고 창 찾기 · 닫기 대신((찾기, 닫기) 한 쌍)
     assistant: object = None           # 업무 비서 대화(kafa/assistant.py Conversation — 메모리에만)
     assistant_runner: object = None    # 시험에서 Claude Code CLI 대신 끼운다(system, prompt, names, ask_id → CLI json)
 
@@ -473,8 +475,10 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/card-add-many": lambda: a.card_add_many(ctx, body.get("client", ""), body.get("text", "")),
              "/api/card-import": lambda: a.card_import(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", "")),
              "/api/basics-import": lambda: a.basics_import(ctx, body.get("client", ""), body.get("files") or []),
-             "/api/collect-start": lambda: a.collect_start(ctx, body.get("clients"), body.get("parts"), body.get("month", "")),
-             "/api/collect-record": lambda: a.collect_record(ctx, body.get("client", "")),
+             "/api/collect-start": lambda: a.collect_start(ctx, body.get("clients"), body.get("parts"), body.get("month", ""),
+                                                           force=bool(body.get("force"))),
+             "/api/collect-record": lambda: a.collect_record(ctx, body.get("client", ""), force=bool(body.get("force"))),
+             "/api/wehago-open": lambda: a.wehago_open(ctx, force=bool(body.get("force"))),
              "/api/collect-stop": lambda: a.collect_stop(ctx),
              "/api/card-add": lambda: a.card_add(ctx, body.get("client", ""), body.get("number", ""),
                                                  body.get("label", "")),

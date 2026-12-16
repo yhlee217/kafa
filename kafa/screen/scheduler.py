@@ -50,7 +50,10 @@ def run_now(ctx, run: dict, *, now: datetime | None = None, at: datetime | None 
             ctx.lock.release()
     elif kind == "collect":
         r = a.collect_start(ctx, run.get("clients") or None, run.get("parts") or None, "")
-        result = f"위하고 창을 열었습니다 — 로그인하면 {r['count']}곳을 받습니다"
+        if r.get("plain"):                                 # 일반 브라우저의 위하고 — 사람 없이 닫지 않는다
+            raise RuntimeError("위하고가 일반 브라우저로 켜져 있음 — 홈에서 '지금 하기'를 눌러 주세요")
+        result = (f"켜져 있던 위하고 창에서 {r['count']}곳을 받습니다" if r.get("reused")
+                  else f"위하고 창을 열었습니다 — 로그인하면 {r['count']}곳을 받습니다")
     else:
         raise RuntimeError("모르는 예약")
     schedule.update_run(internal, run["id"], last_run=_stamp(now), last_result=result, pending="",
