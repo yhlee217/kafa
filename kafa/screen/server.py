@@ -488,6 +488,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/assistant-confirm": lambda: asst.confirm(ctx, body.get("id", ""), body.get("ok", True) is not False),
              "/api/assistant-reset": lambda: asst.reset(ctx),
              "/api/assistant-login": lambda: asst.login(ctx),
+             "/api/assistant-check": lambda: asst.check(ctx),
              "/api/schedule-add-event": lambda: asst.add_event(ctx, body.get("fields") or {}),
              "/api/schedule-add-run": lambda: asst.add_run(ctx, body.get("fields") or {}),
              "/api/schedule-remove": lambda: asst.remove(ctx, body.get("kind", ""), body.get("id", "")),

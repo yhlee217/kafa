@@ -57,6 +57,12 @@ def state(ctx) -> dict:
             "turns": conv.turns[-40:]}
 
 
+def check(ctx) -> dict:
+    from kafa.assistant import diagnose
+    steps = diagnose(ctx)
+    return {"ok": all(x["ok"] for x in steps) and len(steps) == 5, "steps": steps}
+
+
 def login(ctx) -> dict:
     from kafa.assistant import settings, start_login
     start_login(settings(ctx.config_dir))

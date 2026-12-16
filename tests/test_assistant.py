@@ -245,3 +245,17 @@ def test_find_cli_looks_in_the_default_install_folder(tmp_path, monkeypatch):
     exe.parent.mkdir(parents=True)
     exe.write_text("")
     assert assistant.find_cli({"cli": ""}) == str(exe)
+
+
+def test_failure_messages_say_what_to_do():
+    assert "Git for Windows" in assistant.explain_failure("Claude Code on Windows requires git-bash (https://git-scm.com)")
+    assert "로그인" in assistant.explain_failure("Invalid API key · Please run /login")
+    assert "점검" in assistant.explain_failure("something odd happened")
+
+
+def test_check_stops_at_the_first_broken_step(ctx, monkeypatch):
+    from kafa.screen import assistant_actions as asst
+    monkeypatch.setattr("shutil.which", lambda *_a, **_k: None)
+    monkeypatch.setattr(assistant, "_default_cli_paths", lambda: [])
+    r = asst.check(ctx)
+    assert r["ok"] is False and [s["step"] for s in r["steps"]] == ["Claude Code 찾기"]

@@ -2057,3 +2057,10 @@ showEditor 로 그 칸으로 커서를 옮기고 편집 칸을 연다(지금 쓰
   따로 묶게 한다(kafa/winapp.py — SHGetPropertyStoreForWindow). 못 바꿔도 창은 그대로. 실제 Windows 에서 확인 필요(개발 환경은 Linux).
 - 업무 비서: Claude Code 를 PATH 밖 기본 설치 위치(%USERPROFILE%\.local\bin · %APPDATA%\npm)에서도 찾는다 — 설치 직후 kafa 를 다시
   켜지 않아도 되게.
+
+## 2026-12-16 업무 비서 점검
+
+- "Claude Code 를 설치하고 로그인해도 업무 비서가 안 된다"(사용자) — 원격으로는 어디서 막히는지 알 수 없어 칸 머리에 **점검**:
+  ① Claude Code 찾기 ② 버전 ③ 로그인 ④ kafa 도구(MCP 서버)를 이 PC 에서 직접 시작해 도구 목록 ⑤ 아주 짧은 질문(도구 한 번) —
+  막힌 단계에서 멈추고 까닭을 보인다. 질문 실패는 CLI 의 마지막 글을 화면 · _내부/kafa-app.log 에 남긴다(이름 · 번호 가림).
+  알려진 까닭은 고치는 법까지(Git for Windows 없음 · 로그인 · 사용 한도 · MCP).

@@ -1178,6 +1178,8 @@ function assistantPanel(a) {
   drawList(); drawLog();
   box.append(
     el("div", { class: "asst-h" }, el("strong", { text: "업무 비서" }),
+      el("button", { class: "btn btn-sec btn-sm", type: "button", text: "점검", title: "업무 비서가 안 될 때 — 어느 단계에서 막히는지 봅니다",
+        onclick: (e) => checkAssistant(e.currentTarget) }),
       el("button", { class: "btn btn-sec btn-sm", type: "button", text: "새 대화", title: "대화를 비웁니다(일정 · 예약은 그대로)",
         onclick: async () => { await api("/api/assistant-reset", {}); a.turns = []; drawLog(); } }),
       el("button", { class: "btn btn-sec btn-sm", type: "button", "aria-label": "업무 비서 칸 접기", title: "칸 접기", text: "›",
@@ -1190,6 +1192,19 @@ function assistantPanel(a) {
         onclick: (e) => loginClaude(e.currentTarget) }) : null,
       a.ready ? el("span", { class: "note", style: "font-size:.75em", text: "이 PC 의 Claude Code(구독)가 답합니다. 수임처 이름은 번호로 바꿔 보내고, 거래처 · 번호는 보내지 않습니다. 세법 답은 참고용입니다." }) : null));
   return box;
+}
+async function checkAssistant(btn) {
+  // 업무 비서 점검 — Claude Code 찾기 · 버전 · 로그인 · kafa 도구 · 짧은 질문을 차례로 해 보고 어디서 막히는지 보여 준다
+  let r;
+  await busy(btn, "점검 중…", async () => { try { r = await api("/api/assistant-check", {}); } catch (e) { banner("bad", e.message); } });
+  if (!r) return;
+  const v = veil(el("h2", { text: r.ok ? "업무 비서 점검 — 모두 됩니다" : "업무 비서 점검 — 막힌 곳이 있습니다" }),
+    el("div", { style: "display:flex;flex-direction:column;gap:8px" }, r.steps.map((x) => el("div", { style: "display:flex;gap:10px;align-items:flex-start" },
+      el("span", { class: "badge " + (x.ok ? "b-ok" : "b-bad"), text: x.ok ? "됨" : "안 됨" }),
+      el("div", { style: "min-width:0" }, el("strong", { text: x.step }),
+        x.detail ? el("div", { class: "note", style: "font-size:.85em;word-break:break-all", text: x.detail }) : null)))),
+    r.ok ? null : el("p", { class: "note", text: "이 창을 사진으로 찍어 아드님께 보내 주세요. 기록은 kafa 폴더의 _내부\\kafa-app.log 에도 남습니다." }),
+    el("div", { class: "row" }, el("button", { class: "btn btn-pri", type: "button", text: "닫기", onclick: () => { v.remove(); if (r.ok && S.route === "home") viewHome(); } })));
 }
 async function loginClaude(btn) {
   // 업무 비서 — Claude 구독 로그인(한 번). 브라우저에서 로그인하면 이 칸이 저절로 열린다(3초마다 확인, 5분까지)

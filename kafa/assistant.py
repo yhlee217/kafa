@@ -532,20 +532,93 @@ def _run_cli(ctx, cfg: dict, *, system: str, prompt: str, names: Names, ask_id: 
         data = json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else {}
     except (ValueError, IndexError):
         data = {}
-    if not data:
-        why = (r.stderr or r.stdout or "").strip().splitlines()
-        hint = why[-1][:200] if why else f"종료 코드 {r.returncode}"
-        if re.search(r"log ?in|auth|credential|401", hint, re.I):
-            raise AssistantError("Claude Code 에 로그인되어 있지 않습니다 — 명령 창에서 claude 를 한 번 실행해 로그인해 주세요.")
-        raise AssistantError(f"Claude Code 가 답하지 못했습니다({hint}).")
-    if data.get("is_error"):
-        msg = str(data.get("result") or data.get("subtype") or "")
-        if re.search(r"log ?in|auth|credential", msg, re.I):
-            raise AssistantError("Claude Code 에 로그인되어 있지 않습니다 — 명령 창에서 claude 를 한 번 실행해 로그인해 주세요.")
+    if not data or data.get("is_error"):
+        raw = (str(data.get("result") or data.get("subtype") or "") if data
+               else (r.stderr or r.stdout or "").strip() or f"종료 코드 {r.returncode}")
+        _log_failure(names, r, raw)
         if data.get("subtype") == "error_max_turns":
             raise AssistantError("일이 길어져 멈췄습니다 — 더 짧게 나눠 물어 주세요.")
-        raise AssistantError(f"Claude Code 오류 — {msg[:200]}")
+        raise AssistantError(explain_failure(names.out(raw)))
     return data
+
+
+def explain_failure(raw: str) -> str:
+    """CLI 가 남긴 글 → 화면에 보일 말(알려진 까닭은 고치는 법까지). 마지막 줄 몇 글자는 그대로 붙인다(점검용)."""
+    tail = " ".join(str(raw or "").strip().splitlines()[-3:])[:240]
+    low = tail.lower()
+    if "git-bash" in low or "git bash" in low or "bash.exe" in low:
+        return ("Claude Code 가 Git for Windows 를 찾지 못했습니다 — 설치(winget install -e --id Git.Git) 뒤 kafa 를 다시 켜 주세요. "
+                f"[{tail}]")
+    if re.search(r"not logged in|log ?in|/login|auth|credential|401|oauth", low):
+        return f"Claude 에 로그인되어 있지 않습니다 — 업무 비서 칸의 'Claude 로그인'을 눌러 주세요. [{tail}]"
+    if re.search(r"rate.?limit|usage limit|429|overloaded", low):
+        return f"사용 한도에 걸렸습니다 — 잠시 뒤 다시 물어 주세요. [{tail}]"
+    if re.search(r"mcp", low):
+        return f"kafa 도구(MCP)를 붙이지 못했습니다 — 업무 비서 '점검'을 눌러 주세요. [{tail}]"
+    return f"Claude Code 가 답하지 못했습니다 — 업무 비서 '점검'을 눌러 보세요. [{tail}]"
+
+
+def _log_failure(names: Names, r, raw: str) -> None:
+    """실패를 이 PC 의 기록(_내부/kafa-app.log)에 — 이름 · 번호는 가려서."""
+    import logging
+    logging.getLogger("kafa.screen").warning(
+        "업무 비서 CLI 실패(종료 %s): %s | stderr: %s", getattr(r, "returncode", "?"), names.out(raw)[:500],
+        names.out(str(getattr(r, "stderr", "") or ""))[-800:])
+
+
+def diagnose(ctx) -> list[dict]:
+    """업무 비서 점검 — 한 단계씩 해 보고 어디서 막히는지([{step, ok, detail}]). 막힌 단계에서 멈춘다.
+    ① Claude Code 찾기 ② 버전 ③ 로그인 ④ kafa 도구(MCP 서버)를 이 PC 에서 직접 ⑤ 아주 짧은 질문(도구 한 번)."""
+    import os
+    import subprocess
+    import sys
+
+    from kafa.quiet import hidden
+    cfg = settings(ctx.config_dir)
+    out: list[dict] = []
+
+    def add(step, ok, detail=""):
+        out.append({"step": step, "ok": bool(ok), "detail": str(detail)[:300]})
+        return ok
+    try:
+        cli = find_cli(cfg)
+    except AssistantError as e:
+        add("Claude Code 찾기", False, e)
+        return out
+    add("Claude Code 찾기", True, cli)
+    try:
+        r = subprocess.run([cli, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=30, **hidden())
+        if not add("버전", r.returncode == 0, (r.stdout or r.stderr).strip()):
+            return out
+    except (OSError, subprocess.TimeoutExpired) as e:
+        add("버전", False, e)
+        return out
+    _LOGIN_OK.pop(cli, None)
+    if not add("로그인", login_status(cfg), "" if login_status(cfg) else "로그인되어 있지 않습니다 — 'Claude 로그인'을 눌러 주세요"):
+        return out
+    try:                                                    # kafa 도구 서버를 이 PC 에서 직접 — 시작 · 도구 목록
+        msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
+        r = subprocess.run([sys.executable, "-m", "kafa.assistant_mcp"], input="\n".join(json.dumps(m) for m in msgs) + "\n",
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+                           cwd=str(_work_dir(ctx)), env={**os.environ, "KAFA_BASE": str(ctx.base), "KAFA_ASK_DIR": str(_work_dir(ctx)),
+                                                          "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}, **hidden())
+        n = sum(len((json.loads(x).get("result") or {}).get("tools") or []) for x in r.stdout.splitlines() if x.strip())
+        if not add("kafa 도구", n > 0, f"도구 {n}개 · {sys.executable}" if n else (r.stderr or r.stdout).strip()[-300:]):
+            return out
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        add("kafa 도구", False, e)
+        return out
+    names = Names(_clients(ctx), _vendors(ctx))
+    try:
+        data = _run_cli(ctx, cfg, system=system_prompt(date.today(), web=False),
+                        prompt="점검입니다. list_schedule 도구를 한 번 부른 뒤 '됨' 한 단어로만 답하세요.",
+                        names=names, ask_id="check")
+        add("짧은 질문", True, str(data.get("result") or "").strip()[:80])
+    except AssistantError as e:
+        add("짧은 질문", False, e)
+    return out
 
 
 def _read_proposals(ctx, conv: Conversation, ask_id: str) -> list[Proposal]:
