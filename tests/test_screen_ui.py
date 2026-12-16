@@ -2146,3 +2146,14 @@ def test_round6_uploads_list_and_mark(screen):
     _settled(screen)
     assert p.evaluate("S.route") == "pg"
     assert not screen.errors, screen.errors
+
+
+def test_client_list_checkbox_cells_stay_table_cells(screen):
+    """수임처 목록의 체크박스 칸이 카드용 '.c' 규칙에 걸려 상자로 그려지지 않는다(2026-12-16 사용자 화면)."""
+    _open(screen, "clients")
+    p = screen.page
+    for sel in ("thead th.c", "tbody td.c"):
+        got = p.evaluate(f"(() => {{ const x = getComputedStyle(document.querySelector('{sel}')); return [x.display, x.paddingTop]; }})()")
+        assert got[0] == "table-cell" and got[1] != "18px", (sel, got)
+    p.screenshot(path=str(screen.base / "clients.png"))
+    assert not screen.errors, screen.errors

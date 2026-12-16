@@ -525,8 +525,9 @@ body.asst-drag { cursor: ew-resize; user-select: none; }
 .cl-head .tools { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
 .cl-grid { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .cl-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.c { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
-.c h3 { margin: 0; font-size: 1.02em; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* 수임처 화면의 카드(section.card.c)만 — 표의 체크박스 칸(td.c · th.c)에 걸리면 칸이 상자로 그려진다(2026-12-16 수임처 목록) */
+.card.c { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
+.card.c h3 { margin: 0; font-size: 1.02em; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .kv { display: grid; grid-template-columns: 96px 1fr; gap: 8px 12px; margin: 0; font-size: .95em; }
 .kv dt { color: var(--fg3); } .kv dd { margin: 0; min-width: 0; }
 .ai { background: var(--ai-bg); border: 1px solid var(--ai-line); border-radius: 10px; padding: 12px 14px; color: #2f2a6e; }
