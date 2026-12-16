@@ -293,23 +293,38 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 @keyframes load-in { to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .loading { animation: none; opacity: 1; } .ld-spin { animation: none; } }
 
-/* 프로그램 틀 — 위 띠(2026-12-14 화면 개편: 왼쪽 메뉴 대신 늘 보이는 위 띠 · 지금 위치) */
-.shell { min-height: 100%; display: flex; flex-direction: column; }
-.nav { position: sticky; top: 0; z-index: 30; background: var(--white); border-bottom: 1px solid var(--line);
-  padding: 8px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
-.nav .brand { display: flex; align-items: center; gap: 10px; border: 0; background: none; padding: 0; color: var(--fg); cursor: pointer; }
-.nav .brand strong { font-size: 1.12em; }
+/* 프로그램 틀 — 왼쪽 세로 막대(도구) + 위 한 줄(지금 위치 · 제목 · 그 화면의 단추) — 2026-12-16 시안 C(사용자).
+   막대 단추마다 이름이 늘 보이고, 누르면 바로 옆에 작은 창(관리 메뉴 · 글자 크기 · 업데이트 · 위하고) */
+.shell { min-height: 100%; display: flex; flex-direction: row; }
+.rail { width: 78px; flex-shrink: 0; position: sticky; top: 0; height: 100vh; box-sizing: border-box; background: var(--white); border-right: 1px solid var(--line); display: flex; flex-direction: column;
+  align-items: center; gap: 6px; padding: 10px 0; position: relative; z-index: 30; overflow-y: auto; }
+.rail-b { width: 68px; padding: 6px 0; border: 0; border-radius: 10px; background: transparent; display: flex; flex-direction: column;
+  align-items: center; gap: 3px; cursor: pointer; position: relative; color: var(--fg); font: inherit; }
+.rail-b:hover { background: var(--head); }
+.rail-b .ic { width: 42px; height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--white);
+  display: flex; align-items: center; justify-content: center; }
+.rail-b .lb { font-size: 11.5px; color: var(--fg2); line-height: 1.2; text-align: center; }
+.rail-b[aria-expanded="true"], .rail-b[aria-current="page"] { background: var(--accent-bg); }
+.rail-b[aria-current="page"] .lb { color: var(--accent-dk); font-weight: 700; }
+.rail-b.brand .ic { background: var(--accent); color: var(--white); border: 0; font-weight: 700; font-size: 18px; }
+.rail-b.wh .ic { background: #1f6feb; color: var(--white); border: 0; font-weight: 700; font-size: 15px; }
+.rail-b .cnt { position: absolute; top: 2px; right: 6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 99px; box-sizing: border-box;
+  background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-line); font-size: 11px; font-weight: 600; line-height: 16px; }
+.rail-b .dot { position: absolute; top: 4px; right: 14px; width: 11px; height: 11px; border-radius: 99px; background: #1f6feb; border: 2px solid var(--white); }
+.rail-sep { width: 42px; height: 1px; background: var(--line2); margin: 2px 0; }
+.rail-pop { position: fixed; left: 86px; z-index: 35; width: 310px; background: var(--white); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 10px 28px rgba(20, 30, 26, .14); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.rail-pop h4 { margin: 0; font-size: 1.02em; }
+.rail-pop .mi { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent;
+  font: inherit; text-align: left; cursor: pointer; color: var(--fg); }
+.rail-pop .mi:hover, .rail-pop .mi[aria-current="page"] { background: var(--head); }
+.rail-pop .mi .r { margin-left: auto; font-size: .82em; color: var(--fg3); }
+.rail-pop .mi.bad { color: var(--bad); }
+.rail-pop .upd button { width: 100%; }
 .crumb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--fg3); font-size: 1.02em; }
 .crumb button { border: 0; background: none; padding: 4px 2px; color: var(--accent); text-decoration: underline; font-size: 1em; cursor: pointer; }
 .crumb b { color: var(--fg); }
-.nav-tools { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.nav-tools .btn { min-height: 40px; }
-.nav-tools .btn[aria-current="page"] { background: var(--sel); border-color: var(--accent); color: var(--accent-dk); font-weight: 700; }
-.nav .upd { display: flex; align-items: center; gap: 8px; }
-.nav .upd .path { font-size: .78em; color: var(--fg3); white-space: nowrap; }
-.nav .upd button { width: auto !important; }
-.nav-n { font-size: .76em; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 7px; border-radius: 999px; margin-left: 4px;
-  background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-line); }
+.upd .path { font-size: .78em; color: var(--fg3); white-space: nowrap; }
 /* 관리 묶음의 탭(수임처 · 계정과목 · AI · 설정) */
 .subnav { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 28px 0; }
 .subnav button { min-height: 46px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--line); background: var(--white);
@@ -318,10 +333,17 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .subnav:empty { display: none; }
 .subnav .trash-tab { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--bad); border-color: var(--bad-line); }      /* 휴지통만 빨갛게 · 오른쪽 끝 */
 .subnav .trash-tab[aria-current="page"] { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
-.nav-tools .icon-btn { min-width: 40px; padding: 0 9px; justify-content: center; gap: 4px; }
 .page { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
-.vh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
-  padding: 16px 28px; background: var(--head); border-bottom: 1px solid var(--line); }
+.vh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px;
+  padding: 9px 24px; min-height: 64px; box-sizing: border-box; background: var(--white); border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; z-index: 20; flex-shrink: 0; }
+.vh .vh-l { display: flex; flex-direction: column; min-width: 0; flex: 1 1 320px; }
+.vh .vh-t { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.vh .vh-t h1 { font-size: 1.32em; white-space: nowrap; }
+.vh .vh-t .sub { margin: 0; font-size: .86em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.vh .crumb { font-size: .82em; gap: 4px; min-height: 1.2em; }
+.vh .crumb button { padding: 0 2px; }
+.vh #vh-pill:empty { display: none; }
 .view { padding: 18px 28px 32px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .view.dapji { padding: 0; gap: 0; }
 /* 앱은 창 크기에 고정 — 위 띠 · 화면 제목은 늘 보이고, 스크롤은 화면 안에서만(2026-12-16 사용자: "앱의 사이즈를 화면 해상도에 맞게 고정 …
@@ -555,10 +577,10 @@ body.asst-drag { cursor: ew-resize; user-select: none; }
 </head>
 <body>
 <div class="shell">
-  <nav class="nav" id="nav" aria-label="메뉴"></nav>
+  <nav class="rail" id="nav" aria-label="도구"></nav>
   <main class="page">
-    <div class="subnav" id="subnav"></div>
     <header class="vh" id="vh"></header>
+    <div class="subnav" id="subnav"></div>
     <div id="banner-wrap"></div>
     <div class="view" id="view"></div>
   </main>
@@ -637,9 +659,16 @@ function banner(kind, title, items) {
   wrap.append(el("div", { style: "padding:12px 28px 0" }, b));
 }
 function header(title, sub, ...actions) {
+  // 위 한 줄 — 왼쪽: 지금 위치(작게) · 제목 · 설명(한 줄, 넘치면 …), 오른쪽: 수집 중 표시 · 그 화면의 단추
   $("vh").replaceChildren(
-    el("div", {}, el("h1", { text: title }), sub ? el("p", { class: "sub", text: sub }) : null),
-    el("div", { class: "tools" }, ...actions));
+    el("div", { class: "vh-l" }, el("div", { id: "vh-crumb" }),
+      el("div", { class: "vh-t" }, el("h1", { text: title }), sub ? el("p", { class: "sub", text: sub, title: sub }) : null)),
+    el("div", { class: "tools" }, el("span", { id: "vh-pill" }), ...actions));
+  fillHeaderBits();
+}
+function fillHeaderBits() {
+  const c = $("vh-crumb"); if (c) c.replaceChildren(...[crumbs()].filter(Boolean));
+  const p = $("vh-pill"); if (p) p.replaceChildren(...[collectPill()].filter(Boolean));
 }
 function askOk(title, text, okLabel, permanent) {
   // 삭제 전에 한 번 묻는다 — 파일은 '_내부\휴지통' 으로 옮겨지니 복원할 수 있다. permanent 면(카드번호 · API 키) 되살릴 수 없다고 알린다
@@ -808,29 +837,101 @@ function crumbs() {
     i === last || !to ? el("b", { text: name }) : el("button", { type: "button", text: name,
       onclick: () => { if (to.startsWith("work:")) openWork(to.slice(5)); else go(to); } })]));
 }
+function railBtn(key, label, iconNode, opts) {
+  // 왼쪽 막대 단추 — 그림 + 이름(늘 보임). key 가 있으면 누를 때 옆 작은 창을 열고 닫는다
+  const o = opts || {};
+  return el("button", { class: "rail-b " + (o.cls || ""), type: "button", title: o.title || label, "data-rail": key || null,
+      "aria-expanded": key ? String(S.railOpen === key) : null, "aria-current": o.current ? "page" : null,
+      onclick: (e) => { e.stopPropagation(); if (o.onclick) return o.onclick(); S.railOpen = S.railOpen === key ? "" : key; renderNav();
+        if (S.railOpen) { const f = document.querySelector(".rail-pop button"); if (f) f.focus(); } } },
+    el("span", { class: "ic", "aria-hidden": "true" }, iconNode), el("span", { class: "lb", text: label }),
+    o.count ? el("span", { class: "cnt", text: o.count, title: o.countTitle || "" }) : null,
+    o.dot ? el("span", { class: "dot", title: o.dotTitle || "" }) : null);
+}
 function renderNav() {
   const ov = S.ov || {};
   const manage = MANAGE.includes(S.route) || S.route === "client";
+  const a = S.app || {};
+  const updNews = !!(a.available || a.stale);
+  const asks = !ov.claude_auto && ov.questions ? ov.questions : 0;
   $("nav").replaceChildren(
-    el("button", { class: "brand", type: "button", title: "홈으로", "aria-label": "홈", onclick: () => go("home") },
-      el("span", { class: "logo", "aria-hidden": "true", text: "K" })),
-    crumbs(),
-    el("div", { class: "nav-tools" },
-      collectPill(),
-      // 글자 크기 · 관리는 흑백 그림 단추(2026-12-16 사용자) — 이름은 마우스를 올리면 · 화면 읽기 프로그램에
-      el("button", { class: "btn btn-sec btn-sm icon-btn", type: "button", title: "글자 크기 — 크게 · 작게", "aria-label": "글자 크기",
-        onclick: () => { const on = document.documentElement.classList.toggle("big"); store.set("kafa-big", on); } }, icon("textsize")),
-      el("button", { class: "btn btn-sec btn-sm icon-btn", type: "button", title: "관리 — 수임처 · 계정과목 · AI · 설정 · 휴지통", "aria-label": "관리",
-        "aria-current": manage ? "page" : false, onclick: () => go("clients") },
-        icon("manage"), !ov.claude_auto && ov.questions ? el("span", { class: "nav-n", text: ov.questions, title: "AI에게 물을 것" }) : null),
-      el("button", { class: "btn btn-wehago btn-sm", type: "button", title: "위하고 창을 엽니다(로그인은 직접 — 자동 받기도 이 창에서)", onclick: openWehago },
-        icon("wehago"), "Wehago"),
-      versionLine()));
-  // 관리 탭 — 수임처 · 계정과목 · AI · 설정
+    railBtn(null, "홈", "K", { cls: "brand", title: "홈으로", current: S.route === "home", onclick: () => { S.railOpen = ""; go("home"); } }),
+    el("span", { class: "rail-sep", "aria-hidden": "true" }),
+    railBtn("w", "위하고", "W", { cls: "wh", title: "위하고 창 — 로그인은 직접, 자동 받기도 이 창에서" }),
+    railBtn("m", "관리", icon("manage"), { current: manage, count: asks || null, countTitle: "AI에게 물을 것", title: "관리 — 수임처 · 계정과목 · 설정 · 휴지통" }),
+    railBtn("f", "글자 크기", icon("textsize"), { title: "글자 크기 — 보통 · 크게" }),
+    el("div", { style: "flex:1" }),
+    railBtn("u", "업데이트", icon("intake"), { dot: updNews, dotTitle: "새 버전 있음", title: "업데이트 · 버전" }));
+  fillHeaderBits();
+  drawRailPop();
+  // 관리 탭 — 수임처 · 계정과목 · 설정 · 휴지통
   $("subnav").replaceChildren(...(manage ? MANAGE.map((id) => el("button", { type: "button", class: id === "trash" ? "trash-tab" : null,
     title: id === "trash" ? "지운 파일 · 수임처를 보고 되살립니다" : null, text: id === "trash" ? null : routeName(id),
     "aria-current": S.route === id || (id === "clients" && S.route === "client") ? "page" : false, onclick: () => go(id) }, id === "trash" ? [icon("trash"), "휴지통"] : null)) : []));
 }
+function drawRailPop() {
+  // 막대 단추 옆 작은 창 — 하나만, 단추 높이에 맞춰(업데이트는 아래에 붙여서)
+  const was = document.querySelector(".rail-pop");                 // 다시 그릴 때 작은 창 안의 커서 자리를 지킨다
+  const at = was ? [...was.querySelectorAll("button")].indexOf(document.activeElement) : -1;
+  document.querySelectorAll(".rail-pop").forEach((x) => x.remove());
+  const k = S.railOpen;
+  if (!k) return;
+  const ov = S.ov || {};
+  const close = () => { S.railOpen = ""; renderNav(); };
+  let body = [];
+  if (k === "m") {
+    const asks = !ov.claude_auto && ov.questions ? ov.questions : 0;
+    const item = (id, name, right, cls) => el("button", { class: "mi " + (cls || ""), type: "button", role: "menuitem",
+      "aria-current": S.route === id || (id === "clients" && S.route === "client") ? "page" : null, onclick: () => { close(); go(id); } },
+      id === "trash" ? icon("trash") : null, name, right ? el("span", { class: "r", text: right }) : null);
+    body = [el("h4", { text: "관리" }), el("div", { role: "menu", style: "display:flex;flex-direction:column" },
+      item("clients", "수임처"), item("accounts", "계정과목"),
+      item("settings", "설정", asks ? `AI 물을 것 ${asks}` : "AI 연결 · 사무실 이름 · 폴더"),
+      el("span", { style: "height:1px;background:var(--line2);margin:4px 6px" }), item("trash", "휴지통", "", "bad"))];
+  } else if (k === "f") {
+    const big = document.documentElement.classList.contains("big");
+    const set = (on) => { document.documentElement.classList.toggle("big", on); store.set("kafa-big", on); renderNav(); if (S.route === "settings") viewSettings(); };
+    body = [el("h4", { text: "글자 크기" }),
+      el("div", { class: "seg", role: "group", "aria-label": "글자 크기" },
+        el("button", { type: "button", "aria-pressed": String(!big), text: "보통", onclick: () => set(false) }),
+        el("button", { type: "button", "aria-pressed": String(big), text: "크게", style: "font-size:1.1em", onclick: () => set(true) })),
+      el("span", { class: "note", text: "가나상사 · 2026-11-03 · 55,000원 — 고른 크기로 보입니다" })];
+  } else if (k === "u") {
+    const a = S.app || {};
+    const v = a.version && a.version.commit ? `지금 버전 ${a.version.commit}${a.version.date ? ` · ${a.version.date}` : ""}` : "버전을 알 수 없습니다";
+    const avail = a.available;
+    body = [el("h4", { text: a.stale ? "새 버전을 받아 두었습니다" : avail ? `새 버전이 있습니다 (${avail.behind}가지)` : "업데이트" }),
+      el("span", { class: "note", text: v }),
+      avail && (avail.subjects || []).length ? el("ul", { style: "margin:0;padding-left:18px;font-size:.9em" }, avail.subjects.slice(0, 5).map((t) => el("li", { text: t }))) : null,
+      versionLine(),
+      el("span", { class: "note", style: "font-size:.85em", text: "새 버전은 켜질 때 · 하던 일이 없을 때 저절로도 받습니다." })];
+  } else if (k === "w") {
+    const st = el("span", { class: "note" });
+    const btn = el("button", { class: "btn btn-wehago", type: "button", onclick: () => { close(); openWehago(); } });
+    const show = (open) => {                                 // 지난번에 본 상태를 먼저 — 다시 그릴 때 깜박이지 않게
+      st.textContent = open == null ? "위하고 창 상태를 보는 중…" : open ? "● kafa 위하고 창 — 열려 있음" : "○ kafa 위하고 창 — 닫혀 있음";
+      btn.textContent = open ? "위하고 창 앞으로 가져오기" : "위하고 창 열기";
+    };
+    show(S.whOpen);
+    api("/api/collect").then((c) => { S.whOpen = !!(c.wehago && c.wehago.open); show(S.whOpen); })
+      .catch(() => { st.textContent = "위하고 창 상태를 모릅니다"; });
+    body = [el("h4", { text: "위하고" }), st, btn,
+      el("span", { class: "note", style: "font-size:.85em", text: "로그인은 직접 해 주세요. 자료 넣기의 자동 받기는 이 창에서 이어서 합니다." })];
+  }
+  const pop = el("section", { class: "rail-pop", role: "dialog", "aria-label": { m: "관리", f: "글자 크기", u: "업데이트", w: "위하고" }[k],
+    onclick: (e) => e.stopPropagation() }, ...body.filter(Boolean));
+  document.body.append(pop);
+  const b = document.querySelector(`.rail-b[data-rail="${k}"]`);
+  if (b) {
+    const r = b.getBoundingClientRect();
+    if (k === "u") pop.style.bottom = Math.max(8, innerHeight - r.bottom) + "px";
+    else pop.style.top = Math.max(8, Math.min(r.top, innerHeight - pop.offsetHeight - 8)) + "px";
+  }
+  if (at >= 0) { const bs = pop.querySelectorAll("button"); if (bs[at]) bs[at].focus(); }
+}
+document.addEventListener("click", (e) => {                // 작은 창 바깥을 누르면 닫는다
+  if (S.railOpen && !e.target.closest(".rail-pop") && !e.target.closest(".rail-b")) { S.railOpen = ""; renderNav(); }
+});
 // ── 버전 · 업데이트(CI 를 통과한 배포본 — 켜질 때 자동, 켜져 있는 동안은 하던 일이 없을 때 자동 · 메뉴의 '업데이트' 단추) ──
 function versionLine() {
   const a = S.app;
@@ -992,7 +1093,7 @@ async function go(route) {
 }
 function oldProgram() {
   banner("bad", "켜져 있는 kafa 프로그램이 이 화면보다 옛 버전입니다.",
-    ["위 띠 오른쪽 '업데이트 확인'을 누르거나, 창을 닫고 잠시(10분) 뒤 바탕화면 'kafa 세무'로 다시 열어 주세요."]);
+    ["왼쪽 막대 맨 아래 '업데이트'에서 '업데이트 확인'을 누르거나, 창을 닫고 잠시(10분) 뒤 바탕화면 'kafa 세무'로 다시 열어 주세요."]);
   loadApp();                                       // 새 파일을 받아 둔 상태면 '다시 시작' 창이 뜬다
 }
 async function screenError(e) {
@@ -1040,7 +1141,9 @@ function modalGrid({ cols, rows, find, empty, height, placeholder, onRow, isOn }
   draw();
   return box;
 }
-function veil(...kids) { const v = el("div", { class: "veil", role: "dialog", "aria-modal": "true" }, el("div", { class: "box" }, ...kids)); document.body.append(v); return v; }
+function veil(...kids) {
+  if (S.railOpen) { S.railOpen = ""; document.querySelectorAll(".rail-pop").forEach((x) => x.remove()); renderNav(); }   // 막대 작은 창은 닫고
+  const v = el("div", { class: "veil", role: "dialog", "aria-modal": "true" }, el("div", { class: "box" }, ...kids)); document.body.append(v); return v; }
 async function busy(btn, label, fn) {
   if (S.busy) return;
   S.busy = true;
@@ -1791,7 +1894,7 @@ async function viewSettings() {
   const ver = card("프로그램 버전",
     el("p", { class: "note", style: "margin:0", text: a.version ? `버전 ${a.version.commit} · ${a.version.date}` : "버전을 알 수 없습니다" }),
     el("div", {}, el("button", { class: "btn btn-pri", type: "button", text: "업데이트 확인", onclick: checkUpdate })),
-    el("p", { class: "note", style: "margin:0", text: "새 버전은 프로그램이 켜질 때 · 하던 일이 없을 때 저절로 받습니다. 위 띠 오른쪽 단추에도 보입니다." }));
+    el("p", { class: "note", style: "margin:0", text: "새 버전은 프로그램이 켜질 때 · 하던 일이 없을 때 저절로 받습니다. 새 버전이 있으면 왼쪽 막대 맨 아래 '업데이트'에 파란 점이 뜹니다." }));
   const inp = el("input", { id: "set-office", type: "text", value: office, placeholder: "예: 〇〇 세무회계", style: "min-width:260px" });
   const saveOffice = async () => {
     try { const r = await api("/api/office", { name: inp.value }); S.office = r.office; banner("info", `사무실 이름을 '${r.office}'(으)로 저장했습니다.`); }
@@ -2658,19 +2761,20 @@ async function viewClient() {
   }
   const acc = await api("/api/accounts?client=" + encodeURIComponent(name)).catch(() => ({ accounts: [] }));
   $("acctlist").replaceChildren(...(acc.accounts || []).map((a) => el("option", { value: a })));
-  const back = el("button", { class: "link", type: "button", style: "display:block;margin-bottom:2px;color:var(--fg3);text-decoration:none", text: "← 수임처 목록", onclick: () => go("clients") });
+  const back = el("button", { class: "link", type: "button", style: "color:var(--fg3);text-decoration:none;font-size:.82em", text: "← 수임처 목록", onclick: () => go("clients") });
   $("vh").replaceChildren(
-    el("div", {}, back, el("h1", { text: d.name }), el("p", { class: "sub", text: "수임처 상세" + (d.registered ? "" : " · 조사표 없음") }),
+    el("div", { class: "vh-l" }, el("div", { style: "display:flex;gap:12px;align-items:baseline" }, back, el("div", { id: "vh-crumb" })), el("h1", { text: d.name }), el("p", { class: "sub", text: "수임처 상세" + (d.registered ? "" : " · 조사표 없음") }),
       d.final ? el("p", { class: d.final.past ? "note" : "warnbox", style: "margin:6px 0 0",
         text: d.final.past ? `${d.final.why}한 곳 — ${d.final.until.slice(0, 4) - 1}년 것 신고 기한(${d.final.what} ${d.final.until})이 지났습니다. 정리(삭제)해도 됩니다.`
           : `${d.final.why}한 곳 — ${d.final.until.slice(0, 4) - 1}년 것까지는 신고해 줘야 합니다(${d.final.what} ${d.final.until}까지).` + (d.final.guessed ? " 해지 일자가 없어 올해 해지로 봤습니다 — 기본 정보에 넣으면 맞춥니다." : "") }) : null,
       d.group && d.group.length ? el("p", { class: "note", style: "margin:4px 0 0" }, "같은 대표(또는 지점)로 보이는 곳: ",
         ...d.group.flatMap((n, i) => [i ? " · " : "", el("button", { class: "link", type: "button", text: n, onclick: () => openClient(n) })]),
         " — 내년부터 주사업자로 한꺼번에 부가세 신고할 수 있습니다.") : null),
-    el("div", { class: "tools" },
+    el("div", { class: "tools" }, el("span", { id: "vh-pill" }),
       el("button", { class: "btn btn-sec", type: "button", text: "폴더 열기", onclick: () => openFolder("client", d.name) }),
       el("button", { class: "btn btn-pri", type: "button", text: "전표 검토에서 보기", disabled: !d.sheet.rows,
         onclick: () => { S.client = d.name; S.chip = ""; S.one = false; go("dapji"); } })));
+  fillHeaderBits();                                        // 지금 위치 · 위하고 받는 중(수집 중단)도 이 화면에
   const kv = (rows) => el("dl", { class: "kv" }, ...rows.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", {}, v)]));
   const pill = (t) => el("span", { class: "badge b-mute", style: "margin-right:6px", text: t });
   const card = (title, action, ...kids) => el("section", { class: "card c" }, el("h3", {}, title, action || ""), ...kids);
@@ -4298,6 +4402,17 @@ function showFinish(r) {
 // ── 글쇠 · 시작 ──
 document.addEventListener("keydown", (e) => {
   if (document.querySelector(".veil")) { if (e.key === "Escape") [...document.querySelectorAll(".veil")].pop().remove(); return; }
+  if (S.railOpen && e.key === "Escape") {                   // 작은 창 닫고 그 막대 단추로 돌아간다
+    const k = S.railOpen; S.railOpen = ""; renderNav();
+    const b = document.querySelector(`.rail-b[data-rail="${k}"]`); if (b) b.focus();
+    return;
+  }
+  if (S.railOpen && (e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.closest && e.target.closest(".rail-pop")) {
+    const items = [...document.querySelectorAll(".rail-pop button")];   // 작은 창 안에서 위아래 화살표로
+    const i = items.indexOf(document.activeElement);
+    if (items.length) { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus(); }
+    return;
+  }
   if (S.route !== "dapji" || !S.sheet) return;
   const typing = e.target.closest("input[type=search],input:not([type]),input[list],input[type=text],textarea,select");
   const list = visible();
