@@ -490,6 +490,8 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/payroll-person-remove": lambda: a.payroll_person_remove(ctx, body.get("client", ""), body.get("code", "")),
              "/api/payroll-recon-save": lambda: a.payroll_recon_save(ctx, body.get("client", ""), body.get("month", ""),
                                                                     body.get("values") or {}),
+             "/api/payroll-period-save": lambda: a.payroll_period_save(ctx, body.get("client", ""), body.get("start", ""),
+                                                                      body.get("end", ""), body.get("values") or {}),
              "/api/pg-open-site": lambda: a.pg_open_site(ctx, body.get("site", "")),
              "/api/office": lambda: a.office_save(ctx, body.get("name", "")),
              "/api/pg-answers-import": lambda: a.pg_answers_import(ctx, body.get("filename", ""), body.get("data", ""),

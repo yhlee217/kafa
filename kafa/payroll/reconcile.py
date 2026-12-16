@@ -1,7 +1,8 @@
 """급여 맞추기 — 수임처마다 그달(귀속월) 합계를 네 곳(급여자료 · 4대보험 고지 · 원천세 신고 · 통장)에서 넣고 서로 맞춰 본다.
 
 어디를 무엇과 맞출지는 config/payroll.yaml(sources · checks)에 둔다. 금액은 그 수임처 합계만 — 사원별 금액은 두지 않는다.
-원천세를 반기에 한 번 신고하는 수임처는 달마다가 아니라 기간 합계(period)로 맞춘다.
+원천세를 반기에 한 번 신고하는 수임처는 그 신고 금액을 **기간 값**(periods, 설정 period_sources)으로 넣고 기간 합계로 맞춘다 —
+달 칸에 넣으면 그달 급여 공제와 비교돼 늘 '차이'로 보인다. 기간 합계는 맞춰 보는 두 쪽이 **같은 달들**을 넣었을 때만 맞춘다.
 """
 from __future__ import annotations
 
@@ -74,32 +75,51 @@ def _side(spec: dict, values: dict) -> int | None:
         if any(i not in have for i in items):
             return None
         total += sum(have[i] for i in items)
-    for src, items in (spec.get("minus") or {}).items():
+    minus = spec.get("minus") or {}
+    if minus and not any(i in (values.get(src) or {}) for src, items in minus.items() for i in items):
+        return None                                   # 뺄 것(공제)을 하나도 안 넣었으면 아직 모른다 — 0 으로 보지 않는다
+    for src, items in minus.items():
         have = values.get(src) or {}
-        if not have:
-            return None
         total -= sum(have.get(i, 0) for i in items)
     return total
 
 
-def check(values: dict, config_dir: str | None = None) -> dict:
-    """맞춰 보기 — rows[{key, label, left, right, diff, status: ok|diff|wait}], status(전체): ok|diff|wait|empty."""
+def _srcs(spec: dict) -> set[str]:
+    return {k for k in spec if k != "minus"} | set((spec.get("minus") or {}).keys())
+
+
+def check(values: dict, config_dir: str | None = None, coverage: dict | None = None) -> dict:
+    """맞춰 보기 — rows[{key, label, left, right, diff, status: ok|diff|wait, note}], status(전체): ok|diff|wait|empty.
+    coverage({출처: 넣은 달 집합}, 기간 합계일 때): 맞춰 보는 출처들의 달이 서로 다르면 맞추지 않고 '자료 기다림'."""
     cfg = settings(config_dir)
     tol = abs(int(cfg.get("tolerance_won") or 0))
     rows = []
     for c in cfg.get("checks") or []:
         left, right = _side(c.get("left") or {}, values), _side(c.get("right") or {}, values)
+        note = ""
+        if coverage is not None and left is not None and right is not None:
+            used = {s: coverage.get(s, set()) for s in _srcs(c.get("left") or {}) | _srcs(c.get("right") or {})}
+            allm = set().union(*used.values()) if used else set()
+            short = {s: sorted(allm - m) for s, m in used.items() if allm - m}
+            if short:
+                left = right = None
+                note = "넣은 달이 서로 다릅니다 — " + " · ".join(
+                    f"{_label(cfg, s)} {', '.join(m[5:].lstrip('0') + '월' for m in ms)} 없음" for s, ms in short.items())
         if left is None or right is None:
             status, diff = "wait", None
         else:
             diff = left - right
             status = "ok" if abs(diff) <= tol else "diff"
         rows.append({"key": c.get("key"), "label": c.get("label", c.get("key")), "left": left, "right": right,
-                     "diff": diff, "status": status})
+                     "diff": diff, "status": status, "note": note})
     done = [r for r in rows if r["status"] != "wait"]
     overall = ("empty" if not any(values.values()) else "wait" if not done else
                "diff" if any(r["status"] == "diff" for r in done) else "ok")
     return {"rows": rows, "status": overall, "checked": len(done), "total": len(rows)}
+
+
+def _label(cfg: dict, src: str) -> str:
+    return str(((cfg.get("sources") or {}).get(src) or {}).get("label") or src)
 
 
 def get_month(client: str, month) -> dict:
@@ -130,17 +150,51 @@ def months(client: str, config_dir: str | None = None) -> list[dict]:
     return out
 
 
-def period(client: str, start, end, config_dir: str | None = None) -> dict:
-    """기간 합계로 맞추기(반기 납부 원천세 등) — 항목마다 그 기간에 넣은 달의 합. 넣은 달 목록도 돌려준다."""
+def period_key(start, end) -> str:
     a, b = month_key(start), month_key(end)
-    if a > b:
-        a, b = b, a
-    recon = store.load(client)["recon"]
+    return f"{min(a, b)}~{max(a, b)}"
+
+
+def period_sources(config_dir: str | None = None) -> list[str]:
+    return [str(x) for x in (settings(config_dir).get("period_sources") or [])]
+
+
+def save_period(client: str, start, end, values: dict, config_dir: str | None = None) -> dict:
+    """기간 값 저장(반기 원천세처럼 그 기간을 한 번에 신고한 것 — 설정 period_sources 의 출처만) → 기간 합계로 맞춘 결과."""
+    if not str(client or "").strip():
+        raise PayrollError("수임처를 골라 주세요.")
+    key = period_key(start, end)
+    allowed = set(period_sources(config_dir))
+    clean = {s: v for s, v in clean_values(values, config_dir).items() if s in allowed}
+    data = store.load(client)
+    if clean:
+        data["periods"][key] = clean
+    else:
+        data["periods"].pop(key, None)
+    store.save(client, data)
+    return period(client, start, end, config_dir)
+
+
+def period(client: str, start, end, config_dir: str | None = None) -> dict:
+    """기간 합계로 맞추기 — 항목마다 그 기간에 넣은 달의 합. 기간 값(save_period)이 있으면 그 출처는 기간 값을 쓴다.
+    맞춰 보는 두 쪽이 서로 다른 달들을 넣었으면 그 줄은 '자료 기다림'(넣은 달이 다르다고 note)."""
+    key = period_key(start, end)
+    a, b = key.split("~")
+    data = store.load(client)
+    recon = data["recon"]
     used = sorted(m for m in recon if a <= m <= b)
     total: dict = {}
+    coverage: dict = {}
     for m in used:
         for src, items in recon[m].items():
+            coverage.setdefault(src, set()).add(m)
             for item, v in items.items():
                 total.setdefault(src, {})
                 total[src][item] = total[src].get(item, 0) + v
-    return {"start": a, "end": b, "months": used, "values": total, **check(total, config_dir)}
+    fixed = data["periods"].get(key, {})
+    every = set(used)                                 # 기간에 한 번 신고한 값 — 달 칸의 합 대신, 그 기간에 넣은 모든 달을 덮는다
+    for src, items in fixed.items():
+        total[src] = dict(items)
+        coverage[src] = every
+    return {"start": a, "end": b, "months": used, "values": total, "period_values": fixed,
+            **check(total, config_dir, coverage)}

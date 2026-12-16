@@ -1607,6 +1607,24 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     expect(t.locator("tr[data-key=bank]")).to_contain_text("5,000")           # 차인지급액 ↔ 통장 — 차이 금액
     expect(t.locator("tr[data-key=health]")).to_contain_text("자료 기다림")
     expect(dlg).to_contain_text("2026-11 차이 있음")
+    box = dlg.get_by_label("급여자료(그달 합계) 지급총액", exact=True)
+    box.fill("3,000,000.00")                                                  # 소수점 — 3억으로 바꾸지 않고 저장 때 알린다
+    box.blur()
+    expect(box).to_have_value("3,000,000.00")
+    dlg.get_by_role("button", name="저장하고 맞춰 보기").click()
+    expect(dlg.locator(".warnbox")).to_contain_text("금액으로 읽지 못했습니다")
+    box.fill("3000000")
+    p.keyboard.press("Escape")                                                # 저장하지 않은 숫자 — 먼저 묻는다
+    ask = p.locator(".veil").last
+    expect(ask.locator("h2")).to_have_text("저장하지 않은 숫자")
+    p.keyboard.press("Escape")                                                # Esc = 취소 — 급여 맞추기 창은 그대로
+    expect(p.locator(".veil")).to_have_count(2)
+    dlg.get_by_role("button", name="저장하고 맞춰 보기").click()
+    expect(t.locator("tr[data-key=bank]")).to_contain_text("5,000")
+    dlg.locator("summary", has_text="기간 합계로 맞추기").click()             # 반기 원천세는 기간 값으로
+    dlg.get_by_label("기간 원천세 신고(근로소득) 소득세", exact=True).fill("0")
+    dlg.get_by_role("button", name="기간 값 저장하고 맞춰 보기").click()
+    expect(dlg.locator(".recon-period")).to_contain_text("넣어 둔 달 1개(2026-11)")
     p.keyboard.press("Escape")                                                # 닫으면 상세의 급여 칸에도 그달 표시
     expect(p.locator(".veil")).to_have_count(1)
     expect(p.locator(".cl-veil section.card", has=p.locator("h3", has_text="급여"))).to_contain_text("2026-11 차이 있음")

@@ -1336,6 +1336,11 @@ def remove_client(ctx, name: str) -> dict:
     folder = paths.inbox / _client_dir_name(name)
     dirname = folder.name
     traced = name in _traces(ctx)
+    from kafa.payroll import store as payroll_store
+    try:                                                       # 급여 파일 — 읽지 못하면 아무것도 지우기 전에 멈춘다
+        pay = payroll_store.load(name) if payroll_store.path_for(name).exists() else None
+    except Exception as e:  # noqa: BLE001
+        raise ActionError(f"{name}의 급여 파일을 읽지 못해 지우지 않았습니다 — {payroll_store.path_for(name)} 을 확인해 주세요.") from e
     # 지금 전표 검토의 그 수임처 건 — 엑셀에서 열려 있으면 여기서 멈춘다(아무것도 지우기 전에)
     sheet_rows = _drop_sheet_rows(ctx, lambda cl, f: cl == name or f.startswith(dirname + "/"))
     from kafa.client_info import remove as remove_info
@@ -1346,9 +1351,7 @@ def remove_client(ctx, name: str) -> dict:
     group = _ClientTrash(ctx, name, dirname)
     info = remove_info(name)                                  # 주민등록번호는 휴지통에도 남기지 않는다
     from kafa import client_accounts
-    from kafa.payroll import store as payroll_store
     chart = client_accounts.remove(name)
-    pay = payroll_store.load(name) if payroll_store.path_for(name).exists() else None
     prof = profiles.pop(name, None)
     if prof is not None or info or chart or pay:
         group.record.update({"clients": {name: prof or {}}, "info": {name: info or {}}, "accounts": {name: chart or {}},
@@ -1766,6 +1769,12 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
     names = {c["name"] for c in clients_overview(ctx)}
     if not drop or not keep or drop == keep or drop not in names or keep not in names:
         raise ActionError("합칠 두 수임처를 골라 주세요.")
+    from kafa.payroll import store as payroll_store
+    for n in (drop, keep):                                     # 급여 파일 — 읽지 못하면 아무것도 옮기기 전에 멈춘다
+        try:
+            payroll_store.load(n)
+        except Exception as e:  # noqa: BLE001
+            raise ActionError(f"{n}의 급여 파일을 읽지 못해 합치지 않았습니다 — {payroll_store.path_for(n)} 을 확인해 주세요.") from e
     a, b = re.sub(r"\D", "", ci.get(keep).get("bizno", "")), re.sub(r"\D", "", ci.get(drop).get("bizno", ""))
     if len(a) == 10 and len(b) == 10 and a != b:
         raise ActionError("두 수임처의 사업자등록번호가 달라 합치지 않습니다(다른 사업자입니다).")
@@ -1832,7 +1841,7 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
     client_basics.rename(drop, keep)
     client_basics.remove(drop)
     from kafa.payroll import store as payroll_store
-    payroll_store.merge(drop, keep)                            # 사원 · 맞추기 달 — keep 에 있는 것은 keep 것
+    payroll_store.merge(drop, keep)                            # 사원 · 맞추기 숫자 — keep 에 없는 것만 채움(겹치면 keep 것)
     wl = wehago_clients.load_links()
     if drop in wl:
         wl.setdefault(keep, wl[drop])
@@ -2001,9 +2010,22 @@ def payroll_recon_period(ctx, client: str, start, end) -> dict:
     from kafa.payroll.people import PayrollError
     client = _payroll_client(ctx, client)
     try:
-        return {"client": client, **reconcile.period(client, start, end, ctx.config_dir), "sources": _recon_sources(ctx)}
+        return {"client": client, **reconcile.period(client, start, end, ctx.config_dir), "sources": _recon_sources(ctx),
+                "period_sources": reconcile.period_sources(ctx.config_dir)}
     except PayrollError as e:
         raise ActionError(str(e)) from None
+
+
+def payroll_period_save(ctx, client: str, start, end, values: dict) -> dict:
+    from kafa.payroll import reconcile
+    from kafa.payroll.people import PayrollError
+    client = _payroll_client(ctx, client)
+    try:
+        got = reconcile.save_period(client, start, end, values or {}, ctx.config_dir)
+    except PayrollError as e:
+        raise ActionError(str(e)) from None
+    return {"ok": True, "client": client, **got, "sources": _recon_sources(ctx),
+            "period_sources": reconcile.period_sources(ctx.config_dir)}
 
 
 def _basics_summary(name: str) -> dict:
@@ -3051,8 +3073,9 @@ def _restore_group(ctx, g: Path) -> dict:
             done.append("계정과목")
     from kafa.payroll import store as payroll_store
     for n, pay in (rec.get("payroll") or {}).items():
-        if pay and not payroll_store.path_for(n).exists():
-            payroll_store.save(n, pay)
+        if pay:                                                # 같은 이름 파일이 있으면 없는 사원 · 숫자만 채운다(있는 것은 지금 값)
+            merged, _ = payroll_store.fill_missing(payroll_store.load(n), pay)
+            payroll_store.save(n, merged)
             done.append("급여")
     ask_dir = paths.base / FOLDER / PG_ASK_FOLDER
     for part, dest, label in (("폴더", paths.inbox / dirname, "받은자료 폴더"), ("업로드본", paths.uploads / dirname, "업로드본"),

@@ -134,12 +134,50 @@ def test_period_totals_for_half_year_withholding():
     """반기에 한 번 신고하는 곳 — 달마다는 원천세가 비어도, 기간 합계로 맞춘다."""
     for m in ("2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"):
         rc.save_month("가나상사", m, {"payroll": PAY["payroll"]})
-    rc.save_month("가나상사", "2026-12", {"payroll": PAY["payroll"], "withholding": {"income_tax": 74350 * 6, "local_tax": 7430 * 6}})
-    r = rc.period("가나상사", "2026-12", "2026-07")                       # 거꾸로 골라도
+    r = rc.save_period("가나상사", "2026-12", "2026-07",                  # 거꾸로 골라도 — 반기 신고 금액은 기간 값으로
+                       {"withholding": {"income_tax": 74350 * 6, "local_tax": 7430 * 6}, "payroll": {"gross": 1}})
     assert r["start"] == "2026-07" and len(r["months"]) == 6
+    assert r["period_values"] == {"withholding": {"income_tax": 446100, "local_tax": 44580}}   # 기간 값은 원천세만
     st = {x["key"]: x["status"] for x in r["rows"]}
     assert st["income_tax"] == st["local_tax"] == st["net_calc"] == "ok"
-    assert [m["month"] for m in rc.months("가나상사")][:2] == ["2026-12", "2026-11"]
+    assert all(m["status"] == "ok" for m in rc.months("가나상사"))       # 달마다는 '차이'로 보이지 않는다
+    assert rc.period("가나상사", "2026-07", "2026-12")["period_values"]   # 다시 열어도 기간 값
+    rc.save_period("가나상사", "2026-07", "2026-12", {})                 # 비우면 지운다
+    assert not rc.period("가나상사", "2026-07", "2026-12")["period_values"]
+
+
+def test_period_compares_only_the_same_months():
+    """고지를 7~11월만 넣고 12월은 아직 — 기간 합계에서 국민연금 등은 '차이'가 아니라 '자료 기다림'(넣은 달이 다름)."""
+    for m in ("2026-07", "2026-08", "2026-09", "2026-10", "2026-11"):
+        rc.save_month("가나상사", m, PAY)
+    rc.save_month("가나상사", "2026-12", {"payroll": PAY["payroll"]})
+    r = rc.period("가나상사", "2026-07", "2026-12")
+    row = {x["key"]: x for x in r["rows"]}
+    assert row["pension"]["status"] == "wait" and "12월 없음" in row["pension"]["note"]
+    assert row["net_calc"]["status"] == "ok" and not row["net_calc"]["note"]
+
+
+def test_no_deductions_entered_means_wait_not_diff():
+    r = rc.check(rc.clean_values({"payroll": {"gross": 3000000, "net": 2700000}}))
+    assert {x["key"]: x["status"] for x in r["rows"]}["net_calc"] == "wait"
+
+
+def test_merge_and_restore_fill_only_what_is_missing():
+    keep = {"people": {"1": {"name": "가", "account": 802}}, "recon": {"2026-11": {"payroll": {"gross": 100, "net": 100}}}}
+    drop = {"people": {"1": {"name": "다른", "account": 801}, "2": {"name": "나", "account": 802}},
+            "recon": {"2026-11": {"payroll": {"gross": 999}, "notice": {"pension": 5}}, "2026-10": {"bank": {"net": 1}}}}
+    got, dropped = store.fill_missing(keep, drop)
+    assert set(got["people"]) == {"1", "2"} and got["people"]["1"]["account"] == 802     # 겹친 사원은 남는 쪽
+    assert got["recon"]["2026-11"] == {"payroll": {"gross": 100, "net": 100}, "notice": {"pension": 5}}   # 같은 달 다른 출처는 채움
+    assert got["recon"]["2026-10"] == {"bank": {"net": 1}} and dropped == 2
+
+
+def test_hand_edited_file_does_not_break_reading():
+    p = store.path_for("가나상사")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("people: {'1': {account: abc, name: 가}}\nrecon: {'2026-11': {payroll: {gross: 1백, net: 5}}}\n", encoding="utf-8")
+    d = store.load("가나상사")
+    assert d["people"]["1"]["account"] is None and d["recon"]["2026-11"] == {"payroll": {"net": 5}}
 
 
 def test_tolerance_from_settings(tmp_path):
@@ -194,3 +232,19 @@ def test_screen_actions(ctx):
     assert g["values"]["bank"]["net"] == 2636100 and [s["key"] for s in g["sources"]] == ["payroll", "notice", "withholding", "bank"]
     assert a.payroll_recon_period(ctx, "가나상사", "2026-07", "2026-12")["months"] == ["2026-11"]
     assert a.payroll_person_remove(ctx, "가나상사", "1001")["people"] == []
+
+
+def test_unreadable_payroll_file_stops_delete_and_merge_before_anything_is_removed(ctx):
+    from kafa import client_info as ci
+    from kafa.screen import actions as a
+    a.client_save(ctx, "가나", {}, new=True)
+    a.client_save(ctx, "[(1)] 가나", {}, new=True)
+    ci.save("가나", {"ceo": "가대표"})
+    p = store.path_for("가나")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("people: [깨진\n", encoding="utf-8")                      # 손으로 고쳐 YAML 이 깨진 파일
+    with pytest.raises(a.ActionError, match="급여 파일을 읽지 못해 지우지"):
+        a.remove_client(ctx, "가나")
+    assert ci.get("가나") == {"ceo": "가대표"}                              # 아무것도 지우지 않았다
+    with pytest.raises(a.ActionError, match="합치지 않았습니다"):
+        a.merge_clients(ctx, "[(1)] 가나", "가나")
