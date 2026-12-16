@@ -75,6 +75,12 @@ USB 나 같은 사무실 공유 폴더로 옮기고, 아래 5번에서 `setup --
    Invoke-RestMethod http://127.0.0.1:8765/api/state 의 sheet 값이 비어 있는지(null)만 확인한 뒤
    그 kafa-app 프로세스를 끈다.
 
+10. 업무 비서(홈 오른쪽 칸)용 Claude Code — 이 PC 의 구독 로그인으로 답한다(API 키 없음):
+    `claude --version` 이 되는지 본다. 없으면 나에게 묻고 설치한다(Claude Code 공식 설치 안내의 Windows 방법).
+    로그인은 아버님(또는 나)이 직접: 새 PowerShell 에서 `claude` 를 한 번 실행해 브라우저로 로그인한 뒤 /exit.
+    kafa 가 `claude` 를 PATH 에서 찾는다 — 다른 곳에 있으면 config/rules.yaml 의 assistant.cli 에 경로를 적는다.
+    확인은 화면 홈 오른쪽 '업무 비서' 칸의 입력 칸이 잠겨 있지 않은지만 본다(질문은 아버님이).
+
 ## 마지막 보고 (이 형식으로, 실명 없이)
 - 파이썬 버전 / git 버전 / 설치 위치
 - 테스트: N개 통과

@@ -113,7 +113,7 @@ h1 { margin: 0; font-size: 1.45em; line-height: 1.3; font-weight: 700; letter-sp
 .board-h { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 4px; }
 .board-h h2 { margin: 0; font-size: 1.2em; }
 .board-h .mk-bar { width: 180px; }
-.board { display: grid; grid-template-columns: repeat(5, minmax(210px, 1fr)); gap: 12px; align-items: start; overflow-x: auto; padding-bottom: 4px; }
+.board { display: grid; grid-template-columns: repeat(5, minmax(170px, 1fr)); gap: 12px; align-items: start; overflow-x: auto; padding-bottom: 4px; }
 .bcol { background: #e9eeeb; border-radius: 16px; padding: 10px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .bcol > h3 { margin: 2px 4px; font-size: 1.02em; display: flex; align-items: center; gap: 8px; }
 .bcol > h3 .n { margin-left: auto; background: var(--white); border-radius: 999px; padding: 1px 10px; font-size: .9em; }
@@ -328,6 +328,40 @@ html, body { overflow: hidden; }
 /* 목록 화면(수임처 관리) — 찾기 · 거르기는 위에 두고 표만 안에서 스크롤 */
 .view.listv > .card.list { flex: 1 1 auto; min-height: 220px; display: flex; flex-direction: column; }
 .view.listv > .card.list > .scroll { flex: 1 1 auto; min-height: 0; }
+/* 홈 — 왼쪽 할 일 · 수임처 보드, 오른쪽 업무 비서 칸(일정 · 예약 · 대화를 한 칸에 — 2026-12-16 시안 A) */
+.home-wrap { flex: 1 1 auto; min-height: 0; display: flex; gap: 16px; }
+.home-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
+.asst { width: 350px; flex-shrink: 0; min-height: 0; display: flex; flex-direction: column; background: var(--white);
+  border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.asst.shut { width: 44px; }
+.asst-h { display: flex; align-items: center; gap: 6px; padding: 12px 14px 8px; }
+.asst-h strong { flex: 1; font-size: 1.05em; }
+.asst-list { margin: 0 12px; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel);
+  display: flex; flex-direction: column; gap: 3px; max-height: 38%; overflow-y: auto; flex-shrink: 0; }
+.asst-list .lh { display: flex; align-items: center; font-size: .82em; font-weight: 600; color: var(--fg2); margin-bottom: 2px; }
+.asst-list .lh span { flex: 1; }
+.asst-list .cal-btn { margin-left: 8px; width: 34px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--input); border-radius: 8px; background: var(--white); color: var(--fg); cursor: pointer; }
+.asst-list .cal-btn:hover { background: var(--sel); }
+.asst-it { display: flex; align-items: center; gap: 8px; font-size: .86em; border-radius: 6px; padding: 1px 4px; margin: 0 -4px; }
+.asst-it .d { width: 104px; flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--fg3); }
+.asst-it .d.soon { color: var(--bad); font-weight: 600; } .asst-it .d.near { color: var(--warn); font-weight: 600; } .asst-it .d.run { color: var(--accent); font-weight: 600; }
+.asst-it .t { flex: 1; min-width: 0; }
+.asst-it .x { border: 0; background: none; color: var(--fg3); cursor: pointer; padding: 0 4px; font-size: 1em; }
+.asst-it.new { background: var(--accent-bg); }
+.asst-it.off .t { color: var(--fg3); text-decoration: line-through; }
+.asst-log { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.asst-log .me { align-self: flex-end; max-width: 88%; padding: 7px 11px; border-radius: 12px 12px 2px 12px; background: var(--accent-bg); white-space: pre-wrap; }
+.asst-log .ai { max-width: 94%; padding: 8px 11px; border-radius: 12px 12px 12px 2px; background: var(--head); white-space: pre-wrap; display: flex; flex-direction: column; gap: 6px; }
+.asst-log .src { font-size: .8em; color: var(--fg3); white-space: normal; }
+.asst-log .src a { color: var(--accent); }
+.asst-log .prop { border: 1px solid var(--ai-line); background: var(--ai-bg); border-radius: 8px; padding: 6px 9px; white-space: normal; display: flex; flex-direction: column; gap: 6px; }
+.asst-log .prop .ok { color: var(--ok); font-weight: 600; font-size: .9em; }
+.asst-f { border-top: 1px solid var(--line2); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.asst-f .qs { display: flex; flex-wrap: wrap; gap: 5px; }
+.asst-f .qs button { border: 1px solid var(--line); border-radius: 99px; background: var(--panel); font-size: .8em; padding: 3px 9px; cursor: pointer; }
+.asst-f form { display: flex; gap: 6px; }
+.asst-f textarea { flex: 1; min-width: 0; resize: none; height: 42px; padding: 9px 10px; border: 1px solid var(--input); border-radius: 8px; font: inherit; font-size: .95em; }
 .view.home .board { flex: 1 1 auto; min-height: 260px; align-items: stretch; overflow-y: hidden; }
 .view.home .bcol { min-height: 0; overflow-y: auto; }
 .view.home .bcol > h3 { position: sticky; top: -10px; z-index: 1; background: #e9eeeb; margin: -10px -10px 0; padding: 10px 14px 4px; }
@@ -686,6 +720,7 @@ const ICON = {
   textsize: "M3 19l5-14 5 14M5 14h6M15 19l3-8 3 8M16 16.5h4",
   manage: "M4 6h9M17 6h3M15 4v4M4 12h3M11 12h9M9 10v4M4 18h11M19 18h1M17 16v4",
   trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",
+  calendar: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M8 14h2M14 14h2M8 17h2",
 };
 // 화면 이름(불러오는 동안의 제목 · 지금 위치). 2026-12-14 개편: 홈(수임처 보드) → 수임처 작업 → 전표 검토, 가끔 하는 일은 '관리' 탭으로
 const ROUTES = [
@@ -952,8 +987,9 @@ function prepBtn(label, client) {
 async function viewHome() {
   // 홈 — 위: 먼저 할 것(급한 것 · 신고 준비 · 설정) · 한꺼번에 할 일(대행사 조회 · 수임처 확인 요청 · AI) · 다가오는 신고,
   // 아래: 수임처 보드 — 단계별 칸에 수임처 카드, 카드의 단추가 그 곳의 다음 할 일(2026-12-14 화면 개편, docs/decisions.md)
-  const [ov, d] = await Promise.all([api("/api/overview"), api("/api/progress?period=" + encodeURIComponent(S.progPeriod || ""))]);
-  S.ov = ov;
+  const [ov, d, asst] = await Promise.all([api("/api/overview"), api("/api/progress?period=" + encodeURIComponent(S.progPeriod || "")),
+    api("/api/assistant").catch(() => null)]);
+  S.ov = ov; S.asst = asst; S.vat = d.vat;
   let pgi = null;
   if (ov.sheet) { try { pgi = await api("/api/pg-results"); S.pgInfo = pgi; } catch (e) { /* 대행사 칸만 못 그린다 */ } }
   const now = new Date();
@@ -994,18 +1030,166 @@ async function viewHome() {
     smallBtn("보낼 글 만들기", () => { S.pgTab = "ask"; go("pg"); })));
   if (ov.questions) cards.push(batch("처음 보는 가맹점", `AI에게 물을 것 ${ov.questions}가지`,
     ov.claude_auto ? "처리하기 때 저절로 묻습니다" : "자동 묻기를 켜면 처리하기 때 저절로 묻습니다", smallBtn("AI 설정", () => go("claude"))));
-  const deadlines = el("section", { class: "card todo-side dl-card", role: "button", tabindex: "0", title: "누르면 달력으로 봅니다",
-      onclick: (e) => { if (!e.target.closest("button")) calendarDialog("", d.vat); },
-      onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); calendarDialog("", d.vat); } } },
-    el("h3", {}, "다가오는 신고", el("button", { class: "btn btn-sec btn-sm", type: "button", text: "달력으로 보기", onclick: () => calendarDialog("", d.vat) })),
-    ...deadlineRows(d.deadlines.slice(0, 4), true),
-    el("p", { class: "note", style: "margin:0;font-size:.85em", text: "일반 기한입니다. 공휴일 · 연장 · 수임처별 결산월은 반영하지 않았습니다." }));
+  // 다가오는 신고는 오른쪽 업무 비서 칸의 '다가오는 일정 · 예약'에 사무실 일정과 함께 보인다(달력도 거기서)
   const done = d.clients.filter((c) => c.stage === "done").length;
   const boardHead = el("div", { class: "board-h" }, el("h2", { text: `${ym(d.period)} 수임처` }),
     el("span", { class: "big-n", style: "font-size:1.4em", text: done }), el("span", { class: "note", text: `/ ${d.clients.length}곳 끝` }),
     el("div", { class: "mk-bar" }, el("i", { style: `width:${d.clients.length ? Math.round((done / d.clients.length) * 100) : 0}%` })),
     el("button", { class: "btn btn-sec btn-sm", type: "button", text: "수임처별로 보기", title: "표로 보기 — 다음 부가세 신고에 들어가는 달 · 위하고 올림 표시", onclick: () => progressDialog(d.period) }));
-  $("view").replaceChildren(el("div", { class: "home-top" }, firstCard, ...cards, deadlines), boardHead, homeBoard(d));
+  $("view").replaceChildren(el("div", { class: "home-wrap" },
+    el("div", { class: "home-main" }, el("div", { class: "home-top" }, firstCard, ...cards), boardHead, homeBoard(d)),
+    assistantPanel(asst)));
+}
+// ── 업무 비서(홈 오른쪽 칸) — 위: 다가오는 일정 · 신고 · 예약 한 목록, 아래: 대화. 바꾸는 일은 제안 카드의 단추로만 적용 ──
+function assistantPanel(a) {
+  const shut = store.get("kafa-asst-shut", false);
+  const box = el("aside", { class: "asst" + (shut ? " shut" : ""), "aria-label": "업무 비서" });
+  if (shut) {
+    box.append(el("button", { class: "btn btn-sec btn-sm", type: "button", style: "margin:10px 6px;writing-mode:vertical-rl;padding:10px 4px",
+      title: "업무 비서 칸 펼치기", onclick: () => { store.set("kafa-asst-shut", false); viewHome(); } }, "업무 비서 ‹"));
+    return box;
+  }
+  if (!a) { box.append(el("p", { class: "note", style: "padding:14px", text: "업무 비서를 불러오지 못했습니다." })); return box; }
+  const log = el("div", { class: "asst-log", "aria-live": "polite" });
+  const list = el("div", { class: "asst-list" });
+  const input = el("textarea", { "aria-label": "업무 비서에게 묻기", placeholder: a.ready ? "무엇이든 물어보세요" : "Claude Code 를 설치 · 로그인하면 물어볼 수 있습니다",
+    disabled: !a.ready || !a.enabled, onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } } });
+  const sendBtn = el("button", { class: "btn btn-pri", type: "submit", text: "보내기", disabled: !a.ready || !a.enabled });
+  let fresh = null;                                     // 방금 넣은 줄(잠깐 색을 칠한다)
+  async function reload() {
+    try { a = await api("/api/assistant"); S.asst = a; } catch (e) { return; }
+    drawList();
+  }
+  function drawList() {
+    const rows = [];
+    for (const r of a.runs) {
+      rows.push(el("div", { class: "asst-it" + (r.enabled ? "" : " off") + (fresh && r.text === fresh ? " new" : ""),
+          title: [r.last_run ? `마지막: ${r.last_run} ${r.last_result}` : "", r.next ? `다음: ${r.next}` : ""].filter(Boolean).join("\n") },
+        el("span", { class: "d run", text: r.pending ? "기다림" : "예약" }),
+        el("span", { class: "t", text: r.text }),
+        r.pending ? smallBtn("지금 하기", (e) => runNow(r, e.currentTarget), true) : null,
+        el("button", { class: "x", type: "button", "aria-label": `${r.text} 예약 지우기`, title: "예약 지우기", text: "✕", onclick: () => removeIt("run", r.id, r.text) })));
+    }
+    for (const x of a.items.slice(0, 12)) {
+      const dt = new Date(x.date + "T00:00:00");
+      rows.push(el("div", { class: "asst-it" + (fresh && x.title === fresh ? " new" : ""), title: [x.client, x.memo, x.moved ? "주말 · 공휴일이라 미룬 날" : ""].filter(Boolean).join(" — ") },
+        el("span", { class: "d " + (x.days <= 3 ? "soon" : x.days <= 7 ? "near" : ""), text: `${x.date.slice(5)}(${WEEK[dt.getDay()]})${x.time ? " " + x.time : ""}` }),
+        el("span", { class: "t" }, x.title, x.kind === "deadline" ? el("span", { class: "note", text: " · 신고" }) : null,
+          x.client && !x.title.includes(x.client) ? el("span", { class: "note", text: " · " + x.client }) : null),
+        x.kind === "event" ? el("button", { class: "x", type: "button", "aria-label": `${x.title} 지우기`, title: "일정 지우기", text: "✕", onclick: () => removeIt("event", x.id, x.title) }) : null));
+    }
+    list.replaceChildren(el("div", { class: "lh" }, el("span", { text: "다가오는 일정 · 신고 · 예약" }),
+        el("button", { class: "link", type: "button", text: "직접 넣기", onclick: () => scheduleDialog(reload) }),
+        el("button", { class: "cal-btn", type: "button", "aria-label": "달력으로 보기", title: "달력으로 보기 — 신고 기한 · 사무실 일정",
+          onclick: () => calendarDialog("", S.vat) }, icon("calendar"))),
+      ...(rows.length ? rows : [el("span", { class: "note", style: "font-size:.85em", text: "45일 안에 일정 · 신고가 없습니다." })]));
+  }
+  async function removeIt(kind, id, name) {
+    if (!await askOk(kind === "run" ? "예약 지우기" : "일정 지우기", `'${name}'을(를) 지웁니다.`, "지우기", true)) return;
+    try { await api("/api/schedule-remove", { kind, id }); await reload(); } catch (e) { banner("bad", e.message); }
+  }
+  async function runNow(r, btn) {
+    await busy(btn, "여는 중…", async () => {
+      try { const x = await api("/api/schedule-run-now", { id: r.id }); banner("info", x.message); watchCollect(); await reload(); }
+      catch (e) { banner("bad", e.message); }
+    });
+  }
+  function bubble(t) {
+    if (t.role === "user") return el("div", { class: "me", text: t.text });
+    const props = (t.proposals || []).map((p) => {
+      const card = el("div", { class: "prop" }, el("strong", { text: p.text }));
+      const settle = async (ok, btns) => {
+        btns.forEach((b) => { b.disabled = true; });
+        try {
+          const r = await api("/api/assistant-confirm", { id: p.id, ok });
+          p.done = r.message; fresh = ok ? p.text.replace(/^[^—]*— /, "").split(" · ")[0] : null;
+          btns.forEach((b) => b.remove()); card.append(el("span", { class: "ok", text: (ok ? "✓ " : "") + r.message }));
+          await reload();
+        } catch (e) { btns.forEach((b) => { b.disabled = false; }); banner("bad", e.message); }
+      };
+      if (p.done) card.append(el("span", { class: "ok", text: p.done }));
+      else {
+        const yes = el("button", { class: "btn btn-pri btn-sm", type: "button", text: /지우기/.test(p.text) ? "지우기" : /예약/.test(p.text) ? "예약하기" : /옮기기/.test(p.text) ? "옮기기" : "넣기" });
+        const no = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "취소" });
+        yes.onclick = () => settle(true, [yes, no]); no.onclick = () => settle(false, [yes, no]);
+        card.append(el("div", { class: "row", style: "display:flex;gap:6px" }, yes, no));
+      }
+      return card;
+    });
+    const src = (t.sources || []).length ? el("div", { class: "src" }, "출처: ", ...t.sources.slice(0, 5).flatMap((s, i) => [i ? " · " : null,
+      el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", text: s.title.length > 40 ? s.title.slice(0, 40) + "…" : s.title })])) : null;
+    return el("div", { class: "ai" }, el("span", { text: t.text }), ...props, src);
+  }
+  function drawLog() {
+    const kids = a.turns.map(bubble);
+    if (!kids.length) kids.push(el("div", { class: "note", style: "font-size:.88em;line-height:1.7" },
+      a.ready ? "예) \"다음 주 화요일 2시 가나상사 대표 미팅 잡아줘\", \"매달 16일 아침 9시에 처리하기 돌려줘\", \"간이과세자 카드 매입 세액공제 돼?\", \"이번 달 덜 끝난 수임처?\""
+        : "일정 · 예약은 위 '직접 넣기'로 넣을 수 있습니다. " + (a.why || "")));
+    log.replaceChildren(...kids);
+    log.scrollTop = log.scrollHeight;
+  }
+  async function send(text) {
+    const q = (text || input.value).trim();
+    if (!q || sendBtn.disabled) return;
+    input.value = "";
+    a.turns.push({ role: "user", text: q });
+    drawLog();
+    const wait = el("div", { class: "ai note", text: "생각하는 중…" });
+    log.append(wait); log.scrollTop = log.scrollHeight;
+    sendBtn.disabled = true; input.disabled = true;
+    try {
+      const r = await api("/api/assistant-ask", { text: q });
+      a.turns.push({ role: "assistant", text: r.text, sources: r.sources, proposals: r.proposals });
+    } catch (e) { a.turns.push({ role: "assistant", text: "⚠ " + e.message }); }
+    sendBtn.disabled = false; input.disabled = false; input.focus();
+    drawLog();
+  }
+  const quick = (t) => el("button", { type: "button", text: t, disabled: !a.ready, onclick: () => send(t) });
+  drawList(); drawLog();
+  box.append(
+    el("div", { class: "asst-h" }, el("strong", { text: "업무 비서" }),
+      el("button", { class: "btn btn-sec btn-sm", type: "button", text: "새 대화", title: "대화를 비웁니다(일정 · 예약은 그대로)",
+        onclick: async () => { await api("/api/assistant-reset", {}); a.turns = []; drawLog(); } }),
+      el("button", { class: "btn btn-sec btn-sm", type: "button", "aria-label": "업무 비서 칸 접기", title: "칸 접기", text: "›",
+        onclick: () => { store.set("kafa-asst-shut", true); viewHome(); } })),
+    list, log,
+    el("div", { class: "asst-f" },
+      el("div", { class: "qs" }, quick("이번 주 일정"), quick("덜 끝난 수임처"), quick("이번 달 처리 건수")),
+      el("form", { onsubmit: (e) => { e.preventDefault(); send(); } }, input, sendBtn),
+      a.ready ? el("span", { class: "note", style: "font-size:.75em", text: "이 PC 의 Claude Code(구독)가 답합니다. 수임처 이름은 번호로 바꿔 보내고, 거래처 · 번호는 보내지 않습니다. 세법 답은 참고용입니다." }) : null));
+  return box;
+}
+function scheduleDialog(done) {
+  // 일정 · 예약을 직접 넣기 — 업무 비서(API 키) 없이도
+  const today = new Date().toISOString().slice(0, 10);
+  const f = (label, input) => el("label", { style: "display:flex;flex-direction:column;gap:4px;flex:1" }, el("span", { class: "note", text: label }), input);
+  const seg = el("div", { class: "seg", role: "group", "aria-label": "무엇을" });
+  let mode = "event";
+  const date = el("input", { type: "date", value: today }), time = el("input", { type: "time" });
+  const title = el("input", { type: "text", placeholder: "예: 가나상사 대표 미팅" }), client = el("input", { type: "text", placeholder: "관련 수임처(없어도 됨)" });
+  const kind = el("select", {}, el("option", { value: "prepare", text: "처리하기(사람 없이)" }), el("option", { value: "collect", text: "위하고 자동 받기(로그인은 직접)" }));
+  const repeat = el("select", {}, el("option", { value: "monthly", text: "매달" }), el("option", { value: "once", text: "한 번" }));
+  const day = el("input", { type: "number", min: "1", max: "31", value: "16", style: "width:80px" });
+  const rdate = el("input", { type: "date", value: today }), rtime = el("input", { type: "time", value: "09:00" });
+  const evBox = el("div", { style: "display:flex;flex-direction:column;gap:10px" }, el("div", { style: "display:flex;gap:10px" }, f("날짜", date), f("시간(없어도 됨)", time)), f("일정", title), f("수임처", client));
+  const runBox = el("div", { style: "display:none;flex-direction:column;gap:10px" }, f("무엇을", kind),
+    el("div", { style: "display:flex;gap:10px" }, f("언제", repeat), f("며칠", day), f("날짜", rdate), f("시간", rtime)),
+    el("p", { class: "note", style: "margin:0", text: "kafa 프로그램이 켜져 있을 때 돌아갑니다. 꺼져 있던 동안의 예약은 켜질 때 따라잡습니다(7일 안). 위하고 자동 받기는 위하고 창을 열고, 로그인은 직접 하셔야 합니다." }));
+  const sync = () => { day.parentNode.style.display = repeat.value === "monthly" ? "" : "none"; rdate.parentNode.style.display = repeat.value === "once" ? "" : "none"; };
+  repeat.onchange = sync;
+  const setMode = (m) => { mode = m; evBox.style.display = m === "event" ? "flex" : "none"; runBox.style.display = m === "run" ? "flex" : "none";
+    seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.m === m))); };
+  seg.append(...[["event", "사무실 일정"], ["run", "자동 실행 예약"]].map(([m, t]) => el("button", { type: "button", "data-m": m, text: t, onclick: () => setMode(m) })));
+  const v = veil(el("h2", { text: "일정 · 예약 직접 넣기" }), seg, evBox, runBox,
+    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
+      el("button", { class: "btn btn-pri", type: "button", text: "넣기", onclick: async () => {
+        try {
+          if (mode === "event") await api("/api/schedule-add-event", { fields: { date: date.value, time: time.value, title: title.value, client: client.value } });
+          else await api("/api/schedule-add-run", { fields: { kind: kind.value, repeat: repeat.value, day: Number(day.value), date: rdate.value, time: rtime.value } });
+          v.remove(); done && done();
+        } catch (e) { banner("bad", e.message); }
+      } })));
+  setMode("event"); sync(); title.focus();
 }
 async function finishFrom(client, btn) {
   // 업로드본 만들기 — 그 수임처만(전표 검토로 가서 고칠 곳이 있으면 그 건으로)
@@ -1104,6 +1288,10 @@ function todoList(ov, d) {
     const dt = new Date(x.date + "T00:00:00");
     urgent.push(todoItem("신고", x.days <= 3 ? "b-bad" : "b-warn", `${x.name} — ${x.days === 0 ? "오늘" : "D-" + x.days} (${x.date.slice(5)} ${WEEK[dt.getDay()]})`, x.note));
   }
+  for (const r of (S.asst && S.asst.pending) || []) urgent.push(todoItem("예약", "b-warn", `${r.text} — 예약한 때(${r.pending.slice(5)})가 지났습니다`,
+    r.kind === "collect" ? "위하고 창을 열어야 해서 프로그램 창이 열려 있을 때만 합니다 — 지금 하면 위하고 창이 뜹니다(로그인은 직접)" : "다른 작업 중이라 미뤘습니다",
+    smallBtn("지금 하기", async (e) => { const b = e.currentTarget; await busy(b, "여는 중…", async () => {
+      try { const x = await api("/api/schedule-run-now", { id: r.id }); banner("info", x.message); watchCollect(); viewHome(); } catch (err) { banner("bad", err.message); } }); }, true)));
   const received = by("received");
   const prep = received.length ? [todoItem("자료 받음", "b-warn", `${names(received)} — 파일 ${received.reduce((k, c) => k + c.waiting, 0)}개`,
     "넣어 둔 자료를 아직 처리하지 않았습니다", smallBtn("처리하기", (e) => doPrepare(e.currentTarget)))] : [];
@@ -1148,6 +1336,8 @@ async function calendarDialog(month, vat) {
   const shift = (n) => { const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
   const byDay = {};
   for (const x of c.deadlines) (byDay[x.date] = byDay[x.date] || []).push(x);
+  const evBy = {};                                       // 사무실 일정(업무 비서 · 직접 넣은 것)
+  for (const x of c.events || []) (evBy[x.date] = evBy[x.date] || []).push(x);
   const hol = {};
   for (const h of c.holidays || []) hol[h.date] = h.name;
   const vatBy = {};
@@ -1166,6 +1356,7 @@ async function calendarDialog(month, vat) {
       el("span", { class: "n" }, String(d), hol[iso] ? el("span", { class: "hol", text: " " + hol[iso] }) : null),
       ...items.map((x) => el("span", { class: "cal-i " + (x.days < 0 ? "past" : x.days <= 3 ? "b-bad" : x.days <= 7 ? "b-warn" : "b-ai"),
         title: [x.name, x.moved ? "주말 · 공휴일이라 미룬 날" : "", x.note].filter(Boolean).join(" — "), text: x.name })),
+      ...(evBy[iso] || []).map((x) => el("span", { class: "cal-i b-ok", title: [x.time, x.title, x.client].filter(Boolean).join(" "), text: (x.time ? x.time + " " : "") + x.title })),
       g && g.unfinished ? el("span", { class: "cal-i b-warn", text: `덜 끝난 수임처 ${g.unfinished}곳` }) : null));
   }
   const list = c.deadlines.length ? c.deadlines.map((x) => {
@@ -1179,7 +1370,7 @@ async function calendarDialog(month, vat) {
   const v = veil(
     el("div", { class: "cal-h" },
       el("button", { class: "btn btn-sec btn-sm", type: "button", "aria-label": "앞 달", text: "‹", onclick: () => calendarDialog(shift(-1), vat) }),
-      el("h2", { text: `${y}년 ${m}월 신고 · 납부 기한` }),
+      el("h2", { text: `${y}년 ${m}월 신고 기한 · 일정` }),
       el("button", { class: "btn btn-sec btn-sm", type: "button", "aria-label": "다음 달", text: "›", onclick: () => calendarDialog(shift(1), vat) }),
       el("button", { class: "btn btn-sec btn-sm", type: "button", text: "이번 달", onclick: () => calendarDialog("", vat) })),
     el("div", { class: "cal", role: "grid", "aria-label": `${y}년 ${m}월` },

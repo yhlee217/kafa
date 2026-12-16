@@ -86,6 +86,13 @@ kafa/
   ocr.py              스캔 · 사진의 글자 읽기 — 이 PC 안에서만(Windows 내장 Windows.Media.Ocr 를 PowerShell 로, 개발은 tesseract).
                       단어 상자를 같은 높이끼리 한 줄로 다시 묶고 숫자 오독만 고친다. 읽은 건은 관리 칸 '(글자 읽기)' · 전표 검토에 '원본과 맞춰 보세요'
   office.py           사무실 이름(보내는 사람) — ~/.kafa/office.yaml(레포 밖). 수임처에 보내는 글 · 자료요청서에만 쓴다
+  assistant.py        업무 비서(홈 오른쪽 칸) — 이 PC 의 Claude Code CLI(구독, `claude -p`)가 답한다. 도구는 웹 검색 · 웹 읽기
+                      (law.go.kr · nts.go.kr 만)과 assistant_mcp.py(일정 · 예약 보기 · 진행 · 처리 건수 · 바꾸는 일은 '제안'만)뿐.
+                      보내는 글: 수임처 → 수임처N(되돌림), 거래처 → (상호), 번호 → #(날짜 · 시각은 남김). 제안은 화면 단추로만 적용
+  assistant_mcp.py    업무 비서 전용 MCP 서버(stdio, 의존 패키지 없음) — 질문마다 names.json · 제안 파일(_내부/업무비서/)
+  schedule.py         사무실 일정 · 자동 실행 예약(_내부/schedule.json). screen/scheduler.py 가 켜져 있는 동안 30초마다 실행
+                      (처리하기는 사람 없이, 위하고 자동 받기는 창이 열려 있을 때만 — 아니면 홈 '지금 하기'). 7일 안 따라잡기
+  winfocus.py         Windows — 연 탐색기 창을 kafa 창 앞으로(Alt 눌렀다 뗀 것으로 치고 SetForegroundWindow)
   progress.py         홈의 수임처 진행표(그 달 단계 · '위하고 올림' 표시 _내부/progress.json) · 다가오는 신고(config/calendar.yaml)
   run_cli.py          kafa-run — 수집→속성→처리를 한 명령으로(설정은 ~/.kafa/run.json)
   desk.py, desk_cli.py  아버님 PC(Windows)용 kafa-desk — 처리하기(엑셀 전표 검토·AI 질문 파일 2_AI/) /

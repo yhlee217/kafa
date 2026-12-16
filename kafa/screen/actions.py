@@ -352,7 +352,11 @@ def waiting_files(ctx, client: str) -> list[dict]:
 
 def default_opener(path: Path) -> None:
     if sys.platform.startswith("win"):
-        os.startfile(str(path))
+        try:                                         # 연 탐색기 창을 kafa 창 앞으로(kafa/winfocus.py)
+            from kafa.winfocus import open_folder_front
+            open_folder_front(path)
+        except Exception:  # noqa: BLE001 — 앞으로 못 가져와도 열기는 한다
+            os.startfile(str(path))
     elif sys.platform == "darwin":
         subprocess.Popen(["open", str(path)])
     else:
@@ -1961,8 +1965,10 @@ def calendar(ctx, month: str = "") -> dict:
     except (ValueError, TypeError) as e:
         raise ActionError("달을 'YYYY-MM' 으로 골라 주세요.") from e
     holidays, known = pg.month_holidays(y, m, config_dir=ctx.config_dir)
+    from kafa.screen.assistant_actions import month_events
     return {"month": f"{y:04d}-{m:02d}", "today": today.isoformat(), "holidays": holidays, "holidays_known": known,
-            "deadlines": pg.month_deadlines(y, m, today, config_dir=ctx.config_dir)}
+            "deadlines": pg.month_deadlines(y, m, today, config_dir=ctx.config_dir),
+            "events": month_events(ctx, y, m)}             # 사무실 일정(업무 비서 · 직접 넣은 것)
 
 
 def progress_mark(ctx, client: str, period: str, on: bool) -> dict:

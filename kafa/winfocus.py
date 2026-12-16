@@ -1,0 +1,80 @@
+"""Windows — kafa 가 연 탐색기 창을 앞으로(2026-12-16 사용자: 폴더를 열면 kafa 창 뒤에 떠서 열린 줄 몰랐다).
+
+kafa 프로그램(콘솔 없는 kafa-app)은 앞에 있는 창(Edge 앱 창)의 프로세스가 아니라서, 연 창이 Windows 의
+'다른 프로그램이 앞 창을 빼앗지 못하게' 규칙에 걸려 뒤에 뜬다. 그래서 연 뒤 새 탐색기 창을 찾아
+Alt 키를 한 번 눌렀다 뗀 것으로 치고(그 규칙이 풀린다) 앞으로 가져온다. Windows 가 아니면 아무것도 하지 않는다.
+"""
+from __future__ import annotations
+
+import sys
+import threading
+import time
+
+EXPLORER_CLASSES = ("CabinetWClass", "ExploreWClass")
+
+
+def _windows() -> dict[int, tuple[str, str]]:
+    """보이는 최상위 창 {hwnd: (클래스, 제목)}."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    out: dict[int, tuple[str, str]] = {}
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def each(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            cls = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(hwnd, cls, 64)
+            title = ctypes.create_unicode_buffer(260)
+            user32.GetWindowTextW(hwnd, title, 260)
+            out[int(hwnd)] = (cls.value, title.value)
+        return True
+    user32.EnumWindows(proc(each), 0)
+    return out
+
+
+def bring_to_front(hwnd: int) -> bool:
+    import ctypes
+    user32 = ctypes.windll.user32
+    VK_MENU, KEYUP, SW_RESTORE = 0x12, 0x0002, 9
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, SW_RESTORE)
+    user32.keybd_event(VK_MENU, 0, 0, 0)               # Alt 를 눌렀다 뗀 것으로 — 앞 창 바꾸기를 허락받는다
+    user32.keybd_event(VK_MENU, 0, KEYUP, 0)
+    ok = bool(user32.SetForegroundWindow(hwnd))
+    user32.BringWindowToTop(hwnd)
+    return ok
+
+
+def _explorers(wins: dict) -> dict:
+    return {h: t for h, (c, t) in wins.items() if c in EXPLORER_CLASSES}
+
+
+def open_folder_front(path, *, wait: float = 4.0) -> None:
+    """폴더를 탐색기로 열고, 뜨면 앞으로. 찾지 못해도(다른 이름 · 느린 PC) 열기는 된다."""
+    import os
+    if not sys.platform.startswith("win"):
+        raise RuntimeError("Windows 전용")
+    name = os.path.basename(str(path).rstrip("\\/")) or str(path)
+    before = set(_explorers(_windows()))
+    os.startfile(str(path))
+
+    def follow():
+        end = time.time() + wait
+        while time.time() < end:
+            time.sleep(0.15)
+            try:
+                now = _explorers(_windows())
+            except Exception:  # noqa: BLE001
+                return
+            new = [h for h in now if h not in before]
+            pick = next((h for h in new if now[h] == name), None) or (new[0] if new else None)
+            if pick is None and time.time() > end - wait / 2:          # 이미 열려 있던 같은 폴더 창을 다시 쓴 경우
+                pick = next((h for h, t in now.items() if t == name), None)
+            if pick is not None:
+                try:
+                    bring_to_front(pick)
+                except Exception:  # noqa: BLE001
+                    pass
+                return
+    threading.Thread(target=follow, daemon=True).start()

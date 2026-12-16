@@ -1,0 +1,156 @@
+"""홈 오른쪽 '업무 비서' 칸의 서버 쪽 — 다가오는 일정 · 예약 목록, 대화, 제안 확인, 직접 넣기 · 지우기.
+
+대화 · 제안은 이 프로그램이 켜져 있는 동안 메모리에만(kafa/assistant.py Conversation). 일정 · 예약은 _내부/schedule.json.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+
+
+def _conv(ctx):
+    from kafa.assistant import Conversation
+    if ctx.assistant is None:
+        ctx.assistant = Conversation()
+    return ctx.assistant
+
+
+def _internal(ctx):
+    from kafa.screen.actions import _paths
+    return _paths(ctx).internal
+
+
+def state(ctx) -> dict:
+    """칸에 그릴 것 — 다가오는 일정 · 신고 기한 · 예약(한 목록), 기다리는 예약, 대화."""
+    from kafa import progress as pg
+    from kafa import schedule
+    from kafa.assistant import AssistantError, find_cli, settings
+    now = datetime.now()
+    today = now.date()
+    view = schedule.view(_internal(ctx), now, days=45)
+    items = []
+    for e in view["events"]:
+        if e["days"] < 0:
+            continue
+        items.append({"kind": "event", "id": e["id"], "date": e["date"], "time": e.get("time", ""), "days": e["days"],
+                      "title": e["title"], "client": e.get("client", ""), "memo": e.get("memo", "")})
+    for d in pg.upcoming(today, days=45, config_dir=ctx.config_dir):
+        items.append({"kind": "deadline", "date": d["date"], "time": "", "days": d["days"], "title": d["name"],
+                      "moved": d["moved"]})
+    items.sort(key=lambda x: (x["date"], x["time"] or "99:99", x["kind"] != "event"))
+    runs = [{"id": r["id"], "text": r["text"], "next": r["next"], "enabled": r.get("enabled", True),
+             "kind": r.get("kind"), "last_run": r.get("last_run", ""), "last_result": r.get("last_result", ""),
+             "pending": r.get("pending", "")} for r in view["runs"]]
+    cfg = settings(ctx.config_dir)
+    conv = _conv(ctx)
+    ready, why = True, ""
+    if getattr(ctx, "assistant_runner", None) is None:
+        try:
+            find_cli(cfg)
+        except AssistantError as e:
+            ready, why = False, str(e)
+    return {"enabled": cfg["enabled"], "ready": ready, "why": why,
+            "web": cfg["web"], "items": items, "runs": runs,
+            "pending": [r for r in runs if r["pending"] and r["enabled"]],
+            "turns": conv.turns[-40:]}
+
+
+def ask(ctx, text: str) -> dict:
+    from kafa import assistant
+    conv = _conv(ctx)
+    if conv.lock.locked():
+        raise assistant.AssistantError("앞 질문에 답하는 중입니다 — 끝난 뒤 물어 주세요.")
+    return assistant.ask(ctx, conv, text)
+
+
+def confirm(ctx, pid: str, ok: bool) -> dict:
+    from kafa import assistant
+    r = assistant.confirm(ctx, _conv(ctx), pid, ok)
+    for t in _conv(ctx).turns:                 # 대화 기록의 제안에도 결과를 적어 둔다(창을 다시 그려도 보이게)
+        for p in t.get("proposals") or []:
+            if p.get("id") == pid:
+                p["done"] = r["message"]
+    return r
+
+
+def reset(ctx) -> dict:
+    from kafa.assistant import Conversation
+    ctx.assistant = Conversation()
+    return {"ok": True}
+
+
+def add_event(ctx, fields: dict) -> dict:
+    from kafa import schedule
+    from kafa.screen.actions import ActionError
+    try:
+        ev = schedule.add_event(_internal(ctx), date_=fields.get("date"), time_=fields.get("time") or "",
+                                title=fields.get("title"), client=fields.get("client") or "", memo=fields.get("memo") or "")
+    except schedule.ScheduleError as e:
+        raise ActionError(str(e)) from e
+    return {"ok": True, "event": ev}
+
+
+def add_run(ctx, fields: dict) -> dict:
+    from kafa import schedule
+    from kafa.screen.actions import ActionError
+    when = ({"repeat": "monthly", "day": fields.get("day"), "time": fields.get("time")}
+            if fields.get("repeat") == "monthly" else {"repeat": "once", "date": fields.get("date"), "time": fields.get("time")})
+    try:
+        run = schedule.add_run(_internal(ctx), kind=fields.get("kind"), when=when, clients=fields.get("clients") or [],
+                               parts=fields.get("parts") or None)
+    except schedule.ScheduleError as e:
+        raise ActionError(str(e)) from e
+    return {"ok": True, "run": run}
+
+
+def remove(ctx, kind: str, id_: str) -> dict:
+    from kafa import schedule
+    from kafa.screen.actions import ActionError
+    try:
+        if kind == "event":
+            schedule.remove_event(_internal(ctx), id_)
+        elif kind == "run":
+            schedule.remove_run(_internal(ctx), id_)
+        else:
+            raise ActionError("지울 것을 골라 주세요.")
+    except schedule.ScheduleError as e:
+        raise ActionError(str(e)) from e
+    return {"ok": True}
+
+
+def toggle_run(ctx, id_: str, enabled: bool) -> dict:
+    from kafa import schedule
+    from kafa.screen.actions import ActionError
+    try:
+        schedule.update_run(_internal(ctx), id_, enabled=bool(enabled), pending="")
+    except schedule.ScheduleError as e:
+        raise ActionError(str(e)) from e
+    return {"ok": True}
+
+
+def run_now(ctx, id_: str) -> dict:
+    """기다리는 예약(위하고 자동 받기 — 창이 닫혀 있어 못 한 것)을 지금 한다."""
+    from kafa import schedule
+    from kafa.screen.actions import ActionError
+    from kafa.screen.scheduler import run_now as do
+    run = next((r for r in schedule.load(_internal(ctx))["runs"] if r.get("id") == id_), None)
+    if run is None:
+        raise ActionError("그 예약을 찾지 못했습니다.")
+    at = None
+    if run.get("pending"):
+        try:
+            at = datetime.strptime(run["pending"], "%Y-%m-%d %H:%M")
+        except ValueError:
+            at = None
+    try:
+        return {"ok": True, "message": do(ctx, run, at=at)}
+    except RuntimeError as e:
+        raise ActionError(f"지금은 할 수 없습니다 — {e}") from e
+
+
+def month_events(ctx, year: int, month: int) -> list[dict]:
+    """달력 보기에 함께 보일 그 달 사무실 일정."""
+    from kafa import schedule
+    first = date(year, month, 1)
+    last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    return [{"id": e["id"], "date": e["date"], "time": e.get("time", ""), "title": e["title"],
+             "client": e.get("client", "")} for e in schedule.events_between(_internal(ctx), first, last)]
