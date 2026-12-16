@@ -1011,7 +1011,7 @@ def test_personal_card_from_intake(screen, tmp_path):
 
 
 def test_clients_cleanup_marks_and_filters(screen):
-    """수임처 관리 — 해지한 곳은 '신고 ~까지', 같은 대표 · 지점은 '묶음 N곳', 칩으로 거른다."""
+    """수임처 관리 — 해지한 곳은 '신고 ~까지', 같은 대표 · 지점은 '사업장 N곳', 칩으로 거르면 대표 칸이 수임처 앞에."""
     from kafa import client_info as ci
     from kafa.screen import actions as a
     from kafa.screen.server import Ctx
@@ -1019,18 +1019,39 @@ def test_clients_cleanup_marks_and_filters(screen):
     for n in ("가상식당 1호점", "가상식당 2호점"):
         a.client_save(ctx, n, {}, new=True)
     ci.save("다라식당", {"engaged": "해지", "terminated_on": "2026-08-20"})
+    ci.save("가상식당 1호점", {"ceo": "홍길동"})
     p = screen.page
     _open(screen, "clients")
-    expect(p.locator("tr", has_text="가상식당 1호점")).to_contain_text("묶음 2곳")
+    expect(p.locator("tr", has_text="가상식당 1호점")).to_contain_text("사업장 2곳")
     expect(p.locator("tr", has_text="다라식당")).to_contain_text("해지")
-    p.locator("button.chip", has_text="같은 대표 묶음").click()
+    p.locator("button.chip", has_text="동일 대표 사업장").click()
     expect(p.locator("tbody")).not_to_contain_text("다라식당")
     expect(p.locator("tbody")).to_contain_text("가상식당 2호점")
+    expect(p.locator("thead th").nth(1)).to_have_text("대표")              # 대표 칸이 수임처 앞에
+    expect(p.locator("tbody tr", has_text="가상식당 2호점").locator("td").nth(1)).to_have_text("홍길동")
     p.locator("button.chip", has_text="해지 · 폐업").click()
     expect(p.locator("tbody")).to_contain_text("다라식당")
     expect(p.locator("tbody")).not_to_contain_text("가상식당")
     p.locator("tbody tr", has_text="다라식당").locator("td.vend").click()
     expect(p.locator("#vh")).to_contain_text("까지는 신고해 줘야 합니다")
+
+
+def test_clients_list_scrolls_inside(screen):
+    """수임처가 많으면 목록 표가 안에서 스크롤된다(2026-12-16: 표가 잘린 채 스크롤이 안 됐다) — 찾기 칸은 위에 남는다."""
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    ctx = Ctx(base=screen.base)
+    for i in range(60):
+        a.client_save(ctx, f"가상상회{i:02d}", {}, new=True)
+    p = screen.page
+    _open(screen, "clients")
+    box = p.locator(".card.list .scroll")
+    expect(p.locator("tbody")).to_contain_text("가상상회59")
+    assert box.evaluate("e => e.scrollHeight > e.clientHeight + 50")
+    box.evaluate("e => { e.scrollTop = e.scrollHeight; }")
+    p.locator("tbody tr", has_text="가상상회59").scroll_into_view_if_needed()
+    expect(p.locator("tbody tr", has_text="가상상회59")).to_be_in_viewport()
+    expect(p.locator("input[type=search]")).to_be_in_viewport()
 
 
 def test_one_client_is_processed_and_uploaded_alone(screen):

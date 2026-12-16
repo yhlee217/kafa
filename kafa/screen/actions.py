@@ -76,7 +76,7 @@ def clients_overview(ctx) -> list[dict]:
         emp = "직원 있음" if prof.get("has_employees", True) else "직원 없음"
         out.append({"name": name, "registered": name in registered, "profile": f"{kind} · {emp}",
                     "kind": kind, "employees": emp.replace("직원 ", ""), "note": str(prof.get("note") or ""),
-                    "bizno": (infos.get(name) or {}).get("bizno", ""), "engaged": (infos.get(name) or {}).get("engaged", ""),
+                    "bizno": (infos.get(name) or {}).get("bizno", ""), "ceo": str((infos.get(name) or {}).get("ceo") or ""), "engaged": (infos.get(name) or {}).get("engaged", ""),
                     "waiting": len(_waiting(paths.inbox / name)), "cards": cards.get(name, 0),
                     "folder": name in folders,
                     "final": final_filing(infos.get(name) or {}, prof.get("client_type") == "corporate", config_dir=ctx.config_dir)})
