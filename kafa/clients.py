@@ -112,6 +112,12 @@ def strip_code_prefix(name) -> str:
         s = t
 
 
+def prefix_key(name) -> str:
+    """앞 코드 표시 · 띄어쓰기만 뗀 열쇠 — 법인 표기('(주)')는 남긴다(개인 '갈비왕' 과 법인 '(주)갈비왕' 은 다른 사업자일 수 있다).
+    합치기 · 조사표 맞추기는 이것으로(사업자번호를 모를 때 잘못 합치지 않게)."""
+    return re.sub(r"\s+", "", strip_code_prefix(name)).lower()
+
+
 def name_key(name) -> str:
     """같은 수임처인지 볼 때의 열쇠 — 앞 코드 표시 · 법인 표기 · 띄어쓰기를 떼고 소문자로."""
     from kafa.security import name_core

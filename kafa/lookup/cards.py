@@ -210,9 +210,10 @@ def upsert_many(client: str, items: list[dict]) -> dict:
         if not num:
             continue
         have = next((i for i in cur if same_card(i["number"], num)), None)
+        upgraded = False
         if have is not None and is_full(num) and not is_full(have["number"]):
             have["number"] = num                                     # 가린 번호 → 전체 번호(같은 카드)
-            updated += 1
+            upgraded = True
         if have is None:
             new = {"number": num, "label": str(it.get("label") or "").strip()[:30]}
             for k in ("kind", "code"):
@@ -226,8 +227,8 @@ def upsert_many(client: str, items: list[dict]) -> dict:
             if it.get(k) and not have.get(k):
                 have[k] = str(it[k])[:30] if k == "label" else str(it[k])
                 changed = True
-        updated += changed
-        dup += not changed
+        updated += changed or upgraded                               # 한 장은 한 번만 센다
+        dup += not (changed or upgraded)
     if not cur:
         cards.pop(client, None)
     if added or updated:

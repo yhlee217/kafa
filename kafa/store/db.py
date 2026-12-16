@@ -515,9 +515,16 @@ class VoucherStore:
                 occ = seen[base]
                 seen[base] += 1
                 key = hash_id(base + (f"|#{occ}" if occ else ""), salt="voucher", length=20)
-                if self._conn.execute("SELECT 1 FROM vouchers WHERE voucher_key=?", (key,)).fetchone():
-                    self._conn.execute("DELETE FROM vouchers WHERE rowid=?", (rowid,))
-                    continue
+                have = self._conn.execute("SELECT rowid, skipped, 확정출처 FROM vouchers WHERE voucher_key=?", (key,)).fetchone()
+                if have:
+                    mine = self._conn.execute("SELECT skipped, 확정출처 FROM vouchers WHERE rowid=?", (rowid,)).fetchone()
+                    # 같은 거래 — 더 나은 쪽을 남긴다: 담당자가 정한 행 > 그 밖, 정상 행 > 스킵 행(2026-12-16 검토)
+                    better = ((mine[1] in FATHER_SOURCES) - (have[2] in FATHER_SOURCES)) or ((not mine[0]) - (not have[1]))
+                    if better > 0:
+                        self._conn.execute("DELETE FROM vouchers WHERE rowid=?", (have[0],))
+                    else:
+                        self._conn.execute("DELETE FROM vouchers WHERE rowid=?", (rowid,))
+                        continue
                 self._conn.execute("UPDATE vouchers SET voucher_key=?, client_id=? WHERE rowid=?", (key, new, rowid))
                 moved += 1
             self._conn.execute("DELETE FROM clients WHERE client_id=?", (old,))

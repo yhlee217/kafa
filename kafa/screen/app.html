@@ -337,6 +337,12 @@ html, body { overflow: hidden; }
 .asst { width: 350px; flex-shrink: 0; min-height: 0; display: flex; flex-direction: column; background: var(--white);
   border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 .asst.shut { width: 44px; }
+.asst { position: relative; }
+/* 너비 조절(2026-12-16 사용자) — 왼쪽 가장자리를 끌거나, 잡고 ←/→ · 두 번 누르면 처음 너비 */
+.asst-grip { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 2; touch-action: none; }
+.asst-grip::after { content: ""; position: absolute; left: 2px; top: 50%; width: 3px; height: 40px; margin-top: -20px; border-radius: 3px; background: var(--line); }
+.asst-grip:hover::after, .asst-grip:focus-visible::after, .asst-grip.drag::after { background: var(--accent); }
+body.asst-drag { cursor: ew-resize; user-select: none; }
 .asst-h { display: flex; align-items: center; gap: 6px; padding: 12px 14px 8px; }
 .asst-h strong { flex: 1; font-size: 1.05em; }
 .asst-list { margin: 0 12px; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel);
@@ -1118,6 +1124,26 @@ function assistantPanel(a) {
       title: "업무 비서 칸 펼치기", onclick: () => { store.set("kafa-asst-shut", false); viewHome(); } }, "업무 비서 ‹"));
     return box;
   }
+  // 너비 — 끌어서 조절하고 기억한다(이 PC 의 이 화면에만)
+  const ASST_W = 350;
+  const clampW = (w) => Math.round(Math.max(280, Math.min(w, Math.min(900, window.innerWidth * 0.6))));
+  const setW = (w, save) => { box.style.width = clampW(w) + "px"; grip.setAttribute("aria-valuenow", String(clampW(w))); if (save) store.set("kafa-asst-w", clampW(w)); };
+  const grip = el("div", { class: "asst-grip", role: "separator", "aria-orientation": "vertical", "aria-label": "업무 비서 너비 — 끌거나 ←/→",
+    tabindex: "0", title: "끌어서 너비 조절 · 두 번 누르면 처음 너비", "aria-valuemin": "280", "aria-valuemax": "900",
+    ondblclick: () => setW(ASST_W, true),
+    onkeydown: (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setW(box.offsetWidth + (e.key === "ArrowLeft" ? 30 : -30), true); } },
+    onpointerdown: (e) => {
+      e.preventDefault();
+      const x0 = e.clientX, w0 = box.offsetWidth;
+      grip.classList.add("drag"); document.body.classList.add("asst-drag");
+      grip.setPointerCapture(e.pointerId);
+      const move = (ev) => setW(w0 + (x0 - ev.clientX), false);
+      const up = () => { grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up);
+        grip.classList.remove("drag"); document.body.classList.remove("asst-drag"); setW(box.offsetWidth, true); };
+      grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up);
+    } });
+  box.append(grip);
+  setW(store.get("kafa-asst-w", ASST_W), false);
   if (!a) { box.append(el("p", { class: "note", style: "padding:14px", text: "업무 비서를 불러오지 못했습니다." })); return box; }
   const log = el("div", { class: "asst-log", "aria-live": "polite" });
   const list = el("div", { class: "asst-list" });

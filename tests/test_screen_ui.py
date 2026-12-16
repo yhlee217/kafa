@@ -1406,3 +1406,25 @@ def test_clients_with_a_code_prefix_offer_merge(screen):
     expect(p.locator("#banner-wrap")).to_contain_text("'[(109)] 갈비왕'을(를) '갈비왕'(으)로 합쳤습니다")
     expect(p.locator(".warnbox", has_text="같은 수임처로 보이는")).to_have_count(0)
     expect(p.locator("tbody tr", has_text="갈비왕")).to_contain_text("111-11-11119")
+
+
+def test_assistant_panel_width_can_be_changed_and_is_remembered(screen):
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    w0 = panel.evaluate("e => e.offsetWidth")
+    grip = panel.get_by_role("separator", name="업무 비서 너비 — 끌거나 ←/→")
+    box = grip.bounding_box()
+    p.mouse.move(box["x"] + 3, box["y"] + box["height"] / 2)
+    p.mouse.down()
+    p.mouse.move(box["x"] - 120, box["y"] + box["height"] / 2, steps=5)          # 왼쪽으로 끌면 넓어진다
+    p.mouse.up()
+    w1 = panel.evaluate("e => e.offsetWidth")
+    assert w1 >= w0 + 100
+    grip.focus()
+    p.keyboard.press("ArrowRight")                                               # 글쇠로도(→ 좁게)
+    assert panel.evaluate("e => e.offsetWidth") == w1 - 30
+    _open(screen, "home")                                                        # 다시 열어도 그 너비
+    assert p.locator("aside.asst").evaluate("e => e.offsetWidth") == w1 - 30
+    p.locator("aside.asst .asst-grip").dblclick()                               # 두 번 누르면 처음 너비
+    assert p.locator("aside.asst").evaluate("e => e.offsetWidth") == 350

@@ -137,3 +137,80 @@ def test_duplicates_already_in_the_file_are_cleaned_on_load_and_save():
 
 
 _ = json
+
+
+# ── 검토(2026-12-16)로 고친 것 ──
+
+def test_corporation_is_not_folded_into_the_individual(ctx):
+    """'(주)갈비왕'(법인)은 개인 '갈비왕'과 다른 사업자일 수 있다 — 조사표 맞추기 · 합치기 모두 같은 것으로 보지 않는다."""
+    from kafa.screen import actions as a
+    a.client_save(ctx, "갈비왕", {"client_type": "individual"}, new=True)
+    a.client_save(ctx, "(주)갈비왕", {"client_type": "corporate"}, new=True)
+    assert a.duplicate_clients(ctx) == []
+    a.client_save(ctx, "[(109)] 행복식당", {}, new=True)
+    got = a._same_names(ctx, {"(주)갈비왕": {"client_type": "corporate"}, "[(1)] 새식당": {}, "[(2)] 새식당": {}})
+    assert set(got) == {"(주)갈비왕", "[(1)] 새식당", "[(2)] 새식당"}       # 두 줄이 한 이름으로 모이면 따로 둔다
+
+
+def test_merge_refuses_while_the_drop_has_rows_in_the_review_sheet(ctx, monkeypatch):
+    from kafa import desk
+    from kafa.screen import actions as a
+    a.client_save(ctx, "갈비왕", {}, new=True)
+    a.client_save(ctx, "[(109)] 갈비왕", {}, new=True)
+    sheet = ctx.base / "3_전표검토" / "전표검토.xlsx"
+    sheet.parent.mkdir(parents=True, exist_ok=True)
+    sheet.write_bytes(b"x")
+    monkeypatch.setattr(desk, "find_sheet", lambda paths: sheet)
+    monkeypatch.setattr(desk, "_cells", lambda p: [["파일", "행", "수임처"], ["[(109)] 갈비왕/11월.xlsx", 2, "[(109)] 갈비왕"]])
+    with pytest.raises(a.ActionError, match="전표 검토"):
+        a.merge_clients(ctx, "[(109)] 갈비왕", "갈비왕")
+    assert "[(109)] 갈비왕" in [c["name"] for c in a.clients_overview(ctx)]       # 아무것도 바꾸지 않았다
+
+
+def test_merge_moves_marks_and_answers(ctx):
+    import json as _json
+
+    from kafa import progress as pg
+    from kafa.screen import actions as a
+    a.client_save(ctx, "갈비왕", {}, new=True)
+    a.client_save(ctx, "[(109)] 갈비왕", {}, new=True)
+    internal = ctx.base / "_내부"
+    pg.set_mark(internal, "2026-11", "[(109)] 갈비왕", True)
+    (internal / a.ANSWERS_FILE).write_text(_json.dumps({"answers": [{"client": "[(109)] 갈비왕", "date": "2026-11-03"}]}),
+                                           encoding="utf-8")
+    a.merge_clients(ctx, "[(109)] 갈비왕", "갈비왕")
+    assert "갈비왕" in pg.load_marks(internal)["2026-11"] and "[(109)] 갈비왕" not in pg.load_marks(internal)["2026-11"]
+    assert [x["client"] for x in a._load_answers(ctx)] == ["갈비왕"]
+
+
+def test_wehago_new_names_that_would_collide_keep_their_code():
+    recs = [{"item": "[(109)] 행복식당", "labels": {"사업자등록번호": "1111111119"}},
+            {"item": "[(210)] 행복식당", "labels": {"사업자등록번호": "2222222227"}}]
+    p = wc.plan({"source": wc.SOURCE, "version": 1, "expected": 2, "read": 2, "records": recs}, {})
+    assert sorted(e.wehago_name for e in p.new) == ["[(109)] 행복식당", "[(210)] 행복식당"]
+    p = wc.plan({"source": wc.SOURCE, "version": 1, "expected": 1, "read": 1, "records": recs[1:]}, {"행복식당": "111-11-11119"})
+    assert [e.wehago_name for e in p.new] == ["[(210)] 행복식당"]              # 사업자번호가 다른 kafa '행복식당'과 겹치지 않게
+
+
+def test_merge_keeps_the_reviewer_row_of_the_same_transaction(ctx):
+    from kafa.screen import actions as a
+    from kafa.store.db import SOURCE_DESK, SOURCE_WEHAGO, VoucherStore
+    a.client_save(ctx, "갈비왕", {}, new=True)
+    a.client_save(ctx, "[(109)] 갈비왕", {}, new=True)
+    db = ctx.base / "_내부" / "kafa.db"
+    with VoucherStore(db) as s:
+        for client, src in (("[(109)] 갈비왕", SOURCE_DESK), ("갈비왕", SOURCE_WEHAGO)):
+            s._conn.execute("INSERT INTO vouchers(voucher_key, client_id, period, 거래일자, 거래처, 합계, 확정출처) VALUES(?,?,?,?,?,?,?)",
+                            (client + "k", client, "2026-11", "2026-11-03", "가상식자재", "11000", src))
+        s._conn.commit()
+        s.rename_client("갈비왕", "갈비왕2")
+        s.rename_client("갈비왕2", "갈비왕")
+    a.merge_clients(ctx, "[(109)] 갈비왕", "갈비왕")
+    with VoucherStore(db) as s:
+        assert s._conn.execute("SELECT client_id, 확정출처 FROM vouchers").fetchall() == [("갈비왕", SOURCE_DESK)]
+
+
+def test_upsert_counts_an_upgraded_card_once():
+    cards.add_card("가상상사", "941012******1111")
+    r = cards.upsert_many("가상상사", [{"number": "9410123456781111", "kind": "신용"}])
+    assert r == {"added": [], "updated": 1, "duplicates": 0}
