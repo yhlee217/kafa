@@ -1974,3 +1974,37 @@ def test_message_stays_inside_client_detail_after_refresh_and_tab_reaches_summar
         reached.add(p.evaluate("document.activeElement.tagName + ':' + (document.activeElement.textContent || '').trim().slice(0, 8)"))
     assert any(x.startswith("SUMMARY") for x in reached) and any("닫기" in x for x in reached)   # summary 뒤 단추까지
     assert not screen.errors, screen.errors
+
+
+def test_round3_new_client_type_account_confirm_and_last_month(screen, monkeypatch):
+    """새 수임처 — 기본값 없이 이름의 (주)로 법인(H8). 계정 추가 — 있는 코드면 한 번 더 묻기(H7). 홈 — 덜 끝난 지난 달(H6)."""
+    from kafa import progress as pg
+    _prepare(screen)
+    _open(screen, "clients")
+    p = screen.page
+    p.locator("#vh").get_by_role("button", name="새 수임처").click()
+    dlg = p.locator(".veil").last
+    seg = dlg.locator(".seg").first
+    expect(seg.locator("button[aria-pressed=true]")).to_have_count(0)       # 기본값 없음
+    dlg.get_by_label("수임처 이름").fill("(주)가상물산")
+    expect(seg.get_by_role("button", name="법인")).to_have_attribute("aria-pressed", "true")
+    p.keyboard.press("Escape")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="계정과목"))
+    sec.get_by_role("button", name="계정 추가").click()
+    dlg = p.locator(".veil").last
+    dlg.get_by_label("계정 이름").fill("촬영비")
+    dlg.get_by_label("계정 코드").fill("811")
+    dlg.get_by_role("button", name="추가").click()
+    expect(dlg.locator(".warnbox")).to_contain_text("이미")                  # 바로 덮어쓰지 않는다
+    expect(p.locator(".veil")).to_have_count(2)
+    p.keyboard.press("Escape")
+    p.keyboard.press("Escape")
+    monkeypatch.setattr(pg, "default_period", lambda today=None: "2026-12")   # 달이 넘어갔다 — 11월 전표 검토가 남아 있다
+    _go(screen, "home", "S.progPeriod = ''")
+    item = p.locator(".todo", has_text="덜 끝난 수임처").first
+    expect(item).to_contain_text("2026년 11월분이 덜 끝난 수임처")
+    item.get_by_role("button", name=re.compile("11월로 보기")).click()
+    _settled(screen)
+    assert p.evaluate("S.progPeriod") == "2026-11"
+    assert not screen.errors, screen.errors

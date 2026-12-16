@@ -485,7 +485,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/client-accounts-import": lambda: a.client_accounts_import(ctx, body.get("client", ""), body.get("filename", ""),
                                                                             body.get("data", "")),
              "/api/client-accounts-add": lambda: a.client_accounts_add(ctx, body.get("client", ""), body.get("name", ""),
-                                                                      body.get("code", "")),
+                                                                      body.get("code", ""), bool(body.get("force"))),
              "/api/client-accounts-remove": lambda: a.client_accounts_remove_custom(ctx, body.get("client", ""), body.get("name", "")),
              "/api/client-accounts-reset": lambda: a.client_accounts_reset(ctx, body.get("client", "")),
              "/api/payroll-person-save": lambda: a.payroll_person_save(ctx, body.get("client", ""), body.get("code", ""),
