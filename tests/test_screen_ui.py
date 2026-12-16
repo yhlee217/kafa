@@ -665,9 +665,15 @@ def test_client_detail_and_pg_screen_register_cards(screen):
     expect(p.locator(".veil h2")).to_have_text("사업용 카드 — 다온인쇄")
     p.locator(".veil").get_by_role("button", name="닫기").click()
     p.locator("#vh").get_by_role("button", name="카드 등록").click()          # 수임처를 골라 등록
-    expect(p.locator(".veil").get_by_label("수임처")).to_have_value("다온인쇄")
-    p.locator(".veil").get_by_label("수임처").select_option("가나상사")
-    expect(p.locator(".veil")).to_contain_text("9410-****-****-1111")
+    veil = p.locator(".veil")                                                # 수임처는 표에서 고른다(찾기 칸으로 거르기)
+    expect(veil.locator(".mgrid tr.on")).to_contain_text("다온인쇄")
+    veil.get_by_label("수임처 찾기").fill("가나")
+    expect(veil.locator(".mgrid").first.locator("tbody tr")).to_have_count(1)
+    veil.locator(".mgrid tbody tr", has_text="가나상사").click()
+    expect(veil.locator("h2")).to_have_text("사업용 카드 — 가나상사")
+    expect(veil).to_contain_text("9410-****-****-1111")
+    veil.get_by_label("카드 찾기 — 번호 끝자리 · 카드 이름").fill("2222")    # 카드 목록도 찾기
+    expect(veil).to_contain_text("찾는 것이 없습니다")
     p.locator(".veil").get_by_role("button", name="닫기").click()
     assert not screen.errors, screen.errors
 
@@ -990,7 +996,9 @@ def test_confirmed_rows_open_in_their_own_list(screen):
     expect(p.locator(".veil")).to_contain_text("위하고에서 전표확정한 2건")
     expect(p.locator(".veil")).to_contain_text("확정가게")
     expect(p.locator(".veil")).to_contain_text("(판)소모품비")
-    assert p.locator(".veil input").count() == 0                         # 읽기 전용
+    assert p.locator(".veil tbody input").count() == 0                   # 읽기 전용(위의 찾기 칸만)
+    p.locator(".veil").get_by_label("찾기 — 거래처 · 계정 · 업종").fill("확정가게")   # 표 + 찾기(2026-12-16)
+    expect(p.locator(".veil .mgrid tbody tr")).to_have_count(1)
     p.locator(".veil").get_by_role("button", name="닫기").click()
     expect(p.locator("tbody")).not_to_contain_text("확정가게")
 
