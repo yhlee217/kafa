@@ -453,6 +453,8 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .wgrid .acct.err { border: 2px solid var(--bad); background: var(--white); }
 .wgrid .ty { width: 74px; height: 23px; padding: 0 4px; border: 1px solid transparent; border-radius: 2px; background: transparent; font-size: inherit; }
 .wgrid .ty:hover, .wgrid tr.sel .ty, .wgrid .ty:focus { border-color: var(--input); background: var(--white); }
+.wgrid .ty { -webkit-appearance: none; appearance: none; }                       /* 고르기 목록이 아니다 — 옆 화살표도 없게(2026-12-16 사용자) */
+.wgrid .ty::-webkit-calendar-picker-indicator, .wgrid .ty::-webkit-list-button { display: none !important; }
 .wgrid .ty.chg { border: 1px solid var(--accent); font-weight: 600; }
 /* 합계(오른쪽) · 업종(왼쪽) 말고는 가운데(2026-12-16 사용자) */
 .wgrid td, .wgrid th { text-align: center; }
