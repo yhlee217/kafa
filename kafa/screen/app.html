@@ -714,7 +714,7 @@ function choose(title, text, okLabel, danger) {
   // 진행 · 취소를 묻는 창 — 진행이면 true
   return new Promise((done) => {
     const close = (v) => { box.remove(); done(v); };
-    const box = veil(el("h2", { text: title }), el("p", { text }),
+    const box = veil(el("h2", { text: title }), el("p", { text, style: "white-space:pre-line" }),
       el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => close(false) }),
         el("button", { class: "btn btn-pri", type: "button", style: danger ? "background:var(--bad)" : null, text: okLabel || "진행", onclick: () => close(true) })));
     box.querySelector(".btn-sec").focus();
@@ -727,8 +727,10 @@ async function withWehago(call) {
   if (!r || !r.plain) return r;
   if (!await choose("위하고가 일반 브라우저로 켜져 있습니다",
     "자동 수집은 kafa 가 여는 위하고 창에서만 됩니다 — 지금 켜진 위하고는 평소 쓰는 브라우저라 프로그램이 다룰 수 없습니다. 진행하면 kafa 위하고 창을 새로 엽니다(로그인은 다시 직접).", "진행")) return null;
+  const names = (r.titles || []).map((t) => `· ${t}`).join("\n");
   if (!await choose("지금 브라우저가 닫힙니다",
-    `진행하면 위하고가 켜진 브라우저 창 ${r.plain}개가 닫힙니다. 그 창의 다른 탭도 함께 닫히고, 저장하지 않은 입력은 사라집니다. 닫아도 되는지 확인한 뒤 눌러 주세요.`, "닫고 진행", true)) return null;
+    `진행하면 아래 브라우저 창 ${r.plain}개가 닫힙니다. 그 창의 다른 탭도 함께 닫히고, 저장하지 않은 입력은 사라집니다. 닫아도 되는지 확인한 뒤 눌러 주세요.` +
+    (names ? `\n\n${names}` : ""), "닫고 진행", true)) return null;
   return await call(true);
 }
 async function openWehago() {
@@ -1274,6 +1276,10 @@ function assistantPanel(a) {
   }
   const quick = (t) => el("button", { type: "button", text: t, disabled: !a.ready, onclick: () => send(t) });
   drawList(); drawLog();
+  if (a.checking) setTimeout(async () => {                     // Claude 연결 확인이 뒤에서 끝나면 칸을 다시 그린다(홈은 기다리지 않는다)
+    // 아직 확인 중이어도 다시 그린다 — 새 칸이 또 1.5초 뒤에 묻는다(느린 PC 에서 멈춰 있지 않게)
+    try { const n = await api("/api/assistant"); if (box.isConnected && S.route === "home") box.replaceWith(assistantPanel(n)); } catch (e) { /* 다음에 */ }
+  }, 1500);
   box.append(
     el("div", { class: "asst-h" }, el("strong", { text: "업무 비서" }),
       el("button", { class: "btn btn-sec btn-sm", type: "button", text: "점검", title: "업무 비서가 안 될 때 — 어느 단계에서 막히는지 봅니다",
@@ -1386,12 +1392,17 @@ function boardCol(c) {
   if (c.stage === "done") return "done";
   return "ready";                                         // upload · processed
 }
+function openMonth(d, c) {
+  // 이 달에 자료를 넣을 만한가 — 이번 차례 달, 또는 그 수임처의 이번 부가세 신고에 들어가는 지난 달(아직 나오지 않은 달은 빼고).
+  // 이미 신고한 기간의 달은 넣어도 이번 신고에 쓰이지 않는다(2026-12-16 사용자)
+  return d.period === d.current || !!(c && c.vat && (c.vat.months || []).some((m) => m.period === d.period && m.state !== "future"));
+}
 function homeBoard(d) {
   // 수임처 보드 — 칸마다 카드, 카드마다 다음 할 일 단추 하나(옛 '수임처별로 보기'의 act() 와 같은 갈래)
   const card = (c) => {
     const col = boardCol(c);
     const act = {
-      wait: d.period === d.current ? ["자료 넣기", () => openWork(c.client), false] : null,
+      wait: openMonth(d, c) ? ["자료 넣기", () => openWork(c.client), false] : null,
       prep: ["처리하기", (e) => doPrepare(e.currentTarget, c.client), true],
       review: ["검토 계속", () => openReview(c.client, c.problems > 0), true],
       ready: c.stage === "upload" ? ["위하고에 올렸어요", () => markDialog(d.period, [c]), true]
@@ -1459,7 +1470,7 @@ function todoList(ov, d) {
   const up = by("upload");
   const upload = up.length ? [todoItem("업로드본", "b-hist", `${names(up)} — 업로드본 ${up.reduce((k, c) => k + c.uploads, 0)}개`,
     "위하고 '신용카드 매입 엑셀 업로드'에서 올리고 전송한 뒤 표시하세요", wehagoBtn("btn-sec btn-sm"), smallBtn("올렸음 표시", () => markDialog(d.period, up)))] : [];
-  const none = d.period === d.current ? by("none") : [];
+  const none = by("none").filter((c) => openMonth(d, c));
   const early = new Date().getDate() < 15;               // 카드 자료는 보통 매월 15일경 나온다(domain_notes 6)
   const many = none.length > 4;
   const intake = none.length ? [todoItem("자료 없음", "b-mute",
@@ -1667,10 +1678,27 @@ async function viewWork() {
     small("지우기", async () => {
       if (!await askOk("파일 삭제", `${d.name} — '${f.name}' 파일을 삭제합니다.`, "삭제")) return;
       try { await api("/api/remove-file", { client: d.name, filename: f.name }); refreshOverview(); refresh(); } catch (e) { banner("bad", e.message); } }, true)));
+  // 이번 차례 달 · 이번 부가세 신고에 들어가는 지난 달이면 넣을 수 있다(넣은 파일은 거래 날짜대로 그 달로 처리된다)
+  const canPut = current || openMonth(prog || {}, me);
+  const autoBtn = canPut ? el("button", { class: "btn btn-pri", type: "button", title: `위하고 창에서 ${d.name}의 ${ym(period || "")} 신용카드 매입을 받아 넣습니다(로그인은 직접)`,
+    text: "위하고에서 자동 받기", onclick: async (e) => {
+      const b = e.currentTarget;
+      await busy(b, "여는 중…", async () => {
+        try {
+          const r = await withWehago((force) => api("/api/collect-start", { clients: [d.name], parts: ["cards"], month: period || "", force }));
+          if (!r) return;
+          banner("info", (r.reused ? "켜져 있는 위하고 창에서" : "위하고 창이 열리면 로그인해 주세요 — 그다음") +
+            ` ${d.name}의 ${ym(period || r.month)} 신용카드 매입을 받아 ① 자료 넣기에 넣습니다. 위 띠에 진행이 보입니다.`);
+          watchCollect();
+        } catch (x) { banner("bad", x.message); }
+      });
+    } }) : null;
   const st1 = step(0, "① 자료 넣기", has.files ? `넣은 파일 ${d.files.length}개` : s1 ? "다 했어요" : "아직 없음",
     d.folder_missing ? el("p", { class: "warnbox", style: "margin:0", text: "받은자료 폴더가 없습니다 — 파일을 넣으면 다시 생깁니다." }) : null,
-    ...(current ? fileRows : []), current ? drop : el("p", { class: "note", style: "margin:0", text: "지난 달입니다 — 파일은 이번 차례 달에 넣습니다." }),
-    el("div", { class: "acts" }, el("button", { class: "btn btn-sec", type: "button", text: "파일 넣기", onclick: () => pickFile.click() }), pickFile,
+    ...(canPut ? fileRows : []),
+    canPut ? drop : el("p", { class: "note", style: "margin:0", text: "이미 신고한 기간의 달입니다 — 넣어도 이번 신고에 쓰이지 않아 넣지 않습니다." }),
+    !current && canPut ? el("p", { class: "note", style: "margin:0", text: `${ym(period)}은 이번 부가세 신고에 들어가는 달입니다 — 넣은 파일은 거래 날짜대로 그 달로 처리됩니다.` }) : null,
+    el("div", { class: "acts" }, autoBtn, el("button", { class: "btn btn-sec", type: "button", text: "파일 넣기", disabled: !canPut, onclick: () => pickFile.click() }), pickFile,
       el("button", { class: "btn btn-sec", type: "button", text: "개인카드 넣기 (엑셀 · PDF · 사진)", title: "대표자 개인카드 이용내역 — 위하고 자료 모양으로 바꿔 넣습니다", onclick: () => pcard.click() }), pcard,
       wehagoBtn("btn-sec")));
   // ② 처리하기

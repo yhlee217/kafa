@@ -219,6 +219,7 @@ def test_panel_asks_for_login_when_cli_is_not_logged_in(ctx, monkeypatch):
 
     from kafa.screen import assistant_actions as asst
     assistant._LOGIN_OK.clear()
+    assistant._LOGIN_NO.clear()
     monkeypatch.setattr(assistant, "find_cli", lambda cfg: "claude")
     status = {"loggedIn": False}
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 0, stdout=json.dumps(status), stderr=""))
@@ -232,6 +233,7 @@ def test_panel_asks_for_login_when_cli_is_not_logged_in(ctx, monkeypatch):
     st = asst.state(ctx)
     assert st["ready"] is True and not st["need_login"]
     assistant._LOGIN_OK.clear()
+    assistant._LOGIN_NO.clear()
 
 
 def test_find_cli_looks_in_the_default_install_folder(tmp_path, monkeypatch):
@@ -259,3 +261,54 @@ def test_check_stops_at_the_first_broken_step(ctx, monkeypatch):
     monkeypatch.setattr(assistant, "_default_cli_paths", lambda: [])
     r = asst.check(ctx)
     assert r["ok"] is False and [s["step"] for s in r["steps"]] == ["Claude Code 찾기"]
+
+
+def test_slow_login_check_does_not_hold_the_home_screen(ctx, monkeypatch):
+    """claude auth status 가 느려도(Windows 에서 1~2초) 홈은 기다리지 않는다 — '확인하는 중'으로 그리고 뒤에서 마저 확인."""
+    import subprocess
+    import threading
+    import time
+
+    from kafa.screen import assistant_actions as asst
+    assistant._LOGIN_OK.clear()
+    assistant._LOGIN_NO.clear()
+    monkeypatch.setattr(assistant, "find_cli", lambda cfg: "claude")
+    gate = threading.Event()
+
+    def slow(args, **kw):
+        gate.wait(5)
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"loggedIn": True}), stderr="")
+    monkeypatch.setattr(subprocess, "run", slow)
+    t = time.perf_counter()
+    st = asst.state(ctx)
+    assert time.perf_counter() - t < 1.5
+    assert st["checking"] and st["ready"] is False and "확인" in st["why"]
+    gate.set()
+    for _ in range(50):
+        if asst.state(ctx)["ready"]:
+            break
+        time.sleep(0.05)
+    assert asst.state(ctx)["ready"] is True
+    assistant._LOGIN_OK.clear()
+
+
+def test_login_check_that_cannot_tell_does_not_stay_checking(ctx, monkeypatch):
+    """오래된 CLI · 시간 초과로 로그인을 알 수 없으면(login_status 가 True) '확인하는 중'에 머물지 않고 쓸 수 있게(2026-12-16 검토)."""
+    import subprocess
+    import time
+
+    from kafa.screen import assistant_actions as asst
+    assistant._LOGIN_OK.clear()
+    assistant._LOGIN_NO.clear()
+    monkeypatch.setattr(assistant, "find_cli", lambda cfg: "claude")
+
+    def boom(args, **kw):
+        raise subprocess.TimeoutExpired(args, 20)
+    monkeypatch.setattr(subprocess, "run", boom)
+    for _ in range(20):
+        st = asst.state(ctx)
+        if not st["checking"]:
+            break
+        time.sleep(0.05)
+    assert st["ready"] is True and not st["checking"]
+    assistant._LOGIN_OK.clear()

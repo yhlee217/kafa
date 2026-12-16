@@ -372,16 +372,38 @@ def find_sheet(paths: Paths) -> Path | None:
     return max(cands, key=lambda p: p.stat().st_mtime) if cands else None
 
 
+_CELLS_CACHE: dict = {}
+
+
 def _cells(path: Path) -> list[list]:
+    """전표 검토의 칸 값들. 파일이 바뀌지 않았으면(경로 · 고친 때 · 크기) 읽어 둔 것을 준다 — 화면이 한 번 그릴 때
+    여러 번 읽어(진행표 · 할 일 · 대행사 조회) 버튼을 누른 뒤 늦게 떴다(2026-12-16). 돌려주는 줄 목록은 새로 만든 것(고쳐도 된다)."""
+    path = Path(path)
+    try:
+        st = path.stat()
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    hit = _CELLS_CACHE.get(str(path))
+    if key is not None and hit and hit[0] == key:
+        return [list(r) for r in hit[1]]
     if path.suffix.lower() == ".xls":
         import xlrd
         wb = xlrd.open_workbook(str(path))
         sh = wb.sheet_by_name(SHEET) if SHEET in wb.sheet_names() else wb.sheet_by_index(0)
-        return [[sh.cell_value(r, c) for c in range(sh.ncols)] for r in range(sh.nrows)]
-    import openpyxl
-    wb = openpyxl.load_workbook(path, data_only=True)
-    ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
-    return [list(r) for r in ws.iter_rows(values_only=True)]
+        rows = [tuple(sh.cell_value(r, c) for c in range(sh.ncols)) for r in range(sh.nrows)]
+    else:
+        import openpyxl
+        wb = openpyxl.load_workbook(path, data_only=True, read_only=True)   # 읽기 전용이 훨씬 빠르다(값만 본다)
+        try:
+            ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
+            rows = [tuple(r) for r in ws.iter_rows(values_only=True)]
+        finally:
+            wb.close()
+    if key is not None:
+        _CELLS_CACHE.clear()                                   # 전표 검토는 하나 — 예전 것은 버린다
+        _CELLS_CACHE[str(path)] = (key, rows)
+    return [list(r) for r in rows]
 
 
 def _txt(v) -> str:
