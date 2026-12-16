@@ -2049,3 +2049,11 @@ showEditor 로 그 칸으로 커서를 옮기고 편집 칸을 연다(지금 쓰
 - 업무 비서: 칸을 열 때 Claude Code 로그인 여부(`claude auth status --json` 의 loggedIn — 된 것은 1분 기억)를 보고, 안 돼 있으면
   칸을 잠그고 **Claude 로그인** 단추 — `claude auth login --claudeai`(구독 계정)를 보이는 창으로 띄워 브라우저 로그인, 3초마다 확인해
   되면 칸이 저절로 열린다. 오래된 CLI 라 상태를 모르면 막지 않는다(질문 때 알린다).
+
+## 2026-12-16 작업 표시줄 — Edge 가 아니라 kafa 로
+
+- kafa 창(Edge 앱 창)을 작업 표시줄에서 우클릭하면 Microsoft Edge · 새 창 · InPrivate 창이 보였다(사용자). 창이 뜨면 그 창의 셸 속성
+  (AppUserModelID `kafa.desk.app` · 다시 열기 명령 kafa-app.exe · 이름 'kafa 세무' · 아이콘 kafa.ico)을 바꿔 작업 표시줄이 kafa 를
+  따로 묶게 한다(kafa/winapp.py — SHGetPropertyStoreForWindow). 못 바꿔도 창은 그대로. 실제 Windows 에서 확인 필요(개발 환경은 Linux).
+- 업무 비서: Claude Code 를 PATH 밖 기본 설치 위치(%USERPROFILE%\.local\bin · %APPDATA%\npm)에서도 찾는다 — 설치 직후 kafa 를 다시
+  켜지 않아도 되게.

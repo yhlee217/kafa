@@ -92,6 +92,7 @@ kafa/
   assistant_mcp.py    업무 비서 전용 MCP 서버(stdio, 의존 패키지 없음) — 질문마다 names.json · 제안 파일(_내부/업무비서/)
   schedule.py         사무실 일정 · 자동 실행 예약(_내부/schedule.json). screen/scheduler.py 가 켜져 있는 동안 30초마다 실행
                       (처리하기는 사람 없이, 위하고 자동 받기는 창이 열려 있을 때만 — 아니면 홈 '지금 하기'). 7일 안 따라잡기
+  winapp.py           Windows — kafa 창(Edge 앱 창)을 작업 표시줄에서 kafa 로 묶기(AppUserModelID · 다시 열기 명령 — 우클릭에 Edge 가 안 보이게)
   winfocus.py         Windows — 연 탐색기 창을 kafa 창 앞으로(Alt 눌렀다 뗀 것으로 치고 SetForegroundWindow) · 일반 브라우저에 켜진 위하고 창 찾기 · 닫기
   progress.py         홈의 수임처 진행표(그 달 단계 · '위하고 올림' 표시 _내부/progress.json) · 다가오는 신고(config/calendar.yaml)
   run_cli.py          kafa-run — 수집→속성→처리를 한 명령으로(설정은 ~/.kafa/run.json)

@@ -71,6 +71,11 @@ def open_window(url: str) -> str:
         for exe in _app_browsers():
             if exe.exists():
                 subprocess.Popen([str(exe), f"--app={url}", "--start-maximized"])
+                try:                                   # 작업 표시줄에서 Edge 가 아니라 'kafa 세무' 로(kafa/winapp.py)
+                    from kafa.winapp import brand_app_window
+                    brand_app_window()
+                except Exception:  # noqa: BLE001
+                    pass
                 return exe.stem
     webbrowser.open(url)
     return "browser"

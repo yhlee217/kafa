@@ -79,7 +79,9 @@ USB 나 같은 사무실 공유 폴더로 옮기고, 아래 5번에서 `setup --
     `claude --version` 이 되는지 본다. 없으면 나에게 묻고 설치한다(Claude Code 공식 설치 안내의 Windows 방법).
     로그인은 아버님이 프로그램 홈 오른쪽 업무 비서 칸의 **Claude 로그인** 단추로 직접(브라우저가 열린다 — 구독 계정).
     PowerShell 에서 `claude auth login --claudeai` 로 해도 된다. `claude auth status` 의 loggedIn 으로 확인.
-    kafa 가 `claude` 를 PATH 에서 찾는다 — 다른 곳에 있으면 config/rules.yaml 의 assistant.cli 에 경로를 적는다.
+    설치: PowerShell 에서 `irm https://claude.ai/install.ps1 | iex` (확인: 새 창에서 `claude --version`).
+    kafa 가 `claude` 를 PATH 와 기본 설치 위치(%USERPROFILE%\.local\bin\claude.exe · %APPDATA%\npm\claude.cmd)에서 찾는다 —
+    다른 곳에 있으면 config/rules.yaml 의 assistant.cli 에 경로를 적는다.
     확인은 화면 홈 오른쪽 '업무 비서' 칸의 입력 칸이 잠겨 있지 않은지만 본다(질문은 아버님이).
 
 ## 마지막 보고 (이 형식으로, 실명 없이)
