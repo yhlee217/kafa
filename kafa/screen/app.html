@@ -454,6 +454,13 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .wgrid .ty { width: 74px; height: 23px; padding: 0 4px; border: 1px solid transparent; border-radius: 2px; background: transparent; font-size: inherit; }
 .wgrid .ty:hover, .wgrid tr.sel .ty, .wgrid .ty:focus { border-color: var(--input); background: var(--white); }
 .wgrid .ty.chg { border: 1px solid var(--accent); font-weight: 600; }
+/* 합계(오른쪽) · 업종(왼쪽) 말고는 가운데(2026-12-16 사용자) */
+.wgrid td, .wgrid th { text-align: center; }
+.wgrid td.r, .wgrid th.r { text-align: right; }
+.wgrid td.col-ind, .wgrid th.col-ind { text-align: left; }
+.wgrid .pickc { text-align: center; padding-left: 6px !important; }
+.wgrid .reco { justify-content: center; }
+.wgrid .acct, .wgrid .ty { text-align: center; }
 .wgrid input[type=checkbox] { margin: 0; width: 14px; height: 14px; vertical-align: middle; }
 .wgrid td.c input[type=checkbox] { display: block; margin: 0 auto; }
 .dapji .clients { display: none; }
@@ -717,10 +724,11 @@ function versionLine() {
   const title = stale ? "받아 둔 새 버전으로 다시 시작합니다" : avail ? `바뀐 것: ${avail.subjects.slice(0, 5).join(" · ")} — 하던 일을 마치고 잠시 손을 떼면 저절로 업데이트합니다`
     : checked === "failed" ? `업데이트를 확인하지 못했습니다${a.check_reason ? ` — ${a.check_reason}` : ""}. 누르면 다시 확인합니다`
     : "새 버전이 있는지 보고, 있으면 받아서 다시 시작합니다";
+  // 버전은 단추에 마우스를 올리면 보인다(2026-12-16 사용자: 단추 위에 따로 띄우지 않는다)
+  const ver = `버전 ${a.version.commit}${a.version.date ? ` (${a.version.date})` : ""}`;
   return el("div", { class: "upd" },
-    el("p", { class: "path", style: "margin:0", text: `버전 ${a.version.commit}`, title: a.version.date }),
     el("button", { class: "btn btn-sm " + (avail || stale ? "btn-pri" : "btn-sec"), type: "button", style: "width:100%",
-      title, text, disabled: !!S.updChecking, onclick: checkUpdate }));
+      title: `${ver}\n${title}`, "aria-label": `${text} — ${ver}`, text, disabled: !!S.updChecking, onclick: checkUpdate }));
 }
 async function loadApp() {
   try { S.app = await api("/api/app"); } catch (e) { S.app = null; return; }
@@ -3186,7 +3194,8 @@ const CONF_NA = {
 function confCell(r) {
   if (r.conf) return el("span", { class: confNum(r.conf) < 70 ? "badge b-warn" : "badge b-mute", text: r.conf });
   const na = CONF_NA[r.source];
-  return na ? el("span", { class: "conf-na", title: na[1], text: na[0] }) : "";
+  if (!na || na[0] === "—") return "";              // 빈 칸에 '—'를 넣지 않는다(2026-12-16 사용자)
+  return el("span", { class: "conf-na", title: na[1], text: na[0] });
 }
 function rowEl(r, idx) {
   const err = S.errs.get(r.key);
@@ -3246,7 +3255,7 @@ function rowEl(r, idx) {
     el("td", { class: "vend", text: r.vendor }),
     el("td", { class: "num r", text: won(r.total) }),
     el("td", { class: "ind col-ind", text: [r["업태"], r["종목"]].filter(Boolean).join(" · ") }),
-    el("td", {}, el("div", { class: "reco" }, el("span", { class: SRC[r.source] || "badge b-mute", text: SRC_SHORT[r.source] || r.source, title: (CONF_NA[r.source] || [])[1] || "" }), el("span", { style: "font-size:.92em", text: r.suggested || "—" }))),
+    el("td", {}, el("div", { class: "reco" }, el("span", { class: SRC[r.source] || "badge b-mute", text: SRC_SHORT[r.source] || r.source, title: (CONF_NA[r.source] || [])[1] || "" }), r.suggested ? el("span", { style: "font-size:.92em", text: r.suggested }) : null)),
     el("td", {}, confCell(r)),
     el("td", {}, acct), typeSel ? el("td", {}, typeSel) : null, el("td", { class: "c" }, ex));
   return tr;
