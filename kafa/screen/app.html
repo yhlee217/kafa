@@ -147,7 +147,8 @@ h1 { margin: 0; font-size: 1.45em; line-height: 1.3; font-weight: 700; letter-sp
 .bulk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--line2); background: var(--head); font-size: .93em; }
 .pickc { white-space: nowrap; min-width: 66px; text-align: left; padding-left: 14px !important; }
 .pickc > * { display: inline-flex; vertical-align: middle; }
-.pickc .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.pickc { position: relative; }      /* 아래 읽어 주는 글(.sr)이 표 상자 밖 기준으로 놓여 창 전체가 끝없이 내려가던 것(2026-12-16) */
+.pickc .sr { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 td.lane-warn { box-shadow: inset 5px 0 0 var(--warn); } td.lane-ai { box-shadow: inset 5px 0 0 var(--ai); }
 td.lane-ok { box-shadow: inset 5px 0 0 var(--ok); } td.lane-mute { box-shadow: inset 5px 0 0 var(--mute-line); }
 .pickc .pick { width: 18px; height: 18px; vertical-align: middle; margin: 0 6px 0 0; accent-color: var(--accent); cursor: pointer; }
@@ -312,6 +313,14 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
   padding: 16px 28px; background: var(--head); border-bottom: 1px solid var(--line); }
 .view { padding: 18px 28px 32px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .view.dapji { padding: 0; gap: 0; }
+/* 전표 검토는 창 높이에 맞춘다 — 표 · 상세 칸 안에서만 스크롤(창 전체가 내려가지 않게, 2026-12-16 사용자: "앱 자체 수직 스크롤이 제한이 없는") */
+.shell:has(.view.dapji) { height: 100vh; min-height: 0; overflow: hidden; }
+.shell:has(.view.dapji) .page { min-height: 0; }
+.view.dapji { flex: 1 1 auto; min-height: 0; }
+.view.dapji .main { min-height: 0; align-items: stretch; }
+.view.dapji .grid { max-height: none; min-height: 0; }
+.view.dapji .grid .scroll { flex: 1 1 auto; min-height: 0; }
+.view.dapji .detail { max-height: none; align-self: stretch; }
 
 /* 홈 */
 .steps-list { display: flex; flex-direction: column; gap: 12px; max-width: 980px; }

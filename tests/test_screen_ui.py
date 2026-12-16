@@ -1239,3 +1239,16 @@ def test_type_cell_takes_a_name_or_code_and_enter_moves_down(screen):
     p.keyboard.press("Enter")
     expect(second).to_have_value("카과")
     assert name in _sheet_cells(screen, "확정 유형")
+
+
+def test_review_screen_fits_the_window_even_with_many_rows(screen):
+    """건이 많아도 창 전체는 내려가지 않는다 — 표 · 상세 칸 안에서만 스크롤(2026-12-16: 줄마다 있던 읽어 주는 글이 표 밖을 기준으로 놓여
+    창이 끝없이 내려갔다)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    p.evaluate("const base = S.rows.slice(); for (let i = 0; i < 60; i++) for (const r of base) S.rows.push({...r, key: r.key + '_' + i}); renderDapji()")
+    _settled(screen)
+    assert p.evaluate("document.documentElement.scrollHeight") <= p.evaluate("innerHeight") + 2
+    box = p.evaluate("(() => { const s = document.querySelector('.grid .scroll'); return [s.clientHeight, s.scrollHeight]; })()")
+    assert box[1] > box[0] > 200                                             # 표 안에서 스크롤
