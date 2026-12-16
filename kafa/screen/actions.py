@@ -34,6 +34,8 @@ def _usable_name(name: str) -> str:
     """수임처 이름으로 쓸 수 있는지 — 폴더 이름과 같아야 한다('/' 등이 있으면 목록 이름과 폴더 이름이 갈라져 수임처가 둘로 보였다, H9)."""
     name = (name or "").strip()
     safe = _client_dir_name(name)
+    if safe != name and name.rstrip(". ") == safe:
+        raise ActionError(f"이름 끝에 점(.)은 쓸 수 없습니다(폴더 이름이 되지 않습니다) — '{safe}' 처럼 적어 주세요.")
     if safe != name:
         raise ActionError(f"이름에 \\ / : * ? \" < > | 같은 글자는 쓸 수 없습니다 — '{safe}' 처럼 바꿔 적어 주세요.")
     return name
@@ -91,7 +93,19 @@ def file_months(paths, f: Path) -> dict[str, int]:
 def file_month(paths, f: Path) -> str:
     """그 파일의 달 — 거래가 가장 많은 달(모르면 '')."""
     m = file_months(paths, f)
-    return max(m.items(), key=lambda kv: (kv[1], kv[0]))[0] if m else ""
+    best = ""
+    for k, v in m.items():                               # 건수가 같으면 먼저 나온 달 — 업로드본 기간(pipeline._period_of)과 같게
+        if not best or v > m[best]:
+            best = k
+    return best
+
+
+def count_month(month: str, current: str, marked: set) -> str:
+    """처리 전 파일을 셀 달 — 파일의 거래 달. 다만 이번 차례보다 뒤 달이거나 이미 '위하고에 올렸음' 표시한 달이면 이번 차례 달로
+    (그 달 화면은 아직 없거나 끝나서 — 파일이 어디에도 안 보이게 되지 않게). 달을 모르면 이번 차례 달."""
+    if not month or month > current or month in marked:
+        return current
+    return month
 
 
 def _waiting(folder: Path) -> list[Path]:
@@ -212,7 +226,8 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
         dest = folder / f"{Path(name).stem} ({n}){Path(name).suffix}"
         n += 1
     dest.write_bytes(raw)
-    return {"ok": True, "client": folder.name, "file": dest.name, "months": file_months(paths, dest)}
+    from kafa import progress as pg
+    return {"ok": True, "client": folder.name, "file": dest.name, "months": file_months(paths, dest), "current": pg.default_period()}
 
 
 def personal_card_add(ctx, client: str, filename: str, data_b64: str, *, preview: bool = False, force: bool = False) -> dict:
@@ -1893,12 +1908,14 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
         cards[keep] = (cards.get(keep) or []) + cards.pop(drop)
         save_cards(cards)
     # 7) 계정과목 · 위하고 기초정보 · 바로가기 — keep 에 없을 때만 옮기고, 있으면 drop 것은 지운다
-    client_accounts.rename(drop, keep)
-    client_accounts.remove(drop)
+    if client_accounts.path_for(drop) != client_accounts.path_for(keep):   # 같은 파일을 가리키면('가상/치킨' ↔ '가상_치킨') 그대로 둔다
+        client_accounts.rename(drop, keep)
+        client_accounts.remove(drop)
     client_basics.rename(drop, keep)
     client_basics.remove(drop)
     from kafa.payroll import store as payroll_store
-    payroll_store.merge(drop, keep)                            # 사원 · 맞추기 숫자 — keep 에 없는 것만 채움(겹치면 keep 것)
+    if payroll_store.path_for(drop) != payroll_store.path_for(keep):
+        payroll_store.merge(drop, keep)                        # 사원 · 맞추기 숫자 — keep 에 없는 것만 채움(겹치면 keep 것)
     wl = wehago_clients.load_links()
     if drop in wl:
         wl.setdefault(keep, wl[drop])
@@ -1937,7 +1954,7 @@ def _move_client_traces(ctx, drop: str, keep: str, ddir: str, kdir: str) -> None
             data = {}
         moved = {}
         for k, v in data.items():
-            if str(k).startswith(ddir + "/"):
+            if str(k).startswith(ddir + "/") and ddir != kdir:   # 폴더가 같으면 이미 keep 의 기록이다(지우지 않게)
                 nk = kdir + str(k)[len(ddir):]
                 if nk not in data:
                     moved[nk] = {**v, "client": keep} if isinstance(v, dict) and v.get("client") == drop else v
@@ -1972,9 +1989,15 @@ def client_detail(ctx, name: str) -> dict:
         done_files = {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}
     except Exception:  # noqa: BLE001
         done_files = set()
-    files = [{"name": p.name, "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M"),
-              "month": file_month(paths, p), "processed": f"{folder.name}/{p.name}" in done_files}
-             for p in _waiting(folder)]
+    from kafa import progress as pg
+    current = pg.default_period()
+    marked = {p for p, m in pg.load_marks(paths.internal).items() if m.get(name)}
+    files = []
+    for p in _waiting(folder):
+        m = file_month(paths, p)
+        files.append({"name": p.name, "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M"),
+                      "month": m, "period": count_month(m, current, marked),   # period = 그 파일을 세는 달(화면이 이 달로 보인다)
+                      "processed": f"{folder.name}/{p.name}" in done_files})
     from kafa.client_info import get as get_info
     from kafa.client_info import masked as mask_info
     from kafa.client_info import FIELDS as INFO_FIELDS
@@ -2300,15 +2323,19 @@ def progress(ctx, period: str = "") -> dict:
         """그 수임처의 처리 전 파일을 파일의 거래 달로 센다(2026-12-16 사용성 점검 H6 — 전에는 늘 '이번 차례' 달로 셌다).
         거래 달을 모르는 파일은 이번 차례 달로."""
         got: dict[str, int] = {}
+        done = {p for p, m in all_marks.items() if m.get(name_of.get(folder, folder))}
         for f in _waiting(paths.inbox / folder):
             if f"{folder}/{f.name}" in sheet_files:
                 continue
-            m = file_month(paths, f) or current
+            m = count_month(file_month(paths, f), current, done)
             got[m] = got.get(m, 0) + 1
+            periods.add(m)
         return got
     out = []
     behind: dict[str, set] = {}                           # 지난 달 → 덜 끝난 수임처(전표 검토 · 업로드본 · 처리 전 파일이 남음)
-    for c in clients_overview(ctx):
+    overview = clients_overview(ctx)
+    name_of = {_client_dir_name(c["name"]): c["name"] for c in overview}
+    for c in overview:
         if c.get("engaged") == "해지":
             continue
         name, folder = c["name"], _client_dir_name(c["name"])
@@ -2571,8 +2598,8 @@ def client_accounts_add(ctx, name: str, account: str, code, force: bool = False)
         if probe in credit:
             raise ActionError(f"{probe} 은(는) 대변 쪽 계정(미지급비용 · 현금 같은 것)의 코드라 비용 계정으로 쓸 수 없습니다 — 다른 코드를 적어 주세요.")
         same = sorted({n for n, c in codes.items() if c == probe and n.startswith("(")} or {n for n, c in codes.items() if c == probe})
-        want = re.sub(r"\s+", "", str(account or ""))
-        if same and not force and not any(re.sub(r"\s+", "", n).endswith(want) for n in same):
+        bare = lambda t: re.sub(r"^\([^)]*\)", "", re.sub(r"\s+", "", str(t or "")))   # (판) 같은 앞 표시 · 칸만 떼고 이름 전체로
+        if same and not force and not any(bare(n) == bare(account) for n in same):
             return {"ok": False, "exists": {"code": probe, "name": same[0]}}
     try:
         num = int(str(code).strip())

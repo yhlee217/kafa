@@ -81,3 +81,58 @@ def test_waiting_files_count_in_their_own_month_and_last_month_is_reminded(ctx, 
     assert files["11월.xlsx"]["processed"] and files["11월.xlsx"]["month"] == "2026-11"
     assert not files["12월.xlsx"]["processed"] and files["12월.xlsx"]["month"] == "2026-12"
     assert (b / "_내부" / "file_months.json").exists()                  # 한 번 읽은 달은 기억(진행표가 느려지지 않게)
+
+
+def test_same_folder_merge_keeps_the_shared_files(ctx):
+    """'가상/치킨' ↔ '가상_치킨' 합치기 — 같은 파일을 가리키는 계정과목 · 급여 · 대행사 조회 기록은 그대로 남는다(3차 검토 — 지워졌다)."""
+    import json
+    from kafa import client_accounts
+    from kafa.clients_cli import _save
+    from kafa.payroll import people, store
+    a.client_save(ctx, "가상_치킨", {}, new=True)
+    assert a.client_accounts_add(ctx, "가상_치킨", "촬영비", "806")["ok"]
+    people.save_person("가상_치킨", "1", "가", "802")
+    sp = ctx.base / "_내부" / "pg_lookup.json"
+    sp.write_text(json.dumps({"가상_치킨/11월.xlsx#3": {"status": "찾음"}}, ensure_ascii=False), encoding="utf-8")
+    out, defaults, profiles = a._client_store()
+    profiles["가상/치킨"] = {}
+    _save(out, profiles, defaults)
+    a.merge_clients(ctx, "가상/치킨", "가상_치킨")
+    assert client_accounts.load("가상_치킨")["custom"]
+    assert store.load("가상_치킨")["people"]
+    assert "가상_치킨/11월.xlsx#3" in json.loads(sp.read_text(encoding="utf-8"))
+
+
+def test_next_month_and_marked_month_files_count_in_the_current_month(ctx, monkeypatch):
+    """이번 차례보다 뒤 달 파일 · 이미 '올렸음' 표시한 달의 늦은 파일은 이번 차례 달로 센다(3차 검토 — 어디에도 안 보였다)."""
+    from kafa import progress as pg
+    b = ctx.base
+    monkeypatch.setattr(pg, "default_period", lambda today=None: "2026-11")
+    _xlsx(b / "1_받은자료" / "고객A" / "12월.xlsx", [_todo(일자="12-02"), _todo(vendor="라", bizno="333-33-33336", 일자="12-05")])
+    _xlsx(b / "1_받은자료" / "고객A" / "10월 추가.xlsx", [_todo(vendor="마", bizno="444-44-44445", 일자="10-29")])
+    pg.set_mark(b / "_내부", "2026-10", "고객A", True)                  # 10월은 이미 올렸음 표시 — 늦은 10월 파일은 11월로
+    nov = a.progress(ctx, "2026-11")
+    me = next(c for c in nov["clients"] if c["client"] == "고객A")
+    assert me["stage"] == "received" and me["waiting"] >= 1
+    files = {f["name"]: f for f in a.client_detail(ctx, "고객A")["files"]}
+    assert files["12월.xlsx"]["period"] == "2026-11" and files["12월.xlsx"]["month"] == "2026-12"
+
+
+def test_account_exists_check_compares_the_whole_name(ctx):
+    a.client_save(ctx, "가나상사", {}, new=True)
+    assert a.client_accounts_add(ctx, "가나상사", "교통비", "812")["ok"] is False      # (판)여비교통비 — 끝만 같아도 묻는다
+    assert a.client_accounts_add(ctx, "가나상사", "수수료", "831")["ok"] is False
+    assert a.client_accounts_add(ctx, "가나상사", "여비교통비", "812")["ok"]            # 같은 이름이면 바로
+
+
+def test_name_ending_with_a_dot_says_so(ctx):
+    with pytest.raises(a.ActionError, match="끝에 점"):
+        a.client_save(ctx, "ABC Co., Ltd.", {}, new=True)
+
+
+def test_two_month_file_uses_the_same_month_as_the_upload(ctx):
+    from kafa.desk import Paths as P
+    b = ctx.base
+    f = b / "1_받은자료" / "고객A" / "걸친.xlsx"
+    _xlsx(f, [_todo(일자="10-30"), _todo(vendor="나", bizno="333-33-33336", 일자="11-02")])
+    assert a.file_month(P(b).ensure(), f) == "2026-10"                    # 건수가 같으면 먼저 나온 달(업로드본 기간과 같게)
