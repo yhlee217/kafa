@@ -454,6 +454,13 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .wgrid .ty { width: 74px; height: 23px; padding: 0 4px; border: 1px solid transparent; border-radius: 2px; background: transparent; font-size: inherit; }
 .wgrid .ty:hover, .wgrid tr.sel .ty, .wgrid .ty:focus { border-color: var(--input); background: var(--white); }
 .wgrid .ty.chg { border: 1px solid var(--accent); font-weight: 600; }
+/* 합계(오른쪽) · 업종(왼쪽) 말고는 가운데(2026-12-16 사용자) */
+.wgrid td, .wgrid th { text-align: center; }
+.wgrid td.r, .wgrid th.r { text-align: right; }
+.wgrid td.col-ind, .wgrid th.col-ind { text-align: left; }
+.wgrid .pickc { text-align: center; padding-left: 6px !important; }
+.wgrid .reco { justify-content: center; }
+.wgrid .acct, .wgrid .ty { text-align: center; }
 .wgrid input[type=checkbox] { margin: 0; width: 14px; height: 14px; vertical-align: middle; }
 .wgrid td.c input[type=checkbox] { display: block; margin: 0 auto; }
 .dapji .clients { display: none; }
@@ -3186,7 +3193,8 @@ const CONF_NA = {
 function confCell(r) {
   if (r.conf) return el("span", { class: confNum(r.conf) < 70 ? "badge b-warn" : "badge b-mute", text: r.conf });
   const na = CONF_NA[r.source];
-  return na ? el("span", { class: "conf-na", title: na[1], text: na[0] }) : "";
+  if (!na || na[0] === "—") return "";              // 빈 칸에 '—'를 넣지 않는다(2026-12-16 사용자)
+  return el("span", { class: "conf-na", title: na[1], text: na[0] });
 }
 function rowEl(r, idx) {
   const err = S.errs.get(r.key);
@@ -3246,7 +3254,7 @@ function rowEl(r, idx) {
     el("td", { class: "vend", text: r.vendor }),
     el("td", { class: "num r", text: won(r.total) }),
     el("td", { class: "ind col-ind", text: [r["업태"], r["종목"]].filter(Boolean).join(" · ") }),
-    el("td", {}, el("div", { class: "reco" }, el("span", { class: SRC[r.source] || "badge b-mute", text: SRC_SHORT[r.source] || r.source, title: (CONF_NA[r.source] || [])[1] || "" }), el("span", { style: "font-size:.92em", text: r.suggested || "—" }))),
+    el("td", {}, el("div", { class: "reco" }, el("span", { class: SRC[r.source] || "badge b-mute", text: SRC_SHORT[r.source] || r.source, title: (CONF_NA[r.source] || [])[1] || "" }), r.suggested ? el("span", { style: "font-size:.92em", text: r.suggested }) : null)),
     el("td", {}, confCell(r)),
     el("td", {}, acct), typeSel ? el("td", {}, typeSel) : null, el("td", { class: "c" }, ex));
   return tr;
