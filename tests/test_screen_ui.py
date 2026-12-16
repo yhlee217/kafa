@@ -122,7 +122,10 @@ def test_prepare_button_opens_the_review(screen):
     _open(screen, "home")
     screen.page.get_by_role("button", name="처리하기").first.click()
     expect(screen.page.locator("#banner-wrap")).to_contain_text("처리했습니다", timeout=20000)
-    assert screen.page.evaluate("S.route") == "dapji" and screen.page.locator("tbody tr").count() > 0
+    # 모두 처리하기 — 첫 수임처 표 대신 홈에서 수임처별로(사용성 점검 4차)
+    expect(screen.page.locator("#banner-wrap")).to_contain_text("수임처별:")
+    assert screen.page.evaluate("S.route") == "home"
+    expect(screen.page.locator(".bcol[data-col=review] .bcard")).not_to_have_count(0)
 
 
 def test_review_sort_search_confirm_and_bulk(screen):
@@ -471,7 +474,7 @@ def test_home_todo_list_and_progress_board(screen):
     _settled(screen)
     expect(p.locator(".todo-card")).to_contain_text("부가세")                    # 다음 부가세 신고 준비
     expect(p.locator("aside.asst .asst-list")).to_contain_text("원천세")              # 다가오는 신고는 업무 비서 칸 목록에
-    expect(p.locator(".batch", has_text="간편결제")).to_contain_text("1건")       # 한꺼번에 할 일 — 수임처에 물어볼 것
+    expect(p.locator(".batch-strip")).to_contain_text("간편결제 1건")          # 한꺼번에 할 일 — 한 줄 띠
     review = p.locator(".bcol[data-col=review]")
     expect(review.locator(".bcard[data-client='가나상사']")).to_contain_text("계정 없음")
     p.get_by_role("button", name="수임처별로 보기").first.click()
@@ -1137,7 +1140,7 @@ def test_registered_card_rows_are_looked_up_after_processing(screen, monkeypatch
     expect(p.locator("#banner-wrap")).to_contain_text("저절로 조회", timeout=20000)
     expect(p.locator("#banner-wrap")).to_contain_text("대행사 조회가 끝났습니다", timeout=20000)
     assert "[대행사 조회 토스페이먼츠] 합성상점 · 합성상품" in _sheet_cells(screen, "메모")
-    p.evaluate("pickClient('다온인쇄')")
+    _go(screen, "dapji", "S.client='다온인쇄'; S.one=false; S.chip=''")      # 모두 처리하기는 홈에 머문다 — 전표 검토를 열어 본다
     p.locator("tbody tr", has_text="토스페이먼츠").click()
     expect(p.locator("#pg-box")).to_contain_text("합성상점")
 
@@ -2007,4 +2010,51 @@ def test_round3_new_client_type_account_confirm_and_last_month(screen, monkeypat
     item.get_by_role("button", name=re.compile("11월로 보기")).click()
     _settled(screen)
     assert p.evaluate("S.progPeriod") == "2026-11"
+    assert not screen.errors, screen.errors
+
+
+def test_round4_home_layout_and_prepare_flow(screen):
+    """4차 — 좁은 창에서도 보드 다섯 칸이 다 보이고, 먼저 할 것은 접히며, 보드 위 수임처 찾기, 넣은 파일이 없으면 빈 전표 검토로 가지 않는다."""
+    p = screen.page
+    p.set_viewport_size({"width": 1280, "height": 720})
+    _open(screen, "home")
+    cols = p.evaluate("[...document.querySelectorAll('.board .bcol')].map(c => { const r = c.getBoundingClientRect(); return r.right <= innerWidth + 1 && r.width > 80; })")
+    assert len(cols) == 5 and all(cols)                                      # 마감 칸까지 화면 안
+    first = p.locator(".todo-card")
+    first.get_by_role("button", name="접기").click()
+    _settled(screen)
+    expect(p.locator(".todo-card.shut")).to_have_count(1)
+    p.locator(".todo-card").get_by_role("button", name="펼치기").click()
+    _settled(screen)
+    expect(p.locator(".todo-card.shut")).to_have_count(0)
+    p.evaluate("S.boardQ = '가나'; filterBoard()")                           # 보드 찾기(수임처가 많을 때 보이는 칸과 같은 일)
+    assert p.evaluate("[...document.querySelectorAll('.bcard')].filter(c => c.style.display !== 'none').map(c => c.dataset.client)") == ["가나상사"]
+    p.evaluate("S.boardQ = ''; filterBoard()")
+    for d in (screen.base / "1_받은자료").iterdir():                          # 넣은 파일이 하나도 없으면
+        for f in d.iterdir():
+            f.unlink()
+    p.locator("#vh").get_by_role("button", name="모두 처리하기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("처리할 자료가 없습니다")
+    assert p.evaluate("S.route") == "home"
+    assert not screen.errors, screen.errors
+
+
+def test_round4_finish_from_work_returns_to_work(screen):
+    """작업 화면에서 업로드본을 만들면 작업 화면으로 돌아와 ④가 보인다(전에는 업로드본 목록으로 넘어갔다)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "work", "S.cSel = '가나상사'")
+    p = screen.page
+    p.evaluate("S.rows = []")
+    keys = p.evaluate("(async () => { const st = await api('/api/state'); return st.rows.filter(r => r.client === '가나상사').map(r => ({file: r.file, row: r.row, chosen: r.chosen || '소모품비'})); })()")
+    p.evaluate(f"api('/api/save', {{ changes: {keys!r} }})")
+    _go(screen, "work", "S.cSel = '가나상사'")
+    btn = p.locator(".steps-w").get_by_role("button", name="업로드본 만들기")
+    expect(btn).to_be_enabled()
+    btn.click()
+    dlg = p.locator(".veil").last
+    dlg.locator(".btn-pri").click()
+    expect(p.locator(".veil h2")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
+    assert p.evaluate("S.route") == "work"
+    expect(p.locator(".veil")).to_contain_text("④의 '위하고에 올렸어요'")
     assert not screen.errors, screen.errors

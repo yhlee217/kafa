@@ -371,6 +371,17 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     from kafa.desk import prepare
     from kafa.screen import actions as a
     only = _only(client)
+    # 처리하기 전 — 넣은 파일 중 아직 전표 검토에 들어가지 않은 것(새 자료). 없으면 화면이 '처리할 새 자료가 없습니다'(사용성 점검 4차)
+    try:
+        before = {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}
+    except Exception:  # noqa: BLE001
+        before = set()
+    paths = a._paths(ctx)
+    new_files = 0
+    if paths.inbox.is_dir():
+        for folder in paths.inbox.iterdir():
+            if folder.is_dir() and (not only or folder.name in only):
+                new_files += sum(1 for f in a._waiting(folder) if f"{folder.name}/{f.name}" not in before)
     rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)
     asked = None
     if rep.questions and (a.claude_auto_ready(ctx) if auto is None else auto):
@@ -382,7 +393,25 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     return {"ok": not rep.failures, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
+            "new_files": new_files, "by_client": _rows_by_client(ctx, only),
             "failures": [{"file": k, "why": str(v)} for k, v in rep.failures.items()]}
+
+
+def _rows_by_client(ctx: Ctx, only) -> list[dict]:
+    """처리한 뒤 전표 검토의 수임처별 건수 · 계정 없음(모두 처리하기 결과를 수임처마다 보여 주려고)."""
+    try:
+        rows = sheet_state(ctx)["rows"]
+    except Exception:  # noqa: BLE001
+        return []
+    by: dict[str, dict] = {}
+    for r in rows:
+        c = str(r.get("client") or "")
+        if only and c not in only:
+            continue
+        d = by.setdefault(c, {"client": c, "rows": 0, "pick": 0})
+        d["rows"] += 1
+        d["pick"] += 0 if (r.get("chosen") or r.get("exclude")) else 1
+    return sorted(by.values(), key=lambda d: (-d["pick"], d["client"]))
 
 
 def run_finish(ctx: Ctx, client: str = "", reviewed=None) -> dict:
