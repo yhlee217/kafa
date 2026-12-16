@@ -58,13 +58,14 @@ def test_intake_warns_about_waiting_done_and_other_client_overlaps(tmp_path):
     ctx = Ctx(base=b)
     assert a.save_upload(ctx, "고객A", "3월.xlsx", _bytes(A))["ok"]
     r = a.save_upload(ctx, "고객A", "3월 다시.xlsx", _bytes(A))              # 넣어 둔 파일과 같다
-    assert not r["ok"] and r["duplicate"] == {"rows": 3, "found": [
+    assert not r["ok"] and r["duplicate"] == {"rows": 3, "other_client": False, "found": [
         {"kind": "waiting", "client": "고객A", "file": "3월.xlsx", "rows": 3}]}
     assert not (b / "1_받은자료" / "고객A" / "3월 다시.xlsx").exists()
     prepare(b)
     finish(b)                                                                  # 업로드본을 만들었다 → dup.json
     r = a.save_upload(ctx, "고객B", "3월.xlsx", _bytes(A[1:]))               # 다른 수임처에 잘못 넣음
     assert r["duplicate"]["found"] == [{"kind": "done", "client": "고객A", "rows": 2}]
+    assert r["duplicate"]["other_client"]                                       # 다른 수임처 것과만 겹친다 — 수임처를 잘못 골랐을 수 있다
     r = a.save_upload(ctx, "고객B", "3월.xlsx", _bytes(A[1:]), force=True)   # 그래도 넣기
     assert r["ok"] and (b / "1_받은자료" / "고객B" / "3월.xlsx").exists()
     other = [_todo(vendor="새가게", bizno="444-44-44445", 일자="04-02")]

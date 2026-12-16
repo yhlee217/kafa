@@ -806,6 +806,28 @@ async function putPersonalCard(client, f) {
   banner("info", `${client}: 대표자 개인카드 ${r.rows}건을 넣었습니다(${r.file}${r.ocr ? " · 글자 읽기" : ""}). 다 넣었으면 '처리하기'를 누르세요.`);
   return true;
 }
+// 넣은 파일 지우기 — 그 파일로 만든 전표 검토 건(고친 칸 포함)도 빠진다는 것을 먼저 알리고 묻는다(사용성 점검 5차)
+async function removeFileAsk(client, filename) {
+  let pv = { rows: 0, edited: 0 };
+  try { pv = await api("/api/remove-file", { client, filename, preview: true }); } catch (e) { banner("bad", e.message); return false; }
+  const text = pv.rows
+    ? `${client} — '${filename}' 파일을 삭제합니다. 이 파일로 만든 전표 검토 ${pv.rows}건${pv.edited ? `(고친 칸이 있는 ${pv.edited}건 포함)` : ""}도 함께 빠집니다. 휴지통에서 파일을 되살려도 고친 칸은 돌아오지 않습니다.`
+    : `${client} — '${filename}' 파일을 삭제합니다.`;
+  if (!await askOk("파일 삭제", text, "삭제")) return false;
+  try {
+    const r = await api("/api/remove-file", { client, filename });
+    banner("info", `'${filename}'을(를) 삭제했습니다` + (r.sheet_rows ? ` — 전표 검토에서 ${r.sheet_rows}건을 뺐습니다.` : "."));
+    return true;
+  } catch (e) { banner("bad", e.message); return false; }
+}
+async function removeAllFilesAsk(client) {
+  let pv = { files: 0, rows: 0, edited: 0 };
+  try { pv = await api("/api/remove-all-files", { client, preview: true }); } catch (e) { banner("bad", e.message); return false; }
+  if (!await askOk(`${client} — 파일 전체 삭제`, `아직 업로드본을 만들지 않은 파일 ${pv.files}개를 모두 삭제합니다.`
+      + (pv.rows ? ` 이 파일들로 만든 전표 검토 ${pv.rows}건${pv.edited ? `(고친 칸이 있는 ${pv.edited}건 포함)` : ""}도 함께 빠집니다.` : ""), "전체 삭제")) return false;
+  try { const r = await api("/api/remove-all-files", { client }); banner("info", `파일 ${r.removed}개를 삭제했습니다` + (r.sheet_rows ? ` — 전표 검토에서 ${r.sheet_rows}건을 뺐습니다.` : ".")); return true; }
+  catch (e) { banner("bad", e.message); return false; }
+}
 function askDuplicate(name, dup) {
   const lines = dup.found.map((x) => x.kind === "done"
     ? `${x.client}에서 이미 업로드본을 만든 거래 ${x.rows}건`
@@ -813,7 +835,8 @@ function askDuplicate(name, dup) {
   const most = Math.max(...dup.found.map((x) => x.rows));
   return new Promise((done) => {
     const close = (v) => { box.remove(); done(v); };
-    const box = veil(el("h2", { text: "이미 있는 자료와 겹칩니다" }),
+    const box = veil(el("h2", { text: dup.other_client ? "다른 수임처 자료와 겹칩니다" : "이미 있는 자료와 겹칩니다" }),
+      dup.other_client ? el("p", { class: "warnbox", style: "margin:0", text: `'${name}'의 거래가 다른 수임처(${[...new Set(dup.found.map((x) => x.client))].join(" · ")})에 넣었거나 처리한 자료에 있습니다 — 수임처를 잘못 고르신 것은 아닌지 확인해 주세요.` }) : null,
       el("p", { text: `'${name}'의 거래 ${dup.rows}건 중 겹치는 것:` }),
       el("ul", { style: "margin:0;padding-left:20px" }, lines.map((t) => el("li", { text: t }))),
       el("p", { class: "note", text: most >= dup.rows ? "모든 거래가 이미 있습니다 — 같은 자료를 두 번 받은 것 같습니다. 보통은 넣지 않으면 됩니다."
@@ -2001,7 +2024,7 @@ async function viewWork() {
     el("span", { class: "num", "aria-hidden": "true", text: doneFlags[i] ? "✓" : String(i + 1) }),
     el("div", { class: "body" }, el("h3", {}, title, el("span", { class: "sw", text: state })), ...kids));
   // ① 자료 넣기
-  const pickFile = el("input", { type: "file", accept: ".xlsx,.xls", multiple: true, style: "display:none", onchange: (e) => upload([...e.target.files]) });
+  const pickFile = el("input", { type: "file", accept: ".xlsx", multiple: true, style: "display:none", onchange: (e) => { const fs = [...e.target.files]; e.target.value = ""; upload(fs); } });
   const pcard = el("input", { type: "file", accept: ".xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp", style: "display:none", onchange: async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
     try { if (await putPersonalCard(d.name, f)) { refreshOverview(); refresh(); } } catch (err) { banner("bad", err.message); } } });
@@ -2020,9 +2043,7 @@ async function viewWork() {
   drop.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); drop.style.borderColor = ""; upload([...e.dataTransfer.files]); });
   const fileRows = d.files.filter((f) => (f.period || f.month || (prog && prog.current) || "") === thisMonth).map((f) => el("div", { class: "filerow" },
     el("span", { text: `${f.name} · ${f.mtime}` + (f.month && f.month !== thisMonth ? ` · ${ym(f.month)} 거래` : "") + (f.processed ? " · 처리함" : "") }),
-    small("지우기", async () => {
-      if (!await askOk("파일 삭제", `${d.name} — '${f.name}' 파일을 삭제합니다.`, "삭제")) return;
-      try { await api("/api/remove-file", { client: d.name, filename: f.name }); refreshOverview(); refresh(); } catch (e) { banner("bad", e.message); } }, true)));
+    small("지우기", async () => { if (await removeFileAsk(d.name, f.name)) { refreshOverview(); refresh(); } }, true)));
   // 이번 차례 달 · 이번 부가세 신고에 들어가는 지난 달이면 넣을 수 있다(넣은 파일은 거래 날짜대로 그 달로 처리된다)
   const canPut = current || openMonth(prog || {}, me);
   const autoBtn = canPut ? el("button", { class: "btn btn-pri", type: "button", title: `위하고 창에서 ${d.name}의 ${ym(period || "")} 신용카드 매입을 받아 넣습니다(로그인은 직접)`,
@@ -2184,22 +2205,30 @@ async function viewIntake() {
     oninput: (e) => { S.iq = e.target.value; draw(); } });
   const newName = el("input", { type: "text", placeholder: "새 수임처 이름", "aria-label": "새 수임처 이름" });
   const addBtn = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "수임처 폴더 만들기", onclick: async () => {
-    try { await api("/api/folder", { client: newName.value }); newName.value = ""; await viewIntake(); } catch (e) { banner("bad", e.message); }
+    const want = newName.value.trim();
+    if (!want) { banner("bad", "새 수임처 이름을 적어 주세요."); newName.focus(); return; }
+    try {
+      const r = await api("/api/folder", { client: want }); newName.value = ""; await viewIntake();
+      banner("info", !r.created ? `${r.client}은(는) 이미 있습니다.` : r.renamed ? `쓸 수 없는 글자가 있어 '${r.client}' 폴더로 만들었습니다.` : `${r.client} 폴더를 만들었습니다 — 이 줄에 파일을 넣으세요.`);
+    } catch (e) { banner("bad", e.message); }
   } });
+  newName.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); addBtn.click(); } });
   const tbody = el("tbody", {});
   const table = el("table", {}, el("thead", {}, el("tr", {}, ["수임처", "구분", "넣은 파일", ""].map((h) => el("th", { text: h })))), tbody);
   function draw() {
     tbody.replaceChildren();
-    const shown = clients.filter((c) => !S.iq.trim() || c.name.includes(S.iq.trim()));
+    const q = S.iq.trim(), qd = q.replace(/\D/g, "");
+    const shown = clients.filter((c) => !q || c.name.includes(q) || (qd.length >= 3 && String(c.bizno || "").replace(/\D/g, "").includes(qd)));   // 사업자번호로도
     if (!shown.length) tbody.append(el("tr", {}, el("td", { colspan: 4, class: "note", style: "padding:24px;text-align:center",
       text: clients.length ? "찾는 수임처가 없습니다." : "수임처가 없습니다. '수임처 관리'에서 수임처를 추가하거나 위에서 수임처 폴더를 만드세요." })));
     for (const c of shown) tbody.append(clientRow(c));
   }
   function clientRow(c) {
-    const status = el("span", { class: c.waiting ? "badge b-ok" : "badge b-mute", text: c.waiting ? `${c.waiting}개` : "없음" });
     const filesBox = el("div", {});
-    const input = el("input", { type: "file", accept: ".xlsx,.xls", multiple: true, style: "display:none",
-      onchange: (e) => upload(c, [...e.target.files], status) });
+    const status = el("button", { type: "button", class: c.waiting ? "badge b-ok" : "badge b-mute", style: "cursor:pointer;border-style:solid",
+      title: "넣은 파일 이름 보기", text: c.waiting ? `${c.waiting}개` : "없음", onclick: () => showFiles(c, filesBox, status) });
+    const input = el("input", { type: "file", accept: ".xlsx", multiple: true, style: "display:none",
+      onchange: (e) => { const fs = [...e.target.files]; e.target.value = ""; upload(c, fs, status); } });   // 같은 파일을 다시 골라도 넣기가 돈다
     const pcard = el("input", { type: "file", accept: ".xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp", style: "display:none", onchange: async (e) => {
       const f = e.target.files[0]; e.target.value = ""; if (!f) return;
       try { if (await putPersonalCard(c.name, f)) { c.waiting += 1; status.className = "badge b-ok"; status.textContent = `${c.waiting}개`; refreshOverview(); } }
@@ -2238,15 +2267,13 @@ async function viewIntake() {
     else if (skip) banner("info", `겹치는 파일 ${skip}개는 넣지 않았습니다.`);
     refreshOverview();
   }
-  async function showFiles(c, box, status) {
+  async function showFiles(c, box) {
+    // 넣은 파일 이름만 보기(지우기는 수임처 상세에서 — 사용자 결정). 거래 달 · 처리함 표시
     if (box.childElementCount) { box.replaceChildren(); return; }
     const { files } = await api("/api/files?client=" + encodeURIComponent(c.name));
-    box.append(el("ul", { class: "files" }, files.length ? files.map((f) => el("li", {}, el("span", { text: `${f.name} · ${f.mtime}` }),
-      el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad);min-height:30px;padding:2px 10px", text: "삭제", onclick: async () => {
-        if (!await askOk("파일 삭제", `${c.name} — '${f.name}' 파일을 삭제합니다.`, "삭제")) return;
-        try { await api("/api/remove-file", { client: c.name, filename: f.name }); c.waiting--; box.replaceChildren(); status.textContent = c.waiting ? `${c.waiting}개` : "없음"; showFiles(c, box, status); refreshOverview(); }
-        catch (e) { banner("bad", e.message); }
-      } }))) : el("li", { class: "note", text: "넣은 파일이 없습니다" })));
+    box.append(el("ul", { class: "files" }, files.length ? files.map((f) => el("li", {},
+      el("span", { text: `${f.name} · ${f.mtime}` + (f.month ? ` · ${ym(f.month)} 거래` : "") + (f.processed ? " · 처리함" : " · 처리 전") }))) : el("li", { class: "note", text: "넣은 파일이 없습니다" })),
+      files.length ? el("p", { class: "note", style: "margin:4px 0 0;font-size:.85em", text: "지우려면 수임처 이름(상세)에서." }) : null);
   }
   draw();
   const collectBox = el("div", {});
@@ -3107,7 +3134,7 @@ async function viewClient() {
   const stat = (n, label) => el("div", {}, el("b", { text: n }), el("span", { text: label }));
   const todo = card("이번 달 할 일", null, el("div", { class: "stat" },
     stat(`${d.files.length}개`, "처리 전 파일"), stat(`${d.sheet.pick}건`, "계정 없음"), stat(`${d.sheet.reco}건`, "추천 검토"), stat(`${d.uploads.length}개`, "업로드본")));
-  const pickFile = el("input", { type: "file", accept: ".xlsx,.xls", multiple: true, style: "display:none", onchange: (e) => upload([...e.target.files]) });
+  const pickFile = el("input", { type: "file", accept: ".xlsx", multiple: true, style: "display:none", onchange: (e) => { const fs = [...e.target.files]; e.target.value = ""; upload(fs); } });
   async function upload(files) {
     let ok = 0; let skip = 0; const bad = [];
     S.monthNotes = [];                                   // 이번에 넣은 파일 것만
@@ -3129,13 +3156,10 @@ async function viewClient() {
       try { await api("/api/folder", { client: d.name }); banner("info", `${d.name} 받은자료 폴더를 다시 만들었습니다.`); refreshOverview(); refresh(); } catch (e) { banner("bad", e.message); } }))) : null;
   const files = card("처리 전 파일", el("span", { style: "display:flex;gap:8px" },
       el("button", { class: "btn btn-pri btn-sm", type: "button", text: "파일 넣기", onclick: () => pickFile.click() }), pickFile,
-      d.files.length ? small("전체 삭제", async () => {
-        if (!await askOk(`${d.name} — 파일 전체 삭제`, `아직 처리하지 않은 파일 ${d.files.length}개를 모두 삭제합니다.`, "전체 삭제")) return;
-        try { const r = await api("/api/remove-all-files", { client: d.name }); banner("info", `파일 ${r.removed}개를 삭제했습니다.`); refreshOverview(); refresh(); } catch (e) { banner("bad", e.message); } }, true) : null),
-    ...(d.files.length ? d.files.map((f) => el("div", { class: "filerow" }, el("span", { text: `${f.name} · ${f.mtime}` }),
-      small("삭제", async () => {
-        if (!await askOk("파일 삭제", `${d.name} — '${f.name}' 파일을 삭제합니다.`, "삭제")) return;
-        try { await api("/api/remove-file", { client: d.name, filename: f.name }); refreshOverview(); refresh(); } catch (e) { banner("bad", e.message); } }, true)))
+      d.files.length ? small("전체 삭제", async () => { if (await removeAllFilesAsk(d.name)) { refreshOverview(); refresh(); } }, true) : null),
+    ...(d.files.length ? d.files.map((f) => el("div", { class: "filerow" },
+      el("span", { text: `${f.name} · ${f.mtime}` + (f.month ? ` · ${ym(f.month)} 거래` : "") + (f.processed ? " · 처리함" : "") }),
+      small("삭제", async () => { if (await removeFileAsk(d.name, f.name)) { refreshOverview(); refresh(); } }, true)))
       : [missing || el("p", { class: "note", style: "margin:0", text: "넣은 파일이 없습니다." })]),
     drop);
   const ups = card("업로드본", null, ...(d.uploads.length ? d.uploads.map((u) => el("div", { class: "filerow" },

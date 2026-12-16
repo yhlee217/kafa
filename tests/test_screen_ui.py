@@ -1888,7 +1888,7 @@ def test_escape_on_duplicate_question_keeps_putting_the_rest(screen, tmp_path):
     sec.locator("input[type=file]").set_input_files([str(dup), str(other)])
     asked = 0
     for _ in range(2):                                                       # 두 파일 다 겹친다 — 창마다 Esc(= 넣지 않기)로 이어 간다
-        ask = p.locator(".veil h2", has_text="이미 있는 자료와 겹칩니다")
+        ask = p.locator(".veil h2", has_text="자료와 겹칩니다")                # 두 번째는 다른 수임처(가나상사) 자료 — '다른 수임처 자료와 겹칩니다' 
         expect(ask).to_have_count(1)
         p.keyboard.press("Escape")
         asked += 1
@@ -2082,4 +2082,36 @@ def test_round4_review_fixes(screen):
       b.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true })); })()""")
     expect(p.locator("#banner-wrap")).to_contain_text("개인카드 넣기")
     assert sorted(f.name for f in (screen.base / "1_받은자료" / "가나상사").iterdir()) == before   # 넣지 않았다
+    assert not screen.errors, screen.errors
+
+
+def test_round5_intake_checks(screen, tmp_path):
+    """5차 — 위하고 자료가 아닌 엑셀은 넣지 않고, 처리한 파일을 지울 때 전표 검토 건수를 먼저 알리며,
+    다른 수임처 자료면 그렇게 말하고, 자료 넣기에서 넣은 파일 이름 · 사업자번호 찾기 · 폴더 만들기 알림."""
+    import openpyxl
+    _prepare(screen)
+    _open(screen, "intake")
+    p = screen.page
+    junk = tmp_path / "메모.xlsx"                                            # 엑셀이지만 위하고 자료가 아니다
+    wb = openpyxl.Workbook(); wb.active.append(["이름", "금액"]); wb.active.append(["가", 1]); wb.save(junk)
+    row = p.locator("tbody tr", has_text="가나상사")
+    row.locator("input[type=file][multiple]").set_input_files(str(junk))
+    expect(p.locator("#banner-wrap")).to_contain_text("위하고 '신용카드' 화면에서 받은 엑셀이 아닙니다")
+    assert not (screen.base / "1_받은자료" / "가나상사" / "메모.xlsx").exists()
+    row.locator("input[type=file][multiple]").set_input_files(str(junk))  # 같은 파일을 다시 골라도 돈다
+    expect(p.locator("#banner-wrap")).to_contain_text("넣지 못했습니다")
+    row.locator("button.badge").click()                                      # 넣은 파일 이름 보기
+    expect(row).to_contain_text("11월.xlsx")
+    expect(row).to_contain_text("처리함")
+    p.get_by_label("새 수임처 이름").fill("봄날상회")
+    p.get_by_label("새 수임처 이름").press("Enter")
+    expect(p.locator("#banner-wrap")).to_contain_text("봄날상회 폴더를 만들었습니다")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="처리 전 파일"))
+    sec.locator(".filerow", has_text="11월.xlsx").get_by_role("button", name="삭제").click()
+    ask = p.locator(".veil").last
+    expect(ask).to_contain_text("전표 검토")                                 # 함께 빠질 건수를 먼저 알린다
+    expect(ask).to_contain_text("함께 빠집니다")
+    p.keyboard.press("Escape")
+    assert (screen.base / "1_받은자료" / "가나상사" / "11월.xlsx").exists()
     assert not screen.errors, screen.errors
