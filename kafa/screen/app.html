@@ -427,6 +427,35 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .prompt-box { width: 100%; min-height: 120px; font-size: .88em; color: var(--fg2); background: #f6f8f7; }
 
 /* 전표 검토: 왼쪽 메뉴가 있으니 수임처 목록 칸 대신 위의 선택 상자를 쓴다(표를 넓게) */
+/* 전표 검토 표 — 위하고형 촘촘(2026-12-16 사용자가 고른 시안 A): 줄 28px · 글자 12px · 칸마다 세로 선 · 한 줄씩 옅은 바탕.
+   확정 계정 · 유형은 평소엔 글자만, 고른 줄 · 누른 칸에서 입력 상자. 계정이 빈 칸은 옅은 주황. '글자 크기'를 누르면 조금 크게. */
+.wgrid { font-size: 12px; border-collapse: separate; border-spacing: 0; }
+:root.big .wgrid { font-size: 13.5px; }
+.wgrid th, .wgrid td { height: 27px; padding: 0 6px; border-right: 1px solid #dde3e0; border-bottom: 1px solid #dde3e0; line-height: 1.25; white-space: nowrap; }
+.wgrid th { height: 28px; background: #eef2f0; color: #3d4a45; font-size: 12px; font-weight: 600; text-align: center; border-bottom: 1px solid #c9d1ce; }
+:root.big .wgrid th { font-size: 13px; }
+.wgrid tbody tr:nth-child(even) td { background: #f8faf9; }
+.wgrid tbody tr:hover td { background: #eef4f1; }
+.wgrid tbody tr.sel td { background: #dcefeb; }
+.wgrid tbody tr.bad td { background: var(--bad-bg); }
+.wgrid .pickc { min-width: 46px; padding-left: 9px !important; }
+.wgrid .pickc .pick { width: 14px; height: 14px; margin: 0 4px 0 0; }
+.wgrid td.lane-warn { box-shadow: inset 3px 0 0 var(--warn); } .wgrid td.lane-ai { box-shadow: inset 3px 0 0 var(--ai); }
+.wgrid td.lane-ok { box-shadow: inset 3px 0 0 var(--ok); } .wgrid td.lane-mute { box-shadow: inset 3px 0 0 #9aa5a0; }
+.wgrid .badge { padding: 0 5px; font-size: 11px; border-radius: 3px; gap: 4px; }
+.wgrid .reco { gap: 5px; }
+.wgrid .acct { min-width: 150px; height: 23px; padding: 0 5px; border: 1px solid transparent; border-radius: 2px; background: transparent; font-size: inherit; }
+.wgrid .acct:hover { border-color: var(--line); background: var(--white); }
+.wgrid tr.sel .acct, .wgrid .acct:focus { border: 2px solid var(--accent); background: var(--white); outline: none; }
+.wgrid .acct.empty { border: 1px dashed #e6bf80; background: #fff7ea; }
+.wgrid .acct.empty::placeholder { color: #a35a12; }
+.wgrid .acct.empty:focus { border: 2px solid var(--accent); background: var(--white); }
+.wgrid .acct.err { border: 2px solid var(--bad); background: var(--white); }
+.wgrid .ty { height: 23px; padding: 0 2px; border: 1px solid transparent; border-radius: 2px; background: transparent; font-size: inherit; }
+.wgrid .ty:hover, .wgrid tr.sel .ty, .wgrid .ty:focus { border-color: var(--input); background: var(--white); }
+.wgrid .ty.chg { border: 1px solid var(--accent); font-weight: 600; }
+.wgrid input[type=checkbox] { margin: 0; width: 14px; height: 14px; vertical-align: middle; }
+.wgrid td.c input[type=checkbox] { display: block; margin: 0 auto; }
 .dapji .clients { display: none; }
 .dapji .only-small { display: flex; }
 .dapji td.vend, .dapji td.cli { white-space: nowrap; }
@@ -3122,7 +3151,7 @@ function gridPane() {
   const tbody = el("tbody", {});
   if (!rows.length) tbody.append(el("tr", {}, el("td", { colspan: 11, style: "padding:28px;text-align:center;color:var(--fg3)", text: "이 보기에는 건이 없습니다." })));
   rows.forEach((r, i) => tbody.append(rowEl(r, i)));
-  return el("section", { class: "grid card", "aria-label": "전표 검토 표" }, head, bulkBar(rows), el("div", { class: "scroll" }, el("table", {}, thead, tbody)));
+  return el("section", { class: "grid card", "aria-label": "전표 검토 표" }, head, bulkBar(rows), el("div", { class: "scroll" }, el("table", { class: "wgrid" }, thead, tbody)));
 }
 const SRC = { "클로드": "badge b-ai", "이력": "badge b-hist", "확정": "badge b-ok", "위하고": "badge b-mute", "규칙": "badge b-mute", "없음": "badge b-warn" };
 const SRC_NAME = { "클로드": "AI 추천", "이력": "이력 추천", "확정": "전표확정(직접 확정)", "위하고": "위하고 자동 분류", "규칙": "규칙 분류", "없음": "추천 없음" };
