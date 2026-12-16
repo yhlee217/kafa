@@ -453,6 +453,8 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .wgrid .acct.err { border: 2px solid var(--bad); background: var(--white); }
 .wgrid .ty { width: 74px; height: 23px; padding: 0 4px; border: 1px solid transparent; border-radius: 2px; background: transparent; font-size: inherit; }
 .wgrid .ty:hover, .wgrid tr.sel .ty, .wgrid .ty:focus { border-color: var(--input); background: var(--white); }
+.wgrid .ty { -webkit-appearance: none; appearance: none; }                       /* 고르기 목록이 아니다 — 옆 화살표도 없게(2026-12-16 사용자) */
+.wgrid .ty::-webkit-calendar-picker-indicator, .wgrid .ty::-webkit-list-button { display: none !important; }
 .wgrid .ty.chg { border: 1px solid var(--accent); font-weight: 600; }
 /* 합계(오른쪽) · 업종(왼쪽) 말고는 가운데(2026-12-16 사용자) */
 .wgrid td, .wgrid th { text-align: center; }
@@ -479,7 +481,6 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
   </main>
 </div>
 <datalist id="acctlist"></datalist>
-<datalist id="tylist"></datalist>
 <script>
 "use strict";
 // 브라우저의 append · prepend · replaceChildren 은 null 을 'null' 글자로 넣는다 — 숨긴 칸(null)은 빼고 넣는다
@@ -2712,7 +2713,6 @@ async function viewDapji() {
   // 전표 검토는 늘 수임처 하나씩(2026-12-14 사용자: '모든 수임처 보기'는 없앤다) — 안 골랐으면 고칠 곳 · 남은 건이 있는 곳부터
   if (!S.client || !S.clients.some((c) => c.name === S.client)) S.client = defaultClient();
   $("acctlist").replaceChildren(...S.accounts.map((a) => el("option", { value: a })));
-  $("tylist").replaceChildren(...(S.types || []).map((t) => el("option", { value: t })));
   S.acctLists = {};
   for (const [client, names] of Object.entries(d.client_accounts || {})) S.acctLists[client] = { names };
   renderDapji();
@@ -3223,7 +3223,7 @@ function rowEl(r, idx) {
   withCodeHelp(acctFind(acct, r.client), r.client);
   // 확정 유형 — 확정 계정과 같게(2026-12-16 사용자): 이름(카과 · 일반 · 카면)이나 코드를 치고 Enter → 다음 줄 유형 칸으로
   const typeSel = S.hasType ? el("input", { class: "ty" + (r.type_chosen && r.type_chosen !== r.type_suggested ? " chg" : ""),
-    value: r.type_chosen || "", list: "tylist", placeholder: "유형", autocomplete: "off",
+    value: r.type_chosen || "", placeholder: "유형", autocomplete: "off",   // 목록(드롭다운) 없이 — 치고 Enter(2026-12-16 사용자)
     "aria-label": `${r.vendor} 확정 유형 (이름이나 코드 + Enter)`, title: `유형 이름이나 코드(${typeCodeHint()})를 치고 Enter — 다음 줄로`,
     onfocus: (e) => { select(r.key, true); e.target.select(); },
     onchange: (e) => {
