@@ -273,20 +273,25 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
   .detail { flex-basis: var(--detail-w, 300px); }
 }
 @media (prefers-reduced-motion: reduce) { .fill, .splitter::before { transition: none; } }
-/* 불러오는 동안 — 화면 모양을 흐린 판으로 미리 보인다(글자 '불러오는 중…' 대신). 빨리 뜨는 화면에선 보이기 전에 끝나도록 조금 늦게 나타난다 */
-.loading { display: grid; gap: 14px; max-width: 1100px; opacity: 0; animation: load-in .25s ease .18s forwards; }
-.loading .row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.view.dapji .loading { padding: 18px 28px; }
-.loading .sk { border-radius: 12px; background: linear-gradient(100deg, var(--line2) 30%, #f6f8f7 50%, var(--line2) 70%);
-  background-size: 250% 100%; animation: shimmer 1.4s ease-in-out infinite; }
-.loading .sk.t { height: 22px; width: 38%; border-radius: 8px; }
-.loading .sk.s { height: 14px; width: 62%; border-radius: 7px; }
-.loading .sk.c { height: 92px; }
-.loading .sk.b { height: 260px; }
-.loading .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+/* 불러오는 동안 — 가운데 안내 카드(2026-12-16 시안 C · 사용자). 짧으면 간략하게(돌아가는 표시 + '○○ 여는 중…'),
+   2초가 넘으면 카드가 넓어지며 무엇을 하는 중인지 · 걸린 시간, 20초가 넘으면 확인할 것 · 홈으로.
+   빨리 뜨는 화면에선 보이기 전에 끝나도록 조금 늦게 나타난다 */
+.loading { flex: 1 1 auto; min-height: 240px; display: flex; align-items: center; justify-content: center; padding: 24px;
+  opacity: 0; animation: load-in .2s ease .25s forwards; }
+.ld-card { display: flex; flex-direction: column; gap: 12px; background: var(--white); border: 1px solid var(--line); border-radius: 14px;
+  padding: 14px 20px; box-shadow: 0 4px 18px rgba(20, 30, 26, .07); transition: padding .2s ease; max-width: 520px; }
+.ld-card .ld-top { display: flex; align-items: center; gap: 12px; }
+.ld-card strong { font-size: 1.02em; }
+.ld-card .ld-what, .ld-card .ld-hint, .ld-card .ld-act { display: none; }
+.ld-card.long { padding: 22px 26px; width: 460px; }
+.ld-card.long .ld-what { display: block; color: var(--fg3); font-size: .9em; }
+.ld-card.late .ld-hint { display: block; margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: .9em; }
+.ld-card.late .ld-act { display: flex; justify-content: flex-end; }
+.ld-spin { flex-shrink: 0; animation: ld-spin 1s linear infinite; }
+.ld-card.long .ld-spin { width: 34px; height: 34px; }
+@keyframes ld-spin { to { transform: rotate(360deg); } }
 @keyframes load-in { to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .loading { animation: none; opacity: 1; } .loading .sk { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .loading { animation: none; opacity: 1; } .ld-spin { animation: none; } }
 
 /* 프로그램 틀 — 위 띠(2026-12-14 화면 개편: 왼쪽 메뉴 대신 늘 보이는 위 띠 · 지금 위치) */
 .shell { min-height: 100%; display: flex; flex-direction: column; }
@@ -929,11 +934,36 @@ async function refreshOverview() {
   try { S.ov = await api("/api/overview"); } catch (e) { /* 메뉴 숫자만 못 그린다 */ }
   renderNav();
 }
-function loadingView() {
-  // 불러오는 동안의 흐린 판 — 제목 · 카드 셋 · 큰 판. 읽어 주는 프로그램에는 '불러오는 중'
-  const sk = (c) => el("div", { class: "sk " + c, "aria-hidden": "true" });
-  return el("div", { class: "loading", role: "status" }, el("span", { class: "sr", text: "불러오는 중" }),
-    sk("t"), sk("s"), el("div", { class: "row" }, sk("c"), sk("c"), sk("c")), sk("b"));
+// 화면마다 '무엇을 하는 중인지'(2초가 넘을 때) · 오래 걸릴 때 볼 것(20초가 넘을 때) — 지어낸 단계 대신 실제로 하는 일만
+const LOAD_WHAT = { home: "오늘 할 일 · 수임처 진행 · 일정을 모으고 있습니다", work: "그 수임처의 이번 달 파일 · 전표 검토 · 업로드본을 모으고 있습니다",
+  dapji: "전표 검토 엑셀을 읽고 계정표 · 대행사 조회 결과를 맞추고 있습니다", pg: "대행사 조회 결과와 카드 목록을 모으고 있습니다",
+  intake: "받은자료 폴더를 보고 있습니다", uploads: "업로드본 목록을 모으고 있습니다", clients: "수임처 목록 · 기본 정보를 모으고 있습니다",
+  client: "수임처 정보 · 처리 이력을 모으고 있습니다", accounts: "계정과목표를 읽고 있습니다", settings: "설정 · AI 연결 상태를 읽고 있습니다",
+  trash: "휴지통을 보고 있습니다" };
+const LOAD_HINT = { dapji: "전표 검토 엑셀이 엑셀에서 열려 있으면 닫아 주세요. 건이 아주 많으면 더 걸릴 수 있습니다.",
+  _: "그대로면 홈으로 갔다가 다시 눌러 보세요. 계속 멈춰 있으면 화면을 사진으로 찍어 아드님께 보내 주세요." };
+function loadingView(route, title) {
+  // 불러오는 동안 — 가운데 안내 카드(시안 C). 짧으면 '○○ 여는 중…'만, 2초가 넘으면 하는 일 · 걸린 시간, 20초가 넘으면 볼 것 · 홈으로
+  const t0 = performance.now();
+  const sec = el("span", {});
+  const card = el("section", { class: "ld-card", role: "status", "aria-live": "polite" },
+    el("div", { class: "ld-top" },
+      (() => { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("class", "ld-spin"); svg.setAttribute("width", "22"); svg.setAttribute("height", "22"); svg.setAttribute("viewBox", "0 0 40 40"); svg.setAttribute("aria-hidden", "true");
+        svg.innerHTML = '<circle cx="20" cy="20" r="16" fill="none" stroke="#d3e7e3" stroke-width="5"/><path d="M20 4a16 16 0 0 1 16 16" fill="none" stroke="#0e6a62" stroke-width="5" stroke-linecap="round"/>';
+        return svg; })(),
+      el("div", {}, el("strong", { text: `${title || "화면"} 여는 중…` }),
+        el("div", { class: "ld-what" }, LOAD_WHAT[route] || "불러오고 있습니다", sec))),
+    el("p", { class: "ld-hint", text: LOAD_HINT[route] || LOAD_HINT._ }),
+    el("div", { class: "ld-act" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "홈으로", onclick: () => go("home") })));
+  const box = el("div", { class: "loading" }, card);
+  const tick = setInterval(() => {
+    if (!box.isConnected) { clearInterval(tick); return; }
+    const s = Math.floor((performance.now() - t0) / 1000);
+    if (s >= 2) { card.classList.add("long"); sec.textContent = ` · ${s}초째`; }
+    if (s >= 20 && route !== "home") card.classList.add("late");
+  }, 500);
+  return box;
 }
 async function go(route) {
   if (route === "manage") route = "clients";                      // '관리' = 수임처 탭부터
@@ -949,8 +979,9 @@ async function go(route) {
   v.className = "view" + (route === "dapji" ? " dapji" : route === "home" ? " home" : route === "clients" ? " listv" : "");
   // 불러오는 동안 위쪽 제목은 가는 화면의 이름으로(앞 화면 제목 · 단추가 남아 있지 않게) — 화면이 다 뜨면 그 화면이 다시 그린다
   const name = ROUTES.flatMap(([, items]) => items).find(([k]) => k === route);
+  const title = route === "work" && S.cSel ? S.cSel : route === "dapji" && S.client ? `${S.client} 전표 검토` : name ? name[1] : "";
   if (name) header(route === "work" && S.cSel ? S.cSel : name[1], "불러오는 중…");
-  v.replaceChildren(loadingView());
+  v.replaceChildren(loadingView(route, title));
   try {
     await ({ home: viewHome, work: viewWork, intake: viewIntake, claude: () => { S.toAI = true; return viewSettings(); }, dapji: viewDapji, pg: viewPg, uploads: viewUploads,
       clients: viewClients, client: viewClient, accounts: viewAccounts, settings: viewSettings, trash: viewTrash }[route] || viewHome)();

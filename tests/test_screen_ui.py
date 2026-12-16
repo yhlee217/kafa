@@ -1443,3 +1443,26 @@ def test_ai_settings_live_in_the_settings_tab(screen):
     expect(p.locator("aside.asst")).to_have_count(0)
     _open(screen, "home")
     assert "구독" not in p.locator("aside.asst").inner_text()                  # 업무 비서 칸의 안내 글은 뺐다
+
+
+def test_loading_card_is_short_first_then_explains_when_slow(screen):
+    """화면 전환 로딩(시안 C · 2026-12-16 사용자): 짧으면 '○○ 여는 중…'만, 2초가 넘으면 하는 일 · 걸린 시간, 20초가 넘으면 볼 것 · 홈으로."""
+    p = screen.page
+    _open(screen, "home")
+    p.evaluate("""() => { const real = performance.now.bind(performance); window.__off = 0;
+      performance.now = () => real() + window.__off;
+      const v = document.createElement('div'); v.id = 'ld-test'; document.body.append(v);
+      v.append(loadingView('dapji', '가나상사 전표 검토')); }""")
+    card = p.locator("#ld-test .ld-card")
+    expect(card).to_contain_text("가나상사 전표 검토 여는 중…")
+    assert not card.locator(".ld-what").is_visible() and "long" not in card.get_attribute("class")
+    p.evaluate("window.__off = 3000")
+    expect(card).to_have_class(re.compile(r"\blong\b"))
+    expect(card.locator(".ld-what")).to_contain_text("전표 검토 엑셀을 읽고")
+    expect(card.locator(".ld-what")).to_contain_text("초째")
+    assert not card.get_by_role("button", name="홈으로").is_visible()
+    p.evaluate("window.__off = 21000")
+    expect(card).to_have_class(re.compile(r"\blate\b"))
+    expect(card.locator(".ld-hint")).to_contain_text("엑셀에서 열려 있으면 닫아")
+    expect(card.get_by_role("button", name="홈으로")).to_be_visible()
+    p.evaluate("document.getElementById('ld-test').remove()")
