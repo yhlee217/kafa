@@ -343,6 +343,8 @@ def test_updates_itself_when_idle_and_waits_while_working(screen):
     fake, restarted = _fake_updates(screen)
     p = screen.page
     _open(screen, "home")
+    expect(p.locator('.rail-b[data-rail="u"] .dot')).to_have_count(1)          # 왼쪽 막대 '업데이트'에 파란 점
+    p.locator('.rail-b[data-rail="u"]').click()                                # 누르면 옆 작은 창에 단추
     expect(p.locator(".upd button")).to_contain_text("새 버전 업데이트")
     p.evaluate("S.busy = true; S.lastTick = 0; updateTick()")                # 일하는 중 — 미룬다(단추에만 보임)
     p.wait_for_timeout(500)
@@ -484,7 +486,7 @@ def test_home_todo_list_and_progress_board(screen):
     expect(p.locator("#vh h1")).to_have_text("가나상사 · 전표 검토")
     expect(p.locator(".queue .q")).to_have_count(screen.page.evaluate("visible().length"))
     expect(p.locator(".detail.one #d-acct")).to_be_visible()
-    expect(p.locator("#nav .crumb")).to_contain_text("가나상사")
+    expect(p.locator("#vh .crumb")).to_contain_text("가나상사")
     # 간편결제 건 — 그 자리에서 이 건만의 보낼 글, 글 안에서 화살표는 줄 이동(다른 건으로 넘어가지 않는다)
     p.locator(".queue .q", has_text="네이버파이낸셜").click()
     box = p.locator(".detail.one .ask-in textarea")
@@ -535,11 +537,14 @@ def test_client_work_screen_and_manage_tabs(screen):
     expect(steps.nth(1)).to_have_class(re.compile(r"\bnow\b"))                 # 처리하기 차례
     expect(steps.nth(1)).to_contain_text("다른 수임처는 그대로")
     expect(steps.nth(3).get_by_role("button", name="업로드본 만들기")).to_be_disabled()
-    expect(p.locator("#nav .crumb")).to_contain_text("가나상사")
-    assert "홈" not in p.locator("#nav .crumb").inner_text()                # '홈'은 쓰지 않는다 — 왼쪽 K 단추가 홈
-    assert p.locator("#nav .brand").inner_text().strip() == "K"
-    p.locator("#nav").get_by_role("button", name="관리").click()
+    expect(p.locator("#vh .crumb")).to_contain_text("가나상사")
+    assert "홈" not in p.locator("#vh .crumb").inner_text()                 # 지금 위치에 '홈'은 쓰지 않는다 — 왼쪽 K 단추가 홈
+    assert p.locator("#nav .brand .ic").inner_text().strip() == "K"
+    p.locator("#nav").get_by_role("button", name="관리").click()               # 왼쪽 막대 '관리' → 옆 작은 창의 메뉴
+    expect(p.locator(".rail-pop")).to_be_visible()
+    p.locator(".rail-pop").get_by_role("menuitem", name="수임처").click()
     _settled(screen)
+    expect(p.locator(".rail-pop")).to_have_count(0)
     expect(p.locator("#subnav button[aria-current=page]")).to_have_text("수임처")
     p.locator("#subnav").get_by_role("button", name="설정").click()
     _settled(screen)
@@ -834,6 +839,7 @@ def test_update_state_shows_only_on_the_button(screen):
     screen.ctx.code_version = {"commit": "abc1234", "date": "2026-12-12"}
     _open(screen, "home")
     p = screen.page
+    p.locator('.rail-b[data-rail="u"]').click()
     btn = p.locator(".upd button")
     expect(btn).to_have_text("업데이트 확인")
     btn.click()
@@ -1143,12 +1149,19 @@ def test_trash_lists_deleted_files_and_restores_them(screen):
     p.wait_for_timeout(300)
     assert not (screen.base / "1_받은자료" / "가나상사" / "11월.xlsx").exists()
     assert p.locator("#nav").get_by_role("button", name="휴지통").count() == 0      # 위 띠에는 없다
-    expect(p.locator("#nav").get_by_role("button", name="글자 크기")).to_have_text("")
+    p.locator("#nav").get_by_role("button", name="글자 크기").click()           # 글자 크기 — 옆 작은 창에서 보통 · 크게
+    pop = p.locator(".rail-pop")
+    pop.get_by_role("button", name="보통").click()
+    assert not p.evaluate("document.documentElement.classList.contains('big')")
+    expect(pop.get_by_role("button", name="보통")).to_have_attribute("aria-pressed", "true")
+    pop.get_by_role("button", name="크게").click()
+    assert p.evaluate("document.documentElement.classList.contains('big')")
+    p.keyboard.press("Escape")                                                 # Esc 로 닫는다
+    expect(p.locator(".rail-pop")).to_have_count(0)
     p.locator("#nav").get_by_role("button", name="관리").click()
+    p.locator(".rail-pop").get_by_role("menuitem", name="휴지통").click()
     _settled(screen)
-    p.locator("#subnav").get_by_role("button", name="휴지통").click()
-    _settled(screen)
-    expect(p.locator("#nav .crumb")).to_contain_text("관리")
+    expect(p.locator("#vh .crumb")).to_contain_text("관리")
     expect(p.locator("#vh h1")).to_have_text("휴지통")
     row = p.locator("tbody tr", has_text="11월.xlsx")
     expect(row).to_contain_text("가나상사")
@@ -1244,7 +1257,7 @@ def test_collect_can_be_stopped_from_any_screen(screen, monkeypatch):
     p = screen.page
     sec = p.locator("section.card", has=p.locator("h3", has_text="위하고에서 자동으로 받기"))
     sec.get_by_role("button", name="이 수임처만 받기").click()
-    pill = p.locator("#nav [role=status]")
+    pill = p.locator("#vh [role=status]")
     expect(pill).to_contain_text("위하고 받는 중", timeout=8000)
     _go(screen, "home")
     expect(pill).to_contain_text("위하고 받는 중")
@@ -1373,8 +1386,16 @@ def test_wehago_button_asks_twice_before_closing_a_plain_browser(screen):
     screen.ctx.plain_wehago = (lambda: [] if closed else [(7, "WEHAGO")], lambda hs: closed.extend(hs) or len(hs))
     p = screen.page
     _open(screen, "home")
-    btn = p.locator("#nav").get_by_role("button", name="Wehago")
-    assert "btn-wehago" in btn.get_attribute("class")
+    rail = p.locator('.rail-b[data-rail="w"]')
+    expect(rail).to_contain_text("위하고")
+
+    class Btn:                                                              # 왼쪽 막대 '위하고' → 옆 작은 창의 '위하고 창 열기'
+        def click(self):
+            rail.click()
+            b = p.locator(".rail-pop .btn-wehago")
+            expect(b).to_be_visible()
+            b.click()
+    btn = Btn()
     btn.click()
     expect(p.locator(".veil h2")).to_have_text("위하고가 일반 브라우저로 켜져 있습니다")
     p.locator(".veil").get_by_role("button", name="취소").click()          # 취소하면 아무것도 닫지 않는다
