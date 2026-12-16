@@ -1596,6 +1596,7 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     dlg.get_by_label("귀속월").fill("2026-11")
     dlg.get_by_label("귀속월").dispatch_event("change")
     expect(dlg.locator(".recon-f[data-month='2026-11']")).to_have_count(1)
+    p.wait_for_function("() => document.querySelector('.recon-f').dataset.month === '2026-11' && !window.__reconLoading")
     vals = {"급여자료(그달 합계) 지급총액": "3000000", "급여자료(그달 합계) 국민연금": "135000", "급여자료(그달 합계) 차인지급액": "2865000",
             "4대보험 고지(근로자분) 국민연금": "135000", "통장(급여 이체) 급여 이체 합계": "2,860,000"}
     for label, v in vals.items():

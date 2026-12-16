@@ -3043,6 +3043,7 @@ async function reconDialog(d, after, month) {
   const leave = async () => !dirty || await choose("저장하지 않은 숫자", "이 달에 넣은 숫자를 아직 저장하지 않았습니다. 저장하지 않고 넘어갈까요?", "저장하지 않고 넘어가기");
   async function load() {
     msg.style.display = "none";
+    window.__reconLoading = true;                          // 시험이 다 그렸는지 알아보게
     try {
       const r = await api(`/api/payroll-recon?client=${encodeURIComponent(d.name)}&month=${encodeURIComponent(mIn.value)}`);
       form.replaceChildren(...r.sources.map((src) => el("section", { class: "recon-src" },
@@ -3059,9 +3060,11 @@ async function reconDialog(d, after, month) {
       showResult(r); showMonths(r.months);
       if (!pS.value) { const [a, b] = half(r.month); pS.value = a; pE.value = b; }
     } catch (e) { form.replaceChildren(); for (const k of Object.keys(inputs)) delete inputs[k]; msg.textContent = e.message; msg.style.display = ""; }
+    finally { window.__reconLoading = false; }
   }
   let shownMonth = "";
   async function switchTo(m) {                            // 다른 달로 — 저장하지 않은 숫자가 있으면 먼저 묻는다
+    if (m === shownMonth) { mIn.value = m; return; }       // 이미 보이는 달 — 다시 그리지 않는다(넣고 있던 숫자가 지워지지 않게)
     if (!await leave()) { mIn.value = shownMonth; return; }
     mIn.value = m; for (const k of Object.keys(inputs)) delete inputs[k]; delete form.dataset.month; load();
   }
