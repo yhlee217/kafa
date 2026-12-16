@@ -458,8 +458,9 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .wgrid .ty.chg { border: 1px solid var(--accent); font-weight: 600; }
 /* 합계(오른쪽) · 업종(왼쪽) 말고는 가운데(2026-12-16 사용자) */
 .wgrid td, .wgrid th { text-align: center; }
-.wgrid td.r, .wgrid th.r { text-align: right; }
-.wgrid td.col-ind, .wgrid th.col-ind { text-align: left; }
+.wgrid th, .wgrid th.col-ind { text-align: center !important; }      /* 머리글은 모두 가운데(2026-12-16 사용자: "컬럼은 다 중앙 정렬") */
+.wgrid td.r { text-align: right; }
+.wgrid td.col-ind { text-align: left; }
 .wgrid .pickc { text-align: center; padding-left: 6px !important; }
 .wgrid .reco { justify-content: center; }
 .wgrid .acct, .wgrid .ty { text-align: center; }
