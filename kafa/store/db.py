@@ -501,6 +501,35 @@ class VoucherStore:
             self._conn.execute("UPDATE clients SET client_id=? WHERE client_id=?", (new, old))
         return len(rows)
 
+    def merge_client(self, old: str, new: str) -> int:
+        """같은 수임처가 두 이름으로 갈라진 것을 하나로 — old 의 전표를 new 로 옮기고 키를 new 이름으로 다시 계산한다.
+        new 에 이미 같은 전표(같은 키)가 있으면 old 쪽은 지운다(같은 거래가 두 번 쌓이지 않게). 옮긴 전표 수."""
+        rows = self._conn.execute(
+            "SELECT rowid, 거래일자, 거래처, 사업자번호, 합계, 품명 FROM vouchers WHERE client_id=? ORDER BY rowid",
+            (old,)).fetchall()
+        seen: Counter = Counter()
+        moved = 0
+        with self._conn:
+            for rowid, d, v, b, t, n in rows:
+                base = "|".join([new, d or "", v or "", b or "", t or "", n or ""])
+                occ = seen[base]
+                seen[base] += 1
+                key = hash_id(base + (f"|#{occ}" if occ else ""), salt="voucher", length=20)
+                have = self._conn.execute("SELECT rowid, skipped, 확정출처 FROM vouchers WHERE voucher_key=?", (key,)).fetchone()
+                if have:
+                    mine = self._conn.execute("SELECT skipped, 확정출처 FROM vouchers WHERE rowid=?", (rowid,)).fetchone()
+                    # 같은 거래 — 더 나은 쪽을 남긴다: 담당자가 정한 행 > 그 밖, 정상 행 > 스킵 행(2026-12-16 검토)
+                    better = ((mine[1] in FATHER_SOURCES) - (have[2] in FATHER_SOURCES)) or ((not mine[0]) - (not have[1]))
+                    if better > 0:
+                        self._conn.execute("DELETE FROM vouchers WHERE rowid=?", (have[0],))
+                    else:
+                        self._conn.execute("DELETE FROM vouchers WHERE rowid=?", (rowid,))
+                        continue
+                self._conn.execute("UPDATE vouchers SET voucher_key=?, client_id=? WHERE rowid=?", (key, new, rowid))
+                moved += 1
+            self._conn.execute("DELETE FROM clients WHERE client_id=?", (old,))
+        return moved
+
     def client_summary(self, client_id: str) -> dict:
         """수임처 한 곳의 처리 이력 요약(수치 · 기간만) — 프로그램 수임처 상세 화면."""
         row = self._conn.execute(

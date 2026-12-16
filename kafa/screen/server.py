@@ -381,7 +381,8 @@ def _get_routes(ctx: Ctx, query: dict):
     q = {k: v[0] for k, v in query.items()}
     return {"/api/state": lambda: sheet_state(ctx),
             "/api/overview": lambda: a.overview(ctx),
-            "/api/clients": lambda: {"clients": a.clients_overview(ctx), "undo": a.import_undo_state()},
+            "/api/clients": lambda: (lambda rows: {"clients": rows, "undo": a.import_undo_state(),
+                                                   "duplicates": a.duplicate_clients(ctx, rows)})(a.clients_overview(ctx)),
             "/api/wehago-clients-script": lambda: a.wehago_clients_script(ctx),
             "/api/files": lambda: {"files": a.waiting_files(ctx, q.get("client", ""))},
             "/api/claude": lambda: a.claude_state(ctx),
@@ -423,6 +424,7 @@ def _post_routes(ctx: Ctx, body: dict):
                                                                          include_closed=bool(body.get("include_closed"))),
              "/api/discard-sheet": lambda: a.discard_sheet(ctx),
              "/api/client-rename": lambda: a.rename_client(ctx, body.get("client", ""), body.get("new", "")),
+             "/api/client-merge": lambda: a.merge_clients(ctx, body.get("drop", ""), body.get("keep", "")),
              "/api/claude-auto": lambda: run_prepare(ctx, auto=True),
              "/api/update-apply": lambda: a.update_apply(ctx)}
     light = {"/api/folder": lambda: a.add_client_folder(ctx, body.get("client", "")),
@@ -488,6 +490,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/assistant-confirm": lambda: asst.confirm(ctx, body.get("id", ""), body.get("ok", True) is not False),
              "/api/assistant-reset": lambda: asst.reset(ctx),
              "/api/assistant-login": lambda: asst.login(ctx),
+             "/api/assistant-check": lambda: asst.check(ctx),
              "/api/schedule-add-event": lambda: asst.add_event(ctx, body.get("fields") or {}),
              "/api/schedule-add-run": lambda: asst.add_run(ctx, body.get("fields") or {}),
              "/api/schedule-remove": lambda: asst.remove(ctx, body.get("kind", ""), body.get("id", "")),

@@ -57,6 +57,19 @@ def state(ctx) -> dict:
             "turns": conv.turns[-40:]}
 
 
+def check(ctx) -> dict:
+    """업무 비서 점검 — 질문에 답하는 중이면 하지 않는다(같은 작업 폴더를 써서 그 질문의 제안을 지울 수 있다 — 2026-12-16 검토)."""
+    from kafa.assistant import AssistantError, diagnose
+    conv = _conv(ctx)
+    if not conv.lock.acquire(blocking=False):
+        raise AssistantError("업무 비서가 질문에 답하는 중입니다 — 답이 온 뒤 '점검'을 눌러 주세요.")
+    try:
+        steps = diagnose(ctx)
+    finally:
+        conv.lock.release()
+    return {"ok": all(x["ok"] for x in steps) and len(steps) == 5, "steps": steps}
+
+
 def login(ctx) -> dict:
     from kafa.assistant import settings, start_login
     start_login(settings(ctx.config_dir))

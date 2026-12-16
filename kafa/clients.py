@@ -97,6 +97,33 @@ def write_template(path, clients=None) -> Path:
     return out
 
 
+# 이름 앞의 코드 표시 — '[(109)] 갈비왕' · '[109] 갈비왕' · '(109) 갈비왕' · '【A01】 갈비왕'(위하고 · 다른 프로그램이 붙인 수임처 코드).
+# 같은 수임처를 이 표시 때문에 둘로 알지 않게 맞출 때는 떼고 본다(2026-12-16 사용자).
+_CODE_PREFIX = re.compile(r"^\s*(?:\[[^\]]*\]|【[^】]*】|\(\s*[0-9A-Za-z\-]+\s*\))\s*")
+
+
+def strip_code_prefix(name) -> str:
+    """이름 앞의 코드 표시를 뗀 이름(떼고 나면 비면 그대로)."""
+    s = " ".join(str(name or "").split())
+    while True:
+        t = _CODE_PREFIX.sub("", s, count=1)
+        if t == s or not t.strip():
+            return s
+        s = t
+
+
+def prefix_key(name) -> str:
+    """앞 코드 표시 · 띄어쓰기만 뗀 열쇠 — 법인 표기('(주)')는 남긴다(개인 '갈비왕' 과 법인 '(주)갈비왕' 은 다른 사업자일 수 있다).
+    합치기 · 조사표 맞추기는 이것으로(사업자번호를 모를 때 잘못 합치지 않게)."""
+    return re.sub(r"\s+", "", strip_code_prefix(name)).lower()
+
+
+def name_key(name) -> str:
+    """같은 수임처인지 볼 때의 열쇠 — 앞 코드 표시 · 법인 표기 · 띄어쓰기를 떼고 소문자로."""
+    from kafa.security import name_core
+    return name_core(strip_code_prefix(name)).lower()
+
+
 def _norm(v) -> str:
     return "" if v is None else str(v).strip()
 

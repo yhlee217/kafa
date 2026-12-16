@@ -665,9 +665,15 @@ def test_client_detail_and_pg_screen_register_cards(screen):
     expect(p.locator(".veil h2")).to_have_text("사업용 카드 — 다온인쇄")
     p.locator(".veil").get_by_role("button", name="닫기").click()
     p.locator("#vh").get_by_role("button", name="카드 등록").click()          # 수임처를 골라 등록
-    expect(p.locator(".veil").get_by_label("수임처")).to_have_value("다온인쇄")
-    p.locator(".veil").get_by_label("수임처").select_option("가나상사")
-    expect(p.locator(".veil")).to_contain_text("9410-****-****-1111")
+    veil = p.locator(".veil")                                                # 수임처는 표에서 고른다(찾기 칸으로 거르기)
+    expect(veil.locator(".mgrid tr.on")).to_contain_text("다온인쇄")
+    veil.get_by_label("수임처 찾기").fill("가나")
+    expect(veil.locator(".mgrid").first.locator("tbody tr")).to_have_count(1)
+    veil.locator(".mgrid tbody tr", has_text="가나상사").click()
+    expect(veil.locator("h2")).to_have_text("사업용 카드 — 가나상사")
+    expect(veil).to_contain_text("9410-****-****-1111")
+    veil.get_by_label("카드 찾기 — 번호 끝자리 · 카드 이름").fill("2222")    # 카드 목록도 찾기
+    expect(veil).to_contain_text("찾는 것이 없습니다")
     p.locator(".veil").get_by_role("button", name="닫기").click()
     assert not screen.errors, screen.errors
 
@@ -990,7 +996,9 @@ def test_confirmed_rows_open_in_their_own_list(screen):
     expect(p.locator(".veil")).to_contain_text("위하고에서 전표확정한 2건")
     expect(p.locator(".veil")).to_contain_text("확정가게")
     expect(p.locator(".veil")).to_contain_text("(판)소모품비")
-    assert p.locator(".veil input").count() == 0                         # 읽기 전용
+    assert p.locator(".veil tbody input").count() == 0                   # 읽기 전용(위의 찾기 칸만)
+    p.locator(".veil").get_by_label("찾기 — 거래처 · 계정 · 업종").fill("확정가게")   # 표 + 찾기(2026-12-16)
+    expect(p.locator(".veil .mgrid tbody tr")).to_have_count(1)
     p.locator(".veil").get_by_role("button", name="닫기").click()
     expect(p.locator("tbody")).not_to_contain_text("확정가게")
 
@@ -1380,3 +1388,43 @@ def test_wehago_button_asks_twice_before_closing_a_plain_browser(screen):
     btn.click()                                                            # 이미 떠 있으면 앞으로만
     expect(p.locator("#banner-wrap")).to_contain_text("켜져 있는 위하고 창을 앞으로")
     screen.ctx.wehago.close()
+
+
+def test_clients_with_a_code_prefix_offer_merge(screen):
+    """'[(109)] 갈비왕' 과 '갈비왕' — 수임처 관리 위에 같은 수임처로 보인다고 알리고 '합치기'로 하나로(2026-12-16 사용자)."""
+    from kafa import client_info as ci
+    from kafa.screen import actions as a
+    a.client_save(screen.ctx, "갈비왕", {}, new=True)
+    a.client_save(screen.ctx, "[(109)] 갈비왕", {}, new=True)
+    ci.save("[(109)] 갈비왕", {"bizno": "111-11-11119"})
+    p = screen.page
+    _open(screen, "clients")
+    box = p.locator(".warnbox", has_text="같은 수임처로 보이는 이름 1쌍")
+    expect(box).to_contain_text("[(109)] 갈비왕 → 갈비왕")
+    box.get_by_role("button", name="합치기").click()
+    p.locator(".veil").get_by_role("button", name="합치기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("'[(109)] 갈비왕'을(를) '갈비왕'(으)로 합쳤습니다")
+    expect(p.locator(".warnbox", has_text="같은 수임처로 보이는")).to_have_count(0)
+    expect(p.locator("tbody tr", has_text="갈비왕")).to_contain_text("111-11-11119")
+
+
+def test_assistant_panel_width_can_be_changed_and_is_remembered(screen):
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    w0 = panel.evaluate("e => e.offsetWidth")
+    grip = panel.get_by_role("separator", name="업무 비서 너비 — 끌거나 ←/→")
+    box = grip.bounding_box()
+    p.mouse.move(box["x"] + 3, box["y"] + box["height"] / 2)
+    p.mouse.down()
+    p.mouse.move(box["x"] - 120, box["y"] + box["height"] / 2, steps=5)          # 왼쪽으로 끌면 넓어진다
+    p.mouse.up()
+    w1 = panel.evaluate("e => e.offsetWidth")
+    assert w1 >= w0 + 100
+    grip.focus()
+    p.keyboard.press("ArrowRight")                                               # 글쇠로도(→ 좁게)
+    assert panel.evaluate("e => e.offsetWidth") == w1 - 30
+    _open(screen, "home")                                                        # 다시 열어도 그 너비
+    assert p.locator("aside.asst").evaluate("e => e.offsetWidth") == w1 - 30
+    p.locator("aside.asst .asst-grip").dblclick()                               # 두 번 누르면 처음 너비
+    assert p.locator("aside.asst").evaluate("e => e.offsetWidth") == 350

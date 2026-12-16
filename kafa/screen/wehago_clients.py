@@ -113,7 +113,9 @@ _CORP = re.compile(r"\(주\)|㈜|주식회사|\(유\)|유한회사|\(합\)|합�
 
 
 def norm_name(name: str) -> str:
-    return _CORP.sub("", str(name or "")).lower()
+    """맞출 때의 이름 — 앞의 코드 표시('[(109)] 갈비왕')와 법인 표기를 떼고(kafa.clients.name_key 와 같은 기준)."""
+    from kafa.clients import strip_code_prefix
+    return _CORP.sub("", strip_code_prefix(name)).lower()
 
 
 def _digits(v) -> str:
@@ -160,6 +162,7 @@ class Entry:
     warnings: list = field(default_factory=list)
     shaky: set = field(default_factory=set)    # 형식이 이상한 칸 — kafa 에 값이 있으면 덮어쓰지 않는다
     links: dict = field(default_factory=dict)  # 위하고 자동전표처리 바로가기 번호(cno · code …)
+    raw_name: str = ""             # 위하고 목록의 이름 그대로(앞 코드 표시 포함) — 뗀 이름이 겹치면 이것을 쓴다
 
     @property
     def closed(self) -> bool:
@@ -231,7 +234,9 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None, re
         rdata = {str(k): " ".join(str(v or "").split()) for k, v in (rec.get("data") or {}).items()}
         name = next((raw[k] for k in name_labels if raw.get(k)), "") or " ".join(str(rec.get("name") or "").split()) \
             or _name_from_item(rec.get("item", ""))
-        name = name.strip()[:60]
+        from kafa.clients import strip_code_prefix
+        raw_name = name.strip()[:60]
+        name = strip_code_prefix(raw_name)[:60]               # '[(109)] 갈비왕' → '갈비왕'(새 수임처로 더할 때도 이 이름)
         if not name:
             p.unnamed += 1
             continue
@@ -289,7 +294,7 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None, re
         kind = next((kind_values.get(_clean(raw[k]), "") for k in kind_labels if raw.get(k)), "") \
             or kind_values.get(_clean(rdata.get("__kind", "")), "")
         ent = Entry(wehago_name=name, fields=values, kind=kind, warnings=warnings, shaky=shaky,
-                    links={k: rdata[k] for k in dlink if rdata.get(k)})
+                    links={k: rdata[k] for k in dlink if rdata.get(k)}, raw_name=raw_name)
         b = _digits(values.get("bizno"))
         if len(b) == 10 and b in by_bizno:
             ent.match, ent.how = by_bizno[b], "사업자번호"
@@ -312,6 +317,15 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None, re
         for k in values:
             p.filled[LABEL[k]] = p.filled.get(LABEL[k], 0) + 1
         p.entries.append(ent)
+    # 새로 더할 이름이 kafa 의 다른 수임처(사업자번호가 달라 맞추지 않은 곳)나 다른 새 수임처와 같아지면 — 위하고 이름 그대로
+    # (앞 코드 표시를 떼서 서로 다른 두 사업자가 한 이름이 되지 않게 — 2026-12-16 검토)
+    used = {n for n in known}
+    counts: dict[str, int] = {}
+    for e in p.new:
+        counts[e.wehago_name] = counts.get(e.wehago_name, 0) + 1
+    for e in p.new:
+        if e.raw_name and e.raw_name != e.wehago_name and (e.wehago_name in used or counts[e.wehago_name] > 1):
+            e.wehago_name = e.raw_name
     return p
 
 
