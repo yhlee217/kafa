@@ -183,9 +183,12 @@ def test_finish_makes_upload_and_learns(base):
     prepare(base)
     _set(base, "가나다인쇄소", **{"확정 계정": "도서인쇄비"})        # 이름 일부도 받는다
     _set(base, "라마바약국", **{"올리지 않음": "예"})
+    out = base / "4_업로드본" / "고객A" / "2026-03"
+    out.mkdir(parents=True)
+    (out / "3월_upload.xls").write_bytes(b"old")                         # 이름을 바꾸기 전에 만든 것
     rep = finish(base)
     assert rep.result.ok and rep.answered == 1 and rep.excluded == 1
-    out = base / "4_업로드본" / "고객A" / "2026-03"
+    assert not (out / "3월_upload.xls").exists()                         # 새것으로 바뀐다(둘이 남지 않게)
     assert (out / "고객A_3월_upload.xls").exists() and (out / "고객A_3월_upload_review.txt").exists()   # 이름 앞에 수임처
     assert rep.result.outcomes[0].written == 2 and rep.result.outcomes[0].skipped == 1
     assert rep.archived and rep.archived.exists() and not (base / "3_전표검토" / "전표검토.xlsx").exists()

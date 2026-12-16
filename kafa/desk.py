@@ -903,6 +903,8 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                 dest.mkdir(parents=True, exist_ok=True)
                 # 업로드본 이름 앞에 수임처 — 위하고 올리기 창에서 파일 이름만 보여도 어느 수임처 것인지(2026-12-16 사용성 점검 6차)
                 name = f.name if f.name.startswith(o.client + "_") else f"{o.client}_{f.name}"
+                if name != f.name and (dest / f.name).is_file():
+                    (dest / f.name).unlink()      # 이름을 바꾸기 전에 만든 같은 업로드본 — 예전처럼 새것으로 바뀐다(둘이 남지 않게)
                 shutil.copy2(f, dest / name)
                 rep.copied.append(dest / name)
     if rep.result.ok:
