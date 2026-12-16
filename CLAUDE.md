@@ -88,7 +88,7 @@ kafa/
   office.py           사무실 이름(보내는 사람) — ~/.kafa/office.yaml(레포 밖). 수임처에 보내는 글 · 자료요청서에만 쓴다
   progress.py         홈의 수임처 진행표(그 달 단계 · '위하고 올림' 표시 _내부/progress.json) · 다가오는 신고(config/calendar.yaml)
   run_cli.py          kafa-run — 수집→속성→처리를 한 명령으로(설정은 ~/.kafa/run.json)
-  desk.py, desk_cli.py  아버님 PC(Windows)용 kafa-desk — 처리하기(엑셀 전표 검토·클로드 질문 파일) /
+  desk.py, desk_cli.py  아버님 PC(Windows)용 kafa-desk — 처리하기(엑셀 전표 검토·AI 질문 파일 2_AI/) /
                       업로드본 만들기(전표 검토 → 업로드본, 답은 처리 이력으로 학습). 쓰는 법 docs/desk.md
                       화면이 '확정' 누른 건(reviewed)을 보내면 손대지 않은 추천은 '추천그대로'(이력 '추천'), 비운 칸은 '담당자비움'(재추천 없음)
   update.py           자동 업데이트(CD) — CI 가 테스트 통과 커밋을 stable 로 올리면, 프로그램이 켜질 때 받아 적용(앞으로 감기 ·
@@ -99,7 +99,7 @@ kafa/
                       바탕화면 아이콘은 kafa-desk setup 이 만든다(아이콘 kafa/screen/kafa.ico ← tools/make_icon.py)
   screen/             프로그램 화면(표준 http.server, 127.0.0.1 전용). 2026-12-14 개편: 위 띠(지금 위치 · 글자 크기 · 휴지통 · 관리 · 위하고 열기) ·
                       홈(먼저 할 것 · 한꺼번에 할 일 · 수임처 보드 — 카드마다 다음 할 일) · 수임처 작업(그 달 4칸) · 전표 검토(수임처 안에서 한 건씩 /
-                      표로 보기, 간편결제 건은 그 자리에서 수임처에 묻기) · 관리 탭(수임처 · 계정과목 · 클로드 · 설정) · 자료 넣기 · 대행사 조회 · 업로드본(actions.py).
+                      표로 보기, 간편결제 건은 그 자리에서 수임처에 묻기) · 관리 탭(수임처 · 계정과목 · AI · 설정 — 화면에는 '클로드' 대신 'AI', 폴더 2_AI) · 자료 넣기 · 대행사 조회 · 업로드본(actions.py).
                       처리하기 · 업로드본 만들기는 수임처 하나씩도(desk.prepare/finish clients — 다른 수임처 행은 전표 검토에 그대로). 전표 검토 저장소는 그 엑셀(3_전표검토/전표검토.xlsx) 그대로 — 옛 이름 3_답지 는 켜질 때 옮긴다. 글꼴 Pretendard(OFL)는 screen/fonts 에 함께
   lookup/             대행사 건 원본 결제내역 되찾기(의뢰서·이용내역 파싱·로컬 대조·수임처 자료요청서)
                       + CLI(kafa-lookup) — 프롬프트는 docs/cowork_lookup.md

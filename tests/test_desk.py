@@ -268,7 +268,7 @@ def test_cli_prepare_and_finish(base, capsys):
     from kafa.desk_cli import main
     assert main(["prepare", "--base", str(base)]) == 0
     said = capsys.readouterr().out
-    assert "확인할 건 2건" in said and "클로드에게 물을 것이 2가지" in said
+    assert "확인할 건 2건" in said and "AI에게 물을 것이 2가지" in said
     _set(base, "가나다인쇄소", **{"확정 계정": "(판)도서인쇄비"})
     assert main(["finish", "--base", str(base)]) == 0
     assert "업로드본" in capsys.readouterr().out
@@ -446,3 +446,17 @@ def test_sheet_date_cells_come_back_as_text():
     assert _day(_dt.datetime(2026, 3, 5)) == "2026-03-05"
     assert _day(46086.0) == "2026-03-05"                                    # 옛 .xls 날짜 일련번호
     assert _day("2026-03-05") == "2026-03-05"
+
+
+def test_old_claude_folder_moves_to_the_ai_folder(tmp_path):
+    """화면의 '클로드' 표시를 AI 로(2026-12-16) — 옛 폴더 2_클로드 의 답 · 반영된 답은 2_AI 로 옮기고, 옛 질문 파일은 버린다."""
+    b = tmp_path / "kafa"
+    old = b / "2_클로드"
+    (old / "_반영됨").mkdir(parents=True)
+    (old / "클로드에게_보낼_질문.json").write_text("{}", encoding="utf-8")
+    (old / "클로드_답_1.txt").write_text("답", encoding="utf-8")
+    (old / "_반영됨" / "옛답.json").write_text("{}", encoding="utf-8")
+    p = Paths(b).ensure()
+    assert p.claude.name == CLAUDE == "2_AI" and not old.exists()
+    assert (p.claude / "클로드_답_1.txt").exists() and (p.claude / "_반영됨" / "옛답.json").exists()
+    assert not (p.claude / "클로드에게_보낼_질문.json").exists()

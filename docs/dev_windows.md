@@ -152,7 +152,7 @@ py -3.12 -m venv .venv            (이미 있으면 그대로 쓴다)
 - C:\dev\kafa-demo 가 있으면 지운다(가짜 자료뿐이다). 그 밖의 폴더는 지우지 않는다.
 - .venv\Scripts\python tools\make_demo.py C:\dev\kafa-demo        → "가짜 자료 8건"
 - .venv\Scripts\python -m kafa.desk_cli setup --base C:\dev\kafa-demo
-  → 폴더(1_받은자료·2_클로드·3_전표검토·4_업로드본·_내부)가 있고, .bat 파일은 하나도 없어야 한다.
+  → 폴더(1_받은자료·2_AI·3_전표검토·4_업로드본·_내부)가 있고, .bat 파일은 하나도 없어야 한다.
 
 ## 6. 프로그램의 일(API) — 창에서 누르는 것과 같은 요청
 - 화면 서버를 백그라운드로 띄운다:
