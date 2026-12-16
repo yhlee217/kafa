@@ -735,13 +735,13 @@ async function putFile(client, f) {
     if (!(await askDuplicate(f.name, r.duplicate))) return false;
     r = await api("/api/upload", { client, filename: f.name, data, force: true });
   }
-  monthNote(client, f.name, r.months);
+  monthNote(client, f.name, r.months, r.current);
   return true;
 }
 function takeMonthNotes() { const n = S.monthNotes || []; S.monthNotes = []; return n.length ? ["다른 달 거래가 든 파일:"].concat(n) : []; }
-function monthNote(client, name, months) {
+function monthNote(client, name, months, current) {
   // 넣은 파일의 거래 달이 지금 보는 달과 다르면 알린다 — 그 파일은 거래 달로 세고 처리한다(2026-12-16 사용성 점검)
-  const want = S.progPeriod || (S.prog && S.prog.current) || "";
+  const want = S.progPeriod || current || (S.prog && S.prog.current) || "";
   const ms = Object.keys(months || {}).sort();
   if (!want || !ms.length || (ms.length === 1 && ms[0] === want)) return;
   const other = ms.filter((m) => m !== want);
@@ -1875,7 +1875,7 @@ async function viewWork() {
   const ups = d.uploads.filter((u) => !period || u.period === period);
   // 넣은 파일은 거래 달로 — 그 달 · 아직 처리하지 않은 것만(H6: 지난달 파일이 새 달 '아직 처리하지 않았습니다'로 보였다)
   const thisMonth = period || (prog && prog.current) || "";
-  const pfiles = d.files.filter((f) => !f.processed && (f.month || (prog && prog.current) || "") === thisMonth);
+  const pfiles = d.files.filter((f) => !f.processed && (f.period || f.month || (prog && prog.current) || "") === thisMonth);
   const has = { files: pfiles.length > 0, rows: rows > 0, ups: ups.length > 0, marked: !!(me && me.marked) };
   const processed = !!(me && me.processed) || S.noReview === d.name;   // 처리했는데 검토할 건이 없던 곳
   // 처리하기는 받은 파일을 그대로 둔다(업로드본을 만들 때 옮긴다) — 전표 검토에 행이 있으면 처리한 것
@@ -1895,8 +1895,9 @@ async function viewWork() {
     try { if (await putPersonalCard(d.name, f)) { refreshOverview(); refresh(); } } catch (err) { banner("bad", err.message); } } });
   async function upload(files) {
     let ok = 0; let skip = 0; const bad = [];
+    S.monthNotes = [];                                   // 이번에 넣은 파일 것만
     for (const f of files) { try { if (await putFile(d.name, f)) ok++; else skip++; } catch (e) { bad.push(`${f.name}: ${e.message}`); } }
-    if (bad.length) banner("bad", `${bad.length}개를 넣지 못했습니다.`, bad);
+    if (bad.length) banner("bad", `${bad.length}개를 넣지 못했습니다.`, bad.concat(takeMonthNotes()));
     else if (ok) banner("info", `파일 ${ok}개를 넣었습니다. 다 넣었으면 '처리하기'를 누르세요.`, (skip ? [`겹치는 파일 ${skip}개는 넣지 않았습니다.`] : []).concat(takeMonthNotes()));
     else if (skip) banner("info", `겹치는 파일 ${skip}개는 넣지 않았습니다.`);
     refreshOverview(); refresh();
@@ -1905,8 +1906,8 @@ async function viewWork() {
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.style.borderColor = "var(--accent)"; });
   drop.addEventListener("dragleave", () => { drop.style.borderColor = ""; });
   drop.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); drop.style.borderColor = ""; upload([...e.dataTransfer.files]); });
-  const fileRows = d.files.filter((f) => (f.month || (prog && prog.current) || "") === thisMonth).map((f) => el("div", { class: "filerow" },
-    el("span", { text: `${f.name} · ${f.mtime}` + (f.processed ? " · 처리함" : "") }),
+  const fileRows = d.files.filter((f) => (f.period || f.month || (prog && prog.current) || "") === thisMonth).map((f) => el("div", { class: "filerow" },
+    el("span", { text: `${f.name} · ${f.mtime}` + (f.month && f.month !== thisMonth ? ` · ${ym(f.month)} 거래` : "") + (f.processed ? " · 처리함" : "") }),
     small("지우기", async () => {
       if (!await askOk("파일 삭제", `${d.name} — '${f.name}' 파일을 삭제합니다.`, "삭제")) return;
       try { await api("/api/remove-file", { client: d.name, filename: f.name }); refreshOverview(); refresh(); } catch (e) { banner("bad", e.message); } }, true)));
@@ -2104,6 +2105,7 @@ async function viewIntake() {
   async function upload(c, files, status) {
     if (!files.length) return;
     let ok = 0; let skip = 0; const bad = [];
+    S.monthNotes = [];                                   // 이번에 넣은 파일 것만
     for (const f of files) {
       status.textContent = `넣는 중… ${ok + 1}/${files.length}`;
       try { if (await putFile(c.name, f)) ok++; else skip++; }
@@ -2112,7 +2114,7 @@ async function viewIntake() {
     c.waiting += ok;
     status.className = c.waiting ? "badge b-ok" : "badge b-mute";
     status.textContent = c.waiting ? `${c.waiting}개` : "없음";
-    if (bad.length) banner("bad", `${c.name}: ${bad.length}개를 넣지 못했습니다.`, bad);
+    if (bad.length) banner("bad", `${c.name}: ${bad.length}개를 넣지 못했습니다.`, bad.concat(takeMonthNotes()));
     else if (ok) banner("info", `${c.name}에 파일 ${ok}개를 넣었습니다. 다 넣었으면 '처리하기'를 누르세요.`, (skip ? [`겹치는 파일 ${skip}개는 넣지 않았습니다.`] : []).concat(takeMonthNotes()));
     else if (skip) banner("info", `겹치는 파일 ${skip}개는 넣지 않았습니다.`);
     refreshOverview();
@@ -2976,10 +2978,11 @@ async function viewClient() {
   const pickFile = el("input", { type: "file", accept: ".xlsx,.xls", multiple: true, style: "display:none", onchange: (e) => upload([...e.target.files]) });
   async function upload(files) {
     let ok = 0; let skip = 0; const bad = [];
+    S.monthNotes = [];                                   // 이번에 넣은 파일 것만
     for (const f of files) {
       try { if (await putFile(d.name, f)) ok++; else skip++; } catch (e) { bad.push(`${f.name}: ${e.message}`); }
     }
-    if (bad.length) banner("bad", `${bad.length}개를 넣지 못했습니다.`, bad);
+    if (bad.length) banner("bad", `${bad.length}개를 넣지 못했습니다.`, bad.concat(takeMonthNotes()));
     else if (ok) banner("info", `파일 ${ok}개를 넣었습니다. 다 넣었으면 '처리하기'를 누르세요.`, (skip ? [`겹치는 파일 ${skip}개는 넣지 않았습니다.`] : []).concat(takeMonthNotes()));
     else if (skip) banner("info", `겹치는 파일 ${skip}개는 넣지 않았습니다.`);
     refreshOverview(); refresh();
@@ -3282,12 +3285,13 @@ function addAccountDialog(d, after) {
   const nm = el("input", { type: "text", class: "big-in", placeholder: "예: 촬영비", "aria-label": "계정 이름" });
   const cd = el("input", { type: "text", class: "big-in", inputmode: "numeric", placeholder: "예: 810", "aria-label": "계정 코드", style: "width:120px" });
   const msg = el("p", { class: "warnbox", role: "alert", style: "display:none" });
-  let force = false;
+  let force = false, warnedAt = 0;
   const save = async () => {
+    if (force && Date.now() - warnedAt < 900) return;     // 경고를 띄운 바로 뒤(Enter 두 번 · 길게 누름)는 무시 — 읽고 다시 눌러야
     try {
       const r = await api("/api/client-accounts-add", { client: d.name, name: nm.value, code: cd.value, force });
       if (r.exists) {                                    // 이미 있는 코드 — 그 수임처에서 바꿔 쓰는 게 맞는지 한 번 더(H7)
-        force = true;
+        force = true; warnedAt = Date.now();
         msg.textContent = `${r.exists.code} 은(는) 이미 '${r.exists.name}' 입니다. 이 수임처에서 이 코드를 '${nm.value.trim()}'(으)로 바꿔 쓰면 '${r.exists.name}'은(는) 이 수임처에서 고를 수 없게 됩니다. 맞으면 '추가'를 한 번 더 누르세요.`;
         msg.style.display = "";
         return;
