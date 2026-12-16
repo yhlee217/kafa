@@ -23,7 +23,7 @@ def state(ctx) -> dict:
     """칸에 그릴 것 — 다가오는 일정 · 신고 기한 · 예약(한 목록), 기다리는 예약, 대화."""
     from kafa import progress as pg
     from kafa import schedule
-    from kafa.assistant import AssistantError, find_cli, settings
+    from kafa.assistant import AssistantError, find_cli, login_status, settings
     now = datetime.now()
     today = now.date()
     view = schedule.view(_internal(ctx), now, days=45)
@@ -42,16 +42,25 @@ def state(ctx) -> dict:
              "pending": r.get("pending", "")} for r in view["runs"]]
     cfg = settings(ctx.config_dir)
     conv = _conv(ctx)
-    ready, why = True, ""
+    ready, why, need_login = True, "", False
     if getattr(ctx, "assistant_runner", None) is None:
         try:
             find_cli(cfg)
+            if not login_status(cfg):
+                ready, need_login = False, True
+                why = "Claude 에 로그인하면 물어볼 수 있습니다 — 아래 'Claude 로그인'을 누르고 열리는 브라우저에서 로그인하세요."
         except AssistantError as e:
             ready, why = False, str(e)
-    return {"enabled": cfg["enabled"], "ready": ready, "why": why,
+    return {"enabled": cfg["enabled"], "ready": ready, "why": why, "need_login": need_login,
             "web": cfg["web"], "items": items, "runs": runs,
             "pending": [r for r in runs if r["pending"] and r["enabled"]],
             "turns": conv.turns[-40:]}
+
+
+def login(ctx) -> dict:
+    from kafa.assistant import settings, start_login
+    start_login(settings(ctx.config_dir))
+    return {"ok": True}
 
 
 def ask(ctx, text: str) -> dict:
