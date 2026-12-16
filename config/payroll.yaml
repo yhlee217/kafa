@@ -1,0 +1,85 @@
+# 급여 — 사원별 급여 계정표 · 급여 맞추기(kafa/payroll/). 계획: docs/proposals/급여_일반전표_자동화_계획.md
+# 확인된 것만 넣는다. 미확인(대변 계정 · 전표 일자 · 구분 값)은 아직 쓰지 않는다 — 전표 파일은 0단계 확인 뒤.
+
+# 사원 계정을 고를 때 먼저 보여 줄 계정 — 그 수임처 계정표(기본표 + 수임처 표)에서 이름에 이 말이 든 것.
+# 사람마다 판관(8xx) · 제조(5xx) · 도급/공사(6xx) 계정이 다르다(2026-12-14 통화). 목록에 없는 계정도 코드로 고를 수 있다.
+salary_account_words: [급여, 임금, 잡급, 상여]
+
+# 급여 맞추기 — 수임처마다 그달(귀속월) 합계를 네 곳에서 넣고 서로 맞춰 본다.
+# 금액은 사람별이 아니라 그 수임처 합계만(사원 이름 · 개인 급여는 두지 않는다).
+sources:
+  payroll:
+    label: 급여자료(그달 합계)
+    hint: 위하고 급여 › 급여자료입력의 합계 줄
+    items:
+      gross: 지급총액
+      pension: 국민연금
+      health: 건강보험
+      care: 장기요양보험
+      employ: 고용보험
+      income_tax: 소득세
+      local_tax: 지방소득세
+      other: 기타 공제
+      net: 차인지급액
+  notice:
+    label: 4대보험 고지(근로자분)
+    hint: 고지서 · 위하고 4대보험 고지내역의 근로자 부담분
+    items:
+      pension: 국민연금
+      health: 건강보험
+      care: 장기요양보험
+      employ: 고용보험
+  withholding:
+    label: 원천세 신고(근로소득)
+    hint: 원천징수이행상황신고서 근로소득 — 매월 신고하는 곳만. 반기 납부는 아래 '기간 합계'에 기간 값으로
+    items:
+      income_tax: 소득세
+      local_tax: 지방소득세
+  bank:
+    label: 통장(급여 이체)
+    hint: 그달 급여로 이체한 금액 합계
+    items:
+      net: 급여 이체 합계
+
+# 기간 값으로 넣을 수 있는 출처 — 반기에 한 번 신고하는 원천세는 그 신고 금액을 기간(예: 2026-07~2026-12)에 넣는다.
+# 달 칸에 넣으면 그달 급여 공제와 비교돼 늘 '차이'로 보인다.
+period_sources: [withholding]
+
+# 맞춰 볼 것 — left = right(둘 다 있어야 맞춰 본다, 하나라도 비면 '자료 기다림').
+# 4대보험 고지와 급여 공제는 같은 귀속월끼리 맞춘다 — 한 달 차이가 나는 곳이 있는지는 담당자 확인 전(미확인).
+checks:
+  - key: net_calc
+    label: 급여 검산 — 지급총액 − 공제 = 차인지급액
+    left: {payroll: [gross], minus: {payroll: [pension, health, care, employ, income_tax, local_tax, other]}}
+    right: {payroll: [net]}
+  - key: pension
+    label: 국민연금 — 급여 공제 ↔ 고지
+    left: {payroll: [pension]}
+    right: {notice: [pension]}
+  - key: health
+    label: 건강보험 — 급여 공제 ↔ 고지
+    left: {payroll: [health]}
+    right: {notice: [health]}
+  - key: care
+    label: 장기요양보험 — 급여 공제 ↔ 고지
+    left: {payroll: [care]}
+    right: {notice: [care]}
+  - key: employ
+    label: 고용보험 — 급여 공제 ↔ 고지
+    left: {payroll: [employ]}
+    right: {notice: [employ]}
+  - key: income_tax
+    label: 소득세 — 급여 공제 ↔ 원천세 신고
+    left: {payroll: [income_tax]}
+    right: {withholding: [income_tax]}
+  - key: local_tax
+    label: 지방소득세 — 급여 공제 ↔ 원천세 신고
+    left: {payroll: [local_tax]}
+    right: {withholding: [local_tax]}
+  - key: bank
+    label: 차인지급액 ↔ 통장 이체
+    left: {payroll: [net]}
+    right: {bank: [net]}
+
+# 이만큼(원)까지의 차이는 맞은 것으로 본다 — 기본 0(한 푼도 틀리면 표시). 보험료 끝전 처리로 차이가 나는 곳이 있으면 담당자와 정한다.
+tolerance_won: 0

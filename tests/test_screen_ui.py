@@ -1568,3 +1568,64 @@ def test_client_detail_opens_as_a_modal_over_the_work_screen(screen):
     _go(screen, "intake")
     assert p.locator("#vh").get_by_role("button", name="Wehago").count() == 0  # 자동 받기가 있고 왼쪽 막대에도 있으니 뺐다
     assert not screen.errors, screen.errors
+
+
+def test_payroll_people_and_reconcile_in_client_detail(screen):
+    """수임처 상세 › 급여 — 사원별 급여 계정을 넣고, 급여 맞추기에서 그달 합계를 넣으면 맞는지 본다(합성 값)."""
+    _prepare(screen)
+    _open(screen, "clients")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p = screen.page
+    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="급여"))
+    sec.get_by_role("button", name="사원 추가").click()
+    dlg = p.locator(".veil").last
+    dlg.get_by_label("사원코드").fill("1001")
+    dlg.get_by_label("사원 이름").fill("가상직원")
+    dlg.get_by_label("급여 계정").fill("806")                               # 계정표에 없는 코드 — 저장하지 않고 알림
+    dlg.get_by_role("button", name="저장").click()
+    expect(dlg.locator(".warnbox")).to_contain_text("계정표에 없는")
+    dlg.get_by_label("급여 계정").fill("504")
+    dlg.get_by_label("급여 계정").press("Enter")
+    expect(p.locator(".veil")).to_have_count(1)
+    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="급여"))
+    expect(sec.locator("tbody tr")).to_contain_text("504 (제)임금")
+    expect(sec.locator("tbody tr")).to_contain_text("제조")
+    sec.get_by_role("button", name="급여 맞추기").click()
+    dlg = p.locator(".veil").last
+    expect(dlg.locator("h2")).to_have_text("가나상사 — 급여 맞추기")
+    dlg.get_by_label("귀속월").fill("2026-11")
+    dlg.get_by_label("귀속월").dispatch_event("change")
+    expect(dlg.locator(".recon-f[data-month='2026-11']")).to_have_count(1)
+    vals = {"급여자료(그달 합계) 지급총액": "3000000", "급여자료(그달 합계) 국민연금": "135000", "급여자료(그달 합계) 차인지급액": "2865000",
+            "4대보험 고지(근로자분) 국민연금": "135000", "통장(급여 이체) 급여 이체 합계": "2,860,000"}
+    for label, v in vals.items():
+        dlg.get_by_label(label, exact=True).fill(v)
+    dlg.get_by_role("button", name="저장하고 맞춰 보기").click()
+    t = dlg.locator(".recon-t").first
+    expect(t.locator("tr[data-key=net_calc]")).to_contain_text("✓ 맞음")
+    expect(t.locator("tr[data-key=pension]")).to_contain_text("✓ 맞음")
+    expect(t.locator("tr[data-key=bank]")).to_contain_text("5,000")           # 차인지급액 ↔ 통장 — 차이 금액
+    expect(t.locator("tr[data-key=health]")).to_contain_text("자료 기다림")
+    expect(dlg).to_contain_text("2026-11 차이 있음")
+    box = dlg.get_by_label("급여자료(그달 합계) 지급총액", exact=True)
+    box.fill("3,000,000.00")                                                  # 소수점 — 3억으로 바꾸지 않고 저장 때 알린다
+    box.blur()
+    expect(box).to_have_value("3,000,000.00")
+    dlg.get_by_role("button", name="저장하고 맞춰 보기").click()
+    expect(dlg.locator(".warnbox")).to_contain_text("금액으로 읽지 못했습니다")
+    box.fill("3000000")
+    p.keyboard.press("Escape")                                                # 저장하지 않은 숫자 — 먼저 묻는다
+    ask = p.locator(".veil").last
+    expect(ask.locator("h2")).to_have_text("저장하지 않은 숫자")
+    p.keyboard.press("Escape")                                                # Esc = 취소 — 급여 맞추기 창은 그대로
+    expect(p.locator(".veil")).to_have_count(2)
+    dlg.get_by_role("button", name="저장하고 맞춰 보기").click()
+    expect(t.locator("tr[data-key=bank]")).to_contain_text("5,000")
+    dlg.locator("summary", has_text="기간 합계로 맞추기").click()             # 반기 원천세는 기간 값으로
+    dlg.get_by_label("기간 원천세 신고(근로소득) 소득세", exact=True).fill("0")
+    dlg.get_by_role("button", name="기간 값 저장하고 맞춰 보기").click()
+    expect(dlg.locator(".recon-period")).to_contain_text("넣어 둔 달 1개(2026-11)")
+    p.keyboard.press("Escape")                                                # 닫으면 상세의 급여 칸에도 그달 표시
+    expect(p.locator(".veil")).to_have_count(1)
+    expect(p.locator(".cl-veil section.card", has=p.locator("h3", has_text="급여"))).to_contain_text("2026-11 차이 있음")
+    assert not screen.errors, screen.errors
