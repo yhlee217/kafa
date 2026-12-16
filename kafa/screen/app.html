@@ -1094,7 +1094,14 @@ async function go(route) {
     if (S.cSel) await viewClient();
     return;
   }
-  if (S.route === "dapji" && route !== "dapji") await saveNow();
+  if (S.route === "dapji" && route !== "dapji" && !await saveSettled() && S.dirty.size) {
+    // 저장하지 못한 칸이 있으면 말없이 버리지 않는다(H3) — 돌아가 고치거나, 알고 버리고 나간다
+    if (!await choose("저장하지 못한 칸이 있습니다", `전표 검토에 저장하지 못한 칸이 ${S.dirty.size}건 있습니다(목록에 없는 계정이거나 저장 중 문제). 나가면 그 칸은 버려집니다.`, "버리고 나가기", true)) {
+      if (location.hash.slice(1) !== "dapji") { S.skipHash = true; location.hash = "dapji"; }
+      return;
+    }
+    S.dirty.clear(); S.errs.clear();
+  }
   clearTimeout(S.pgTimer);
   clearTimeout(S.colTimer); S.colTimer = null;
   if (location.hash.slice(1) !== route) { S.skipHash = true; location.hash = route; }   // 주소만 맞춘다
@@ -3828,10 +3835,35 @@ function renderDapji() {
       + (one ? "한 건씩 보시고 계정을 고르면 다음 건으로 넘어갑니다" : "계정과 유형을 확인하고 틀린 것만 고르세요"),
     el("span", { class: "save", id: "save", "aria-live": "polite" }), mode, referenceBtn(), discard, prepBtn("처리하기", S.client || ""), fin);
   pickChip();
+  const strip = stripEl();
+  if (one) {
+    const list = visible();
+    if (!list.some((r) => r.key === S.sel)) S.sel = (list.find((r) => !S.reviewed.has(r.key)) || list[0] || {}).key || null;
+    const det = detailPane();
+    det.classList.add("one");
+    v.replaceChildren(strip, el("div", { class: "one-main" }, queuePane(list), det));
+    const cur = document.querySelector(".queue .q.sel");
+    if (cur) cur.scrollIntoView({ block: "nearest" });
+    focusAcct();
+    return;
+  }
+  v.replaceChildren(strip, el("div", { class: "main" }, clientPane(), gridPane(), splitter(), detailPane()));
+  const selRow = document.querySelector("tbody tr.sel");
+  if (selRow) selRow.scrollIntoView({ block: "nearest" });
+  focusAcct();
+}
+function focusAcct() {
+  // 아무 칸에도 커서가 없으면 상세의 계정 칸에 — 화면을 막 열고 친 글자가 엉뚱한 곳(유형 단축키)으로 가지 않게(H4)
+  const a = document.activeElement;
+  if (a && a !== document.body && document.contains(a)) return;
+  const acct = $("d-acct");
+  if (acct && !acct.disabled) acct.focus({ preventScroll: true });
+}
+function stripEl() {
   const shown = S.rows.filter(inClient);
   const done = shown.filter((r) => ["done", "excl"].includes(rowState(r))).length;   // 확정했거나 올리지 않기로 한 건
   const pct = shown.length ? Math.round((done / shown.length) * 1000) / 10 : 0;
-  const strip = el("div", { class: "strip" },
+  return el("div", { class: "strip" },
     el("div", { class: "prog" },
       el("div", {}, el("strong", { class: "num", text: `${done} / ${shown.length}건 처리` }), el("span", { class: "left", text: `${shown.length - done}건 남음` })),
       el("div", { class: "track", role: "img", "aria-label": `${shown.length}건 중 ${done}건 확인` }, el("div", { class: "fill", style: `width:${pct}%` }))),
@@ -3846,19 +3878,6 @@ function renderDapji() {
         el("input", { type: "checkbox", checked: S.flagOnly, style: "width:16px;height:16px;accent-color:var(--bad)", onchange: (e) => { S.flagOnly = e.target.checked; renderDapji(); } }),
         "⚠ 주의 건만", el("span", { class: "num", text: shown.filter(flagged).length })),
       pgChip()));
-  if (one) {
-    const list = visible();
-    if (!list.some((r) => r.key === S.sel)) S.sel = (list.find((r) => !S.reviewed.has(r.key)) || list[0] || {}).key || null;
-    const det = detailPane();
-    det.classList.add("one");
-    v.replaceChildren(strip, el("div", { class: "one-main" }, queuePane(list), det));
-    const cur = document.querySelector(".queue .q.sel");
-    if (cur) cur.scrollIntoView({ block: "nearest" });
-    return;
-  }
-  v.replaceChildren(strip, el("div", { class: "main" }, clientPane(), gridPane(), splitter(), detailPane()));
-  const selRow = document.querySelector("tbody tr.sel");
-  if (selRow) selRow.scrollIntoView({ block: "nearest" });
 }
 function queuePane(list) {
   // 한 건씩 보기의 왼쪽 — 이 수임처의 (거른) 건 목록. 누르면 그 건으로
@@ -4049,13 +4068,26 @@ function detailPane() {
   const same = S.rows.filter((x) => x.client === r.client && x.vendor === r.vendor && x.key !== r.key);
   const tag = el("span", { class: SRC[r.source] || "badge b-mute", text: SRC_NAME[r.source] || r.source, title: (CONF_NA[r.source] || [])[1] || "" });
   const acct = acctFind(el("input", { id: "d-acct", class: "big-in", value: r.exclude ? "" : r.chosen, placeholder: "계정 고르기 — 코드(5 · 52 · 830)나 이름 일부", disabled: r.exclude }), r.client);
-  let ty = r.type_chosen;
+  // 상세 칸에서 고친 것은 그 자리에서 저장한다 — '확정'은 확인 표시만(2026-12-16 사용성 점검 H1: 확정 없이 다른 건으로 가면 사라졌다)
+  acct.addEventListener("change", () => {
+    const byCode = nameOfCode(r.client, acct.value);
+    if (byCode) acct.value = byCode;
+    const val = acct.value.trim();
+    if (!r.exclude && val !== (r.chosen || "")) setField(r, "chosen", val);
+  });
   const seg = S.hasType ? el("div", { class: "seg", role: "group", "aria-label": "확정 유형" },
-    S.types.map((t) => el("button", { type: "button", "aria-pressed": String(ty === t), "data-t": t,
-      onclick: () => { ty = t; for (const b of seg.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.t === t)); } }, t))) : null;
+    S.types.map((t) => el("button", { type: "button", "aria-pressed": String(r.type_chosen === t), "data-t": t,
+      onclick: () => { for (const b of seg.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.t === t));
+        if (t !== (r.type_chosen || "")) setField(r, "type_chosen", t); } }, t))) : null;
   const all = same.length ? el("input", { id: "d-all", type: "checkbox", checked: false }) : null;   // 같은 거래처 모두 적용은 직접 체크할 때만(2026-12-14 사용자)
   const memo = el("textarea", { id: "d-memo", rows: 2 }, r.memo);
-  const ex = el("input", { id: "d-ex", type: "checkbox", checked: r.exclude, onchange: (e) => { acct.disabled = e.target.checked; } });
+  let memoT = null;
+  const memoSave = () => { clearTimeout(memoT); if (memo.value !== (r.memo || "")) setField(r, "memo", memo.value); };
+  memo.addEventListener("input", () => { clearTimeout(memoT); memoT = setTimeout(memoSave, 600); });
+  memo.addEventListener("blur", memoSave);
+  const ex = el("input", { id: "d-ex", type: "checkbox", checked: r.exclude, onchange: (e) => {
+    acct.disabled = e.target.checked; if (e.target.checked !== !!r.exclude) setField(r, "exclude", e.target.checked); } });
+  const values = (blank) => ({ chosen: acct.value.trim(), type: r.type_chosen, memo: memo.value, exclude: ex.checked, all: all && all.checked, blank });
   box.append(...[
     el("div", { style: "display:flex;flex-direction:column;gap:4px" }, el("span", { style: "align-self:flex-start" }, tag),
       el("span", { class: "v", text: r.vendor }), el("span", { class: "meta", text: `${r.date} · ${won(r.total)}원` }),
@@ -4072,11 +4104,17 @@ function detailPane() {
     seg ? el("fieldset", {}, el("legend", {}, "확정 유형 ", tip(TYPE_HELP + (r.type_suggested ? ` · 추천 ${r.type_suggested}` : ""))), seg) : null,
     el("label", { style: "display:flex;align-items:center;gap:8px;font-size:.95em" }, ex, "업로드 제외 (업무무관 등)"),
     el("div", { class: "field" }, el("label", { for: "d-memo", text: "메모" }), memo),
-    S.reviewed.has(r.key) ? el("p", { class: "note", style: "margin:0", text: "확정한 건입니다. 고쳐서 다시 확정하거나, 확정을 취소해 다시 확인할 건으로 돌릴 수 있습니다." }) : null,
+    S.reviewed.has(r.key) ? el("p", { class: "note", style: "margin:0", text: !r.exclude && !r.chosen
+      ? "계정을 비워 둔 채 확정한 건입니다 — 위하고에 계정 없이 올라가고, 다음 달에 추천하지 않습니다."
+      : "확정한 건입니다. 고쳐서 다시 확정하거나, 확정을 취소해 다시 확인할 건으로 돌릴 수 있습니다." }) : null,
+    el("p", { id: "d-need", role: "alert", style: "display:none;margin:0" }),
     el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
       el("button", { class: "btn btn-pri", type: "button", style: "font-size:1.05em;flex:1", text: S.reviewed.has(r.key) ? "다시 확정" : "확정",
-        onclick: () => confirmRow(r, { chosen: acct.value.trim(), type: ty, memo: memo.value, exclude: ex.checked, all: all && all.checked }) }),
-      S.reviewed.has(r.key) ? el("button", { class: "btn btn-sec", type: "button", text: "확정 취소", onclick: () => unconfirmRow(r) }) : null),
+        onclick: () => confirmRow(r, values(false)) }),
+      S.reviewed.has(r.key) ? el("button", { class: "btn btn-sec", type: "button", text: "확정 취소", onclick: () => unconfirmRow(r) }) : null,
+      !r.exclude && !r.chosen && !S.reviewed.has(r.key) ? el("button", { class: "btn btn-sec", type: "button", id: "d-blank",
+        title: "계정 없이(미해소) 올라가고 위하고에서 다시 '미추천'으로 남습니다. 다음 달에 이 건을 추천하지 않습니다.",
+        text: "계정 비워 두고 확정", onclick: () => confirmRow(r, values(true)) }) : null),
     keys()].filter(Boolean));                      // 없는 칸(null)이 'null' 글자로 찍히지 않게
   return box;
 }
@@ -4261,7 +4299,7 @@ function keys() {
     el("span", {}, el("span", { class: "kbd", text: "↑" }), " ", el("span", { class: "kbd", text: "↓" }), " 이동"),
     el("span", {}, el("span", { class: "kbd", text: "Enter" }), " 확정"),
     el("span", {}, el("span", { class: "kbd", text: "F2" }), " 코드도움"),
-    S.hasType ? el("span", {}, el("span", { class: "kbd", text: "1" }), " ", el("span", { class: "kbd", text: "2" }), " ", el("span", { class: "kbd", text: "3" }), " 유형") : null);
+    S.hasType ? el("span", {}, el("span", { class: "kbd", text: "Alt" }), "+", S.types.slice(0, 3).map((t, i) => [el("span", { class: "kbd", text: String(i + 1) }), ` ${t} `]).flat(), "유형") : null);
 }
 function select(key, keepFocus) {
   if (S.sel === key) return;
@@ -4279,7 +4317,37 @@ function setField(r, field, value) {
   d[field] = value;
   S.dirty.set(r.key, d);
   S.errs.delete(r.key);
+  syncDetail(r);
+  refreshBits(r);
   scheduleSave();
+}
+function syncDetail(r) {
+  // 표에서 고친 값을 오른쪽 상세 칸에도(H2: 표에 계정을 넣고 상세의 '확정'을 누르면 빈 값으로 덮였다). 쓰는 중인 칸은 건드리지 않는다
+  if (S.sel !== r.key) return;
+  const det = document.querySelector(".detail");
+  if (!det) return;
+  const a = $("d-acct"), ex = $("d-ex");
+  const want = r.exclude ? "" : (r.chosen || "");
+  if (a && document.activeElement !== a && a.value !== want) a.value = want;
+  if (a) a.disabled = !!r.exclude;
+  if (ex && ex.checked !== !!r.exclude) ex.checked = !!r.exclude;
+  for (const b of det.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.t === r.type_chosen));
+  const need = $("d-need"); if (need && (r.chosen || r.exclude)) need.style.display = "none";
+}
+function refreshBits(r) {
+  // 다시 그리지 않고(커서 · 쓰는 중인 칸 그대로) 줄 색 · 칩 숫자 · 진행률만 맞춘다(표에서 고쳐도 그대로이던 것)
+  const st = STATE[rowState(r)];
+  const tr = document.querySelector(`tbody tr[data-key="${CSS.escape(r.key)}"]`);
+  if (tr) {
+    const td = tr.querySelector("td.pickc");
+    if (td) { td.className = "pickc lane-" + st.tone; td.title = st.name; const sr = td.querySelector(".sr"); if (sr) sr.textContent = st.name; }
+    const acct = tr.querySelector("input.acct");
+    if (acct) { acct.classList.toggle("empty", !r.chosen && !r.exclude); acct.disabled = !!r.exclude; if (r.exclude) acct.value = ""; }
+  }
+  const q = document.querySelector(`.queue .q[data-key="${CSS.escape(r.key)}"] .d`);
+  if (q) q.style.background = { pick: "var(--warn)", reco: "var(--ai)", done: "var(--ok)", excl: "var(--fg3)" }[rowState(r)] || "var(--fg3)";
+  const strip = document.querySelector(".strip");
+  if (strip) strip.replaceWith(stripEl());
 }
 function confirmRow(r, v) {
   const byCode = nameOfCode(r.client, v.chosen);
@@ -4288,6 +4356,12 @@ function confirmRow(r, v) {
   if (badAcct(r) && !v.exclude && v.chosen === r.chosen) {
     banner("bad", "이 계정으로는 업로드본을 만들 수 없습니다 — 목록에서 비용 계정을 골라 주세요.", [S.errs.get(r.key).message]);
     const a = $("d-acct"); if (a) { a.focus(); a.select(); }
+    return;
+  }
+  if (!v.exclude && !v.chosen && !v.blank) {                       // 빈 계정은 확정하지 않는다(H5) — 비워 두려면 '계정 비워 두고 확정'
+    const need = $("d-need");
+    if (need) { need.className = "warnbox"; need.textContent = "계정을 먼저 골라 주세요. 계정 없이 올리려면 아래 '계정 비워 두고 확정'을 누르세요."; need.style.display = ""; }
+    const a = $("d-acct"); if (a && !a.disabled) a.focus();
     return;
   }
   const targets = [r].concat(v.all ? S.rows.filter((x) => x.client === r.client && x.vendor === r.vendor && x.key !== r.key) : []);
@@ -4524,10 +4598,21 @@ async function saveNow() {
   try {
     const res = await api("/api/save", { changes: [...sending.values()] });
     if (res.errors && res.errors.length) {
-      for (const [k, v] of sending) if (!S.dirty.has(k)) S.dirty.set(k, v);
-      for (const e of res.errors) S.errs.set(e.key, e);
-      setSave("저장 못 함", true);
-      banner("bad", "목록에 없는 값이 있어 저장하지 않았습니다. 빨간 칸을 목록에서 다시 골라 주세요.", res.errors.map((e) => e.message));
+      // 맞는 칸은 저장됐다(H3) — 틀린 칸만 남기고, 그 건의 확정 표시는 뗀다(저장 안 된 값으로 확정된 것처럼 보이지 않게)
+      let unrev = false;
+      for (const e of res.errors) {
+        S.errs.set(e.key, e);
+        const ch = sending.get(e.key);
+        if (ch && e.field in ch) {
+          const keep = S.dirty.get(e.key) || { file: ch.file, row: ch.row };
+          if (!(e.field in keep)) keep[e.field] = ch[e.field];
+          S.dirty.set(e.key, keep);
+        }
+        if (S.reviewed.delete(e.key)) unrev = true;
+      }
+      if (unrev) saveReviewed();
+      setSave(`저장 못 한 칸 ${res.errors.length}건`, true);
+      banner("bad", `목록에 없는 값 ${res.errors.length}건은 저장하지 않았습니다(나머지는 저장했습니다). 빨간 칸을 목록에서 다시 골라 주세요.`, res.errors.map((e) => e.message));
       if (S.route === "dapji") renderDapji();
       return false;
     }
@@ -4541,8 +4626,13 @@ async function saveNow() {
     return false;
   } finally {
     S.saving = false;
-    if (S.dirty.size && !S.errs.size) scheduleSave();
+    if ([...S.dirty.keys()].some((k) => !S.errs.has(k))) scheduleSave();   // 틀린 칸 말고 새로 고친 것이 있으면 이어서
   }
+}
+async function saveSettled() {
+  // 저장 중이면 끝날 때까지 기다렸다가 남은 것을 저장 — 저장할 것이 남지 않았으면 true
+  for (let i = 0; S.saving && i < 100; i++) await new Promise((ok) => setTimeout(ok, 100));
+  return await saveNow();
 }
 async function doFinish(btn, client) {
   // client 가 있으면 그 수임처만 — 그 수임처 건만 보고, 다른 수임처의 고칠 곳 · 빈 계정에 막히지 않는다(2026-12-14)
@@ -4565,12 +4655,14 @@ async function doFinish(btn, client) {
     return;
   }
   const scope = S.rows.filter(mine);
-  const blank = scope.filter((r) => rowState(r) === "pick").length;
+  const blank = scope.filter((r) => !r.exclude && !r.chosen).length;            // 계정 없이 올라가는 건 — 비워 두고 확정한 것까지(H5)
+  const blankOk = scope.filter((r) => !r.exclude && !r.chosen && S.reviewed.has(r.key)).length;
   const reco = scope.filter((r) => rowState(r) === "reco").length;
   const excl = scope.filter((r) => r.exclude).length;
   const v = veil(el("h2", { text: blank ? "⚠ 계정이 비어 있는 건이 있습니다" : client ? `${client} 업로드본을 만들까요?` : "업로드본을 만들까요?" }),
     el("p", { text: `${client ? client + " " : ""}전표 ${scope.length}건을 반영합니다. 업로드 제외 ${excl}건.` + (client ? " 다른 수임처는 그대로 둡니다." : "") }),
-    blank ? el("p", { class: "warnbox", text: `계정이 비어 있는 ${blank}건은 계정 없이(미해소) 위하고에 올라가고, 위하고에서 다시 '미추천'으로 남습니다.` }) : null,
+    blank ? el("p", { class: "warnbox", text: `계정이 비어 있는 ${blank}건은 계정 없이(미해소) 위하고에 올라가고, 위하고에서 다시 '미추천'으로 남습니다.`
+      + (blankOk ? ` 그중 ${blankOk}건은 '계정 비워 두고 확정'한 건입니다.` : "") }) : null,
     reco ? el("p", { class: "note", text: `확정하지 않은 추천 ${reco}건은 추천 계정 그대로 올라갑니다(담당자가 정한 것으로 배우지는 않습니다).` }) : null,
     el("p", { style: "color:var(--fg3);font-size:.93em", text: "고치거나 확정한 계정과 유형은 다음 달부터 같은 거래처에 자동으로 쓰입니다." }),
     el("div", { class: "row" },
@@ -4650,9 +4742,16 @@ document.addEventListener("keydown", (e) => {
     if (btn) btn.click();
     return;
   }
-  if (!typing && S.hasType && ["1", "2", "3"].includes(e.key)) {
-    const b = document.querySelectorAll(".detail .seg button")[Number(e.key) - 1];
-    if (b) b.click();
+  // 유형 단축키 — 칸에 쓰는 중이 아닐 때 1 · 2 · 3, 어디서든 Alt+1 · 2 · 3. 바꿨으면 알린다(H4: 열자마자 친 숫자가 몰래 유형을 바꿨다)
+  const digit = (e.code || "").replace(/^(Digit|Numpad)/, "");
+  if (S.hasType && ["1", "2", "3"].includes(digit) && (e.altKey || (!typing && !e.ctrlKey && !e.metaKey))) {
+    const b = document.querySelectorAll(".detail .seg button")[Number(digit) - 1];
+    if (b) {
+      e.preventDefault();
+      const was = b.getAttribute("aria-pressed") === "true";
+      b.click();
+      if (!was) banner("info", `확정 유형을 '${b.dataset.t}'(으)로 바꿨습니다.`);
+    }
   }
 });
 // 화면 밖에 파일을 놓아도 브라우저가 그 파일을 열지 않게

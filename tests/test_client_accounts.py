@@ -120,6 +120,12 @@ def test_screen_lists_and_checks_per_client(tmp_path):
     assert ok["ok"]
     bad = save_changes(ctx, [{"file": rows["고객B"]["file"], "row": rows["고객B"]["row"], "chosen": "촬영비"}])
     assert not bad["ok"] and bad["errors"][0]["key"] == rows["고객B"]["key"]
+    # 한 칸이 틀려도 나머지(다른 건의 메모 · 같은 건의 다른 칸)는 저장된다(2026-12-16 사용성 점검 H3)
+    mixed = save_changes(ctx, [{"file": rows["고객B"]["file"], "row": rows["고객B"]["row"], "chosen": "촬영비", "memo": "같은 건 메모"},
+                               {"file": rows["고객A"]["file"], "row": rows["고객A"]["row"], "memo": "다른 건 메모"}])
+    assert not mixed["ok"] and mixed["saved"] == 2 and [e["field"] for e in mixed["errors"]] == ["chosen"]
+    memos = {r["client"]: r["memo"] for r in sheet_state(Ctx(base=b))["rows"]}
+    assert memos == {"고객A": "다른 건 메모", "고객B": "같은 건 메모"}
 
 
 def test_client_detail_import_add_reset_rename_remove(tmp_path):
