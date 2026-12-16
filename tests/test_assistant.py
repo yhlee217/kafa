@@ -232,3 +232,16 @@ def test_panel_asks_for_login_when_cli_is_not_logged_in(ctx, monkeypatch):
     st = asst.state(ctx)
     assert st["ready"] is True and not st["need_login"]
     assistant._LOGIN_OK.clear()
+
+
+def test_find_cli_looks_in_the_default_install_folder(tmp_path, monkeypatch):
+    """설치 직후 kafa 의 PATH 에 없어도 공식 설치 위치(~/.local/bin)에서 찾는다 — 다시 켜지 않아도 되게."""
+    monkeypatch.setattr("shutil.which", lambda *_a, **_k: None)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.delenv("APPDATA", raising=False)
+    with pytest.raises(assistant.AssistantError):
+        assistant.find_cli({"cli": ""})
+    exe = tmp_path / ".local" / "bin" / "claude.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    assert assistant.find_cli({"cli": ""}) == str(exe)

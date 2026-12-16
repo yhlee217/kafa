@@ -393,10 +393,25 @@ def find_cli(cfg: dict) -> str:
     if given and Path(given).exists():
         return given
     found = shutil.which(given or "claude")
+    if not found and not given:
+        # 설치 직후에는 켜져 있는 kafa 의 PATH 에 아직 없다(바탕화면 아이콘은 로그인 때의 PATH) — 기본 설치 위치를 직접 본다
+        found = next((str(c) for c in _default_cli_paths() if c.is_file()), None)
     if not found:
         raise AssistantError("Claude Code 가 이 PC 에 없습니다 — 설치하고 한 번 로그인하면 업무 비서를 쓸 수 있습니다"
                              "(docs/install_windows.md '업무 비서').")
     return found
+
+
+def _default_cli_paths() -> list:
+    """Claude Code 기본 설치 위치 — 공식 설치(install.ps1 · install.sh)의 ~/.local/bin, npm 전역(Windows %APPDATA%\\npm)."""
+    import os
+    from pathlib import Path
+    home = Path.home()
+    out = [home / ".local" / "bin" / "claude.exe", home / ".local" / "bin" / "claude"]
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        out.append(Path(appdata) / "npm" / "claude.cmd")
+    return out
 
 
 _LOGIN_OK: dict = {}                 # CLI 경로 → 로그인돼 있음을 본 때(1분 동안은 다시 묻지 않는다)
