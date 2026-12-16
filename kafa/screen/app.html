@@ -1137,6 +1137,8 @@ async function go(route) {
   if (location.hash.slice(1) !== route) { S.skipHash = true; location.hash = route; }   // 주소만 맞춘다
   const seq = S.navSeq = (S.navSeq || 0) + 1;
   S.loadingSeq = seq;
+  if (S.navWake) S.navWake();                        // 앞 화면을 기다리던 쪽(처리하기 · 업로드본 만들기의 busy 등)을 풀어 준다
+  const moved = new Promise((ok) => { S.navWake = ok; });
   S.route = route;
   banner();
   renderNav();
@@ -1148,8 +1150,8 @@ async function go(route) {
   if (name) header(route === "work" && S.cSel ? S.cSel : name[1], "불러오는 중…");
   v.replaceChildren(loadingView(route, title));
   try {
-    await ({ home: viewHome, work: viewWork, intake: viewIntake, claude: () => { S.toAI = true; return viewSettings(); }, dapji: viewDapji, pg: viewPg, uploads: viewUploads,
-      clients: viewClients, client: viewClient, accounts: viewAccounts, settings: viewSettings, trash: viewTrash }[route] || viewHome)();
+    await Promise.race([moved, ({ home: viewHome, work: viewWork, intake: viewIntake, claude: () => { S.toAI = true; return viewSettings(); }, dapji: viewDapji, pg: viewPg, uploads: viewUploads,
+      clients: viewClients, client: viewClient, accounts: viewAccounts, settings: viewSettings, trash: viewTrash }[route] || viewHome)()]);
   } catch (e) { if (!(e && e.stale)) await screenError(e); }
   finally { if (S.loadingSeq === seq) S.loadingSeq = 0; }
   if (seq !== S.navSeq) return;                       // 늦게 끝난 옛 화면 — 지금 화면은 다른 go 가 그린다
@@ -1210,7 +1212,7 @@ function modalGrid({ cols, rows, find, empty, height, placeholder, onRow, isOn }
 // 기다리던 일(파일 여러 개 넣기 등)도 이어서 끝난다. Enter 는 한 줄 칸에서 기본 단추(btn-pri). 기본 단추를 연달아 두 번 눌러도 한 번만.
 const CANCEL_WORDS = /^(취소|닫기|넣지 않기|아니요|그대로 두기|나중에)$/;
 function veilFocusables(v) {
-  return [...v.querySelectorAll("button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])")]
+  return [...v.querySelectorAll("button, input, select, textarea, summary, a[href], [tabindex]:not([tabindex='-1'])")]
     .filter((x) => !x.disabled && x.offsetParent !== null);
 }
 function topVeil() { return [...document.querySelectorAll(".veil")].pop() || null; }
@@ -1230,7 +1232,12 @@ function veil(...kids) {
   v.remove = () => {
     rm();
     const top = topVeil();
-    if (top) { const f = veilFocusables(top)[0]; if (f && !top.contains(document.activeElement)) f.focus({ preventScroll: true }); return; }
+    if (top) {                                         // 아래 창이 남았으면 — 연 단추가 그 창에 있으면 그리로, 아니면 그 창의 첫 칸
+      if (top.contains(document.activeElement)) return;
+      const f = from && top.contains(from) ? from : veilFocusables(top)[0];
+      if (f) f.focus({ preventScroll: true });
+      return;
+    }
     if (from && from !== document.body && document.contains(from)) { try { from.focus({ preventScroll: true }); } catch (e) { /* 그냥 둔다 */ } }
   };
   setTimeout(() => {                                         // 부른 쪽이 커서를 따로 두지 않았으면 창의 첫 칸으로
@@ -1998,7 +2005,7 @@ async function viewSettings() {
     try { const r = await api("/api/office", { name: inp.value }); S.office = r.office; banner("info", `사무실 이름을 '${r.office}'(으)로 저장했습니다.`); }
     catch (e) { banner("bad", e.message); }
   };
-  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") saveOffice(); });
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveOffice(); } });
   const off = card("보내는 사람", el("div", { style: "display:flex;flex-wrap:wrap;align-items:center;gap:10px" },
       el("label", { for: "set-office", text: "사무실 이름" }), inp,
       el("button", { class: "btn btn-sec", type: "button", text: "저장", onclick: saveOffice })),
@@ -2964,7 +2971,8 @@ async function viewClient() {
   const ups = card("업로드본", null, ...(d.uploads.length ? d.uploads.map((u) => el("div", { class: "filerow" },
       el("span", { text: `${u.period} · ${u.name}` }), small("폴더 열기", () => openFolder("uploads"))))
     : [el("p", { class: "note", style: "margin:0", text: "아직 만든 업로드본이 없습니다." })]));
-  v.querySelector(".box").replaceChildren(head, el("div", { class: "cl-grid" },
+  const msgs = [...v.querySelectorAll(".box > .veil-msg")];   // 다시 그려도 창 안 알림은 남긴다(바로 앞에 띄운 결과 · 오류)
+  v.querySelector(".box").replaceChildren(...msgs, head, el("div", { class: "cl-grid" },
     el("div", { class: "cl-col" }, basic, info, basicsSec, cardsSec, accounts, payroll, prompt, hist),
     el("div", { class: "cl-col" }, todo, files, ups)));
   v.querySelector(".box").scrollTop = keep;
@@ -3100,6 +3108,7 @@ async function reconDialog(d, after, month) {
   const half = (m) => { const [y, mm] = m.split("-").map(Number); return mm <= 6 ? [`${y}-01`, `${y}-06`] : [`${y}-07`, `${y}-12`]; };
   const pS = el("input", { type: "month", class: "big-in", "aria-label": "기간 시작", style: "width:170px" });
   const pE = el("input", { type: "month", class: "big-in", "aria-label": "기간 끝", style: "width:170px" });
+  for (const x of [pS, pE]) x.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); period(false); } });
   const pOut = el("div", {});
   const showResult = (r) => { const [cls, t] = RECON_MARK[r.status] || RECON_MARK.wait;
     status.replaceChildren(el("span", { class: `badge ${cls}`, text: t }), el("span", { class: "note", style: "margin-left:8px", text: `${r.checked}/${r.total}가지 맞춰 봄` }));
@@ -3167,6 +3176,7 @@ async function reconDialog(d, after, month) {
           const v = ((r.period_values || {})[src.key] || {})[k];
           const i = el("input", { type: "text", inputmode: "numeric", class: "big-in num", value: v === undefined ? "" : won(v),
             "aria-label": `기간 ${src.label} ${label}`, onblur: (e) => fmt(e.target) });
+          i.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); fmt(i); period(true); } });   // 기간 칸의 Enter 는 기간 값 저장
           pInputs[`${src.key}.${k}`] = i;
           return el("label", { class: "field" }, el("span", { text: label }), i); }))));
       pOut.replaceChildren(...boxes,
@@ -3247,7 +3257,7 @@ function addAccountDialog(d, after) {
     msg,
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
       el("button", { class: "btn btn-pri", type: "button", text: "추가", onclick: save })));
-  cd.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+  cd.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
   nm.focus();
 }
 // ── 계정과목 코드도움 ──
@@ -3571,7 +3581,7 @@ function promptDialog(d, after) {
 async function viewDapji() {
   if (S.flushDetail) S.flushDetail();               // 쓰는 중이던 메모 등 — 다시 읽기 전에 먼저 넣는다(옛 줄에 늦게 쓰이지 않게)
   const d = await api("/api/state");
-  await pgRefresh();
+  await pgRefresh(true);
   Object.assign(S, { rows: d.rows, accounts: d.accounts, types: d.types, clients: d.clients, sheet: d.sheet, hasType: d.has_type, legacy: d.legacy,
     codes: d.codes || {}, clientCodes: d.client_codes || {}, typeCodes: d.type_codes || {}, reference: d.reference || [] });
   S.reviewed = loadReviewed();
@@ -4322,8 +4332,9 @@ function pgChip() {
     title: "결제대행사 이름만 찍힌 건을 대행사 조회 화면에서 찾아 메모에 붙입니다",
     onclick: pgStartDialog }, `대행사 조회 ${p.todo}건 →`);
 }
-async function pgRefresh() {
-  try { S.pgInfo = await api("/api/pg-results", undefined, { bg: true }); } catch (e) { S.pgInfo = S.pgInfo || {}; }
+async function pgRefresh(fg) {
+  // fg: 화면을 여는 중(viewDapji) — 다른 화면으로 가면 버린다. 그 밖(조회 중 확인)은 뒤에서 도는 확인(bg)
+  try { S.pgInfo = await api("/api/pg-results", undefined, fg ? undefined : { bg: true }); } catch (e) { S.pgInfo = S.pgInfo || {}; }
   S.pg = S.pgInfo.results || {};
   S.pgAsk = new Set(S.pgInfo.asks || []);
 }
@@ -4848,17 +4859,22 @@ document.addEventListener("keydown", (e) => {
       const fs = veilFocusables(v);
       if (!fs.length) { e.preventDefault(); return; }
       const i = fs.indexOf(document.activeElement);
-      if (i === -1) { e.preventDefault(); fs[e.shiftKey ? fs.length - 1 : 0].focus(); }
+      if (i === -1) { if (!v.contains(document.activeElement)) { e.preventDefault(); fs[e.shiftKey ? fs.length - 1 : 0].focus(); } }
       else if (!e.shiftKey && i === fs.length - 1) { e.preventDefault(); fs[0].focus(); }
       else if (e.shiftKey && i === 0) { e.preventDefault(); fs[fs.length - 1].focus(); }
       return;
     }
-    // 한 줄 칸에서 Enter = 기본 단추(그 칸이 Enter 를 따로 쓰지 않을 때 — 찾기 칸 · 계정 목록이 열린 칸은 빼고)
+    // 한 줄 칸에서 Enter — 칸이 여럿이면 다음 칸으로(더존 · 위하고처럼), 마지막 칸에서 기본 단추
+    // (그 칸이 Enter 를 따로 쓰면 · 찾기 칸 · 계정 목록이 열린 칸은 빼고)
     const t = e.target;
-    if (e.key === "Enter" && !e.defaultPrevented && !e.isComposing && t && t.tagName === "INPUT" && v.contains(t)
-        && !["search", "checkbox", "radio", "file", "button", "submit"].includes(t.type) && t.getAttribute("aria-expanded") !== "true") {
+    const entry = (x) => x.tagName === "INPUT" && !["search", "checkbox", "radio", "file", "button", "submit", "hidden"].includes(x.type);
+    if (e.key === "Enter" && !e.defaultPrevented && !e.isComposing && t && entry(t) && v.contains(t) && t.getAttribute("aria-expanded") !== "true") {
+      const fields = [...v.querySelectorAll("input, select")].filter((x) => (entry(x) || x.tagName === "SELECT") && !x.disabled && x.offsetParent !== null);
+      const i = fields.indexOf(t);
+      e.preventDefault();
+      if (i >= 0 && i < fields.length - 1) { fields[i + 1].focus(); if (fields[i + 1].select) fields[i + 1].select(); return; }
       const pri = [...v.querySelectorAll(".btn-pri")].filter((b) => !b.disabled && b.offsetParent !== null).pop();
-      if (pri) { e.preventDefault(); pri.click(); }
+      if (pri) pri.click();
     }
     return;
   }
