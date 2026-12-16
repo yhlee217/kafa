@@ -192,10 +192,12 @@ def _office_name() -> str:
 # ── 자료 넣기 ──
 
 def add_client_folder(ctx, name: str) -> dict:
+    """수임처 폴더 만들기 — 이미 있었는지 · 이름이 바뀌었는지도 돌려준다(화면이 알린다)."""
     paths = _paths(ctx)
     folder = paths.inbox / _client_dir_name(name)
+    existed = folder.is_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    return {"ok": True, "client": folder.name}
+    return {"ok": True, "client": folder.name, "created": not existed, "renamed": folder.name != str(name or "").strip()}
 
 
 def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = False) -> dict:
@@ -215,9 +217,12 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
         raise ActionError("빈 파일입니다.")
     if len(raw) > MAX_FILE:
         raise ActionError("파일이 너무 큽니다(40MB 넘음).")
+    keys = _inspect_upload(ctx, raw, Path(name).suffix.lower())   # 위하고 자료가 아니면 넣지 않는다(그래도 넣기로도)
     if not force:
-        found = _overlaps(ctx, raw, Path(name).suffix.lower())
+        found = _overlaps(ctx, raw, Path(name).suffix.lower(), keys)
         if found and found["found"]:
+            # 다른 수임처에 넣어 둔 · 처리한 자료와만 겹치면 — 수임처를 잘못 고른 것일 수 있다(사용성 점검 5차)
+            found["other_client"] = all(x["client"] != folder.name for x in found["found"])
             return {"ok": False, "duplicate": found, "file": name, "client": _client_dir_name(client)}
     folder.mkdir(parents=True, exist_ok=True)
     dest = folder / name
@@ -275,7 +280,41 @@ def _keys_of(path: Path) -> list[str]:
     return file_keys(read_download_xlsx(path))
 
 
-def _overlaps(ctx, raw: bytes, suffix: str) -> dict | None:
+def _inspect_upload(ctx, raw: bytes, suffix: str) -> set:
+    """넣기 전에 위하고 신용카드 다운로드본인지 본다(2026-12-16 사용성 점검 5차 — 깨진 · 다른 · 빈 엑셀도 받아 두고 처리하기에서야
+    영어 오류가 났다). 맞으면 거래 열쇠(겹침 검사에 씀), 아니면 알아듣는 말로 거절."""
+    if suffix == ".xls":
+        raise ActionError("옛 엑셀 형식(.xls)은 처리하지 못합니다 — 위하고 '신용카드' 화면에서 엑셀(.xlsx)로 다시 받아 넣어 주세요.")
+    import zipfile
+
+    from kafa.io_wehago.reader import InputFormatError
+    paths = _paths(ctx)
+    fd, name = tempfile.mkstemp(suffix=".xlsx", dir=str(paths.internal))
+    os.close(fd)                     # Windows 는 열려 있는 파일을 지우지 못한다 — 핸들을 먼저 닫는다
+    tmp = Path(name)
+    try:
+        tmp.write_bytes(raw)
+        from kafa.dup_guard import file_keys
+        from kafa.io_wehago.reader import read_download_xlsx
+        rows = read_download_xlsx(tmp)
+        keys = set(file_keys(rows))
+    except InputFormatError as e:
+        raise ActionError("위하고 '신용카드' 화면에서 받은 엑셀이 아닙니다(거래 칸이 없습니다) — 위하고에서 다시 내려받아 넣어 주세요.") from e
+    except (zipfile.BadZipFile, ValueError, KeyError, OSError) as e:
+        raise ActionError("엑셀로 열리지 않는 파일입니다 — 위하고에서 다시 내려받아 넣어 주세요.") from e
+    except Exception as e:  # noqa: BLE001
+        raise ActionError("이 파일을 읽지 못했습니다 — 위하고 '신용카드' 화면에서 받은 엑셀인지 확인해 주세요.") from e
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass                     # 못 지워도 넣기는 막지 않는다(_내부 의 임시 파일 하나)
+    if not rows:
+        raise ActionError("거래가 한 건도 없는 파일입니다 — 위하고에서 기간을 확인하고 다시 받아 주세요.")
+    return keys
+
+
+def _overlaps(ctx, raw: bytes, suffix: str, keys: set | None = None) -> dict | None:
     """새 파일의 거래가 (1) 이미 업로드본을 만든 건(수임처마다 dup.json — 다른 수임처 것까지), (2) 넣어 둔 처리 전 파일과
     겹치는지 — 건수만(거래 내용은 비교만 하고 남기지 않는다). 위하고 다운로드본으로 못 읽으면 None(처리하기가 알린다).
     파일 바이트가 아니라 거래로 본다 — 같은 자료를 위하고에서 두 번 받으면 파일은 조금씩 달라도 거래는 같다."""
@@ -283,19 +322,20 @@ def _overlaps(ctx, raw: bytes, suffix: str) -> dict | None:
         return None
     from kafa.jsonstore import load_json
     paths = _paths(ctx)
-    fd, name = tempfile.mkstemp(suffix=".xlsx", dir=str(paths.internal))
-    os.close(fd)                     # Windows 는 열려 있는 파일을 지우지 못한다 — 핸들을 먼저 닫는다
-    tmp = Path(name)
-    try:
-        tmp.write_bytes(raw)
-        keys = set(_keys_of(tmp))
-    except Exception:  # noqa: BLE001 — 형식이 다르면 겹침 검사는 건너뛴다
-        return None
-    finally:
+    if keys is None:
+        fd, name = tempfile.mkstemp(suffix=".xlsx", dir=str(paths.internal))
+        os.close(fd)                 # Windows 는 열려 있는 파일을 지우지 못한다 — 핸들을 먼저 닫는다
+        tmp = Path(name)
         try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass                     # 못 지워도 넣기는 막지 않는다(_내부 의 임시 파일 하나)
+            tmp.write_bytes(raw)
+            keys = set(_keys_of(tmp))
+        except Exception:  # noqa: BLE001 — 형식이 다르면 겹침 검사는 건너뛴다
+            return None
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     if not keys:
         return None
     found = []
@@ -384,25 +424,43 @@ def _drop_sheet_rows(ctx, match) -> int:
     return len(drop)
 
 
-def remove_waiting(ctx, client: str, filename: str) -> dict:
-    """잘못 넣은 파일 삭제 — 받은자료에 있는 파일. 휴지통으로 옮기고, 그 파일에서 나온 전표 검토 건도 뺀다."""
+def _sheet_rows_of(ctx, names: set) -> dict:
+    """그 파일들에서 나온 지금 전표 검토 건 — {rows, edited(고친 칸 · 확정 표시가 있을 수 있는 건: 추천과 다른 계정 · 메모 · 업로드 제외)}."""
+    try:
+        from kafa.screen.server import sheet_state
+        rows = [r for r in sheet_state(ctx)["rows"] if str(r.get("file") or "") in names]
+    except Exception:  # noqa: BLE001
+        return {"rows": 0, "edited": 0}
+    edited = sum(1 for r in rows if r.get("memo") or r.get("exclude")
+                 or (r.get("chosen") and r.get("chosen") != r.get("suggested"))
+                 or (r.get("type_chosen") and r.get("type_chosen") != r.get("type_suggested")))
+    return {"rows": len(rows), "edited": edited}
+
+
+def remove_waiting(ctx, client: str, filename: str, preview: bool = False) -> dict:
+    """잘못 넣은 파일 삭제 — 받은자료에 있는 파일. 휴지통으로 옮기고, 그 파일에서 나온 전표 검토 건도 뺀다.
+    preview 면 지우지 않고 함께 빠질 전표 검토 건수 · 고친 칸 수만(화면이 먼저 알리고 묻는다 — 사용성 점검 5차)."""
     paths = _paths(ctx)
     folder = paths.inbox / _client_dir_name(client)
     target = folder / Path(str(filename or "")).name
     if target.parent != folder or not target.is_file() or target.suffix.lower() not in DATA_EXT:
         raise ActionError("그 파일을 찾지 못했습니다.")
     rel = f"{folder.name}/{target.name}"
+    if preview:
+        return {"ok": True, "preview": True, **_sheet_rows_of(ctx, {rel})}
     rows = _drop_sheet_rows(ctx, lambda cl, f: f == rel)
     _to_trash(ctx, target, f"받은자료/{folder.name}")
     return {"ok": True, "sheet_rows": rows}
 
 
-def remove_all_waiting(ctx, client: str) -> dict:
+def remove_all_waiting(ctx, client: str, preview: bool = False) -> dict:
     """그 수임처에 넣은(아직 업로드본을 만들지 않은) 파일을 모두 삭제한다 — 그 파일들의 전표 검토 건도 뺀다."""
     paths = _paths(ctx)
     folder = paths.inbox / _client_dir_name(client)
     files = _waiting(folder)
     names = {f"{folder.name}/{f.name}" for f in files}
+    if preview:
+        return {"ok": True, "preview": True, "files": len(files), **_sheet_rows_of(ctx, names)}
     rows = _drop_sheet_rows(ctx, lambda cl, f: f in names) if files else 0
     for f in files:
         _to_trash(ctx, f, f"받은자료/{folder.name}")
@@ -411,9 +469,16 @@ def remove_all_waiting(ctx, client: str) -> dict:
 
 def waiting_files(ctx, client: str) -> list[dict]:
     paths = _paths(ctx)
-    return [{"name": p.name, "size": p.stat().st_size,
+    folder = paths.inbox / _client_dir_name(client)
+    try:
+        from kafa.screen.server import sheet_state
+        done = {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}
+    except Exception:  # noqa: BLE001
+        done = set()
+    return [{"name": p.name, "size": p.stat().st_size, "month": file_month(paths, p),
+             "processed": f"{folder.name}/{p.name}" in done,
              "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M")}
-            for p in _waiting(paths.inbox / _client_dir_name(client))]
+            for p in _waiting(folder)]
 
 
 # ── 폴더 열기 ──

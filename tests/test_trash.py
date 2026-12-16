@@ -15,32 +15,45 @@ def _ctx(tmp_path):
     return Ctx(base=base), base
 
 
-def _put(ctx, client, name="11월.xlsx", data=b"PK-synthetic"):
-    return a.save_upload(ctx, client, name, base64.b64encode(data).decode(), force=True)
+def _wehago_bytes(vendor="가나다인쇄소") -> bytes:
+    """합성 위하고 다운로드본 한 장(넣을 때 위하고 자료인지 보니 진짜 엑셀이어야 한다)."""
+    import tempfile
+    from pathlib import Path
+
+    from tests.test_desk import _todo, _xlsx
+    d = Path(tempfile.mkdtemp())
+    _xlsx(d / "x.xlsx", [_todo(vendor=vendor)])
+    return (d / "x.xlsx").read_bytes()
+
+
+def _put(ctx, client, name="11월.xlsx", data=None):
+    return a.save_upload(ctx, client, name, base64.b64encode(data or _wehago_bytes()).decode(), force=True)
 
 
 def test_deleted_file_is_listed_and_comes_back(tmp_path):
     ctx, base = _ctx(tmp_path)
-    _put(ctx, "가상상사")
+    first = _wehago_bytes("처음가게")
+    _put(ctx, "가상상사", data=first)
     a.remove_waiting(ctx, "가상상사", "11월.xlsx")
     assert not (base / "1_받은자료" / "가상상사" / "11월.xlsx").exists()
     items = a.trash_list(ctx)["items"]
     it = next(x for x in items if x["kind"] == "넣은 파일")
     assert it["name"] == "11월.xlsx" and it["client"] == "가상상사" and it["restorable"] and it["when"]
     r = a.trash_restore(ctx, it["id"])
-    assert r["ok"] and (base / "1_받은자료" / "가상상사" / "11월.xlsx").read_bytes() == b"PK-synthetic"
+    assert r["ok"] and (base / "1_받은자료" / "가상상사" / "11월.xlsx").read_bytes() == first
     assert not [x for x in a.trash_list(ctx)["items"] if x["kind"] == "넣은 파일"]
 
 
 def test_same_name_gets_a_restored_tag(tmp_path):
     ctx, base = _ctx(tmp_path)
-    _put(ctx, "가상상사")
+    first, new = _wehago_bytes("처음가게"), _wehago_bytes("새가게")
+    _put(ctx, "가상상사", data=first)
     a.remove_waiting(ctx, "가상상사", "11월.xlsx")
-    _put(ctx, "가상상사", data=b"new")                                  # 같은 이름을 다시 넣었다
+    _put(ctx, "가상상사", data=new)                                      # 같은 이름을 다시 넣었다
     it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "넣은 파일")
     a.trash_restore(ctx, it["id"])
-    assert (base / "1_받은자료" / "가상상사" / "11월.xlsx").read_bytes() == b"new"
-    assert (base / "1_받은자료" / "가상상사" / "11월 (되살림).xlsx").read_bytes() == b"PK-synthetic"
+    assert (base / "1_받은자료" / "가상상사" / "11월.xlsx").read_bytes() == new
+    assert (base / "1_받은자료" / "가상상사" / "11월 (되살림).xlsx").read_bytes() == first
 
 
 def test_deleted_client_comes_back_with_its_info_and_folder(tmp_path):
@@ -109,12 +122,13 @@ def test_client_with_digit_suffix_is_not_merged_into_another(tmp_path):
     ctx, base = _ctx(tmp_path)
     for n in ("상사", "상사_2"):
         a.client_save(ctx, n, {"client_type": "corporate"}, new=True)
-    _put(ctx, "상사_2", data=b"mine")
+    mine = _wehago_bytes("내가게")
+    _put(ctx, "상사_2", data=mine)
     a.remove_client(ctx, "상사_2")
     it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
     assert it["name"] == "상사_2"
     a.trash_restore(ctx, it["id"])
-    assert (base / "1_받은자료" / "상사_2" / "11월.xlsx").read_bytes() == b"mine"
+    assert (base / "1_받은자료" / "상사_2" / "11월.xlsx").read_bytes() == mine
     assert not (base / "1_받은자료" / "상사" / "11월.xlsx").exists()
 
 

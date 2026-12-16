@@ -100,7 +100,8 @@ def test_home_intake_and_files(app, tmp_path):
     base, url, opened, _ = app
     code, ov = _call(url + "/api/overview")
     assert code == 200 and ov["clients"] == 0 and not ov["sheet"]
-    assert _call(url + "/api/folder", {"client": "고객A"}) == (200, {"ok": True, "client": "고객A"})
+    assert _call(url + "/api/folder", {"client": "고객A"}) == (200, {"ok": True, "client": "고객A", "created": True, "renamed": False})
+    assert _call(url + "/api/folder", {"client": "고객A"})[1]["created"] is False      # 이미 있으면 그렇다고
     data = base64.b64encode(_xlsx_bytes(tmp_path, [_todo()])).decode()
     code, r = _call(url + "/api/upload", {"client": "고객A", "filename": "C:\\받은\\3월.xlsx", "data": data})
     assert code == 200 and r["file"] == "3월.xlsx"
