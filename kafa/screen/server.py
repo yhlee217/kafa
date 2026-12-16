@@ -1,13 +1,13 @@
 """kafa 프로그램 화면 — 아버님 PC 에서 여는 로컬 프로그램(파이썬 표준 http.server 만 쓴다).
 
-화면 안에서 자료 넣기 · 처리하기 · 클로드 질문·답 · 전표 검토 · 업로드본 만들기 · 조사표 가져오기를 모두 한다
+화면 안에서 자료 넣기 · 처리하기 · AI 질문·답 · 전표 검토 · 업로드본 만들기 · 조사표 가져오기를 모두 한다
 (배치 파일 없음). 창을 띄우고 닫히면 끄는 일은 kafa/app.py 가 맡는다.
 
 저장소는 지금의 전표 검토 엑셀(3_전표검토/전표검토.xlsx) 그대로다. 화면에서 고친 칸은 그 파일의 같은 칸에 쓰므로
 엑셀로 열어 고쳐도, 화면으로 고쳐도 '업로드본 만들기'는 똑같이 동작한다(kafa/desk.py).
 
 보안: 127.0.0.1 에만 열고, 다른 사이트가 이 화면에 요청을 보내지 못하게 Host 와 전용 머리글을
-확인한다. 화면에는 거래처 이름이 나오지만 이 PC 밖으로 나가지 않는다(클로드에게 올리지 않는다).
+확인한다. 화면에는 거래처 이름이 나오지만 이 PC 밖으로 나가지 않는다(AI에게 올리지 않는다).
 
     kafa-app [--base 폴더]                      (바탕화면 아이콘이 부르는 것 — 콘솔 창 없음)
     kafa-desk screen [--base 폴더] [--port 0] [--no-browser]   (개발용)
@@ -49,7 +49,7 @@ class Ctx:
     pg_one_key: str = ""               # 대행사 조회 '한 건' — 지금 보이는 건
     pg_one_n: int = 0
     pg_kind: str = ""                  # 지금 작업을 시작한 칸(sheet · file · one)
-    claude_client: object = None       # 테스트에서 클로드 API 대신 끼운다(실제는 등록한 키로 만든다)
+    claude_client: object = None       # 테스트에서 AI API 대신 끼운다(실제는 등록한 키로 만든다)
     claude_last: dict = None           # 마지막 자동 묻기 결과(물은 수 · 답 · 토큰) — 화면에 보인다
     updater: object = None             # 자동 업데이트(kafa.update — 시험에서는 바꿔 끼운다)
     update_info: object = None         # 이 프로그램이 받은 업데이트(UpdateInfo, 켜질 때 · 메뉴) — 'updated' 면 다시 시작해야 한다
@@ -72,7 +72,7 @@ def _paths(ctx: Ctx):
 
 
 def _source_of(basis: str, suggested: str, conf: str = "") -> str:
-    """추천 칸의 출처 — 이력 · 클로드(추정, 확신 있음) / 확정(담당자가 위하고에서 전표확정) · 위하고(자동 분류) ·
+    """추천 칸의 출처 — 이력 · AI(추정, 확신 있음) / 확정(담당자가 위하고에서 전표확정) · 위하고(자동 분류) ·
     규칙(이미 정해진 계정, 확신 없음) / 없음."""
     from kafa.desk import CONFIRMED_BASIS, RULE_BASIS, WEHAGO_BASIS
     from kafa.recommend.host_picks import is_ai_basis
@@ -320,7 +320,7 @@ def type_entry_codes(config_dir, types) -> dict[str, str]:
 
 
 def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict:
-    """처리하기. 물을 것이 생기고 클로드 API 키가 등록돼 있으면 바로 묻고, 답을 반영해 한 번 더 처리한다.
+    """처리하기. 물을 것이 생기고 AI API 키가 등록돼 있으면 바로 묻고, 답을 반영해 한 번 더 처리한다.
     client 가 있으면 그 수임처만(다른 수임처의 전표 검토 행은 그대로)."""
     from kafa.desk import prepare
     from kafa.screen import actions as a

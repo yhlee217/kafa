@@ -1,13 +1,13 @@
 """아버님 PC(Windows)용 — 폴더에 파일을 넣고 더블클릭 두 번.
 
-    처리하기          받은 자료 → 전표 검토(엑셀) + 클로드에게 보낼 파일. 클로드 답 파일이 있으면 먼저 반영한다.
+    처리하기          받은 자료 → 전표 검토(엑셀) + AI에게 보낼 파일. AI 답 파일이 있으면 먼저 반영한다.
     업로드본_만들기   전표 검토의 '확정 계정'을 넣어 업로드본(.xls)을 만들고, 그 답을 처리 이력에 쌓는다.
 
 폴더(기본 ~/kafa — Windows 면 C:\\Users\\<이름>\\kafa):
 
     1_받은자료/<수임처>/       위하고 '신용카드' 다운로드본(.xlsx)을 수임처 폴더에 넣는다
-    2_클로드/                  클로드에게_보낼_질문.json · 클로드에게_붙여넣을_말.txt
-                               → 클로드가 준 답(.json 또는 .txt)을 여기에 넣는다
+    2_AI/                  AI에게_보낼_질문.json · AI에게_붙여넣을_말.txt
+                               → AI가 준 답(.json 또는 .txt)을 여기에 넣는다
     3_전표검토/전표검토.xlsx   아버님이 '확정 계정' 칸을 확인·수정한다
     4_업로드본/<수임처>/<달>/  위하고에 올릴 .xls 와 검토 리포트
     _내부/                     처리 이력(kafa.db)·답 모음(_ai)·처리 끝난 원본(_archive) — 손대지 않는다
@@ -15,7 +15,7 @@
 전표 검토의 답은 위하고가 채운 계정과 똑같이 다룬다(처리된 행) — 그래서 다음 달부터 같은 가맹점에
 자동으로 쓰인다(수임처 이력). '올리지 않음'은 업로드본에서 빼고 스킵으로 집계한다(대사 그대로).
 
-보안: 전표 검토·업로드본은 아버님 PC 안에서만 쓴다(실명). 클로드에게 가는 파일에는 업태·종목·품명·
+보안: 전표 검토·업로드본은 아버님 PC 안에서만 쓴다(실명). AI에게 가는 파일에는 업태·종목·품명·
 유형과 건수만 있다(kafa/recommend/host_picks.py). 쓰는 법: docs/desk.md.
 """
 from __future__ import annotations
@@ -30,7 +30,9 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 INBOX = "1_받은자료"
-CLAUDE = "2_클로드"
+CLAUDE = "2_AI"
+OLD_CLAUDE = "2_클로드"            # 예전 이름(2026-12-16 사용자: 화면의 '클로드' 표시를 AI 로 — 모델은 바뀔 수 있다)
+OLD_AI_FILES = ("클로드에게_보낼_질문.json", "클로드에게_붙여넣을_말.txt")   # 처리하기가 새로 만든다 — 옮기지 않는다
 SHEETS = "3_전표검토"
 OLD_SHEETS = "3_답지"            # 2026-12 이름 바꿈(답지 → 전표 검토) 전 — 켜질 때 옮긴다(_move_old_sheets)
 UPLOADS = "4_업로드본"
@@ -39,8 +41,8 @@ DONE = "_반영됨"
 
 SHEET_FILE = "전표검토.xlsx"
 OLD_SHEET_FILE = "답지.xlsx"
-QUESTION_FILE = "클로드에게_보낼_질문.json"
-PROMPT_FILE = "클로드에게_붙여넣을_말.txt"
+QUESTION_FILE = "AI에게_보낼_질문.json"
+PROMPT_FILE = "AI에게_붙여넣을_말.txt"
 
 SHEET = "전표검토"
 ACCOUNT_SHEET = "계정목록"
@@ -62,7 +64,7 @@ _HOWTO = [
     "전표 검토 작성 방법",
     "",
     "1. '확정 계정' 칸에 들어 있는 계정이 그대로 업로드본에 들어갑니다.",
-    "   프로그램이나 클로드가 추천한 계정이 미리 채워져 있습니다. 틀리면 목록에서 고르세요.",
+    "   프로그램이나 AI가 추천한 계정이 미리 채워져 있습니다. 틀리면 목록에서 고르세요.",
     "2. 비어 있는 칸은 추천이 없는 건입니다. 계정을 고르거나, 비워 두면 계정 없이(미해소) 올라갑니다.",
     "3. '확정 유형'은 카과(공제)·일반(불공제)·카면(면세)입니다. 틀리면 목록에서 고르세요.",
     "   계정을 정한 행(확정 계정이 있는 행)에만 반영됩니다.",
@@ -71,7 +73,7 @@ _HOWTO = [
     "",
     "여기서 고른 계정과 유형은 다음 달부터 같은 가맹점에 자동으로 쓰입니다.",
     "정렬·필터는 마음대로 하셔도 됩니다(숨긴 '파일'·'행' 칸으로 원래 행을 찾습니다).",
-    "이 파일에는 거래처 이름이 있으니 클로드에게 올리지 마세요. 클로드에게는 2_클로드 폴더의 파일만 올립니다.",
+    "이 파일에는 거래처 이름이 있으니 AI에게 올리지 마세요. AI에게는 2_AI 폴더의 파일만 올립니다.",
 ]
 
 
@@ -115,9 +117,41 @@ class Paths:
 
     def ensure(self) -> Paths:
         _move_old_sheets(self.base)
+        _move_old_ai(self.base)
         for d in (self.inbox, self.claude, self.sheets, self.uploads, self.internal):
             d.mkdir(parents=True, exist_ok=True)
         return self
+
+
+def _move_old_ai(base: Path) -> None:
+    """옛 폴더 2_클로드 → 2_AI. 답 파일 · _반영됨 은 옮기고, 옛 질문 · 붙여넣을 말 파일은 버린다(처리하기가 새 이름으로 다시 만든다).
+    못 옮긴 것(열려 있음)은 그대로 두고 다음에 켤 때 다시. 다 비면 옛 폴더를 지운다."""
+    old = base / OLD_CLAUDE
+    if not old.is_dir():
+        return
+    new = base / CLAUDE
+    new.mkdir(parents=True, exist_ok=True)
+    for src in sorted(old.iterdir()):
+        try:
+            if src.is_file() and src.name in OLD_AI_FILES:
+                src.unlink()
+                continue
+            dst = new / src.name
+            if src.is_dir() and dst.is_dir():          # _반영됨 — 안의 파일만 옮긴다
+                for f in sorted(src.iterdir()):
+                    if not (dst / f.name).exists():
+                        shutil.move(str(f), str(dst / f.name))
+                if not any(src.iterdir()):
+                    src.rmdir()
+                continue
+            if not dst.exists():
+                shutil.move(str(src), str(dst))
+        except OSError:
+            continue
+    try:
+        old.rmdir()
+    except OSError:
+        pass
 
 
 def _move_old_sheets(base: Path) -> None:
@@ -155,10 +189,10 @@ def _stamp() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
-# ── 클로드 답 받기 ──
+# ── AI 답 받기 ──
 
 def extract_answers(text: str):
-    """클로드가 준 답(파일 그대로, 또는 대화창에서 복사해 메모장에 붙인 글) → {"answers": [...]} 또는 None."""
+    """AI가 준 답(파일 그대로, 또는 대화창에서 복사해 메모장에 붙인 글) → {"answers": [...]} 또는 None."""
     def _ok(obj):
         if isinstance(obj, dict) and isinstance(obj.get("answers"), list):
             return obj
@@ -190,7 +224,7 @@ def extract_answers(text: str):
 
 
 def ingest_claude_answers(paths: Paths, *, config_dir: str | None = None) -> list[str]:
-    """2_클로드 에 넣은 답 파일을 답 모음에 합친다. 반영한 파일은 _반영됨 으로 옮긴다."""
+    """2_AI 에 넣은 답 파일을 답 모음에 합친다. 반영한 파일은 _반영됨 으로 옮긴다."""
     from kafa.recommend.host_picks import ANSWERS, ai_dir, merge_answers
 
     notes: list[str] = []
@@ -199,7 +233,7 @@ def ingest_claude_answers(paths: Paths, *, config_dir: str | None = None) -> lis
             continue
         data = extract_answers(f.read_text(encoding="utf-8-sig", errors="replace"))
         if data is None:
-            notes.append(f"{f.name}: 답을 찾지 못했습니다(클로드가 준 JSON 이 들어 있는지 확인)")
+            notes.append(f"{f.name}: 답을 찾지 못했습니다(AI가 준 JSON 이 들어 있는지 확인)")
             continue
         d = ai_dir(paths.internal)
         d.mkdir(parents=True, exist_ok=True)
@@ -216,7 +250,7 @@ def ingest_claude_answers(paths: Paths, *, config_dir: str | None = None) -> lis
 
 
 def write_prompt(paths: Paths) -> Path:
-    """클로드에게 함께 붙여넣을 말. 판단 기준은 docs/cowork_ask.md 의 것을 그대로 가져온다."""
+    """AI에게 함께 붙여넣을 말. 판단 기준은 docs/cowork_ask.md 의 것을 그대로 가져온다."""
     rules = ""
     doc = Path(__file__).resolve().parent.parent / "docs" / "cowork_ask.md"
     if doc.exists():
@@ -224,13 +258,13 @@ def write_prompt(paths: Paths) -> Path:
         if m:
             rules = "판단 기준(담당자 확인):\n" + m.group(1).strip() + "\n\n"
     text = (
-        "첨부한 '클로드에게_보낼_질문.json' 은 카드 매입 전표 중 차변계정(어떤 비용인지)을 "
+        "첨부한 'AI에게_보낼_질문.json' 은 카드 매입 전표 중 차변계정(어떤 비용인지)을 "
         "정하지 못한 건들의 업종 정보입니다. 거래처·사업자번호·금액은 일부러 뺐습니다.\n\n"
         "각 질문의 업태·종목·품명·유형만 보고 accounts 에서 계정 하나를 골라 주세요. "
         "판단이 서지 않으면 code 를 null(모름)로 두세요. 추측으로 채우지 마세요.\n"
         "질문에 note 가 있으면 담당자가 그 수임처에 대해 적은 지시이니 그 질문에 한해 따르세요.\n\n"
         + rules +
-        "답은 아래 JSON 하나로만 주세요(설명 없이). 파일로 줄 수 있으면 '클로드_답.json' 으로 주세요.\n"
+        "답은 아래 JSON 하나로만 주세요(설명 없이). 파일로 줄 수 있으면 'AI_답.json' 으로 주세요.\n"
         '{"answers": [{"id": "질문의 id 그대로", "code": 830, "confidence": 0.8, '
         '"why": "한 줄 근거"}]}\n'
         "confidence 는 0~1 로 솔직하게. 0.5 미만은 적용되지 않습니다.\n"
@@ -314,7 +348,7 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
         parts.append("추천 없음")
     conf = f"{c.신뢰도:.0%}" if c.신뢰도 is not None and c.판정유형 == Verdict.RECOMMENDED else ""
     vat = _type_labels().get(c.유형코드, r.유형 or "") if c.유형코드 is not None else (r.유형 or "")
-    # 거래처 이름이 없는 행(위하고에 등록 안 된 가맹점 등) — 사업자번호로 알아보게(이 PC 화면 · 엑셀에만, 클로드로는 가지 않는다)
+    # 거래처 이름이 없는 행(위하고에 등록 안 된 가맹점 등) — 사업자번호로 알아보게(이 PC 화면 · 엑셀에만, AI로는 가지 않는다)
     vendor = vendor_label(client, r)
     return SheetRow(
         client=client, date=f"{r.연도}-{r.일자}".strip("-"), vendor=vendor,
@@ -576,9 +610,9 @@ class PrepareReport:
     failures: dict = field(default_factory=dict)
     rows: int = 0
     unresolved: int = 0        # 확정 계정이 빈 행
-    ai_filled: int = 0         # 클로드 답으로 채운 행
+    ai_filled: int = 0         # AI 답으로 채운 행
     kept: int = 0              # 아버님이 이미 고친 칸을 살린 행
-    questions: int = 0         # 클로드에게 새로 물을 것(가지)
+    questions: int = 0         # AI에게 새로 물을 것(가지)
     claude_notes: list = field(default_factory=list)
     sheet: Path | None = None
     dup_skipped: int = 0       # 이미 업로드본을 만들었거나 다른 파일과 겹쳐서 전표 검토에서 뺀 행
@@ -590,7 +624,7 @@ REFERENCE_FILE = "reference_rows.json"   # _내부/ — 처리하기가 참고�
 
 def vendor_label(client: str, r) -> str:
     """전표 검토 · 참고 행에 보일 거래처 — 이름이 비어 오면 위하고 거래처등록 › 일반(가져온 것)에서 사업자번호로 찾은 이름,
-    그것도 없으면 '(이름 없음 · 사업자번호)'. 이 PC 화면 · 엑셀에만 쓴다(클로드로는 가지 않는다)."""
+    그것도 없으면 '(이름 없음 · 사업자번호)'. 이 PC 화면 · 엑셀에만 쓴다(AI로는 가지 않는다)."""
     from kafa.io_wehago.reader import blank_word
     name = "" if blank_word(r.거래처) else r.거래처
     if not name and r.사업자등록번호:
@@ -617,7 +651,7 @@ def reference_row(client: str, file_rel: str, c, names: dict[int, str]) -> dict:
 
 def prepare(base=None, *, config_dir: str | None = None, clients=None) -> PrepareReport:
     """처리하기. clients 가 있으면 그 수임처의 받은 자료만 다시 처리하고, 다른 수임처의 전표 검토 행 · 참고 행은 그대로 둔다
-    (수임처 하나씩 처리 — 2026-12-14). 클로드 질문 파일은 이번에 물을 것이 있으면 이번 수임처 것으로 바뀐다."""
+    (수임처 하나씩 처리 — 2026-12-14). AI 질문 파일은 이번에 물을 것이 있으면 이번 수임처 것으로 바뀐다."""
     from kafa.pipeline.ask import prepare_questions
     from kafa.recommend.host_picks import is_ai_basis
 
@@ -699,7 +733,7 @@ class FinishReport:
 
 def _found_hook(paths: Paths, config_dir):
     """처리하기 전 — 결제대행사 건에 찾아 둔 실제 가게 · 상품(대행사 조회 결과 · 파일로 찾아 이은 것 · 수임처 답)을 붙인다.
-    상품이 있으면 그 상품으로 클로드에게 묻는다(host_picks.question_features). 찾은 것이 없으면 아무것도 하지 않는다."""
+    상품이 있으면 그 상품으로 AI에게 묻는다(host_picks.question_features). 찾은 것이 없으면 아무것도 하지 않는다."""
     import json
 
     from kafa.lookup.ask import link_answers

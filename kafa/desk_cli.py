@@ -1,7 +1,7 @@
 """kafa-desk — 아버님 PC 흐름의 명령판(개발·점검용). 아버님은 프로그램 창(kafa-app)만 쓴다 — 배치 파일 없음.
 
     kafa-desk setup   [--base 폴더] [--import-db kafa.db] [--import-clients clients.yaml]   폴더 만들기·이력 옮기기
-    kafa-desk prepare [--base 폴더]   처리하기 — 전표 검토·클로드 질문 파일 만들기(클로드 답이 있으면 먼저 반영)
+    kafa-desk prepare [--base 폴더]   처리하기 — 전표 검토·AI 질문 파일 만들기(AI 답이 있으면 먼저 반영)
     kafa-desk finish  [--base 폴더]   업로드본 만들기 — 전표 검토의 계정으로 업로드본, 답은 이력에 쌓기
     kafa-desk screen  [--base 폴더]   프로그램 화면을 콘솔에서 띄우기(주소가 보인다)
 
@@ -17,19 +17,19 @@ def _prepare(args) -> int:
     from kafa.desk import CLAUDE, PROMPT_FILE, QUESTION_FILE, prepare
     rep = prepare(args.base, config_dir=args.config_dir)
     for line in rep.claude_notes:
-        print(f"[클로드 답 반영] {line}")
+        print(f"[AI 답 반영] {line}")
     print(f"받은 자료 {rep.files}개를 읽었습니다.")
     for name, why in rep.failures.items():
         print(f"  [읽지 못함] {name} → {why}")
     print(f"\n전표 검토: {rep.sheet}")
     print(f"  확인할 건 {rep.rows}건 · 그중 계정이 비어 있는 건 {rep.unresolved}건"
-          + (f" · 클로드 답으로 채운 건 {rep.ai_filled}건" if rep.ai_filled else "")
+          + (f" · AI 답으로 채운 건 {rep.ai_filled}건" if rep.ai_filled else "")
           + (f" · 이미 고치신 칸 {rep.kept}건은 그대로 두었습니다" if rep.kept else ""))
     if rep.questions:
-        print(f"\n클로드에게 물을 것이 {rep.questions}가지 있습니다.")
-        print(f"  {CLAUDE} 폴더의 '{QUESTION_FILE}' 을 클로드에 올리고 '{PROMPT_FILE}' 의 말을 붙여넣으세요.")
-        print(f"  클로드가 준 답을 {CLAUDE} 폴더에 넣고 '처리하기'를 한 번 더 누르면 전표 검토에 채워집니다.")
-        print("  (클로드 없이 바로 전표 검토를 채우셔도 됩니다)")
+        print(f"\nAI에게 물을 것이 {rep.questions}가지 있습니다.")
+        print(f"  {CLAUDE} 폴더의 '{QUESTION_FILE}' 을 AI에 올리고 '{PROMPT_FILE}' 의 말을 붙여넣으세요.")
+        print(f"  AI가 준 답을 {CLAUDE} 폴더에 넣고 '처리하기'를 한 번 더 누르면 전표 검토에 채워집니다.")
+        print("  (AI 없이 바로 전표 검토를 채우셔도 됩니다)")
     print("\n전표 검토를 확인·수정하고 저장한 뒤 '업로드본_만들기'를 누르세요.")
     return 1 if rep.failures else 0
 
@@ -50,7 +50,7 @@ def _finish(args) -> int:
         print(f"전표 검토는 {rep.archived.parent.name} 폴더로 옮겼습니다. 고른 계정은 다음 달부터 자동으로 쓰입니다.")
     elif res.failures:
         print("\n실패한 파일은 받은자료 폴더에 남아 있습니다. 고친 뒤 '처리하기'부터 다시 해 주세요.")
-    print("\n(이 화면에는 수임처 이름이 있으니 클로드에 붙여넣지 마세요)")
+    print("\n(이 화면에는 수임처 이름이 있으니 AI에 붙여넣지 마세요)")
     return 0 if res.ok else 1
 
 

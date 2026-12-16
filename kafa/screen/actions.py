@@ -1,6 +1,6 @@
 """프로그램 화면의 일 — 배치 파일 없이 화면 안에서 하는 것들.
 
-자료 넣기(수임처 폴더에 위하고 파일 넣기) · 폴더 열기 · 클로드 질문·답 · 업로드본 목록 · 조사표 가져오기.
+자료 넣기(수임처 폴더에 위하고 파일 넣기) · 폴더 열기 · AI 질문·답 · 업로드본 목록 · 조사표 가져오기.
 모두 아버님 kafa 폴더(kafa/desk.py 의 Paths) 안에서만 읽고 쓴다. 거래처·수임처 이름은 이 PC 밖으로
 나가지 않는다(화면은 127.0.0.1 전용).
 """
@@ -401,7 +401,7 @@ def open_link(ctx, what: str) -> dict:
     return {"ok": True, "name": item.get("이름", what)}
 
 
-# ── 클로드 질문 · 답 ──
+# ── AI 질문 · 답 ──
 
 def _question_count(path: Path) -> int:
     if not path.exists():
@@ -413,7 +413,7 @@ def _question_count(path: Path) -> int:
 
 
 def claude_state(ctx) -> dict:
-    """클로드에게 보낼 것 — 질문 파일은 비-PII(업태·종목·품명·유형과 건수뿐)."""
+    """AI에게 보낼 것 — 질문 파일은 비-PII(업태·종목·품명·유형과 건수뿐)."""
     from kafa.desk import DONE, PROMPT_FILE, QUESTION_FILE
     paths = _paths(ctx)
     prompt = paths.claude / PROMPT_FILE
@@ -466,7 +466,7 @@ def claude_auto_ready(ctx) -> bool:
 
 
 def claude_auto_ask(ctx) -> dict:
-    """2_클로드 의 질문 파일을 클로드 API 로 묻고, 답을 2_클로드 에 넣는다('처리하기'가 반영한다)."""
+    """2_AI 의 질문 파일을 AI API 로 묻고, 답을 2_AI 에 넣는다('처리하기'가 반영한다)."""
     from kafa.desk import QUESTION_FILE
     from kafa.recommend.claude_auto import ClaudeKeyError, ask
     paths = _paths(ctx)
@@ -478,24 +478,24 @@ def claude_auto_ask(ctx) -> dict:
     except ClaudeKeyError as e:
         return {"error": str(e)}
     if res.answers:
-        name = f"클로드_답_자동_{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+        name = f"AI_답_자동_{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
         (paths.claude / name).write_text(json.dumps({"answers": res.answers}, ensure_ascii=False), encoding="utf-8")
     out = {"asked": res.asked, "answered": res.answered, "unknown": res.unknown, "errors": res.errors,
            "tokens": {"input": res.input_tokens, "output": res.output_tokens}, "line": res.line(),
            "at": datetime.now().strftime("%m-%d %H:%M")}
-    ctx.claude_last = out                          # 클로드 설정 화면에 '마지막 자동 묻기'로 보인다
+    ctx.claude_last = out                          # AI 설정 화면에 '마지막 자동 묻기'로 보인다
     return out
 
 
 def save_claude_answer(ctx, text: str) -> dict:
-    """클로드가 준 답(대화창에서 복사한 글 그대로)을 2_클로드 에 넣는다. '처리하기'가 반영한다."""
+    """AI가 준 답(대화창에서 복사한 글 그대로)을 2_AI 에 넣는다. '처리하기'가 반영한다."""
     from kafa.desk import extract_answers
     data = extract_answers(text or "")
     if data is None or not data.get("answers"):
-        raise ActionError("답을 찾지 못했습니다. 클로드가 준 답 전체({\"answers\": …} 가 들어 있는 부분)를 "
+        raise ActionError("답을 찾지 못했습니다. AI가 준 답 전체({\"answers\": …} 가 들어 있는 부분)를 "
                           "복사해 붙여넣어 주세요.")
     paths = _paths(ctx)
-    name = f"클로드_답_{datetime.now().strftime('%Y%m%d-%H%M%S')}.txt"
+    name = f"AI_답_{datetime.now().strftime('%Y%m%d-%H%M%S')}.txt"
     (paths.claude / name).write_text(text, encoding="utf-8")
     return {"ok": True, "answers": len(data["answers"]), "file": name}
 
@@ -815,7 +815,7 @@ def _merchant_hints(ctx, sheet_rows, found: dict) -> dict:
 
     이 PC 의 처리 이력(_내부/kafa.db)에서 그 수임처의 건만 본다 — 사업자번호가 있으면 사업자번호로, 없으면 가게 이름(법인 표기 · 띄어쓰기를
     뗀 것)으로. 가장 많이 쓴 계정을 건수와 함께 돌려준다(자동으로 고르지 않는다 — 전표 검토에서 '이 계정으로'). 대변 쪽 계정 · 계정표에 없는
-    계정은 추천하지 않는다. 클로드에게 보내지 않는다(가게 이름 · 사업자번호는 이 PC 안에서만)."""
+    계정은 추천하지 않는다. AI에게 보내지 않는다(가게 이름 · 사업자번호는 이 PC 안에서만)."""
     from collections import Counter
 
     from kafa.config_loader import using_client
@@ -2230,7 +2230,7 @@ def _client_history(paths, name: str) -> dict:
 
 
 def _known_names(ctx, name: str) -> set:
-    """클로드에게 보내기 전에 가릴 상호 — 수임처 이름 전부 · 처리 이력의 거래처(name 이 있으면 그 수임처, 없으면 전부).
+    """AI에게 보내기 전에 가릴 상호 — 수임처 이름 전부 · 처리 이력의 거래처(name 이 있으면 그 수임처, 없으면 전부).
     이력을 못 열면(잠김 · 깨짐) 수임처 이름만 — 지시 저장 · 자동 묻기 자체는 막지 않는다."""
     from kafa.recommend.host_picks import known_names
     from kafa.store.db import VoucherStore
@@ -2245,7 +2245,7 @@ def _known_names(ctx, name: str) -> set:
 
 
 def client_prompt_save(ctx, name: str, prompt: str) -> dict:
-    """수임처 지시(원문)를 저장하고 AI 요약을 만든다. 클로드에게는 이름 · 숫자를 가린 글만 간다.
+    """수임처 지시(원문)를 저장하고 AI 요약을 만든다. AI에게는 이름 · 숫자를 가린 글만 간다.
     키가 없거나 요약이 안 되면 앞부분을 요약 대신 보인다."""
     from kafa.clients_cli import _save
     from kafa.config_loader import load_clients
@@ -2433,7 +2433,7 @@ def update_apply(ctx) -> dict:
     return {**asdict(info), "restart": restart}
 
 
-# ── 수임처 기본 정보(kafa/client_info.py — 이 PC 에만, 처리 · 클로드에는 쓰지 않는다) ──
+# ── 수임처 기본 정보(kafa/client_info.py — 이 PC 에만, 처리 · AI에는 쓰지 않는다) ──
 
 def client_info_form(ctx, name: str) -> dict:
     """기본 정보 수정 창 — 칸 목록과 지금 값(주민등록번호 포함 — 이 PC 화면에만)."""

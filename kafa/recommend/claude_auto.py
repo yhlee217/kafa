@@ -1,4 +1,4 @@
-"""클로드 자동 묻기 — 처리하기가 만든 질문지를 Claude API 로 바로 보내 답을 받는다(사람이 붙여넣지 않게).
+"""AI 자동 묻기 — 처리하기가 만든 질문지를 Claude API 로 바로 보내 답을 받는다(사람이 붙여넣지 않게).
 
 - 보내는 것은 수동 방식 때 Claude 앱에 올리던 질문지 그대로다: 업태 · 종목 · 품명(가맹점명 · 긴 숫자는 가림) ·
   유형과 허용 계정 목록. 거래처 · 사업자번호 · 금액은 질문지에 처음부터 없다(host_picks.py).
@@ -139,7 +139,7 @@ class AutoResult:
     answers: list = field(default_factory=list)
 
     def line(self) -> str:
-        s = f"클로드(API)에게 {self.asked}가지를 물어 {self.answered}가지 답 · 판단 불가 {self.unknown}가지"
+        s = f"AI(API)에게 {self.asked}가지를 물어 {self.answered}가지 답 · 판단 불가 {self.unknown}가지"
         if self.errors:
             s += f" · 문제 {len(self.errors)}건({self.errors[0]})"
         return s
@@ -149,7 +149,7 @@ def _client(key: str):
     try:
         import anthropic
     except ImportError as e:
-        raise ClaudeKeyError("클로드 연결 기능이 설치되지 않았습니다(pip install -e . 를 다시 해 주세요).") from e
+        raise ClaudeKeyError("AI 연결 기능이 설치되지 않았습니다(pip install -e . 를 다시 해 주세요).") from e
     return anthropic.Anthropic(api_key=key)
 
 
@@ -206,7 +206,7 @@ def _ask_chunk(client, cfg: dict, accounts: list, questions: list, names=()) -> 
     else:
         response = client.messages.create(**request)
     if response.stop_reason == "refusal":
-        raise RuntimeError("클로드가 답하지 않았습니다(거절)")
+        raise RuntimeError("AI가 답하지 않았습니다(거절)")
     if response.stop_reason == "max_tokens":
         raise RuntimeError("답이 너무 길어 잘렸습니다")
     data = json.loads(_final_text(response))
@@ -229,14 +229,14 @@ def ask(question_file: Path, *, key: str | None = None, client=None, config_dir:
     if client is None:
         k = key or load_key()
         if not k:
-            raise ClaudeKeyError("클로드 API 키가 등록되지 않았습니다.")
+            raise ClaudeKeyError("AI API 키가 등록되지 않았습니다.")
         client = _client(k)
     size = max(1, cfg["chunk"])
     for i in range(0, len(questions), size):
         try:
             answers, response = _ask_chunk(client, cfg, accounts, questions[i:i + size], names)
         except anthropic.AuthenticationError as e:
-            raise ClaudeKeyError("API 키가 맞지 않습니다. '클로드 질문' 화면에서 키를 다시 등록해 주세요.") from e
+            raise ClaudeKeyError("API 키가 맞지 않습니다. 'AI 질문' 화면에서 키를 다시 등록해 주세요.") from e
         except anthropic.PermissionDeniedError as e:
             raise ClaudeKeyError("이 API 키로는 쓸 수 없습니다(권한 · 결제 확인).") from e
         except anthropic.RateLimitError:
@@ -246,7 +246,7 @@ def ask(question_file: Path, *, key: str | None = None, client=None, config_dir:
             res.errors.append("인터넷 연결")
             continue
         except anthropic.APIStatusError as e:
-            res.errors.append(f"클로드 쪽 오류 {e.status_code}")
+            res.errors.append(f"AI 쪽 오류 {e.status_code}")
             continue
         except (RuntimeError, ValueError) as e:     # 거절 · 잘림 · JSON 깨짐
             res.errors.append(str(e) or type(e).__name__)
@@ -267,7 +267,7 @@ def test_key(key: str | None = None, *, client=None, config_dir: str | None = No
     if client is None:
         k = key or load_key()
         if not k:
-            raise ClaudeKeyError("클로드 API 키가 등록되지 않았습니다.")
+            raise ClaudeKeyError("AI API 키가 등록되지 않았습니다.")
         client = _client(k)
     try:
         r = client.messages.create(model=cfg["model"], max_tokens=64, output_config={"effort": "low"},
@@ -279,7 +279,7 @@ def test_key(key: str | None = None, *, client=None, config_dir: str | None = No
     except anthropic.APIConnectionError as e:
         raise ClaudeKeyError("인터넷에 연결되지 않습니다.") from e
     except anthropic.APIStatusError as e:
-        raise ClaudeKeyError(f"클로드 쪽 오류({e.status_code}) — 잠시 뒤 다시 해 주세요.") from e
+        raise ClaudeKeyError(f"AI 쪽 오류({e.status_code}) — 잠시 뒤 다시 해 주세요.") from e
     return getattr(r, "model", cfg["model"])
 
 
@@ -290,7 +290,7 @@ def summarize_note(note: str, *, client=None, config_dir: str | None = None, nam
     if client is None:
         k = load_key()
         if not k:
-            raise ClaudeKeyError("클로드 API 키가 등록되지 않았습니다.")
+            raise ClaudeKeyError("AI API 키가 등록되지 않았습니다.")
         client = _client(k)
     try:
         r = client.messages.create(
@@ -303,6 +303,6 @@ def summarize_note(note: str, *, client=None, config_dir: str | None = None, nam
     except anthropic.APIError as e:
         raise ClaudeKeyError(f"요약을 만들지 못했습니다({type(e).__name__}).") from e
     if getattr(r, "stop_reason", "") == "refusal":
-        raise ClaudeKeyError("클로드가 요약하지 않았습니다.")
+        raise ClaudeKeyError("AI가 요약하지 않았습니다.")
     text = "".join(b.text for b in r.content if getattr(b, "type", "") == "text")
     return " ".join(text.split())[:120]

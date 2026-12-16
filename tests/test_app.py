@@ -137,7 +137,7 @@ def test_claude_answer_and_uploads_list(app, tmp_path):
     assert _call(url + "/api/prepare", {})[0] == 200
     code, c = _call(url + "/api/claude")
     assert code == 200 and c["questions"] == 1 and "판단" in c["prompt"]
-    q = json.loads((base / "2_클로드" / c["question_file"]).read_text(encoding="utf-8"))["questions"][0]
+    q = json.loads((base / "2_AI" / c["question_file"]).read_text(encoding="utf-8"))["questions"][0]
     assert "가나다인쇄소" not in json.dumps(q, ensure_ascii=False)               # 질문 파일엔 이름이 없다
     code, r = _call(url + "/api/claude-answer", {"text": "아무 말"})
     assert code == 400 and "답을 찾지 못했습니다" in r["error"]
