@@ -901,8 +901,14 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
             if f.suffix.lower() == ".xls" or f.name.endswith(("_review.txt", "_review.csv",
                                                               "_대사.txt")):
                 dest.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(f, dest / f.name)
-                rep.copied.append(dest / f.name)
+                # 업로드본 이름 앞에 수임처 — 위하고 올리기 창에서 파일 이름만 보여도 어느 수임처 것인지(2026-12-16 사용성 점검 6차)
+                # 늘 붙인다 — '가나상사_11월'과 '11월'을 둘 다 넣었을 때 같은 이름으로 덮어쓰지 않게(이미 붙은 이름이어도)
+                name = f"{o.client}_{f.name}"
+                if not f.name.startswith(o.client + "_") and (dest / f.name).is_file():
+                    (dest / f.name).unlink()      # 이름을 바꾸기 전에 만든 같은 업로드본 — 예전처럼 새것으로 바뀐다(둘이 남지 않게).
+                                                  # 수임처 이름으로 시작하는 파일은 새 이름일 수 있어 건드리지 않는다
+                shutil.copy2(f, dest / name)
+                rep.copied.append(dest / name)
     if rep.result.ok:
         done = paths.sheets / DONE
         done.mkdir(exist_ok=True)

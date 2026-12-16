@@ -594,6 +594,16 @@ def save_debug(base: Path, t: Target, text: str) -> Path:
 
 # ── 차례대로 돌리기 ──
 
+class _Closed(Exception):
+    """조회 창(브라우저)이 닫혔다 — 남은 건은 그대로 두고 멈춘다."""
+
+
+def _closed(e: Exception) -> bool:
+    name = type(e).__name__
+    text = str(e).lower()
+    return name == "TargetClosedError" or "target page, context or browser has been closed" in text or "browser has been closed" in text
+
+
 @dataclass
 class LookupJob:
     """대상들을 금액 큰 순으로 조회한다. 카드가 여러 장이면 차례로 넣어 본다."""
@@ -643,17 +653,25 @@ class LookupJob:
                     if not cards:
                         self._set(t.key, status=NEED_CARD, note="이 수임처의 카드번호가 없습니다('수임처'에서 넣기)")
                         continue
-                    final = None
+                    final, tab_closed = None, False
                     for i, c in enumerate(cards, 1):
                         self._set(t.key, status=RUNNING, card=mask(c["number"]))
-                        page = sess.new_page()
+                        try:
+                            page = sess.new_page()
+                        except Exception as e:  # noqa: BLE001 — 조회 창(브라우저)이 닫혔다 — 남은 건은 그대로 두고 멈춘다
+                            raise _Closed() from e
                         try:
                             note = assist_note(t, c["number"], (i, len(cards))) if driver.assist else ""
                             out = run_one(driver, page, t, c["number"], config_dir=self.config_dir,
                                           on_human=lambda k=t.key, n=note: self._set(k, status=HUMAN, note=n),
                                           should_stop=lambda: self.stop)
-                        except Exception as e:  # noqa: BLE001 — 화면이 바뀌었거나 막혔다
-                            out = Outcome(FAILED, note=f"조회 화면에서 문제({type(e).__name__}) — 창을 보고 확인")
+                        except Exception as e:  # noqa: BLE001 — 화면이 바뀌었거나 막혔다(오류 이름은 화면에 내지 않는다)
+                            if _closed(e):
+                                # 이 건의 창(탭)만 닫았을 수 있다 — 이 건은 대기로 두고 다음 건으로. 브라우저째 닫혔으면
+                                # 다음 건의 새 창 열기(new_page)가 실패해 거기서 멈춘다(_Closed)
+                                tab_closed = True
+                                break
+                            out = Outcome(FAILED, note="조회 화면에서 문제가 생겼습니다 — 창을 보고 확인해 주세요")
                         try:
                             shown = _all_text(page)
                         except Exception:  # noqa: BLE001
@@ -675,6 +693,9 @@ class LookupJob:
                         if out.status == FOUND:
                             page.close()              # 찾은 건은 창을 닫는다(확인 필요는 남겨 둔다)
                         break
+                    if tab_closed:
+                        self._set(t.key, status=WAITING, note="조회 창이 닫혀 건너뜀 — 다시 조회하면 다시 찾습니다")
+                        continue
                     if final is not None and final.status == NONE:
                         self._record(t, final, "")
                     self._set(t.key, **({"status": final.status, "note": final.note,
@@ -682,9 +703,15 @@ class LookupJob:
                                          "bizno": final.bizno}
                                         if final else {"status": FAILED}))
                 else:
-                    self.message = "다 했습니다"
+                    self.message = "다 했습니다" + self._tally()
+        except _Closed:
+            self._unstick()
+            self.message = "조회 창이 닫혀 멈췄습니다 — '조회 시작'을 다시 누르면 찾지 못한 건을 다시 조회합니다" + self._tally()
         except Exception as e:  # noqa: BLE001
-            self.message = str(e) if isinstance(e, RuntimeError) else f"조회를 시작하지 못했습니다({type(e).__name__})"
+            done = self._unstick()
+            self.message = (str(e) if isinstance(e, RuntimeError)
+                            else "도중에 멈췄습니다 — 조회 창이 닫혔거나 문제가 생겼습니다. '조회 시작'을 다시 누르면 찾지 못한 건을 다시 조회합니다" if done
+                            else "조회를 시작하지 못했습니다 — 이 PC 에 Microsoft Edge 가 있는지 확인해 주세요") + self._tally()
         finally:
             # 결과 엑셀(on_done)을 다 쓴 뒤에 '조회 중'을 끈다 — 화면 · 시험이 끝난 것을 보고 바로 엑셀을 읽어도
             # 반쯤 쓴 파일을 읽지 않게(CI 에서 가끔 BadZipFile 로 실패하던 원인).
@@ -694,6 +721,27 @@ class LookupJob:
                 except Exception:  # noqa: BLE001 — 결과 엑셀을 못 써도 조회 결과는 남아 있다
                     pass
             self.running = False
+
+    def _unstick(self) -> int:
+        """멈출 때 '조회 중 · 보안문자 기다림'에 걸린 건을 '대기'로 되돌린다('찾음'이 아닌 건은 다시 누르면 다시 조회). 끝낸 건 수를 돌려준다."""
+        with self._lock:
+            done = 0
+            for v in self.state.values():
+                if v.get("status") in (RUNNING, HUMAN):
+                    v.update(status=WAITING, note="멈춤 — 다시 조회하면 다시 찾습니다")
+                elif v.get("status") != WAITING:
+                    done += 1
+            return done
+
+    def _tally(self) -> str:
+        """끝 알림에 붙일 건수 — ' — 찾음 2 · 없음 1 · 확인 필요 1'."""
+        with self._lock:
+            got: dict = {}
+            for v in self.state.values():
+                got[v.get("status")] = got.get(v.get("status"), 0) + 1
+        parts = [f"{name} {got[k]}" for k, name in ((FOUND, "찾음"), (NONE, "없음"), (CHECK, "확인 필요"), (FAILED, "실패"),
+                                                   (NEED_CARD, "카드번호 필요")) if got.get(k)]
+        return (" — " + " · ".join(parts)) if parts else ""
 
     def _record(self, t, out, card_masked: str) -> dict:
         if self.save:

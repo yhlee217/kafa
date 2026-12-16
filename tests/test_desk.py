@@ -183,10 +183,15 @@ def test_finish_makes_upload_and_learns(base):
     prepare(base)
     _set(base, "가나다인쇄소", **{"확정 계정": "도서인쇄비"})        # 이름 일부도 받는다
     _set(base, "라마바약국", **{"올리지 않음": "예"})
+    out = base / "4_업로드본" / "고객A" / "2026-03"
+    out.mkdir(parents=True)
+    (out / "3월_upload.xls").write_bytes(b"old")                         # 이름을 바꾸기 전에 만든 것
+    (out / "고객A_9월_upload.xls").write_bytes(b"keep")
     rep = finish(base)
     assert rep.result.ok and rep.answered == 1 and rep.excluded == 1
-    out = base / "4_업로드본" / "고객A" / "2026-03"
-    assert (out / "3월_upload.xls").exists() and (out / "3월_upload_review.txt").exists()
+    assert not (out / "3월_upload.xls").exists()                         # 새것으로 바뀐다(둘이 남지 않게)
+    assert (out / "고객A_9월_upload.xls").read_bytes() == b"keep"        # 수임처 이름으로 시작하는 파일은 지우지 않는다
+    assert (out / "고객A_3월_upload.xls").exists() and (out / "고객A_3월_upload_review.txt").exists()   # 이름 앞에 수임처
     assert rep.result.outcomes[0].written == 2 and rep.result.outcomes[0].skipped == 1
     assert rep.archived and rep.archived.exists() and not (base / "3_전표검토" / "전표검토.xlsx").exists()
     assert not (base / "1_받은자료" / "고객A" / "3월.xlsx").exists()            # 보관함으로
@@ -366,7 +371,7 @@ def test_finish_one_client_leaves_the_others_untouched(base):
     rep = finish(base, clients=["고객A"])
     assert rep.result.ok and rep.answered == 1 and rep.excluded == 1
     assert [o.client for o in rep.result.outcomes] == ["고객A"]
-    assert (base / "4_업로드본" / "고객A" / "2026-03" / "3월_upload.xls").exists()
+    assert (base / "4_업로드본" / "고객A" / "2026-03" / "고객A_3월_upload.xls").exists()
     assert not (base / "4_업로드본" / "고객B").exists()
     assert not (base / "1_받은자료" / "고객A" / "3월.xlsx").exists()             # 고객A 만 보관함으로
     assert (base / "1_받은자료" / "고객B" / "3월.xlsx").exists()
@@ -460,3 +465,15 @@ def test_old_claude_folder_moves_to_the_ai_folder(tmp_path):
     assert p.claude.name == CLAUDE == "2_AI" and not old.exists()
     assert (p.claude / "클로드_답_1.txt").exists() and (p.claude / "_반영됨" / "옛답.json").exists()
     assert not (p.claude / "클로드에게_보낼_질문.json").exists()
+
+
+def test_upload_names_always_carry_the_client(base):
+    """'고객A_4월'과 '3월'을 같이 넣어도 업로드본 이름이 겹쳐 덮어쓰지 않는다 — 수임처는 늘 붙인다(사용성 점검 6차 검토)."""
+    _xlsx(base / "1_받은자료" / "고객A" / "고객A_3월.xlsx",
+          [_todo(vendor="사아자문구", bizno="444-44-44445", 일자="03-25", 합계=7700)])
+    prepare(base)
+    rep = finish(base)
+    assert rep.result.ok
+    out = base / "4_업로드본" / "고객A" / "2026-03"
+    names = sorted(p.name for p in out.glob("*.xls"))
+    assert names == ["고객A_3월_upload.xls", "고객A_고객A_3월_upload.xls"]

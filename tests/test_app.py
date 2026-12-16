@@ -150,7 +150,12 @@ def test_claude_answer_and_uploads_list(app, tmp_path):
     code, fin = _call(url + "/api/finish", {})
     assert fin["ok"] and fin["uploads"] == 1
     code, up = _call(url + "/api/uploads")
-    assert [(u["client"], u["name"]) for u in up["uploads"]] == [("고객A", "3월_upload.xls")]
+    assert [(u["client"], u["name"]) for u in up["uploads"]] == [("고객A", "고객A_3월_upload.xls")]   # 이름 앞에 수임처(6차)
+    u = up["uploads"][0]
+    assert (u["rows"], u["blank"], u["marked"], u["display"]) == (2, 0, "", "고객A") and u["total"] > 0   # 건수 · 계정 빈 건 · 올림(6차)
+    assert _call(url + "/api/progress-mark", {"client": "고객A", "period": u["period"], "on": True})[0] == 200
+    code, up = _call(url + "/api/uploads")
+    assert up["uploads"][0]["marked"]
     code, ov = _call(url + "/api/overview")
     assert ov["uploads"] == 1 and not ov["sheet"] and ov["waiting_files"] == 0
 
