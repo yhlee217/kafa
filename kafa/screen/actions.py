@@ -551,7 +551,7 @@ def default_opener(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
-def open_folder(ctx, what: str, client: str = "") -> dict:
+def open_folder(ctx, what: str, client: str = "", period: str = "") -> dict:
     paths = _paths(ctx)
     from kafa.lookup.pg_file import FOLDER as PG_FOLDER
     folders = {"base": paths.base, "inbox": paths.inbox, "claude": paths.claude,
@@ -560,6 +560,11 @@ def open_folder(ctx, what: str, client: str = "") -> dict:
                "trash": paths.internal / TRASH}
     if what == "client":
         target = paths.inbox / _client_dir_name(client)
+        target.mkdir(parents=True, exist_ok=True)
+    elif what == "upload_dir":                    # 그 수임처 · 그 달 업로드본 폴더(없으면 업로드본 맨 위)
+        target = paths.uploads / Path(str(client or "")).name / Path(str(period or "")).name
+        if not target.is_dir() or paths.uploads.resolve() not in target.resolve().parents:
+            target = paths.uploads
         target.mkdir(parents=True, exist_ok=True)
     elif what in folders:
         target = folders[what]
@@ -694,14 +699,59 @@ def save_claude_answer(ctx, text: str) -> dict:
 
 # ── 업로드본 ──
 
+_UPLOAD_STATS: dict = {}
+
+
+def _upload_stats(p: Path) -> dict:
+    """업로드본 한 장의 건수 · 합계 · 계정이 빈 건(차변계정코드 없음) — 목록에서 계정 없는 업로드본이 보이게(사용성 점검 6차).
+    고친 때 · 크기가 같으면 읽어 둔 것."""
+    try:
+        st = p.stat()
+    except OSError:
+        return {}
+    sig = (str(p), st.st_mtime_ns, st.st_size)
+    if sig in _UPLOAD_STATS:
+        return _UPLOAD_STATS[sig]
+    got: dict = {}
+    try:
+        import xlrd
+        ws = xlrd.open_workbook(str(p)).sheet_by_index(0)
+        head = [str(ws.cell_value(0, c)).strip() for c in range(ws.ncols)] if ws.nrows else []
+        ci = {h: i for i, h in enumerate(head)}
+        rows = blank = 0
+        total = 0.0
+        for r in range(1, ws.nrows):
+            vals = ws.row_values(r)
+            if not any(str(v).strip() for v in vals):
+                continue
+            rows += 1
+            if "차변계정코드" in ci and not str(vals[ci["차변계정코드"]]).strip():
+                blank += 1
+            if "합계" in ci:
+                try:
+                    total += float(str(vals[ci["합계"]]).replace(",", "") or 0)
+                except ValueError:
+                    pass
+        got = {"rows": rows, "blank": blank, "total": int(round(total))}
+    except Exception:  # noqa: BLE001 — 못 읽어도 목록은 보인다
+        got = {}
+    _UPLOAD_STATS[sig] = got
+    return got
+
+
 def list_uploads(ctx) -> list[dict]:
+    from kafa.progress import load_marks
     paths = _paths(ctx)
+    marks = load_marks(paths.internal)
+    names = {_client_dir_name(c["name"]): c["name"] for c in clients_overview(ctx)} if paths.uploads.is_dir() else {}
     out = []
     for p in sorted(paths.uploads.rglob("*.xls")):
         rel = p.relative_to(paths.uploads).parts
-        out.append({"client": rel[0] if len(rel) > 2 else "", "period": rel[1] if len(rel) > 2 else "",
-                    "name": p.name,
-                    "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M")})
+        client, period = (rel[0], rel[1]) if len(rel) > 2 else ("", "")
+        out.append({"client": client, "period": period, "name": p.name, "display": names.get(client, client),
+                    "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M"),
+                    "marked": str((marks.get(period) or {}).get(names.get(client, client)) or ""),
+                    **_upload_stats(p)})
     out.sort(key=lambda u: u["mtime"], reverse=True)
     return out
 
@@ -1133,6 +1183,11 @@ def pg_start(ctx, keys: list | None = None) -> dict:
                    or (done.get(t.key) or {}).get("date") != t.date]
     if not targets:
         raise ActionError("조회할 건이 없습니다.")
+    from kafa.lookup.cards import candidates
+    no_card = sorted({t.client for t in targets if not candidates(t.client)})
+    targets = [t for t in targets if t.client not in no_card]     # 카드가 없는 수임처 건은 조회하지 않는다(모두 '카드번호 필요'로 끝나던 것)
+    if not targets:
+        raise ActionError(f"카드번호가 등록된 수임처가 없습니다 — {', '.join(no_card[:5])}{' 외' if len(no_card) > 5 else ''}의 카드를 먼저 등록해 주세요.")
 
     def on_found(t, rec):
         if not t.memo:                            # 아버님이 쓴 메모는 덮지 않는다
@@ -1143,7 +1198,7 @@ def pg_start(ctx, keys: list | None = None) -> dict:
                     config_dir=ctx.config_dir)
     ctx.pg_job, ctx.pg_kind = job, "sheet"
     job.start()
-    return {"ok": True, "count": len(targets)}
+    return {"ok": True, "count": len(targets), "skipped_clients": no_card}
 
 
 def pg_stop(ctx) -> dict:
@@ -1262,6 +1317,7 @@ def pg_file_load(ctx, filename: str, data_b64: str, client: str = "") -> dict:
     try:
         rows, kind = read_rows(dest, config_dir=ctx.config_dir)
     except PgFileError as e:
+        dest.unlink(missing_ok=True)              # 양식이 아니라고 거절한 파일은 남기지 않는다
         raise ActionError(str(e)) from e
     ctx.pg_file = {"name": name, "kind": kind, "rows": len(rows), "client": str(client or ""),
                    "targets": targets_from_rows(rows, name, client=str(client or ""), config_dir=ctx.config_dir),
@@ -1430,12 +1486,14 @@ def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index
     if route != PG_PAGE or not info.get("driver"):
         raise ActionError("조회할 수 있는 대행사를 고르세요.")
     day = _norm_date(date)
-    try:
-        amt = int(str(amount).replace(",", "").strip())
-    except ValueError:
-        amt = 0
-    if len(day) != 10 or amt <= 0:
-        raise ActionError("결제일과 금액(원)을 입력해 주세요.")
+    digits = re.sub(r"[^0-9]", "", str(amount or ""))          # '55,000원' · '55000' 모두(사용성 점검 6차)
+    amt = int(digits) if digits else 0
+    if len(day) != 10:
+        raise ActionError("결제일을 골라 주세요.")
+    if amt <= 0:
+        raise ActionError("금액을 숫자로 넣어 주세요(예: 55,000).")
+    if day > datetime.now().strftime("%Y-%m-%d"):
+        raise ActionError("결제일이 오늘 뒤입니다 — 날짜를 확인해 주세요.")
     approval = re.sub(r"[^0-9A-Za-z]", "", str(approval or ""))
     if DRIVERS[str(info["driver"])].needs_approval and not approval:
         raise ActionError(f"{info['창구']} 는 승인번호가 꼭 필요합니다 — 카드사 앱 · 이용내역에서 승인번호를 찾아 넣어 주세요.")

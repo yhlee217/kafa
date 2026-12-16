@@ -545,7 +545,7 @@ def _post_routes(ctx: Ctx, body: dict):
                                                                 body.get("fields") or {}),
              "/api/client-add": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}, new=True),
              "/api/pg-file-remove": lambda: a.pg_file_remove(ctx),
-             "/api/open": lambda: a.open_folder(ctx, body.get("what", ""), body.get("client", "")),
+             "/api/open": lambda: a.open_folder(ctx, body.get("what", ""), body.get("client", ""), body.get("period", "")),
              "/api/open-link": lambda: a.open_link(ctx, body.get("what", "")),
              "/api/claude-answer": lambda: a.save_claude_answer(ctx, body.get("text", "")),
              "/api/claude-key-save": lambda: a.claude_key_save(ctx, body.get("key", "")),

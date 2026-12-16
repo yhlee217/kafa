@@ -901,8 +901,10 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
             if f.suffix.lower() == ".xls" or f.name.endswith(("_review.txt", "_review.csv",
                                                               "_대사.txt")):
                 dest.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(f, dest / f.name)
-                rep.copied.append(dest / f.name)
+                # 업로드본 이름 앞에 수임처 — 위하고 올리기 창에서 파일 이름만 보여도 어느 수임처 것인지(2026-12-16 사용성 점검 6차)
+                name = f.name if f.name.startswith(o.client + "_") else f"{o.client}_{f.name}"
+                shutil.copy2(f, dest / name)
+                rep.copied.append(dest / name)
     if rep.result.ok:
         done = paths.sheets / DONE
         done.mkdir(exist_ok=True)

@@ -186,7 +186,7 @@ def test_finish_makes_upload_and_learns(base):
     rep = finish(base)
     assert rep.result.ok and rep.answered == 1 and rep.excluded == 1
     out = base / "4_업로드본" / "고객A" / "2026-03"
-    assert (out / "3월_upload.xls").exists() and (out / "3월_upload_review.txt").exists()
+    assert (out / "고객A_3월_upload.xls").exists() and (out / "고객A_3월_upload_review.txt").exists()   # 이름 앞에 수임처
     assert rep.result.outcomes[0].written == 2 and rep.result.outcomes[0].skipped == 1
     assert rep.archived and rep.archived.exists() and not (base / "3_전표검토" / "전표검토.xlsx").exists()
     assert not (base / "1_받은자료" / "고객A" / "3월.xlsx").exists()            # 보관함으로
@@ -366,7 +366,7 @@ def test_finish_one_client_leaves_the_others_untouched(base):
     rep = finish(base, clients=["고객A"])
     assert rep.result.ok and rep.answered == 1 and rep.excluded == 1
     assert [o.client for o in rep.result.outcomes] == ["고객A"]
-    assert (base / "4_업로드본" / "고객A" / "2026-03" / "3월_upload.xls").exists()
+    assert (base / "4_업로드본" / "고객A" / "2026-03" / "고객A_3월_upload.xls").exists()
     assert not (base / "4_업로드본" / "고객B").exists()
     assert not (base / "1_받은자료" / "고객A" / "3월.xlsx").exists()             # 고객A 만 보관함으로
     assert (base / "1_받은자료" / "고객B" / "3월.xlsx").exists()

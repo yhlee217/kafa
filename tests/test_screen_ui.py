@@ -2115,3 +2115,34 @@ def test_round5_intake_checks(screen, tmp_path):
     p.keyboard.press("Escape")
     assert (screen.base / "1_받은자료" / "가나상사" / "11월.xlsx").exists()
     assert not screen.errors, screen.errors
+
+
+def test_round6_uploads_list_and_mark(screen):
+    """6차 — 업로드본 목록에 건수 · 합계 · 위하고 올림, 한 곳이면 확인만 하고 표시, 관리 메뉴에서 대행사 조회 · 업로드본."""
+    _prepare(screen)
+    _open(screen, "dapji")
+    p = screen.page
+    p.get_by_role("button", name="업로드본 만들기").first.click()
+    p.locator(".veil .btn-pri").click()
+    expect(p.locator(".veil")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
+    p.keyboard.press("Escape")
+    _go(screen, "uploads")
+    head = p.locator("thead").inner_text()
+    assert "건수" in head and "합계" in head and "위하고" in head
+    row = p.locator("tbody tr").first
+    expect(row).to_contain_text("건")
+    name = row.locator("td").nth(2).inner_text()
+    assert name.split("_")[0] == row.locator("td").first.inner_text()      # 파일 이름 앞에 수임처
+    row.get_by_role("button", name="올렸음 표시").click()
+    ask = p.locator(".veil").last
+    expect(ask).to_contain_text("전송까지 하셨나요")                          # 한 곳이면 고르기 없이 확인만
+    assert ask.locator("input[type=checkbox]").count() == 0
+    ask.get_by_role("button", name="올렸음 표시").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("위하고 올림으로 표시했습니다")
+    expect(p.locator("tbody tr").first.locator(".badge.b-ok")).to_have_text("올렸음")
+    assert p.evaluate("S.route") == "uploads"
+    p.locator('.rail-b[data-rail="m"]').click()
+    p.get_by_role("menuitem", name="대행사 조회").click()
+    _settled(screen)
+    assert p.evaluate("S.route") == "pg"
+    assert not screen.errors, screen.errors

@@ -207,7 +207,7 @@ def test_tries_each_card_until_found_and_writes_the_memo_once(tmp_path, fast):
     assert rec["card"] == "9410-****-****-2222" and rec["date"] == "2026-03-15"
     assert CARD_B not in json.dumps(load_results(tmp_path))          # 기록엔 가린 번호만
     assert found == ["[대행사 조회 토스페이먼츠] 합성상점 · 합성상품"]
-    assert job.message == "다 했습니다" and not job.running
+    assert job.message.startswith("다 했습니다") and not job.running
 
 
 def test_no_card_none_and_partial_cards(tmp_path, fast):
@@ -259,6 +259,35 @@ def test_missing_browser_says_so(tmp_path, monkeypatch):
     assert "설치되지 않았습니다" in job.message and not job.running
 
 
+def test_closed_browser_stops_and_leaves_the_rest_waiting(tmp_path, fast):
+    """조회 창을 닫으면 '실패'로 줄줄이 끝내지 않고 멈춘다 — 남은 건은 대기, 다시 누르면 이어서(사용성 점검 6차)."""
+    class TargetClosedError(Exception):
+        pass
+
+    class ClosingSession(FakeSession):
+        def new_page(self):
+            if self.pages:
+                raise TargetClosedError("Target page, context or browser has been closed")
+            return super().new_page()
+    cards.add_card("가나상사", CARD_A)
+    job = LookupJob(base=tmp_path, targets=[_t("a#1", amount=90000), _t("a#2"), _t("a#3", amount=40000)],
+                    drivers={"toss": FakeDriver({CARD_A: HIT})}, session_factory=ClosingSession)
+    job.run()
+    snap = job.snapshot()
+    assert snap["a#1"]["status"] == FOUND
+    assert snap["a#2"]["status"] == snap["a#3"]["status"] == "대기"          # 실패로 남지 않는다
+    assert "창이 닫혀" in job.message and "TargetClosed" not in job.message and not job.running
+
+    class Boom(FakeDriver):
+        def fill(self, page, t, number):
+            raise ValueError("selector #x not found")
+    job = LookupJob(base=tmp_path, targets=[_t("b#1")], drivers={"toss": Boom({})}, session_factory=FakeSession)
+    job.run()
+    s = job.snapshot()["b#1"]
+    assert s["status"] == FAILED and "ValueError" not in s["note"] and "selector" not in s["note"]   # 오류 이름은 화면에 내지 않는다
+    assert "실패 1" in job.message
+
+
 # ── 화면 API ──
 
 def test_screen_cards_and_lookup_flow(tmp_path, fast):
@@ -282,6 +311,8 @@ def test_screen_cards_and_lookup_flow(tmp_path, fast):
         assert [(t["site"], t["amount"], t["status"], t["cards"]) for t in st["targets"]] == [
             ("케이지이니시스", 120000, "대기", 0), ("토스페이먼츠", 55000, "대기", 0)]   # 금액 큰 순, 인쇄소는 뺀다
 
+        code, r = _call(url + "/api/pg-start", {})
+        assert code == 400 and "카드번호가 등록된 수임처가 없습니다" in r["error"]   # 카드 없는 수임처는 시작하지 않는다(6차)
         code, r = _call(url + "/api/card-add", {"client": "고객A", "number": "1234", "label": ""})
         assert code == 400 and "15~16자리" in r["error"]
         code, r = _call(url + "/api/card-add", {"client": "고객A", "number": CARD_A, "label": "법인"})
@@ -296,7 +327,7 @@ def test_screen_cards_and_lookup_flow(tmp_path, fast):
         ctx.pg_drivers = {"inicis": FakeDriver({CARD_A: HIT.replace("55,000", "120,000")}, name="inicis", auto=False),
                           "toss": FakeDriver({})}
         code, r = _call(url + "/api/pg-start", {})
-        assert code == 200 and r["count"] == 2
+        assert code == 200 and r["count"] == 2 and r["skipped_clients"] == []
         for _ in range(100):
             if not (ctx.pg_job and ctx.pg_job.running):
                 break
@@ -304,7 +335,7 @@ def test_screen_cards_and_lookup_flow(tmp_path, fast):
         code, st = _call(url + "/api/pg")
         t, toss = st["targets"]
         assert (t["status"], t["merchant"], t["cards"]) == (FOUND, "합성상점", 1) and not st["missing_cards"]
-        assert toss["status"] == NONE and st["message"] == "다 했습니다"
+        assert toss["status"] == NONE and st["message"].startswith("다 했습니다")
         code, s = _call(url + "/api/state")
         memo = next(x["memo"] for x in s["rows"] if x["key"] == t["key"])
         assert memo == "[대행사 조회 케이지이니시스] 합성상점 · 합성상품"   # 답지 메모에 붙었다
