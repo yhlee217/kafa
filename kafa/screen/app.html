@@ -451,7 +451,7 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .wgrid .acct.empty::placeholder { color: #a35a12; }
 .wgrid .acct.empty:focus { border: 2px solid var(--accent); background: var(--white); }
 .wgrid .acct.err { border: 2px solid var(--bad); background: var(--white); }
-.wgrid .ty { height: 23px; padding: 0 2px; border: 1px solid transparent; border-radius: 2px; background: transparent; font-size: inherit; }
+.wgrid .ty { width: 74px; height: 23px; padding: 0 4px; border: 1px solid transparent; border-radius: 2px; background: transparent; font-size: inherit; }
 .wgrid .ty:hover, .wgrid tr.sel .ty, .wgrid .ty:focus { border-color: var(--input); background: var(--white); }
 .wgrid .ty.chg { border: 1px solid var(--accent); font-weight: 600; }
 .wgrid input[type=checkbox] { margin: 0; width: 14px; height: 14px; vertical-align: middle; }
@@ -472,6 +472,7 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
   </main>
 </div>
 <datalist id="acctlist"></datalist>
+<datalist id="tylist"></datalist>
 <script>
 "use strict";
 // 브라우저의 append · prepend · replaceChildren 은 null 을 'null' 글자로 넣는다 — 숨긴 칸(null)은 빼고 넣는다
@@ -2460,6 +2461,24 @@ function nextAcct(input) {
   }
   return false;
 }
+// 확정 유형 칸 — 이름 그대로, 또는 코드(설정 vat_type_codes · type_entry_codes)를 이름으로. 빈 칸은 '손대지 않음'. 모르는 말은 null.
+function typeOf(text) {
+  const t = String(text || "").trim();
+  if (!t) return "";
+  if ((S.types || []).includes(t)) return t;
+  return (S.typeCodes || {})[t] || null;
+}
+function typeCodeHint() {
+  return Object.entries(S.typeCodes || {}).map(([c, n]) => `${n} ${c}`).join(" · ") || "카과 · 일반 · 카면";
+}
+function nextType(input) {
+  let tr = input.closest("tr");
+  while ((tr = tr && tr.nextElementSibling)) {
+    const next = tr.querySelector("input.ty");
+    if (next && !next.disabled) { next.focus(); next.select(); tr.scrollIntoView({ block: "nearest" }); return true; }
+  }
+  return false;
+}
 function fit(input) { input.style.flex = "1 1 auto"; input.style.minWidth = "0"; input.style.width = "auto"; return input; }
 function helpBtn(input, client) {
   return el("button", { class: "btn btn-sec btn-sm", type: "button", title: "계정과목 코드도움 (F2)", "aria-label": "계정과목 코드도움",
@@ -2678,13 +2697,14 @@ async function viewDapji() {
   const d = await api("/api/state");
   await pgRefresh();
   Object.assign(S, { rows: d.rows, accounts: d.accounts, types: d.types, clients: d.clients, sheet: d.sheet, hasType: d.has_type, legacy: d.legacy,
-    codes: d.codes || {}, clientCodes: d.client_codes || {}, reference: d.reference || [] });
+    codes: d.codes || {}, clientCodes: d.client_codes || {}, typeCodes: d.type_codes || {}, reference: d.reference || [] });
   S.reviewed = loadReviewed();
   S.errs = new Map([...S.errs].filter(([k]) => S.dirty.has(k)));          // 아직 못 보낸 고침의 오류만 남기고
   for (const r of S.rows) if (r.problem && !S.errs.has(r.key)) S.errs.set(r.key, Object.assign({ key: r.key }, r.problem));
   // 전표 검토는 늘 수임처 하나씩(2026-12-14 사용자: '모든 수임처 보기'는 없앤다) — 안 골랐으면 고칠 곳 · 남은 건이 있는 곳부터
   if (!S.client || !S.clients.some((c) => c.name === S.client)) S.client = defaultClient();
   $("acctlist").replaceChildren(...S.accounts.map((a) => el("option", { value: a })));
+  $("tylist").replaceChildren(...(S.types || []).map((t) => el("option", { value: t })));
   S.acctLists = {};
   for (const [client, names] of Object.entries(d.client_accounts || {})) S.acctLists[client] = { names };
   renderDapji();
@@ -3146,7 +3166,7 @@ function gridPane() {
     sortTh("거래처", "vendor"), sortTh("합계", "amount", { style: "text-align:right" }),
     sortTh("업종", "ind", { class: "col-ind" }), sortTh("추천", "suggested"),
     sortTh("확신", "conf"), sortTh("확정 계정", "chosen", { style: "min-width:190px" }),
-    S.hasType ? el("th", { scope: "col" }, "확정 유형 ", tip(TYPE_HELP)) : null,
+    S.hasType ? el("th", { scope: "col", style: "width:86px" }, "확정 유형 ", tip(TYPE_HELP)) : null,
     el("th", { scope: "col", style: "text-align:center", text: "업로드 제외" })));
   const tbody = el("tbody", {});
   if (!rows.length) tbody.append(el("tr", {}, el("td", { colspan: 11, style: "padding:28px;text-align:center;color:var(--fg3)", text: "이 보기에는 건이 없습니다." })));
@@ -3192,9 +3212,29 @@ function rowEl(r, idx) {
       nextAcct(e.target);
     } });
   withCodeHelp(acctFind(acct, r.client), r.client);
-  const typeSel = S.hasType ? el("select", { class: "ty" + (r.type_chosen && r.type_chosen !== r.type_suggested ? " chg" : ""),
-    "aria-label": `${r.vendor} 확정 유형`, onfocus: () => select(r.key, true), onchange: (e) => setField(r, "type_chosen", e.target.value) },
-    el("option", { value: "", text: "—" }), S.types.map((t) => el("option", { value: t, text: t, selected: r.type_chosen === t }))) : null;
+  // 확정 유형 — 확정 계정과 같게(2026-12-16 사용자): 이름(카과 · 일반 · 카면)이나 코드를 치고 Enter → 다음 줄 유형 칸으로
+  const typeSel = S.hasType ? el("input", { class: "ty" + (r.type_chosen && r.type_chosen !== r.type_suggested ? " chg" : ""),
+    value: r.type_chosen || "", list: "tylist", placeholder: "유형", autocomplete: "off",
+    "aria-label": `${r.vendor} 확정 유형 (이름이나 코드 + Enter)`, title: `유형 이름이나 코드(${typeCodeHint()})를 치고 Enter — 다음 줄로`,
+    onfocus: (e) => { select(r.key, true); e.target.select(); },
+    onchange: (e) => {
+      const v = typeOf(e.target.value);
+      if (v === null) {
+        const bad = e.target.value;
+        e.target.value = r.type_chosen || "";
+        return banner("bad", `확정 유형 '${bad}' 은(는) 없습니다.`, [`${S.types.join(" · ")} 중 하나나 코드(${typeCodeHint()})를 쳐 주세요.`]);
+      }
+      e.target.value = v;
+      e.target.classList.toggle("chg", !!v && v !== r.type_suggested);
+      if (v !== (r.type_chosen || "")) setField(r, "type_chosen", v);
+    },
+    onkeydown: (e) => {
+      if (e.key !== "Enter" || e.isComposing) return;
+      e.preventDefault(); e.stopPropagation();
+      if (typeOf(e.target.value) === null) { e.target.dispatchEvent(new Event("change")); e.target.select(); return; }
+      e.target.dispatchEvent(new Event("change"));
+      nextType(e.target);
+    } }) : null;
   const ex = el("input", { type: "checkbox", "aria-label": `${r.vendor} 업로드 제외`, checked: r.exclude,
     onchange: (e) => setField(r, "exclude", e.target.checked) });
   tr.append(

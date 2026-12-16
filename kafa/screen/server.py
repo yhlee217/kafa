@@ -181,6 +181,7 @@ def sheet_state(ctx: Ctx) -> dict:
             out["client_codes"][c] = {str(k): n for k, n in _names(ctx.config_dir).items()}
     labels = set(_type_labels(ctx.config_dir).values())
     out["types"] = [t for t in TYPE_CHOICES if t in labels]
+    out["type_codes"] = type_entry_codes(ctx.config_dir, out["types"])     # 확정 유형 칸에 코드로 넣기
     counts = Counter(r["client"] for r in out["rows"])
     left = Counter(r["client"] for r in out["rows"] if not r["chosen"] and not r["exclude"])
     for name in sorted(counts):
@@ -305,6 +306,17 @@ def _only(client) -> list | None:
         return None
     folder = _client_dir_name(name)
     return sorted({name, folder})
+
+
+def type_entry_codes(config_dir, types) -> dict[str, str]:
+    """확정 유형 칸에 칠 수 있는 코드 → 유형 이름. 업로드 양식의 유형 코드(config vat_type_codes — 카과 57 · 일반 3 · 카면 58)와
+    더 받을 코드(config type_entry_codes — 위하고 화면에서 쓰는 다른 번호가 확인되면 여기에)."""
+    from kafa.config_loader import load_rules
+    from kafa.desk import _type_labels
+    out = {str(code): name for code, name in _type_labels(config_dir).items() if name in types}
+    extra = load_rules(config_dir).get("type_entry_codes") or {}
+    out.update({str(k): str(v) for k, v in extra.items() if str(v) in types})
+    return out
 
 
 def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict:
