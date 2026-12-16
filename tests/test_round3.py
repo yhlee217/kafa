@@ -145,3 +145,40 @@ def test_prepare_tells_old_xls_files_apart(ctx):
     (d / "카드.xls").write_bytes(b"old")
     r = run_prepare(ctx, client="고객X")
     assert r["files"] == 0 and r["unsupported"] == 1 and r["new_files"] == 0
+
+
+def test_round5_review_processed_and_preview(ctx):
+    """5차 검토 — 처리하기가 읽었지만 전표 검토에 남을 건이 없는 파일도 '처리함', 삭제 미리보기는 비운 칸도 고친 칸으로,
+    옛 형식 전표 검토는 빠지지 않는다고, 우연한 한 건 겹침은 '수임처를 잘못 고름'이 아니다."""
+    import base64
+    import shutil
+    import openpyxl
+    from kafa.screen.server import run_prepare
+    from tests.test_desk import _done
+    b = ctx.base
+    _xlsx(b / "1_받은자료" / "고객A" / "다정함.xlsx", [_done(), _done(vendor="나", bizno="333-33-33336")])   # 위하고가 다 정함
+    _xlsx(b / "1_받은자료" / "고객A" / "할것.xlsx", [_todo()])
+    run_prepare(ctx, client="고객A")
+    files = {f["name"]: f for f in a.waiting_files(ctx, "고객A")}
+    assert files["다정함.xlsx"]["processed"] and files["할것.xlsx"]["processed"]
+    sheet = b / "3_전표검토" / "전표검토.xlsx"
+    wb = openpyxl.load_workbook(sheet); ws = wb.active
+    head = {c.value: c.column for c in ws[1]}
+    ws.cell(2, head["추천 계정"]).value = "(판)소모품비"
+    ws.cell(2, head["확정 계정"]).value = None                              # 추천이 있는데 비웠다(담당자비움)
+    wb.save(sheet)
+    pv = a.remove_waiting(ctx, "고객A", "할것.xlsx", preview=True)
+    assert pv["rows"] == 1 and pv["edited"] == 1 and pv["keys"]
+    shutil.copy(sheet, sheet.with_suffix(".xls"))                            # 옛 형식이 더 최근이면
+    import os, time
+    os.utime(sheet.with_suffix(".xls"), (time.time() + 5, time.time() + 5))
+    assert a.remove_waiting(ctx, "고객A", "할것.xlsx", preview=True).get("legacy")
+    sheet.with_suffix(".xls").unlink()
+    # 한 건만 우연히 다른 수임처와 겹침 — 잘못 고른 것이 아니다
+    many = [_todo(vendor=f"가게{i}", bizno="444-44-44445", 일자="03-02") for i in range(5)]
+    _xlsx(b / "x" / "m.xlsx", many)
+    shared = [_todo(vendor="가게0", bizno="444-44-44445", 일자="03-02")]
+    _xlsx(b / "x" / "s.xlsx", shared)
+    a.save_upload(ctx, "고객B", "공유.xlsx", base64.b64encode((b / "x" / "s.xlsx").read_bytes()).decode())
+    r = a.save_upload(ctx, "고객C", "많음.xlsx", base64.b64encode((b / "x" / "m.xlsx").read_bytes()).decode())
+    assert r["duplicate"]["other_any"] and not r["duplicate"]["other_client"]
