@@ -1596,6 +1596,7 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     dlg.get_by_label("귀속월").fill("2026-11")
     dlg.get_by_label("귀속월").dispatch_event("change")
     expect(dlg.locator(".recon-f[data-month='2026-11']")).to_have_count(1)
+    p.wait_for_function("() => document.querySelector('.recon-f').dataset.month === '2026-11' && !window.__reconLoading")
     vals = {"급여자료(그달 합계) 지급총액": "3000000", "급여자료(그달 합계) 국민연금": "135000", "급여자료(그달 합계) 차인지급액": "2865000",
             "4대보험 고지(근로자분) 국민연금": "135000", "통장(급여 이체) 급여 이체 합계": "2,860,000"}
     for label, v in vals.items():
@@ -1628,4 +1629,209 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     p.keyboard.press("Escape")                                                # 닫으면 상세의 급여 칸에도 그달 표시
     expect(p.locator(".veil")).to_have_count(1)
     expect(p.locator(".cl-veil section.card", has=p.locator("h3", has_text="급여"))).to_contain_text("2026-11 차이 있음")
+    assert not screen.errors, screen.errors
+
+
+def _saved(s):
+    """화면이 고친 것을 다 저장할 때까지."""
+    s.page.wait_for_function("() => !S.dirty.size && !S.saving", timeout=8000)
+
+
+def test_review_detail_edits_are_saved_without_confirm(screen):
+    """상세 칸에서 고친 계정 · 유형 · 메모는 '확정' 없이 다른 건으로 가도 남는다(2026-12-16 사용성 점검 H1)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    rows = p.evaluate("visible().map(r => r.key)")
+    p.locator(f'tbody tr[data-key="{rows[0]}"] td.vend').click()
+    acct = p.locator(".detail #d-acct")
+    acct.fill("소모품비")
+    acct.press("Tab")
+    other = [t for t in p.evaluate("S.types") if t != p.evaluate(f"S.rows.find(r => r.key === {rows[0]!r}).type_chosen")][0]
+    p.locator(".detail .seg button", has_text=other).click()
+    p.locator(".detail #d-memo").fill("가상 메모")
+    p.locator(f'tbody tr[data-key="{rows[1]}"] td.vend').click()        # 확정하지 않고 다른 건으로
+    _saved(screen)
+    _review(screen, "가나상사")                                            # 다시 열어도(엑셀에서 다시 읽음)
+    r = p.evaluate(f"S.rows.find(r => r.key === {rows[0]!r})")
+    assert r["chosen"].endswith("소모품비") and r["type_chosen"] == other and r["memo"] == "가상 메모"
+    assert rows[0] not in p.evaluate("[...S.reviewed]")                   # 확정 표시는 하지 않았다
+    assert not screen.errors, screen.errors
+
+
+def test_table_edit_then_detail_confirm_keeps_the_account(screen):
+    """표 칸에 계정을 넣고 오른쪽 '확정' — 넣은 계정이 지워지지 않는다(H2). 칩 숫자 · 줄 색도 바로 바뀐다."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    key = p.evaluate("(S.rows.filter(inClient).find(r => !r.chosen && !r.exclude) || {}).key")
+    assert key, "합성 자료에 계정 없는 건이 있어야 한다"
+    p.evaluate("S.chip = 'all'; renderDapji()")
+    box = p.locator(f'tbody tr[data-key="{key}"] input.acct')
+    before = int(p.locator('.chips .chip[data-tone="warn"] .num').inner_text())
+    box.click()
+    box.fill("소모품비")
+    box.press("Tab")
+    expect(p.locator(".detail #d-acct")).to_have_value("소모품비")          # 상세 칸도 같은 값
+    expect(p.locator('.chips .chip[data-tone="warn"] .num')).to_have_text(str(before - 1))   # '계정 없음' 칩 숫자
+    expect(p.locator(f'tbody tr[data-key="{key}"] td.pickc')).not_to_have_class(re.compile(r"lane-warn"))
+    p.locator(".detail").get_by_role("button", name="확정", exact=True).click()
+    _saved(screen)
+    r = p.evaluate(f"S.rows.find(r => r.key === {key!r})")
+    assert r["chosen"] == "소모품비" and key in p.evaluate("[...S.reviewed]")
+    assert not screen.errors, screen.errors
+
+
+def test_bad_cell_does_not_block_other_saves_and_leaving_asks(screen):
+    """한 칸이 틀려도 다른 고친 것은 저장되고(H3), 저장 못 한 칸이 있으면 나갈 때 묻는다. 그 건의 확정 표시는 뗀다."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    k1, k2 = p.evaluate("visible().slice(0, 2).map(r => r.key)")
+    p.locator(f'tbody tr[data-key="{k1}"] td.vend').click()
+    p.locator(".detail #d-memo").fill("남아야 할 메모")
+    p.locator(".detail #d-memo").press("Tab")
+    p.locator(f'tbody tr[data-key="{k2}"] td.vend').click()
+    acct = p.locator(".detail #d-acct")
+    acct.fill("없는계정가나다")
+    p.locator(".detail").get_by_role("button", name="확정", exact=True).click()
+    p.wait_for_function(f"() => S.errs.has({k2!r})", timeout=8000)
+    expect(p.locator("#banner-wrap")).to_contain_text("나머지는 저장했습니다")
+    assert k2 not in p.evaluate("[...S.reviewed]")                       # 저장 못 한 건은 확정으로 보이지 않는다
+    p.locator("#nav .brand").click()                                       # 홈으로 — 저장 못 한 칸이 있다고 묻는다
+    ask = p.locator(".veil").last
+    expect(ask.locator("h2")).to_have_text("저장하지 못한 칸이 있습니다")
+    p.keyboard.press("Escape")                                             # 취소 — 전표 검토에 그대로
+    expect(p.locator(".veil")).to_have_count(0)
+    assert p.evaluate("S.route") == "dapji" and p.evaluate("location.hash") == "#dapji"
+    p.locator("#nav .brand").click()
+    p.locator(".veil").last.get_by_role("button", name="버리고 나가기").click()
+    _settled(screen)
+    assert p.evaluate("S.route") == "home"
+    _review(screen, "가나상사")
+    assert p.evaluate(f"S.rows.find(r => r.key === {k1!r}).memo") == "남아야 할 메모"   # 다른 고친 것은 저장됐다
+    assert not screen.errors, screen.errors
+
+
+def test_one_by_one_opens_with_cursor_in_account_and_type_keys_need_alt(screen):
+    """한 건씩 보기를 열면 계정 칸에 커서 — 바로 친 숫자는 계정 칸으로(유형이 몰래 바뀌지 않는다, H4). 유형은 Alt+숫자로, 바꾸면 알림."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip=''")
+    p = screen.page
+    expect(p.locator(".detail.one #d-acct")).to_be_focused()
+    key = p.evaluate("S.sel")
+    t0 = p.evaluate(f"S.rows.find(r => r.key === {key!r}).type_chosen")
+    p.keyboard.type("3")
+    expect(p.locator(".detail.one #d-acct")).to_have_value(re.compile("3$"))
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).type_chosen") == t0
+    want = p.evaluate("S.types[2]")
+    p.keyboard.press("Alt+3")
+    p.wait_for_function(f"() => S.rows.find(r => r.key === {key!r}).type_chosen === {want!r}")
+    if want != t0:
+        expect(p.locator("#banner-wrap")).to_contain_text(f"'{want}'")
+    expect(p.locator(".detail .keys")).to_contain_text("Alt")
+    assert not screen.errors, screen.errors
+
+
+def test_empty_account_is_not_confirmed_unless_asked(screen):
+    """계정이 빈 건은 '확정'으로 확정되지 않는다 — '계정 비워 두고 확정'을 따로 눌러야(H5). 업로드 전 경고에 그 건도 센다."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='pick'")
+    p = screen.page
+    key = p.evaluate("S.sel")
+    assert not p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen")
+    p.keyboard.press("Enter")                                              # 빈 계정에서 Enter — 확정하지 않는다
+    expect(p.locator("#d-need")).to_contain_text("계정을 먼저 골라 주세요")
+    assert key not in p.evaluate("[...S.reviewed]")
+    p.locator(".detail").get_by_role("button", name="계정 비워 두고 확정").click()
+    assert key in p.evaluate("[...S.reviewed]")
+    _saved(screen)
+    p.locator("#vh").get_by_role("button", name="업로드본 만들기").click()
+    expect(p.locator(".veil").last).to_contain_text("'계정 비워 두고 확정'한 건")
+    p.locator(".veil").last.get_by_role("button", name="취소").click()
+    assert not screen.errors, screen.errors
+
+
+def test_detail_edit_shows_in_table_and_table_enter_does_not_revert(screen):
+    """상세에서 고친 계정 · 유형 · 제외가 표 칸에도 보이고, 표 칸에서 Enter 해도 옛 값으로 돌아가지 않는다(검토 1)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    p.evaluate("S.chip = 'all'; renderDapji()")
+    key = p.evaluate("(S.rows.filter(inClient).find(r => !r.chosen && !r.exclude) || {}).key")
+    p.locator(f'tbody tr[data-key="{key}"] td.vend').click()
+    p.locator(".detail #d-acct").fill("소모품비")
+    p.locator(".detail #d-acct").press("Tab")
+    cell = p.locator(f'tbody tr[data-key="{key}"] input.acct')
+    expect(cell).to_have_value(re.compile("소모품비"))
+    other = p.evaluate(f"S.types.find(t => t !== S.rows.find(r => r.key === {key!r}).type_chosen)")
+    p.locator(".detail .seg button", has_text=other).click()
+    expect(p.locator(f'tbody tr[data-key="{key}"] input.ty')).to_have_value(other)
+    cell.click()
+    cell.press("Enter")                                                     # 같은 값 Enter — 다음 줄로만
+    _saved(screen)
+    r = p.evaluate(f"S.rows.find(r => r.key === {key!r})")
+    assert r["chosen"].endswith("소모품비") and r["type_chosen"] == other
+    p.locator(f'tbody tr[data-key="{key}"] td.vend').click()
+    p.locator(".detail #d-ex").check()                                       # 상세에서 제외 → 표의 제외 칸도
+    expect(p.locator(f'tbody tr[data-key="{key}"] td.c input[type=checkbox]')).to_be_checked()
+    assert not screen.errors, screen.errors
+
+
+def test_bad_account_is_not_resent_and_does_not_steal_the_cursor(screen):
+    """틀린 계정이 남아 있어도 다른 건의 메모를 이어 쓸 수 있다 — 다시 보내 다시 그리며 커서를 빼앗지 않는다(검토 2).
+    틀린 계정 건을 업로드 제외로 바꾸면 그 오류는 풀린다(검토 3). 계정을 비우면 '비워 두고 확정' 단추가 생긴다(검토 6)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    k1, k2 = p.evaluate("visible().slice(0, 2).map(r => r.key)")
+    p.locator(f'tbody tr[data-key="{k1}"] td.vend').click()
+    p.locator(".detail #d-acct").fill("없는계정가나다")
+    p.locator(".detail #d-acct").press("Tab")
+    p.wait_for_function(f"() => S.stuck.has({k1!r})", timeout=8000)
+    p.locator(f'tbody tr[data-key="{k2}"] td.vend').click()
+    memo = p.locator(".detail #d-memo")
+    memo.click()
+    memo.type("첫 부분")
+    p.wait_for_timeout(1600)                                                # 메모 자동 저장 + 저장이 한 번 돈다
+    memo.type(" 이어서")
+    expect(memo).to_be_focused()
+    expect(memo).to_have_value("첫 부분 이어서")
+    memo.press("Tab")
+    _saved(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {k2!r}).memo") == "첫 부분 이어서"
+    p.locator(f'tbody tr[data-key="{k1}"] td.c input[type=checkbox]').check()   # 틀린 계정 건을 업로드 제외로
+    _saved(screen)
+    assert not p.evaluate(f"S.stuck.has({k1!r}) || S.errs.has({k1!r})")
+    p.locator(f'tbody tr[data-key="{k2}"] td.vend').click()
+    p.locator(".detail #d-acct").fill("")
+    p.locator(".detail #d-acct").press("Tab")
+    expect(p.locator(".detail #d-blank")).to_be_visible()                   # 비우면 '계정 비워 두고 확정'
+    p.locator(".detail #d-acct").fill("소모품비")
+    p.locator(".detail #d-acct").press("Tab")
+    expect(p.locator(".detail #d-blank")).to_be_hidden()
+    _saved(screen)
+    p.locator("#nav .brand").click()                                        # 남은 오류 없음 — 묻지 않고 나간다
+    _settled(screen)
+    assert p.evaluate("S.route") == "home" and p.locator(".veil").count() == 0
+    assert not screen.errors, screen.errors
+
+
+def test_discard_with_a_bad_cell_does_not_ask(screen):
+    """틀린 칸이 남은 채 '전표 검토 삭제' — 삭제 뒤 '저장하지 못한 칸' 창이 뜨지 않는다(검토 5)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    k = p.evaluate("visible()[0].key")
+    p.locator(f'tbody tr[data-key="{k}"] td.vend').click()
+    p.locator(".detail #d-acct").fill("없는계정가나다")
+    p.locator(".detail #d-acct").press("Tab")
+    p.wait_for_function(f"() => S.stuck.has({k!r})", timeout=8000)
+    p.locator("#vh").get_by_role("button", name="전표 검토 삭제").click()
+    p.locator(".veil").last.get_by_role("button", name="전표 검토 삭제").click()
+    _settled(screen)
+    expect(p.locator("#banner-wrap")).to_contain_text("삭제했습니다")
+    assert p.evaluate("S.route") == "home" and p.locator(".veil").count() == 0
     assert not screen.errors, screen.errors

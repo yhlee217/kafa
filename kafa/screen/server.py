@@ -264,7 +264,8 @@ def _remember_sheet(sheet: Path, wb) -> None:
 
 
 def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
-    """고친 칸을 전표 검토 엑셀의 같은 칸에 쓴다. 하나라도 틀리면 아무것도 쓰지 않는다."""
+    """고친 칸을 전표 검토 엑셀의 같은 칸에 쓴다. 틀린 칸(목록에 없는 계정 · 유형)만 빼고 나머지는 쓴다 —
+    한 칸이 틀려 다른 고친 것까지 잃지 않게(2026-12-16 사용성 점검 H3). 틀린 칸은 errors 로 돌려준다(field 로 어느 칸인지)."""
     import openpyxl
 
     from kafa.clients import resolve_account_text
@@ -282,7 +283,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
     for ch in changes or []:
         key = (str(ch.get("file", "")), int(ch.get("row", -1)))
         item = {}
-        if "chosen" in ch:
+        if "chosen" in ch and not ch.get("exclude"):        # 올리지 않는 건의 계정은 검사하지 않는다(계정 칸이 잠겨 고칠 수 없다)
             text = str(ch.get("chosen") or "").strip()
             if text:
                 parts = Path(key[0]).parts                        # '수임처/파일.xlsx' — 그 수임처 계정표로 본다
@@ -292,23 +293,26 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
                 if code is None:
                     errors.append({"key": f"{key[0]}#{key[1]}", "field": "chosen",
                                    "message": f"'{text}': {got}", "register": hint})
-                    continue
-                text = got
-            item["확정 계정"] = text
+                    text = None
+                else:
+                    text = got
+            if text is not None:
+                item["확정 계정"] = text
         if "type_chosen" in ch:
             vat = str(ch.get("type_chosen") or "").strip()
             if vat and vat not in labels:
                 errors.append({"key": f"{key[0]}#{key[1]}", "field": "type_chosen",
                                "message": f"'{vat}': 카과·일반·카면 중에서 고르세요"})
-                continue
-            item["확정 유형"] = vat
+            else:
+                item["확정 유형"] = vat
         if "exclude" in ch:
             item["올리지 않음"] = EXCLUDE_MARK if ch.get("exclude") else ""
         if "memo" in ch:
             item["메모"] = str(ch.get("memo") or "")[:500]
-        clean[key] = item
-    if errors:
-        return {"ok": False, "errors": errors, "saved": 0}
+        if item:
+            clean[key] = item
+    if not clean:
+        return {"ok": not errors, "errors": errors, "saved": 0}
 
     wb = _open_sheet(sheet, openpyxl)
     ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
@@ -336,7 +340,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         _WB_CACHE.clear()                                    # 메모리의 것은 저장하지 못한 채 바뀌었다 — 다음엔 파일에서 다시
         raise ScreenError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 저장해 주세요.") from e
     _remember_sheet(sheet, wb)
-    return {"ok": True, "errors": [], "saved": saved}
+    return {"ok": not errors, "errors": errors, "saved": saved}
 
 
 def _only(client) -> list | None:
