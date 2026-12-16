@@ -308,6 +308,9 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
   font-size: 1.02em; color: var(--fg); cursor: pointer; }
 .subnav button[aria-current="page"] { background: var(--sel); border-color: var(--accent); color: var(--accent-dk); font-weight: 700; }
 .subnav:empty { display: none; }
+.subnav .trash-tab { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--bad); border-color: var(--bad-line); }      /* 휴지통만 빨갛게 · 오른쪽 끝 */
+.subnav .trash-tab[aria-current="page"] { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
+.nav-tools .icon-btn { min-width: 40px; padding: 0 9px; justify-content: center; gap: 4px; }
 .page { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .vh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
   padding: 16px 28px; background: var(--head); border-bottom: 1px solid var(--line); }
@@ -586,7 +589,7 @@ function askOk(title, text, okLabel, permanent) {
     const close = (v) => { box.remove(); done(v); };
     const box = veil(el("h2", { text: title }), el("p", { text }),
       permanent ? el("p", { class: "note", text: "이것은 휴지통에 남기지 않고 바로 지웁니다(되살릴 수 없습니다)." })
-        : el("p", { class: "note" }, "삭제한 것은 휴지통으로 옮겨지고, 위 띠의 '휴지통'에서 언제든 되살릴 수 있습니다."),
+        : el("p", { class: "note" }, "삭제한 것은 휴지통으로 옮겨지고, 관리 › 휴지통에서 언제든 되살릴 수 있습니다."),
       el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => close(false) }),
         el("button", { class: "btn btn-pri", type: "button", style: "background:var(--bad)", text: okLabel || "삭제", onclick: () => close(true) })));
     box.querySelector(".btn-sec").focus();
@@ -680,15 +683,18 @@ const ICON = {
   clients: "M9 11a3 3 0 100-6 3 3 0 000 6zM3 20c0-3 3-5 6-5s6 2 6 5M16 5a3 3 0 010 6M21 20c0-2-1-4-3-5",
   accounts: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
   search: "M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5",
+  textsize: "M3 19l5-14 5 14M5 14h6M15 19l3-8 3 8M16 16.5h4",
+  manage: "M4 6h9M17 6h3M15 4v4M4 12h3M11 12h9M9 10v4M4 18h11M19 18h1M17 16v4",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",
 };
 // 화면 이름(불러오는 동안의 제목 · 지금 위치). 2026-12-14 개편: 홈(수임처 보드) → 수임처 작업 → 전표 검토, 가끔 하는 일은 '관리' 탭으로
 const ROUTES = [
   ["이번 달", [["home", "홈"], ["work", "수임처 작업"]]],
   ["카드 매입", [["intake", "자료 넣기"], ["dapji", "전표 검토"], ["pg", "대행사 조회"], ["uploads", "업로드본"]]],
-  ["관리", [["clients", "수임처"], ["accounts", "계정과목"], ["claude", "AI"], ["settings", "설정"]]],
-  ["휴지통", [["trash", "휴지통"]]],
+  ["관리", [["clients", "수임처"], ["accounts", "계정과목"], ["claude", "AI"], ["settings", "설정"], ["trash", "휴지통"]]],
 ];
-const MANAGE = ["clients", "accounts", "claude", "settings"];          // 관리 탭(수임처 상세 client 도 관리에 속한다)
+// 관리 탭(수임처 상세 client 도 관리에 속한다). 휴지통도 관리 안에(2026-12-16 사용자: "휴지통은 관리로 빼는 게 맞다")
+const MANAGE = ["clients", "accounts", "claude", "settings", "trash"];
 const routeName = (id) => (ROUTES.flatMap(([, items]) => items).find(([k]) => k === id) || [id, id])[1];
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -704,7 +710,7 @@ function crumbs() {
   if (r === "work" || r === "client") { if (S.cSel) out.push([r === "client" ? "work" : null, S.cSel]); }
   if (r === "client") out.push([null, "상세 정보"]);
   if (r === "dapji") { if (S.client) out.push(["work:" + S.client, S.client]); out.push([null, "전표 검토"]); }
-  if (["intake", "pg", "uploads", "trash"].includes(r)) out.push([null, routeName(r)]);
+  if (["intake", "pg", "uploads"].includes(r)) out.push([null, routeName(r)]);
   if (MANAGE.includes(r)) out.push(["clients", "관리"], [null, routeName(r)]);
   if (r === "client") out.splice(1, 0, ["clients", "관리"]);
   const last = out.length - 1;
@@ -722,19 +728,19 @@ function renderNav() {
     crumbs(),
     el("div", { class: "nav-tools" },
       collectPill(),
-      el("button", { class: "btn btn-sec btn-sm", type: "button", title: "글자를 크게 · 작게",
-        onclick: () => { const on = document.documentElement.classList.toggle("big"); store.set("kafa-big", on); } },
-        el("b", { text: "가", style: "font-size:1.15em" }), " 글자 크기"),
-      el("button", { class: "btn btn-sec btn-sm", type: "button", title: "지운 파일 · 수임처를 보고 되살립니다",
-        "aria-current": S.route === "trash" ? "page" : false, onclick: () => go("trash") }, "휴지통"),
-      el("button", { class: "btn btn-sec btn-sm", type: "button", "aria-current": manage ? "page" : false, onclick: () => go("clients") },
-        "관리", !ov.claude_auto && ov.questions ? el("span", { class: "nav-n", text: ov.questions, title: "AI에게 물을 것" }) : null),
+      // 글자 크기 · 관리는 흑백 그림 단추(2026-12-16 사용자) — 이름은 마우스를 올리면 · 화면 읽기 프로그램에
+      el("button", { class: "btn btn-sec btn-sm icon-btn", type: "button", title: "글자 크기 — 크게 · 작게", "aria-label": "글자 크기",
+        onclick: () => { const on = document.documentElement.classList.toggle("big"); store.set("kafa-big", on); } }, icon("textsize")),
+      el("button", { class: "btn btn-sec btn-sm icon-btn", type: "button", title: "관리 — 수임처 · 계정과목 · AI · 설정 · 휴지통", "aria-label": "관리",
+        "aria-current": manage ? "page" : false, onclick: () => go("clients") },
+        icon("manage"), !ov.claude_auto && ov.questions ? el("span", { class: "nav-n", text: ov.questions, title: "AI에게 물을 것" }) : null),
       el("button", { class: "btn btn-sec btn-sm", type: "button", title: "위하고를 브라우저로 엽니다(로그인은 직접)", onclick: openWehago },
         icon("wehago"), "위하고 열기"),
       versionLine()));
   // 관리 탭 — 수임처 · 계정과목 · AI · 설정
-  $("subnav").replaceChildren(...(manage ? MANAGE.map((id) => el("button", { type: "button", text: routeName(id),
-    "aria-current": S.route === id || (id === "clients" && S.route === "client") ? "page" : false, onclick: () => go(id) })) : []));
+  $("subnav").replaceChildren(...(manage ? MANAGE.map((id) => el("button", { type: "button", class: id === "trash" ? "trash-tab" : null,
+    title: id === "trash" ? "지운 파일 · 수임처를 보고 되살립니다" : null, text: id === "trash" ? null : routeName(id),
+    "aria-current": S.route === id || (id === "clients" && S.route === "client") ? "page" : false, onclick: () => go(id) }, id === "trash" ? [icon("trash"), "휴지통"] : null)) : []));
 }
 // ── 버전 · 업데이트(CI 를 통과한 배포본 — 켜질 때 자동, 켜져 있는 동안은 하던 일이 없을 때 자동 · 메뉴의 '업데이트' 단추) ──
 function versionLine() {

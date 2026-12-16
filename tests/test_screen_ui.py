@@ -1122,14 +1122,19 @@ def test_registered_card_rows_are_looked_up_after_processing(screen, monkeypatch
 
 
 def test_trash_lists_deleted_files_and_restores_them(screen):
-    """위 띠 '휴지통' — 지운 파일이 보이고 '되살리기'로 원래 자리로."""
+    """관리 › 휴지통(빨간 탭) — 지운 파일이 보이고 '되살리기'로 원래 자리로. 위 띠의 글자 크기 · 관리는 그림 단추."""
     p = screen.page
     _open(screen, "home")
     p.evaluate("api('/api/remove-file', { client: '가나상사', filename: '11월.xlsx' })")
     p.wait_for_timeout(300)
     assert not (screen.base / "1_받은자료" / "가나상사" / "11월.xlsx").exists()
-    p.locator("#nav").get_by_role("button", name="휴지통").click()
+    assert p.locator("#nav").get_by_role("button", name="휴지통").count() == 0      # 위 띠에는 없다
+    expect(p.locator("#nav").get_by_role("button", name="글자 크기")).to_have_text("")
+    p.locator("#nav").get_by_role("button", name="관리").click()
     _settled(screen)
+    p.locator("#subnav").get_by_role("button", name="휴지통").click()
+    _settled(screen)
+    expect(p.locator("#nav .crumb")).to_contain_text("관리")
     expect(p.locator("#vh h1")).to_have_text("휴지통")
     row = p.locator("tbody tr", has_text="11월.xlsx")
     expect(row).to_contain_text("가나상사")
