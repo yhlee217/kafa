@@ -211,3 +211,24 @@ def test_cli_args_restrict_tools(ctx, monkeypatch):
     assert got["kw"]["input"].endswith("지금 질문: 안녕")
     mcp = json.loads((assistant._work_dir(ctx) / "mcp.json").read_text(encoding="utf-8"))
     assert mcp["mcpServers"]["kafa"]["args"] == ["-m", "kafa.assistant_mcp"]
+
+
+def test_panel_asks_for_login_when_cli_is_not_logged_in(ctx, monkeypatch):
+    """Claude Code 가 있어도 로그인이 안 돼 있으면 칸을 잠그고 'Claude 로그인'을 보인다 — 누르면 auth login 을 띄운다."""
+    import subprocess
+
+    from kafa.screen import assistant_actions as asst
+    assistant._LOGIN_OK.clear()
+    monkeypatch.setattr(assistant, "find_cli", lambda cfg: "claude")
+    status = {"loggedIn": False}
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 0, stdout=json.dumps(status), stderr=""))
+    st = asst.state(ctx)
+    assert st["ready"] is False and st["need_login"] and "로그인" in st["why"]
+    started = []
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: started.append(args))
+    asst.login(ctx)
+    assert started == [["claude", "auth", "login", "--claudeai"]]
+    status["loggedIn"] = True
+    st = asst.state(ctx)
+    assert st["ready"] is True and not st["need_login"]
+    assistant._LOGIN_OK.clear()

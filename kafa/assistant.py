@@ -399,6 +399,47 @@ def find_cli(cfg: dict) -> str:
     return found
 
 
+_LOGIN_OK: dict = {}                 # CLI 경로 → 로그인돼 있음을 본 때(1분 동안은 다시 묻지 않는다)
+
+
+def login_status(cfg: dict, *, now: float | None = None) -> bool:
+    """Claude Code 가 로그인돼 있나 — `claude auth status --json` 의 loggedIn. 모르면(오래된 CLI · 오류) True 로 보고
+    질문 때 알린다(멀쩡한 PC 를 막지 않게)."""
+    import subprocess
+    import time as _time
+
+    from kafa.quiet import hidden
+    cli = find_cli(cfg)
+    t = now if now is not None else _time.time()
+    if t - _LOGIN_OK.get(cli, -1e9) < 60:
+        return True
+    try:
+        r = subprocess.run([cli, "auth", "status", "--json"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=20, **hidden())
+        logged = bool(json.loads(r.stdout or "{}").get("loggedIn"))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return True
+    if logged:
+        _LOGIN_OK[cli] = t
+    return logged
+
+
+def start_login(cfg: dict) -> None:
+    """구독 계정 로그인 — `claude auth login --claudeai` 를 보이는 창으로 띄운다(브라우저가 열리고, 사람이 로그인한다)."""
+    import subprocess
+    import sys
+    cli = find_cli(cfg)
+    kw = {}
+    if sys.platform.startswith("win"):
+        kw["creationflags"] = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10)   # 안내 글 · 주소가 보이게 새 창으로
+    else:
+        kw["start_new_session"] = True
+    try:
+        subprocess.Popen([cli, "auth", "login", "--claudeai"], **kw)
+    except OSError as e:
+        raise AssistantError(f"Claude 로그인을 시작하지 못했습니다({e}).") from e
+
+
 def _work_dir(ctx):
     d = _paths(ctx).internal / "업무비서"
     d.mkdir(parents=True, exist_ok=True)

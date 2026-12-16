@@ -769,15 +769,16 @@ function icon(name) {
   return svg;
 }
 function crumbs() {
-  // 지금 위치 — 홈 › 가나상사 › 전표 검토 처럼. 앞 칸을 누르면 그리로 간다
-  const r = S.route, out = [["home", "홈"]];
+  // 지금 위치 — 가나상사 › 전표 검토 처럼. 앞 칸을 누르면 그리로 간다. '홈'은 쓰지 않는다 — 홈은 왼쪽 K 단추(2026-12-16 사용자)
+  const r = S.route, out = [];
   if (r === "work" || r === "client") { if (S.cSel) out.push([r === "client" ? "work" : null, S.cSel]); }
   if (r === "client") out.push([null, "상세 정보"]);
   if (r === "dapji") { if (S.client) out.push(["work:" + S.client, S.client]); out.push([null, "전표 검토"]); }
   if (["intake", "pg", "uploads"].includes(r)) out.push([null, routeName(r)]);
   if (MANAGE.includes(r)) out.push(["clients", "관리"], [null, routeName(r)]);
-  if (r === "client") out.splice(1, 0, ["clients", "관리"]);
+  if (r === "client") out.splice(0, 0, ["clients", "관리"]);
   const last = out.length - 1;
+  if (!out.length) return null;
   return el("nav", { class: "crumb", "aria-label": "지금 위치" }, out.flatMap(([to, name], i) => [
     i ? el("span", { "aria-hidden": "true", text: "›" }) : null,
     i === last || !to ? el("b", { text: name }) : el("button", { type: "button", text: name,
@@ -787,8 +788,8 @@ function renderNav() {
   const ov = S.ov || {};
   const manage = MANAGE.includes(S.route) || S.route === "client";
   $("nav").replaceChildren(
-    el("button", { class: "brand", type: "button", title: "홈으로", onclick: () => go("home") },
-      el("span", { class: "logo", "aria-hidden": "true", text: "K" }), el("strong", { text: "kafa 세무" })),
+    el("button", { class: "brand", type: "button", title: "홈으로", "aria-label": "홈", onclick: () => go("home") },
+      el("span", { class: "logo", "aria-hidden": "true", text: "K" })),
     crumbs(),
     el("div", { class: "nav-tools" },
       collectPill(),
@@ -1185,8 +1186,23 @@ function assistantPanel(a) {
     el("div", { class: "asst-f" },
       el("div", { class: "qs" }, quick("이번 주 일정"), quick("덜 끝난 수임처"), quick("이번 달 처리 건수")),
       el("form", { onsubmit: (e) => { e.preventDefault(); send(); } }, input, sendBtn),
+      a.need_login ? el("button", { class: "btn btn-pri", type: "button", text: "Claude 로그인", title: "구독 계정으로 로그인합니다(브라우저가 열립니다 — 한 번만)",
+        onclick: (e) => loginClaude(e.currentTarget) }) : null,
       a.ready ? el("span", { class: "note", style: "font-size:.75em", text: "이 PC 의 Claude Code(구독)가 답합니다. 수임처 이름은 번호로 바꿔 보내고, 거래처 · 번호는 보내지 않습니다. 세법 답은 참고용입니다." }) : null));
   return box;
+}
+async function loginClaude(btn) {
+  // 업무 비서 — Claude 구독 로그인(한 번). 브라우저에서 로그인하면 이 칸이 저절로 열린다(3초마다 확인, 5분까지)
+  try { await api("/api/assistant-login", {}); } catch (e) { return banner("bad", e.message); }
+  banner("info", "브라우저에서 Claude 에 로그인해 주세요(평소 쓰는 Claude 계정). 끝나면 업무 비서 칸이 저절로 열립니다.");
+  btn.disabled = true; btn.textContent = "로그인 기다리는 중…";
+  for (let i = 0; i < 100; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    let a = null;
+    try { a = await api("/api/assistant"); } catch (e) { continue; }
+    if (a.ready) { banner("info", "Claude 에 로그인했습니다 — 업무 비서에게 물어보세요."); if (S.route === "home") viewHome(); return; }
+  }
+  btn.disabled = false; btn.textContent = "Claude 로그인";
 }
 function scheduleDialog(done) {
   // 일정 · 예약을 직접 넣기 — 업무 비서(API 키) 없이도

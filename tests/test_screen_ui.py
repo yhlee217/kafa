@@ -535,7 +535,9 @@ def test_client_work_screen_and_manage_tabs(screen):
     expect(steps.nth(1)).to_have_class(re.compile(r"\bnow\b"))                 # 처리하기 차례
     expect(steps.nth(1)).to_contain_text("다른 수임처는 그대로")
     expect(steps.nth(3).get_by_role("button", name="업로드본 만들기")).to_be_disabled()
-    expect(p.locator("#nav .crumb")).to_contain_text("홈")
+    expect(p.locator("#nav .crumb")).to_contain_text("가나상사")
+    assert "홈" not in p.locator("#nav .crumb").inner_text()                # '홈'은 쓰지 않는다 — 왼쪽 K 단추가 홈
+    assert p.locator("#nav .brand").inner_text().strip() == "K"
     p.locator("#nav").get_by_role("button", name="관리").click()
     _settled(screen)
     expect(p.locator("#subnav button[aria-current=page]")).to_have_text("수임처")
