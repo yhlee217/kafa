@@ -496,6 +496,10 @@ body.asst-drag { cursor: ew-resize; user-select: none; }
 .info-group { border: 1px solid var(--line2); border-radius: 10px; padding: 10px 14px 14px; }
 .info-group legend { padding: 0 6px; }
 .info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.cl-veil .box.cl-box { max-width: 1180px; max-height: 92vh; background: var(--bg); gap: 16px; }
+.cl-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px; }
+.cl-head h2 { margin: 0; }
+.cl-head .tools { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
 .cl-grid { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .cl-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .c { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
@@ -763,7 +767,7 @@ async function withWehago(call) {
   return await call(true);
 }
 async function openWehago() {
-  // 위 띠 'Wehago' — kafa 가 다룰 수 있는 위하고 창(로그인은 직접). 자동 받기 · 기록은 이 창이 떠 있으면 그 창에서 이어서
+  // 왼쪽 막대 '위하고' — kafa 가 다룰 수 있는 위하고 창(로그인은 직접). 자동 받기 · 기록은 이 창이 떠 있으면 그 창에서 이어서
   try {
     const r = await withWehago((force) => api("/api/wehago-open", { force }));
     if (!r) return;
@@ -1071,6 +1075,12 @@ function loadingView(route, title) {
 async function go(route) {
   if (route === "manage") route = "clients";                      // '관리' = 수임처 탭부터
   if (route === "claude") { route = "settings"; S.toAI = true; }   // 예전 'AI' 탭 — 이제 설정 안의 AI 칸
+  document.querySelectorAll(".veil.cl-veil").forEach((x) => x.remove());   // 다른 화면으로 가면 수임처 상세 모달은 닫는다
+  if (route === "client") {                                          // 예전 '수임처 상세' 화면 — 이제 수임처 목록 위의 모달
+    await go("clients");
+    if (S.cSel) await viewClient();
+    return;
+  }
   if (S.route === "dapji" && route !== "dapji") await saveNow();
   clearTimeout(S.pgTimer);
   clearTimeout(S.colTimer); S.colTimer = null;
@@ -1791,7 +1801,7 @@ async function viewWork() {
           const r = await withWehago((force) => api("/api/collect-start", { clients: [d.name], parts: ["cards"], month: period || "", force }));
           if (!r) return;
           banner("info", (r.reused ? "켜져 있는 위하고 창에서" : "위하고 창이 열리면 로그인해 주세요 — 그다음") +
-            ` ${d.name}의 ${ym(period || r.month)} 신용카드 매입을 받아 ① 자료 넣기에 넣습니다. 위 띠에 진행이 보입니다.`);
+            ` ${d.name}의 ${ym(period || r.month)} 신용카드 매입을 받아 ① 자료 넣기에 넣습니다. 화면 위 오른쪽에 진행이 보입니다.`);
           watchCollect();
         } catch (x) { banner("bad", x.message); }
       });
@@ -1930,7 +1940,7 @@ async function viewSettings() {
 async function viewIntake() {
   const { clients } = await api("/api/clients");
   header("자료 넣기", "위하고에서 받은 '신용카드' 엑셀을 수임처 줄에 끌어다 놓거나 '파일 넣기'를 누르세요",
-    wehagoBtn(), el("button", { class: "btn btn-sec", type: "button", text: "받은자료 폴더 열기", onclick: () => openFolder("inbox") }), prepBtn());
+    el("button", { class: "btn btn-sec", type: "button", text: "받은자료 폴더 열기", onclick: () => openFolder("inbox") }), prepBtn());
   const q = el("input", { type: "search", placeholder: "수임처 이름 · 사업자번호로 찾기", value: S.iq, "aria-label": "수임처 찾기",
     oninput: (e) => { S.iq = e.target.value; draw(); } });
   const newName = el("input", { type: "text", placeholder: "새 수임처 이름", "aria-label": "새 수임처 이름" });
@@ -2503,7 +2513,9 @@ function segPick(opts, value, onpick) {
   return box;
 }
 function openClient(name) {
-  S.cSel = name; store.set("kafa-client", name); go("client");
+  // 수임처 상세 — 화면을 옮기지 않고 모달로(2026-12-16 사용자: 다른 모달과 같은 모양). 닫으면 보던 화면 그대로
+  S.cSel = name; store.set("kafa-client", name);
+  return viewClient();
 }
 async function viewClients() {
   const { clients, undo, duplicates } = await api("/api/clients");
@@ -2753,33 +2765,47 @@ async function viewClient() {
   if (S.cSel !== name) { S.cSel = name; renderNav(); }
   let d;
   try { d = await api("/api/client?client=" + encodeURIComponent(name)); }
-  catch (e) { banner("bad", e.message); return go("clients"); }
+  catch (e) { banner("bad", e.message); return; }
   if (["sheet", "files", "history", "info", "info_fields", "uploads", "cards"].some((k) => d[k] === undefined)) {
     // 켜져 있는 프로그램이 이 화면보다 옛 버전 — 다시 시작해야 한다
+    document.querySelectorAll(".veil.cl-veil").forEach((x) => x.remove());
     await go("clients");
     return oldProgram();
   }
   const acc = await api("/api/accounts?client=" + encodeURIComponent(name)).catch(() => ({ accounts: [] }));
   $("acctlist").replaceChildren(...(acc.accounts || []).map((a) => el("option", { value: a })));
-  const back = el("button", { class: "link", type: "button", style: "color:var(--fg3);text-decoration:none;font-size:.82em", text: "← 수임처 목록", onclick: () => go("clients") });
-  $("vh").replaceChildren(
-    el("div", { class: "vh-l" }, el("div", { style: "display:flex;gap:12px;align-items:baseline" }, back, el("div", { id: "vh-crumb" })), el("h1", { text: d.name }), el("p", { class: "sub", text: "수임처 상세" + (d.registered ? "" : " · 조사표 없음") }),
+  // 모달 — 같은 수임처를 다시 그릴 때(수정 뒤)는 그 자리에서, 다른 수임처면 새로(스크롤 자리는 지킨다)
+  let v = document.querySelector(".veil.cl-veil");
+  const keep = v && v.dataset.client === d.name ? v.querySelector(".box").scrollTop : 0;
+  const changed = !!(v && (v.dataset.changed || v.dataset.client !== d.name));   // 이름 바꾸기 · 다른 수임처로 — 보던 화면도 새로
+  if (v && v.dataset.client !== d.name) { v.remove(); v = null; }
+  if (!v) { v = veil(); v.classList.add("cl-veil"); v.querySelector(".box").classList.add("cl-box"); }
+  v.dataset.client = d.name;
+  if (changed) v.dataset.changed = "1";
+  const close = () => {                                    // 닫을 때 — 고친 게 있으면 보던 화면도 새로
+    const was = v.dataset.changed; v.remove();
+    if (was) { refreshOverview(); if (S.route !== "client") go(S.route); }
+  };
+  v._close = close;                                       // Esc 로 닫아도 같은 길로
+  const head = el("div", { class: "cl-head" },
+    el("div", { style: "min-width:0;flex:1 1 auto" }, el("h2", { text: d.name }),
+      el("p", { class: "sub", style: "margin:2px 0 0", text: "수임처 상세" + (d.registered ? "" : " · 조사표 없음") }),
       d.final ? el("p", { class: d.final.past ? "note" : "warnbox", style: "margin:6px 0 0",
         text: d.final.past ? `${d.final.why}한 곳 — ${d.final.until.slice(0, 4) - 1}년 것 신고 기한(${d.final.what} ${d.final.until})이 지났습니다. 정리(삭제)해도 됩니다.`
           : `${d.final.why}한 곳 — ${d.final.until.slice(0, 4) - 1}년 것까지는 신고해 줘야 합니다(${d.final.what} ${d.final.until}까지).` + (d.final.guessed ? " 해지 일자가 없어 올해 해지로 봤습니다 — 기본 정보에 넣으면 맞춥니다." : "") }) : null,
       d.group && d.group.length ? el("p", { class: "note", style: "margin:4px 0 0" }, "같은 대표(또는 지점)로 보이는 곳: ",
         ...d.group.flatMap((n, i) => [i ? " · " : "", el("button", { class: "link", type: "button", text: n, onclick: () => openClient(n) })]),
         " — 내년부터 주사업자로 한꺼번에 부가세 신고할 수 있습니다.") : null),
-    el("div", { class: "tools" }, el("span", { id: "vh-pill" }),
+    el("div", { class: "tools" },
       el("button", { class: "btn btn-sec", type: "button", text: "폴더 열기", onclick: () => openFolder("client", d.name) }),
-      el("button", { class: "btn btn-pri", type: "button", text: "전표 검토에서 보기", disabled: !d.sheet.rows,
-        onclick: () => { S.client = d.name; S.chip = ""; S.one = false; go("dapji"); } })));
-  fillHeaderBits();                                        // 지금 위치 · 위하고 받는 중(수집 중단)도 이 화면에
+      el("button", { class: "btn btn-sec", type: "button", text: "전표 검토에서 보기", disabled: !d.sheet.rows,
+        onclick: () => { S.client = d.name; S.chip = ""; S.one = false; go("dapji"); } }),
+      el("button", { class: "btn btn-pri", type: "button", text: "닫기", onclick: close })));
   const kv = (rows) => el("dl", { class: "kv" }, ...rows.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", {}, v)]));
   const pill = (t) => el("span", { class: "badge b-mute", style: "margin-right:6px", text: t });
   const card = (title, action, ...kids) => el("section", { class: "card c" }, el("h3", {}, title, action || ""), ...kids);
   const small = (text, onclick, danger) => el("button", { class: "btn btn-sec btn-sm", type: "button", style: danger ? "color:var(--bad)" : "", text, onclick });
-  const refresh = () => viewClient();
+  const refresh = () => { v.dataset.changed = "1"; return viewClient(); };
 
   const filled = d.info_fields.filter(([k]) => d.info[k]);
   const basic = card("기본 정보", el("span", { style: "display:flex;gap:6px" }, small("이름 바꾸기", () => renameDialog(d)), small("수정", () => basicInfoDialog(d, refresh))),
@@ -2806,7 +2832,7 @@ async function viewClient() {
     el("p", { class: "note", style: "margin:0", text: h.vouchers ? `${h.vouchers.toLocaleString()}건 · ${h.periods}개월 · 최근 ${h.latest} · 담당자가 정한 건 ${h.father.toLocaleString()}건` : "아직 처리 이력이 없습니다." }),
     el("div", {}, small("수임처 삭제", async () => {
       if (!await askOk("수임처 삭제", `${d.name} 을(를) 삭제합니다 — 받은자료 폴더${d.files.length ? `(처리 전 파일 ${d.files.length}개 포함)` : ""} · 업로드본 · 처리 중간 파일 · 자료요청서 · 조사표 속성 · 기본 정보 · AI 지시는 휴지통으로, 지금 전표 검토의 그 수임처 건 · '위하고 올림' 표시${d.cards.length ? ` · 카드번호 ${d.cards.length}장` : ""}은 지웁니다. 처리 이력은 남습니다.`)) return;
-      try { const r = await api("/api/remove-client", { client: d.name }); const what = r.removed.filter((x) => x !== "수임처 목록에서"); banner("info", what.length ? `${d.name}: ${what.join(" · ")}을(를) 삭제했습니다.` : `${d.name}을(를) 수임처 목록에서 뺐습니다.`, ["처리 이력은 남겨 둡니다(휴지통을 비워도 목록에 다시 나타나지 않습니다)."]); S.cSel = ""; store.set("kafa-client", ""); refreshOverview(); go("clients"); }
+      try { const r = await api("/api/remove-client", { client: d.name }); const what = r.removed.filter((x) => x !== "수임처 목록에서"); banner("info", what.length ? `${d.name}: ${what.join(" · ")}을(를) 삭제했습니다.` : `${d.name}을(를) 수임처 목록에서 뺐습니다.`, ["처리 이력은 남겨 둡니다(휴지통을 비워도 목록에 다시 나타나지 않습니다)."]); S.cSel = ""; store.set("kafa-client", ""); v.remove(); refreshOverview(); go(S.route === "work" ? "home" : "clients"); }
       catch (e) { banner("bad", e.message); } }, true)));
 
   const stat = (n, label) => el("div", {}, el("b", { text: n }), el("span", { text: label }));
@@ -2845,9 +2871,10 @@ async function viewClient() {
   const ups = card("업로드본", null, ...(d.uploads.length ? d.uploads.map((u) => el("div", { class: "filerow" },
       el("span", { text: `${u.period} · ${u.name}` }), small("폴더 열기", () => openFolder("uploads"))))
     : [el("p", { class: "note", style: "margin:0", text: "아직 만든 업로드본이 없습니다." })]));
-  $("view").replaceChildren(el("div", { class: "cl-grid" },
+  v.querySelector(".box").replaceChildren(head, el("div", { class: "cl-grid" },
     el("div", { class: "cl-col" }, basic, info, basicsSec, cardsSec, accounts, prompt, hist),
     el("div", { class: "cl-col" }, todo, files, ups)));
+  v.querySelector(".box").scrollTop = keep;
 }
 // 위하고 기초정보 — 회계 › 기초정보에서 받은 엑셀(거래처등록 일반 · 금융 · 카드, 회사등록, 계정과목)을 한꺼번에 넣으면 알아보고 등록한다
 const BASICS_KIND = { 카드: "거래처등록 › 카드", 금융: "거래처등록 › 금융", 일반: "거래처등록 › 일반", 회사: "회사등록", 계정과목: "계정과목" };
@@ -4401,7 +4428,7 @@ function showFinish(r) {
 
 // ── 글쇠 · 시작 ──
 document.addEventListener("keydown", (e) => {
-  if (document.querySelector(".veil")) { if (e.key === "Escape") [...document.querySelectorAll(".veil")].pop().remove(); return; }
+  if (document.querySelector(".veil")) { if (e.key === "Escape") { const x = [...document.querySelectorAll(".veil")].pop(); if (x._close) x._close(); else x.remove(); } return; }
   if (S.railOpen && e.key === "Escape") {                   // 작은 창 닫고 그 막대 단추로 돌아간다
     const k = S.railOpen; S.railOpen = ""; renderNav();
     const b = document.querySelector(`.rail-b[data-rail="${k}"]`); if (b) b.focus();
