@@ -283,7 +283,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
     for ch in changes or []:
         key = (str(ch.get("file", "")), int(ch.get("row", -1)))
         item = {}
-        if "chosen" in ch:
+        if "chosen" in ch and not ch.get("exclude"):        # 올리지 않는 건의 계정은 검사하지 않는다(계정 칸이 잠겨 고칠 수 없다)
             text = str(ch.get("chosen") or "").strip()
             if text:
                 parts = Path(key[0]).parts                        # '수임처/파일.xlsx' — 그 수임처 계정표로 본다

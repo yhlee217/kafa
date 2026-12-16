@@ -1751,3 +1751,86 @@ def test_empty_account_is_not_confirmed_unless_asked(screen):
     expect(p.locator(".veil").last).to_contain_text("'계정 비워 두고 확정'한 건")
     p.locator(".veil").last.get_by_role("button", name="취소").click()
     assert not screen.errors, screen.errors
+
+
+def test_detail_edit_shows_in_table_and_table_enter_does_not_revert(screen):
+    """상세에서 고친 계정 · 유형 · 제외가 표 칸에도 보이고, 표 칸에서 Enter 해도 옛 값으로 돌아가지 않는다(검토 1)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    p.evaluate("S.chip = 'all'; renderDapji()")
+    key = p.evaluate("(S.rows.filter(inClient).find(r => !r.chosen && !r.exclude) || {}).key")
+    p.locator(f'tbody tr[data-key="{key}"] td.vend').click()
+    p.locator(".detail #d-acct").fill("소모품비")
+    p.locator(".detail #d-acct").press("Tab")
+    cell = p.locator(f'tbody tr[data-key="{key}"] input.acct')
+    expect(cell).to_have_value(re.compile("소모품비"))
+    other = p.evaluate(f"S.types.find(t => t !== S.rows.find(r => r.key === {key!r}).type_chosen)")
+    p.locator(".detail .seg button", has_text=other).click()
+    expect(p.locator(f'tbody tr[data-key="{key}"] input.ty')).to_have_value(other)
+    cell.click()
+    cell.press("Enter")                                                     # 같은 값 Enter — 다음 줄로만
+    _saved(screen)
+    r = p.evaluate(f"S.rows.find(r => r.key === {key!r})")
+    assert r["chosen"].endswith("소모품비") and r["type_chosen"] == other
+    p.locator(f'tbody tr[data-key="{key}"] td.vend').click()
+    p.locator(".detail #d-ex").check()                                       # 상세에서 제외 → 표의 제외 칸도
+    expect(p.locator(f'tbody tr[data-key="{key}"] td.c input[type=checkbox]')).to_be_checked()
+    assert not screen.errors, screen.errors
+
+
+def test_bad_account_is_not_resent_and_does_not_steal_the_cursor(screen):
+    """틀린 계정이 남아 있어도 다른 건의 메모를 이어 쓸 수 있다 — 다시 보내 다시 그리며 커서를 빼앗지 않는다(검토 2).
+    틀린 계정 건을 업로드 제외로 바꾸면 그 오류는 풀린다(검토 3). 계정을 비우면 '비워 두고 확정' 단추가 생긴다(검토 6)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    k1, k2 = p.evaluate("visible().slice(0, 2).map(r => r.key)")
+    p.locator(f'tbody tr[data-key="{k1}"] td.vend').click()
+    p.locator(".detail #d-acct").fill("없는계정가나다")
+    p.locator(".detail #d-acct").press("Tab")
+    p.wait_for_function(f"() => S.stuck.has({k1!r})", timeout=8000)
+    p.locator(f'tbody tr[data-key="{k2}"] td.vend').click()
+    memo = p.locator(".detail #d-memo")
+    memo.click()
+    memo.type("첫 부분")
+    p.wait_for_timeout(1600)                                                # 메모 자동 저장 + 저장이 한 번 돈다
+    memo.type(" 이어서")
+    expect(memo).to_be_focused()
+    expect(memo).to_have_value("첫 부분 이어서")
+    memo.press("Tab")
+    _saved(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {k2!r}).memo") == "첫 부분 이어서"
+    p.locator(f'tbody tr[data-key="{k1}"] td.c input[type=checkbox]').check()   # 틀린 계정 건을 업로드 제외로
+    _saved(screen)
+    assert not p.evaluate(f"S.stuck.has({k1!r}) || S.errs.has({k1!r})")
+    p.locator(f'tbody tr[data-key="{k2}"] td.vend').click()
+    p.locator(".detail #d-acct").fill("")
+    p.locator(".detail #d-acct").press("Tab")
+    expect(p.locator(".detail #d-blank")).to_be_visible()                   # 비우면 '계정 비워 두고 확정'
+    p.locator(".detail #d-acct").fill("소모품비")
+    p.locator(".detail #d-acct").press("Tab")
+    expect(p.locator(".detail #d-blank")).to_be_hidden()
+    _saved(screen)
+    p.locator("#nav .brand").click()                                        # 남은 오류 없음 — 묻지 않고 나간다
+    _settled(screen)
+    assert p.evaluate("S.route") == "home" and p.locator(".veil").count() == 0
+    assert not screen.errors, screen.errors
+
+
+def test_discard_with_a_bad_cell_does_not_ask(screen):
+    """틀린 칸이 남은 채 '전표 검토 삭제' — 삭제 뒤 '저장하지 못한 칸' 창이 뜨지 않는다(검토 5)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    k = p.evaluate("visible()[0].key")
+    p.locator(f'tbody tr[data-key="{k}"] td.vend').click()
+    p.locator(".detail #d-acct").fill("없는계정가나다")
+    p.locator(".detail #d-acct").press("Tab")
+    p.wait_for_function(f"() => S.stuck.has({k!r})", timeout=8000)
+    p.locator("#vh").get_by_role("button", name="전표 검토 삭제").click()
+    p.locator(".veil").last.get_by_role("button", name="전표 검토 삭제").click()
+    _settled(screen)
+    expect(p.locator("#banner-wrap")).to_contain_text("삭제했습니다")
+    assert p.evaluate("S.route") == "home" and p.locator(".veil").count() == 0
+    assert not screen.errors, screen.errors
