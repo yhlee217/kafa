@@ -2287,3 +2287,28 @@ def test_assistant_photo_text_is_kept_when_sending_fails(screen, tmp_path):
     expect(panel.locator(".asst-log")).to_contain_text("사진 글은 입력 칸 위에 그대로 두었습니다")
     expect(panel.get_by_label("함께 보낼 사진 글자")).to_have_value("합계 55,000원 (고침)")
     assert not screen.errors, screen.errors
+
+
+def test_in_screen_loading_shows_while_waiting(screen, monkeypatch):
+    """화면 안 로딩(사용자 2026-12-17) — 같은 화면을 다시 읽는 동안 그 자리에 '○○ 중…' 막, 느린 일은 위 한 줄에 '처리 중…'."""
+    import time
+
+    from kafa.screen import actions as a
+    _prepare(screen)
+    _open(screen, "home")
+    p = screen.page
+    real = a.progress
+    monkeypatch.setattr(a, "progress", lambda ctx, period="": (time.sleep(1.5), real(ctx, period))[1])
+    options = p.locator("select[aria-label='처리할 달'] option").evaluate_all("os => os.map(o => o.value)")
+    p.locator("select[aria-label='처리할 달']").select_option(options[-1])
+    expect(p.locator("#view .area-busy")).to_be_visible(timeout=3000)
+    expect(p.locator("#view .area-busy")).to_contain_text("불러오는 중")
+    expect(p.locator("#vh-pill .wait-pill")).to_contain_text("처리 중")
+    expect(p.locator("#view .area-busy")).to_have_count(0, timeout=8000)
+    expect(p.locator("#vh-pill .wait-pill")).to_have_count(0)
+    # 공통 도우미 — 0.3초가 지나면 보이고, 끝나면 걷힌다(짧은 일은 깜박이지 않게 늦게 나타남)
+    p.evaluate("() => { window.__w = withArea($('view'), '거르는 중…', () => new Promise(r => setTimeout(r, 900))); }")   # 기다리지 않고
+    expect(p.locator("#view > .area-busy")).to_contain_text("거르는 중")
+    p.evaluate("window.__w")
+    expect(p.locator("#view > .area-busy")).to_have_count(0, timeout=3000)
+    assert not screen.errors, screen.errors

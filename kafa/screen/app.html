@@ -311,8 +311,17 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .ld-spin { flex-shrink: 0; animation: ld-spin 1s linear infinite; }
 .ld-card.long .ld-spin { width: 34px; height: 34px; }
 @keyframes ld-spin { to { transform: rotate(360deg); } }
+/* 화면 안 로딩(2026-12-17 사용자) — 걸러 보기 · 탭 · 다시 읽기처럼 화면 안에서 기다릴 때 그 자리 위에 옅은 막과 '○○ 중…'.
+   0.3초 안에 끝나는 것은 보이지 않게(깜박이지 않게) 늦게 나타난다 */
+.area-host { position: relative; }
+.area-busy { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-start; justify-content: center; padding-top: min(120px, 18%);
+  background: rgba(250, 251, 250, .72); border-radius: inherit; opacity: 0; animation: load-in .15s ease .3s forwards; cursor: progress; }
+.area-busy .ld-card { flex-direction: row; align-items: center; gap: 12px; padding: 10px 16px; }
+.area-busy .ld-spin { width: 22px; height: 22px; }
+.wait-pill { display: inline-flex; align-items: center; gap: 6px; }
+.wait-pill .ld-spin { width: 14px; height: 14px; }
 @keyframes load-in { to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .loading { animation: none; opacity: 1; } .ld-spin { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .loading, .area-busy { animation: none; opacity: 1; } .ld-spin { animation: none; } }
 
 /* 프로그램 틀 — 왼쪽 세로 막대(도구) + 위 한 줄(지금 위치 · 제목 · 그 화면의 단추) — 2026-12-16 시안 C(사용자).
    막대 단추마다 이름이 늘 보이고, 누르면 바로 옆에 작은 창(관리 메뉴 · 글자 크기 · 업데이트 · 위하고) */
@@ -671,6 +680,38 @@ function josa(word, pair) {
 }
 function confNum(c) { const n = parseInt(String(c), 10); return isFinite(n) ? n : null; }
 
+function spinSvg() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "ld-spin"); svg.setAttribute("width", "22"); svg.setAttribute("height", "22"); svg.setAttribute("viewBox", "0 0 40 40"); svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = '<circle cx="20" cy="20" r="16" fill="none" stroke="#d3e7e3" stroke-width="5"/><path d="M20 4a16 16 0 0 1 16 16" fill="none" stroke="#0e6a62" stroke-width="5" stroke-linecap="round"/>';
+  return svg;
+}
+const paint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));   // 막을 그린 뒤에 무거운 일을 하게
+function areaWait(host, label) {
+  // 화면 안 로딩 — host(표 · 카드 · 화면) 위에 옅은 막과 '○○ 중…'. 0.3초 뒤에 보인다. 돌려준 stop() 으로 걷는다
+  if (!host || !host.isConnected) return () => {};
+  host.classList.add("area-host");
+  const ov = el("div", { class: "area-busy", role: "status", "aria-live": "polite" },
+    el("div", { class: "ld-card" }, spinSvg(), el("strong", { text: label || "불러오는 중…" })));
+  host.append(ov);
+  return () => { ov.remove(); if (!host.querySelector(":scope > .area-busy")) host.classList.remove("area-host"); };
+}
+async function withArea(host, label, fn) {
+  // 화면 안에서 기다리는 일 — 막을 먼저 그리고(무거운 그리기도 막이 보인 뒤에) 끝나면 걷는다. 같은 자리에 겹쳐 누르면 앞 막을 쓴다
+  if (host && host.querySelector(":scope > .area-busy")) return fn();
+  const stop = areaWait(host, label);
+  try { await paint(); return await fn(); } finally { stop(); }
+}
+function hereHost() {
+  // 지금 보이는 맨 위 자리 — 가운데 창이 떠 있으면 그 창, 아니면 화면
+  const vs = [...document.querySelectorAll(".veil")];
+  return vs.length ? vs[vs.length - 1].querySelector(".box") || vs[vs.length - 1] : $("view");
+}
+function sameView(fn, label) {
+  // 같은 화면을 다시 그리는 일(탭 · 칩 · 저장 뒤 다시 읽기) — 지금 화면 위에 막을 덮고 다시 그린다(새 화면이 오면 막도 함께 사라진다)
+  return withArea($("view"), label || "불러오는 중…", fn);
+}
+
 async function api(path, body, opts) {
   // 화면을 여는 중에 부른 것은 다 왔을 때 이미 다른 화면이면 끝내지 않는다(그 옛 화면이 지금 화면을 덮지 않게 — 사용성 점검).
   // 뒤에서 도는 확인(진행 · 수집 · 업데이트)은 opts.bg 로 이 규칙에서 뺀다
@@ -678,10 +719,15 @@ async function api(path, body, opts) {
   const seq = body !== undefined || (opts && opts.bg) ? 0 : (S.loadingSeq || 0);
   const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Kafa": "1" }, body: JSON.stringify(body) };
   let res;
+  // 0.7초가 넘게 걸리면 위 한 줄에 '처리 중…'(화면 안 로딩을 따로 하지 않은 곳도 기다리는 줄 알게 — 2026-12-17 사용자). 뒤에서 도는 확인(bg)은 빼고
+  const w = { on: false };                              // 브라우저의 setTimeout 은 숫자를 돌려준다 — 표시는 따로 기억
+  const slow = (opts && opts.bg) || seq ? null : setTimeout(() => { S.waits = (S.waits || 0) + 1; w.on = true; fillHeaderBits(); }, 700);
+  const unslow = () => { if (slow) { clearTimeout(slow); if (w.on) { w.on = false; S.waits -= 1; fillHeaderBits(); } } };
   try { res = await fetch(path, opt); }
-  catch (e) { programDown(); throw new Error("kafa 프로그램이 꺼져 있습니다."); }    // 'Failed to fetch' — 창만 남고 프로그램이 꺼짐
+  catch (e) { unslow(); programDown(); throw new Error("kafa 프로그램이 꺼져 있습니다."); }    // 'Failed to fetch' — 창만 남고 프로그램이 꺼짐
   let data = {};
   try { data = await res.json(); } catch (e) { data = { error: "응답을 읽지 못했습니다." }; }
+  unslow();
   if (!res.ok && data.stale) staleRestart();          // 코드만 새것 — ImportError 같은 오류 대신 다시 시작
   if (seq && seq !== S.navSeq) return new Promise(() => {});   // 그 사이 다른 화면으로 갔다 — 옛 화면의 일은 여기서 멈춘다
   if (!res.ok && !data.errors) throw new Error(plain(data.error || "문제가 생겼습니다."));
@@ -764,7 +810,8 @@ function header(title, sub, ...actions) {
 }
 function fillHeaderBits() {
   const c = $("vh-crumb"); if (c) c.replaceChildren(...[crumbs()].filter(Boolean));
-  const p = $("vh-pill"); if (p) p.replaceChildren(...[S.busy && S.busyLabel ? el("span", { class: "badge b-ai", role: "status", text: S.busyLabel }) : null, collectPill()].filter(Boolean));
+  const p = $("vh-pill"); if (p) p.replaceChildren(...[S.busy && S.busyLabel ? el("span", { class: "badge b-ai", role: "status", text: S.busyLabel })
+    : S.waits > 0 ? el("span", { class: "badge b-ai wait-pill", role: "status" }, spinSvg(), "처리 중…") : null, collectPill()].filter(Boolean));
 }
 function askOk(title, text, okLabel, permanent) {
   // 삭제 전에 한 번 묻는다 — 파일은 '_내부\휴지통' 으로 옮겨지니 복원할 수 있다. permanent 면(카드번호 · API 키) 되살릴 수 없다고 알린다
@@ -1449,15 +1496,18 @@ function prepBtn(label, client) {
 async function viewHome() {
   // 홈 — 위: 먼저 할 것(급한 것 · 신고 준비 · 설정) · 한꺼번에 할 일(대행사 조회 · 수임처 확인 요청 · AI) · 다가오는 신고,
   // 아래: 수임처 보드 — 단계별 칸에 수임처 카드, 카드의 단추가 그 곳의 다음 할 일(2026-12-14 화면 개편, docs/decisions.md)
+  const my = S.homeSeq = (S.homeSeq || 0) + 1;          // 달을 빨리 두 번 바꾸면 늦게 온 앞 달이 덮지 않게
   const [ov, d, asst] = await Promise.all([api("/api/overview"), api("/api/progress?period=" + encodeURIComponent(S.progPeriod || "")),
     api("/api/assistant").catch(() => null)]);
+  if (my !== S.homeSeq || S.route !== "home") return;
   S.prog = d;                                          // 지금 보는 달(넣은 파일의 달과 맞춰 보는 데)
   S.ov = ov; S.asst = asst; S.vat = d.vat;
   let pgi = null;
   if (ov.sheet) { try { pgi = await api("/api/pg-results"); S.pgInfo = pgi; } catch (e) { /* 대행사 칸만 못 그린다 */ } }
+  if (my !== S.homeSeq || S.route !== "home") return;
   const now = new Date();
   const today = `${now.getMonth() + 1}월 ${now.getDate()}일(${WEEK[now.getDay()]})`;
-  const sel = el("select", { class: "pick-sel", "aria-label": "처리할 달", onchange: (e) => { S.progPeriod = e.target.value; viewHome(); } },
+  const sel = el("select", { class: "pick-sel", "aria-label": "처리할 달", onchange: (e) => { S.progPeriod = e.target.value; e.target.disabled = true; sameView(viewHome, `${ym(e.target.value)} 불러오는 중…`); } },
     d.periods.map((p) => el("option", { value: p, text: ym(p) + (p === d.current ? " (이번 차례)" : ""), selected: p === d.period })));
   header("오늘 할 일", `${today} · ${ym(d.period)} 처리 중 — 수임처 카드의 단추가 그 곳의 다음 할 일입니다`,
     el("label", { style: "display:flex;align-items:center;gap:8px" }, el("span", { class: "note", text: "처리할 달" }), sel),
@@ -1486,7 +1536,7 @@ async function viewHome() {
   const firstCard = el("section", { class: "card todo-card" + (shut ? " shut" : "") },
     el("h3", { style: "display:flex;align-items:center;gap:8px" }, "먼저 할 것", el("span", { class: "note", style: "font-weight:400", text: n ? ` — ${n}가지` : "" }),
       d.clients.length ? el("button", { class: "btn btn-sec btn-sm", type: "button", style: "margin-left:auto", "aria-expanded": String(!shut),
-        text: shut ? "펼치기" : "접기", onclick: () => { store.set("kafa-first-shut", !shut); viewHome(); } }) : null),
+        text: shut ? "펼치기" : "접기", onclick: () => { store.set("kafa-first-shut", !shut); sameView(viewHome); } }) : null),
     lead, ...sections);
   // 한꺼번에 할 일 — 한 줄 띠(전에는 큰 카드 석 장이 보드를 화면 아래로 밀었다)
   const bits = [];
@@ -1541,7 +1591,7 @@ function assistantPanel(a) {
   const box = el("aside", { class: "asst" + (shut ? " shut" : ""), "aria-label": "업무 비서" });
   if (shut) {
     box.append(el("button", { class: "btn btn-sec btn-sm", type: "button", style: "margin:10px 6px;writing-mode:vertical-rl;padding:10px 4px",
-      title: "업무 비서 칸 펼치기", onclick: () => { store.set("kafa-asst-shut", false); if (tooNarrow) S.asstOpenNarrow = true; viewHome(); } }, "업무 비서 ‹"));
+      title: "업무 비서 칸 펼치기", onclick: () => { store.set("kafa-asst-shut", false); if (tooNarrow) S.asstOpenNarrow = true; sameView(viewHome); } }, "업무 비서 ‹"));
     return box;
   }
   // 너비 — 끌어서 조절하고 기억한다(이 PC 의 이 화면에만)
@@ -1708,7 +1758,7 @@ function assistantPanel(a) {
       el("button", { class: "btn btn-sec btn-sm", type: "button", text: "새 대화", title: "대화를 비웁니다(일정 · 예약은 그대로)",
         onclick: async () => { await api("/api/assistant-reset", {}); a.turns = []; drawLog(); } }),
       el("button", { class: "btn btn-sec btn-sm", type: "button", "aria-label": "업무 비서 칸 접기", title: "칸 접기", text: "›",
-        onclick: () => { store.set("kafa-asst-shut", true); viewHome(); } })),
+        onclick: () => { store.set("kafa-asst-shut", true); sameView(viewHome); } })),
     list, log,
     el("div", { class: "asst-f" },
       el("div", { class: "qs" }, quick("이번 주 일정"), quick("덜 끝난 수임처"), quick("이번 달 처리 건수")),
@@ -1872,7 +1922,7 @@ function todoList(ov, d) {
     if (b.period === d.period) continue;
     urgent.push(todoItem("지난 달", "b-warn", `${ym(b.period)}이 덜 끝난 수임처 ${b.clients.length}곳`,
       names(b.clients.map((client) => ({ client }))) + " — 전표 검토 · 업로드본 · 처리 전 파일이 남았거나 '위하고에 올렸음' 표시가 없습니다",
-      smallBtn(`${Number(b.period.slice(5))}월로 보기`, () => { S.progPeriod = b.period; viewHome(); }, true)));
+      smallBtn(`${Number(b.period.slice(5))}월로 보기`, () => { S.progPeriod = b.period; sameView(viewHome, `${ym(b.period)} 불러오는 중…`); }, true)));
   }
   const vatItems = [];
   for (const g of d.vat || []) {
@@ -1989,10 +2039,12 @@ function markDialog(period, clients, after) {
   const done = () => (after || viewHome)();
   const mark = async (list) => {
     const ok = [], bad = [];
-    for (const c of list) {
-      try { await api("/api/progress-mark", { client: c.client, period, on: true }); ok.push(c.client); } catch (x) { bad.push(`${c.client}: ${x.message}`); }
-    }
-    done();
+    await sameView(async () => {                         // 여러 곳이면 한 곳씩 — 그동안 화면 위에 '표시하는 중…'
+      for (const c of list) {
+        try { await api("/api/progress-mark", { client: c.client, period, on: true }); ok.push(c.client); } catch (x) { bad.push(`${c.client}: ${x.message}`); }
+      }
+      await done();
+    }, list.length > 1 ? `${list.length}곳 표시하는 중…` : "표시하는 중…");
     // 실패를 성공 알림이 덮지 않게 — 실패가 있으면 그것을 먼저, 성공은 한 줄 더한다
     if (bad.length) banner("bad", `${bad.length}곳은 표시하지 못했습니다.`, bad);
     if (ok.length) (bad.length ? bannerAdd : (t) => banner("info", t))(`${ym(period)} — ${ok.length === 1 ? ok[0] : `${ok.length}곳`} 위하고 올림으로 표시했습니다.`);
@@ -2093,7 +2145,7 @@ async function viewWork() {
   if (["sheet", "files", "uploads", "cards"].some((k) => d[k] === undefined)) { await go("home"); return oldProgram(); }
   const me = prog ? prog.clients.find((c) => c.client === name) : null;
   const period = prog ? prog.period : "";
-  const refresh = () => viewWork();
+  const refresh = () => sameView(viewWork, "다시 읽는 중…");
   const small = (text, onclick, danger) => el("button", { class: "btn btn-sec btn-sm", type: "button", style: danger ? "color:var(--bad)" : "", text, onclick });
   header(d.name, [d.client_type === "corporate" ? "법인" : "개인", d.has_employees ? "직원 있음" : "직원 없음"].join(" · ")
       + (period ? ` · ${ym(period)} 할 일` : "") + (d.registered ? "" : " · 조사표 없음"),
@@ -2128,7 +2180,9 @@ async function viewWork() {
   async function upload(files) {
     let ok = 0; let skip = 0; const bad = [];
     S.monthNotes = [];                                   // 이번에 넣은 파일 것만
-    for (const f of files) { try { if (await putFile(d.name, f)) ok++; else skip++; } catch (e) { bad.push(`${f.name}: ${e.message}`); } }
+    await withArea(drop.closest(".card") || drop, files.length > 1 ? `파일 ${files.length}개 넣는 중…` : "파일 넣는 중…", async () => {
+      for (const f of files) { try { if (await putFile(d.name, f)) ok++; else skip++; } catch (e) { bad.push(`${f.name}: ${e.message}`); } }
+    });
     if (bad.length) banner("bad", `${bad.length}개를 넣지 못했습니다.`, bad.concat(takeMonthNotes()));
     else if (ok) banner("info", `파일 ${ok}개를 넣었습니다. 다 넣었으면 '처리하기'를 누르세요.`, (skip ? [`겹치는 파일 ${skip}개는 넣지 않았습니다.`] : []).concat(takeMonthNotes()));
     else if (skip) banner("info", `겹치는 파일 ${skip}개는 넣지 않았습니다.`);
@@ -2582,7 +2636,8 @@ function pgTabs() {
   const tabs = [["sheet", "이번 달 전표"], ["ask", "수임처에 확인 요청"], ["file", "파일로 한꺼번에"], ["one", "한 건 조회"]];
   return el("div", { class: "seg", style: "max-width:760px;margin-bottom:14px" }, tabs.map(([k, label]) =>
     el("button", { type: "button", "aria-pressed": String((S.pgTab || "sheet") === k), text: label,
-      onclick: () => { S.pgTab = k; viewPg(); } })));
+      onclick: (e) => { S.pgTab = k; e.currentTarget.parentNode.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === e.currentTarget)));
+        sameView(viewPg); } })));
 }
 async function viewPg() {
   clearTimeout(S.pgTimer);
@@ -2650,7 +2705,7 @@ async function viewPgAsk() {
   header("대행사 조회", "네이버페이 · 카카오페이 · 쿠팡 결제는 수임처에 물어봅니다 — 수임처마다 보낼 글과 엑셀을 만듭니다",
     pickAns, el("button", { class: "btn btn-sec", type: "button", text: "요청서 폴더 열기", onclick: () => openFolder("pg_ask") }),
     el("button", { class: "btn btn-pri", type: "button", text: "수임처 답 넣기", title: "수임처가 '실제 구입처 · 무엇을 구입'을 채워 보낸 자료요청서 엑셀", onclick: () => pickAns.click() }));
-  const all = el("input", { type: "checkbox", checked: !!S.pgAskAll, onchange: (e) => { S.pgAskAll = e.target.checked; viewPg(); } });
+  const all = el("input", { type: "checkbox", checked: !!S.pgAskAll, onchange: (e) => { S.pgAskAll = e.target.checked; e.target.disabled = true; sameView(viewPg); } });
   const intro = el("div", { class: "card", style: "padding:14px 18px" },
     el("p", { style: "margin:0", text: "간편결제 · 오픈마켓(네이버페이 · 카카오페이 · 쿠팡 등) 결제는 카드번호로 조회할 수 없습니다. 실제 판매자와 상품이 그 앱의 주문내역 — 수임처 대표 본인 계정 — 에만 남아서, 수임처에 날짜 · 금액을 알려 주고 물어봐야 합니다." }),
     el("p", { class: "note", text: "보낼 글과 엑셀은 수임처마다 따로 만듭니다(다른 수임처 거래가 보이지 않게). 결제와 그 취소가 같이 있는 건은 묻지 않습니다. 수임처가 엑셀을 채워 보내면 '수임처 답 넣기'로, 문자 · 카톡으로 답하면 '받은 답 적기'로 넣으세요 — 전표 검토의 같은 건 메모와 오른쪽에 붙습니다. 고쳐 보낸 답을 다시 넣으면 프로그램이 쓴 메모도 새 답으로 바뀝니다." }),
@@ -2815,8 +2870,10 @@ async function viewPgFile() {
   const pickFile = el("input", { type: "file", accept: ".xlsx,.xls,.csv", style: "display:none", onchange: (e) => load(e.target.files[0]) });
   async function load(file) {
     if (!file) return;
-    try { await api("/api/pg-file-load", { filename: file.name, data: await readB64(file) }); banner(); viewPg(); }
-    catch (e) { banner("bad", e.message); }
+    await sameView(async () => {
+      try { await api("/api/pg-file-load", { filename: file.name, data: await readB64(file) }); banner(); await viewPg(); }
+      catch (e) { banner("bad", e.message); }
+    }, "파일 읽는 중…");
   }
   const drop = el("div", { class: "dropzone", style: "cursor:pointer", onclick: () => pickFile.click() },
     el("strong", { text: "위하고 신용카드 파일이나 카드사 이용내역 엑셀을 여기에 끌어다 놓으세요" }), el("br"),
@@ -2936,6 +2993,11 @@ function segPick(opts, value, onpick) {
   return box;
 }
 function openClient(name) {
+  // 여는 동안 지금 보이는 자리(화면 · 떠 있는 창)에 '○○ 여는 중…'(화면 안 로딩 — 사용자 2026-12-17)
+  const host = hereHost();
+  return withArea(host, `${name} 여는 중…`, () => openClientNow(name));
+}
+function openClientNow(name) {
   // 수임처 상세 — 화면을 옮기지 않고 모달로(2026-12-16 사용자: 다른 모달과 같은 모양). 닫으면 보던 화면 그대로
   S.cSel = name; store.set("kafa-client", name);
   return viewClient();
@@ -3243,7 +3305,7 @@ async function viewClient() {
   const pill = (t) => el("span", { class: "badge b-mute", style: "margin-right:6px", text: t });
   const card = (title, action, ...kids) => el("section", { class: "card c" }, el("h3", {}, title, action || ""), ...kids);
   const small = (text, onclick, danger) => el("button", { class: "btn btn-sec btn-sm", type: "button", style: danger ? "color:var(--bad)" : "", text, onclick });
-  const refresh = () => { v.dataset.changed = "1"; return viewClient(); };
+  const refresh = () => { v.dataset.changed = "1"; return withArea(v.querySelector(".box"), "다시 읽는 중…", viewClient); };
 
   const filled = d.info_fields.filter(([k]) => d.info[k]);
   const basic = card("기본 정보", el("span", { style: "display:flex;gap:6px" }, small("이름 바꾸기", () => renameDialog(d)), small("수정", () => basicInfoDialog(d, refresh))),
@@ -3489,6 +3551,7 @@ async function reconDialog(d, after, month) {
   async function load() {
     msg.style.display = "none";
     window.__reconLoading = true;                          // 시험이 다 그렸는지 알아보게
+    const stop = areaWait(form.parentNode || form, `${ym(mIn.value)} 불러오는 중…`);
     try {
       const r = await api(`/api/payroll-recon?client=${encodeURIComponent(d.name)}&month=${encodeURIComponent(mIn.value)}`);
       form.replaceChildren(...r.sources.map((src) => el("section", { class: "recon-src" },
@@ -3505,7 +3568,7 @@ async function reconDialog(d, after, month) {
       showResult(r); showMonths(r.months);
       if (!pS.value) { const [a, b] = half(r.month); pS.value = a; pE.value = b; }
     } catch (e) { form.replaceChildren(); for (const k of Object.keys(inputs)) delete inputs[k]; msg.textContent = e.message; msg.style.display = ""; }
-    finally { window.__reconLoading = false; }
+    finally { stop(); window.__reconLoading = false; }
   }
   let shownMonth = "";
   async function switchTo(m) {                            // 다른 달로 — 저장하지 않은 숫자가 있으면 먼저 묻는다
@@ -3611,7 +3674,7 @@ function accountsCard(d, card, small, refresh) {
 async function chartDialog(client) {
   // 그 수임처 계정표 — 기본 계정표에 그 수임처의 가져온 표 · 직접 추가를 겹친 것(예전 '계정과목' 탭에서 수임처를 고른 것과 같다)
   let data;
-  try { data = await api("/api/account-chart?client=" + encodeURIComponent(client)); } catch (e) { banner("bad", e.message); return; }
+  try { data = await withArea(hereHost(), "계정표 읽는 중…", () => api("/api/account-chart?client=" + encodeURIComponent(client))); } catch (e) { banner("bad", e.message); return; }
   const table = accountTable(data, {});
   const v = veil(el("h2", { text: `계정표 — ${client}` }),
     el("p", { class: "note", text: data.has_chart ? "기본 계정표에 이 수임처의 가져온 계정표 · 직접 추가한 계정을 겹쳐 보여 줍니다." : "이 수임처는 기본 계정표를 씁니다." }),
@@ -3694,7 +3757,7 @@ function accountTable(data, opts) {
 async function codeHelp(client, onPick) {
   // 확정 계정 칸의 코드도움(F2 · 돋보기) — 그 건의 수임처 계정표로
   let data;
-  try { data = await api("/api/account-chart?client=" + encodeURIComponent(client || "")); } catch (e) { return banner("bad", e.message); }
+  try { data = await withArea(hereHost(), "계정표 읽는 중…", () => api("/api/account-chart?client=" + encodeURIComponent(client || ""))); } catch (e) { return banner("bad", e.message); }
   const v = veil(el("h2", { text: `계정과목 코드도움${client ? " — " + client : ""}` }));
   v.querySelector(".box").classList.add("wide");
   const table = accountTable(data, { pick: (r) => { v.remove(); onPick(r); } });
@@ -3879,7 +3942,10 @@ function cardsDialog(d, after) {
   async function draw() {
     title.textContent = d.name ? `사업용 카드 — ${d.name}` : "사업용 카드";
     if (!d.name) { list.set([]); return; }
-    const { cards } = await api("/api/cards?client=" + encodeURIComponent(d.name));
+    list.set([]);                                          // 다른 수임처를 고르면 앞 수임처 카드가 남아 보이지 않게
+    const stop = areaWait(list, `${d.name} 카드 읽는 중…`);
+    let cards;
+    try { ({ cards } = await api("/api/cards?client=" + encodeURIComponent(d.name))); } finally { stop(); }
     count = cards.length;
     if (pick) { const c = choices.find((x) => x.name === d.name); if (c) { c.cards = count; pick.redraw(); } }
     list.set(cards);
@@ -4234,9 +4300,10 @@ function sortTh(label, key, attrs) {
     el("button", { type: "button", class: "th-sort" + (on ? " on" : ""), "data-k": key, title: "눌러서 정렬 · 한 번 더 누르면 반대로",
       onclick: () => {
         S.sort = on ? { key, dir: -s.dir } : { key, dir: SORT_KEYS[key].dir };
-        renderDapji();
-        const b = document.querySelector(`.th-sort[data-k="${key}"]`);
-        if (b) b.focus();
+        redrawDapji("정렬하는 중…").then(() => {
+          const b = document.querySelector(`.th-sort[data-k="${key}"]`);
+          if (b) b.focus();
+        });
       } }, label, el("span", { class: "arr", "aria-hidden": "true", text: on ? (s.dir > 0 ? "▲" : "▼") : "↕" })));
 }
 function visible() {
@@ -4271,6 +4338,13 @@ function referenceDialog(refs) {
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() })));
   v.querySelector(".box").classList.add("wide");
 }
+function redrawDapji(label, before) {
+  // 전표 검토 다시 그리기 — 건이 많으면 표 위에 '○○ 중…' 막을 먼저 그린 뒤(화면 안 로딩, 사용자 2026-12-17) 다시 그린다.
+  // before: 막이 보인 뒤에 할 무거운 일(여러 건 바꾸기 등). 적으면 막 없이 바로
+  const host = document.querySelector("#view .grid") || document.querySelector("#view .main") || $("view");
+  if ((S.rows || []).length < 200) { if (before) before(); renderDapji(); return Promise.resolve(); }
+  return withArea(host, label || "다시 그리는 중…", async () => { if (before) before(); renderDapji(); });
+}
 function renderDapji() {
   const v = $("view");
   const fin = el("button", { class: "btn btn-pri", type: "button", text: "업로드본 만들기",
@@ -4297,7 +4371,7 @@ function renderDapji() {
     catch (e) { banner("bad", e.message); } } });
   const one = !!(S.one && S.client);                     // 한 건씩 보기 — 수임처 하나를 골라 들어왔을 때(2026-12-14 개편)
   const mode = S.client ? el("button", { class: "btn btn-sec", type: "button", text: one ? "표로 보기" : "한 건씩 보기",
-    title: one ? "이 수임처 건을 표로 한꺼번에" : "한 건씩 크게 보며 고르기", onclick: () => { S.one = !one; renderDapji(); } }) : null;
+    title: one ? "이 수임처 건을 표로 한꺼번에" : "한 건씩 크게 보며 고르기", onclick: () => { S.one = !one; redrawDapji(one ? "표로 바꾸는 중…" : "한 건씩 보기로 바꾸는 중…"); } }) : null;
   header(S.client ? `${S.client} · 전표 검토` : "전표 검토", (period() ? period() + " · " : "")
       + (one ? "한 건씩 보시고 계정을 고르면 다음 건으로 넘어갑니다" : "계정과 유형을 확인하고 틀린 것만 고르세요"),
     el("span", { class: "save", id: "save", "aria-live": "polite" }), mode, referenceBtn(), discard, prepBtn("처리하기", S.client || ""), fin);
@@ -4340,12 +4414,13 @@ function stripEl() {
     el("div", { class: "chips", role: "group", "aria-label": "보기" },
       CHIPS.map(([id, name, f]) => el("button", { class: "chip", type: "button", "data-tone": (STATE[id] || {}).tone || "all",
         "aria-pressed": String(S.chip === id), title: (STATE[id] || { help: "모든 건" }).help,
-        onclick: () => { S.chip = id; renderDapji(); } }, STATE[id] ? el("span", { class: "dot", "aria-hidden": "true" }) : null, name,
+        onclick: (e) => { S.chip = id; e.currentTarget.parentNode.querySelectorAll("[aria-pressed]").forEach((x) => x.setAttribute("aria-pressed", String(x === e.currentTarget)));
+          redrawDapji(`'${name}' 거르는 중…`); } }, STATE[id] ? el("span", { class: "dot", "aria-hidden": "true" }) : null, name,
         el("span", { class: "num", text: shown.filter(f).length }))),
       problemRows().length ? el("button", { class: "chip fix", type: "button", title: "업로드본을 만들 수 없는 값이 있는 건 — 누를 때마다 다음 건으로",
         onclick: nextProblem }, `⚠ 고칠 곳 ${problemRows().length}건 · 다음 →`) : null,
       el("label", { class: "chip", "data-tone": "bad", style: "cursor:pointer", title: "결제대행사 · 봉사료처럼 확인 표시가 붙은 건만 보기" },
-        el("input", { type: "checkbox", checked: S.flagOnly, style: "width:16px;height:16px;accent-color:var(--bad)", onchange: (e) => { S.flagOnly = e.target.checked; renderDapji(); } }),
+        el("input", { type: "checkbox", checked: S.flagOnly, style: "width:16px;height:16px;accent-color:var(--bad)", onchange: (e) => { S.flagOnly = e.target.checked; redrawDapji("거르는 중…"); } }),
         "⚠ 주의 건만", el("span", { class: "num", text: shown.filter(flagged).length })),
       pgChip()));
 }
@@ -4425,7 +4500,7 @@ function clientPane() {
     oninput: (e) => { S.q = e.target.value; document.querySelector(".clients").replaceWith(clientPane()); $("q").focus(); } });
   return el("aside", { class: "clients card", "aria-label": "수임처" }, el("label", { for: "q", text: "수임처 찾기" }), search, list);
 }
-function pickClient(name) { S.client = name; S.sel = null; S.one = false; renderDapji(); }   // 표의 수임처 고르기 — 표 그대로
+function pickClient(name) { S.client = name; S.sel = null; S.one = false; redrawDapji(`${name} 여는 중…`); }   // 표의 수임처 고르기 — 표 그대로
 function gridPane() {
   const rows = visible();
   const c = S.clients.find((x) => x.name === S.client);
@@ -4437,7 +4512,7 @@ function gridPane() {
       el("strong", { text: S.client || "" }), c ? el("span", { class: "badge b-mute", text: c.profile }) : null),
     el("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
       findBox(),
-      el("select", { class: "pick-sel", "aria-label": "추천 출처", onchange: (e) => { S.src = e.target.value; renderDapji(); } },
+      el("select", { class: "pick-sel", "aria-label": "추천 출처", onchange: (e) => { S.src = e.target.value; redrawDapji("거르는 중…"); } },
         SOURCES.map(([v, t]) => el("option", { value: v, text: t, selected: (S.src || "") === v })))));
   const thead = el("thead", {}, el("tr", {},
     el("th", { scope: "col", class: "pickc", style: "width:70px" }, allBox(rows)),
@@ -4836,7 +4911,7 @@ function pgReviewPoll() {
     S.pgWait = 0;
     const msg = S.pgInfo.message;
     await saveNow();
-    await viewDapji();                              // 서버가 붙인 메모까지 다시 읽는다
+    await sameView(viewDapji, "조회 결과 붙이는 중…");     // 서버가 붙인 메모까지 다시 읽는다
     banner("info", `대행사 조회가 끝났습니다${msg ? " — " + msg : ""}.`, ["찾은 가게 · 상품은 그 건의 메모(비어 있던 것만)와 근거 칸에 붙었습니다."]);
   }, 2000);
 }
@@ -4987,7 +5062,7 @@ function bulkBar(rows) {
   return el("div", { class: "bulk" },
     el("span", { class: "bulk-n" }, el("strong", { text: `${rows.length}건` }), filtering() ? " (거름)" : "", " 보는 중"),
     filtering() ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "거름 지우기",
-      onclick: () => { S.find = ""; S.src = ""; S.flagOnly = false; renderDapji(); } }) : null,
+      onclick: () => { S.find = ""; S.src = ""; S.flagOnly = false; redrawDapji("거름 지우는 중…"); } }) : null,
     el("span", { style: "flex:1" }),
     !picked.length ? el("span", { class: "bulk-l", text: "왼쪽 칸을 체크하면 고른 건만 한꺼번에 바꿀 수 있습니다(Shift 를 누르고 체크하면 사이를 모두)" }) : null,
     picked.length ? el("span", { class: "bulk-l" }, el("strong", { text: `고른 ${picked.length}건` }), hidden ? ` (지금 안 보이는 ${hidden}건 포함)` : "", ":") : null,
@@ -5003,7 +5078,7 @@ function bulkBar(rows) {
     excl.length ? el("button", { class: "btn btn-sec btn-sm", type: "button",
       text: `${excl.length}건 업로드 제외 풀기`, onclick: () => bulkExclude(checkedRows(), false, done) }) : null,
     picked.length ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "고르기 풀기",
-      onclick: () => { S.checked.clear(); renderDapji(); } }) : null);
+      onclick: () => { S.checked.clear(); redrawDapji(); } }) : null);
 }
 function allBox(rows) {
   // 머리 칸 체크 — 지금 보이는 건을 모두 고르기 / 모두 풀기(일부만 골랐으면 반쯤 표시)
@@ -5063,7 +5138,7 @@ function bulkSet(rows, field, after) {
   const mark = el("input", { type: "checkbox", checked: true, style: "width:18px;height:18px" });
   const msg = el("p", { class: "warnbox", role: "alert", style: "display:none" });
   const what = acctMode ? "확정 계정" : "확정 유형";
-  const go = () => {
+  const go = async () => {
     const value = acctMode ? (nameOfCode(one, input.value) || resolveAcct(input.value, namesFor(one))) : picked;
     if (!value) {
       msg.textContent = acctMode ? "목록에 있는 계정을 골라 주세요(이름 일부가 여러 계정에 맞으면 정확히 골라 주세요)." : "유형을 하나 골라 주세요.";
@@ -5073,14 +5148,15 @@ function bulkSet(rows, field, after) {
     }
     v.remove();
     let changed = 0;
-    for (const r of targets) {
-      if (r[field] !== value) { setField(r, field, value); changed++; }
-      // 계정이 있는 건만 확정 표시 — 유형만 바꾼 '계정 없음' 건은 계정을 고를 때까지 그대로
-      if (mark.checked && (acctMode || (r.chosen && !badAcct(r)))) S.reviewed.add(r.key);
-    }
-    saveReviewed();
-    if (after) after();                            // 바꾼 뒤 고르기를 푼다(같은 건에 두 번 적용되지 않게)
-    renderDapji();
+    await redrawDapji(`${targets.length}건 바꾸는 중…`, () => {
+      for (const r of targets) {
+        if (r[field] !== value) { setField(r, field, value); changed++; }
+        // 계정이 있는 건만 확정 표시 — 유형만 바꾼 '계정 없음' 건은 계정을 고를 때까지 그대로
+        if (mark.checked && (acctMode || (r.chosen && !badAcct(r)))) S.reviewed.add(r.key);
+      }
+      saveReviewed();
+      if (after) after();                            // 바꾼 뒤 고르기를 푼다(같은 건에 두 번 적용되지 않게)
+    });
     banner("info", `${what} → ${value} : ${targets.length}건${changed < targets.length ? ` (이미 같던 ${targets.length - changed}건 포함)` : ""}`,
       mark.checked ? ["확정으로 표시했습니다 — 한 건씩 '확정 취소'로 되돌릴 수 있습니다."] : []);
   };
@@ -5110,15 +5186,16 @@ async function bulkExclude(rows, on, after) {
     on && confirmed ? el("p", { class: "warnbox", text: `이미 확정한 ${confirmed}건도 업로드 제외로 바뀝니다.` }) : null,
     el("div", { class: "row" },
       el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
-      el("button", { class: "btn btn-pri", type: "button", text: on ? `${targets.length}건 제외` : `${targets.length}건 풀기`, onclick: () => {
+      el("button", { class: "btn btn-pri", type: "button", text: on ? `${targets.length}건 제외` : `${targets.length}건 풀기`, onclick: async () => {
         v.remove();
-        for (const r of targets) {
-          setField(r, "exclude", on);
-          if (!on) S.reviewed.delete(r.key);
-        }
-        saveReviewed();
-        if (after) after();
-        renderDapji();
+        await redrawDapji(`${targets.length}건 바꾸는 중…`, () => {
+          for (const r of targets) {
+            setField(r, "exclude", on);
+            if (!on) S.reviewed.delete(r.key);
+          }
+          saveReviewed();
+          if (after) after();
+        });
         banner("info", on ? `${targets.length}건을 업로드 제외로 바꿨습니다.` : `${targets.length}건의 업로드 제외를 풀었습니다.`,
           on ? ["되돌리려면 '업로드 제외' 보기에서 그 건을 체크하고 '업로드 제외 풀기'를 누르세요."] : []);
       } })));
@@ -5137,12 +5214,13 @@ async function bulkConfirm(rows, after) {
     blank.length ? el("p", { class: "warnbox", text: `계정이 비어 있는 ${blank.length}건은 확정하지 않습니다 — 직접 골라야 합니다('계정 없음' 보기).` }) : null,
     el("div", { class: "row" },
       el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
-      el("button", { class: "btn btn-pri", type: "button", text: `${reco.length}건 확정`, onclick: () => {
+      el("button", { class: "btn btn-pri", type: "button", text: `${reco.length}건 확정`, onclick: async () => {
         v.remove();
-        for (const r of reco) S.reviewed.add(r.key);
-        saveReviewed();
-        if (after) after();
-        renderDapji();
+        await redrawDapji(`${reco.length}건 확정하는 중…`, () => {
+          for (const r of reco) S.reviewed.add(r.key);
+          saveReviewed();
+          if (after) after();
+        });
         banner("info", `${reco.length}건을 확정했습니다.`, blank.length ? [`계정이 비어 있는 ${blank.length}건이 남았습니다 — 직접 골라 주세요.`] : []);
       } })));
   v.querySelector(".btn-pri").focus();
