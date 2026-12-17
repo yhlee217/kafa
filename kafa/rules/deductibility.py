@@ -102,7 +102,7 @@ def resolve_deductibility(
                               RULE_SERVICE_CHARGE, note="봉사료(접대성) → 불공제")
         return RuleResult(
             Deduct.NON_DEDUCTIBLE, Verdict.REVIEW, RULE_SERVICE_CHARGE,
-            note="봉사료(접대성) → 불공제. 비과세=봉사료 동일성 미확인 → 담당자 확인.")
+            note="봉사료가 있어 접대성 경비로 보고 불공제로 두었습니다 — 비과세 금액이 봉사료가 맞는지 확인해 주세요.")
 
     # 1) 검토 키워드(의심) 먼저 — 같은 가맹점도 목적에 따라 갈리므로 자동 확정 금지.
     review_kw = cfg.get("review_keywords", {}) or {}
@@ -111,7 +111,7 @@ def resolve_deductibility(
         if any(kw and kw in text for kw in keywords):
             return RuleResult(
                 Deduct.REVIEW, Verdict.REVIEW, RULE_REVIEW,
-                note=f"의심 카테고리: {category}",
+                note=f"공제 여부를 확인해 주세요(해당할 수 있음: {category})",
             )
 
     # 2) 자동 불공제(룰 확정) — auto 카테고리 키워드/업종 매칭.

@@ -321,6 +321,7 @@ def test_screen_cards_and_lookup_flow(tmp_path, fast):
         assert code == 200 and st["sheet"] and st["missing_cards"] == ["고객A"]
         assert [(t["site"], t["amount"], t["status"], t["cards"]) for t in st["targets"]] == [
             ("케이지이니시스", 120000, "대기", 0), ("토스페이먼츠", 55000, "대기", 0)]   # 금액 큰 순, 인쇄소는 뺀다
+        assert st["labels"]["케이지이니시스"] == "KG이니시스"                  # 화면 이름은 따로(열쇠 · 메모는 그대로 — 7차)
 
         code, r = _call(url + "/api/pg-start", {})
         assert code == 400 and "카드번호가 등록된 수임처가 없습니다" in r["error"]   # 카드 없는 수임처는 시작하지 않는다(6차)

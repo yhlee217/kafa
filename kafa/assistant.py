@@ -398,7 +398,7 @@ def find_cli(cfg: dict) -> str:
         found = next((str(c) for c in _default_cli_paths() if c.is_file()), None)
     if not found:
         raise AssistantError("Claude Code 가 이 PC 에 없습니다 — 설치하고 한 번 로그인하면 업무 비서를 쓸 수 있습니다"
-                             "(docs/install_windows.md '업무 비서').")
+                             "(설치는 아드님께 부탁해 주세요).")
     return found
 
 

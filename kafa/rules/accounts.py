@@ -88,4 +88,4 @@ def map_account_name_to_code(
             return RuleResult(norm_map[key], Verdict.RULE_CONFIRMED, RULE_NORMALIZED)
 
     return RuleResult(None, Verdict.UNRESOLVED, RULE_UNRESOLVED,
-                      note=f"계정명 미매핑: {name!r} (계정과목 시트 파싱 또는 사전 보강 필요)")
+                      note=f"'{name}' 계정이 계정표에 없습니다. 다른 계정을 고르거나 이 수임처 계정으로 등록해 주세요.")
