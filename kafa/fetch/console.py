@@ -446,12 +446,15 @@ def handle(page, req: dict, *, base: Path, names=(), words=None, allow=None, set
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"값 파일을 읽지 못했습니다: {e if isinstance(e, ValueError) else type(e).__name__}"}
     values = _values_of(rows)
-    writing = kind in ("keys", "click", "cell", "js", "save")              # 통로가 일하는 동안은 늘 막아 둔다(읽기 스크립트도 — 실수로 누르지 않게)
+    writing = kind in ("keys", "click", "cell", "js", "save", "grid_try")  # 통로가 일하는 동안은 늘 막아 둔다(읽기 스크립트도 — 실수로 누르지 않게)
     if writing:
         set_busy(page, True)
     try:
         if kind in ("keys", "click"):
             out = _input(pg, req, rows, words, names, vocab)
+        elif kind == "grid_try":                                  # 위하고 반영 0단계 시험 — 그림 표 한 칸 읽기 · 바꾸기(kafa/fetch/grid_try.py)
+            from kafa.fetch import grid_try
+            out = mask_value(grid_try.safe_labels(grid_try.run(pg, req), grid_try.type_words()), names)
         elif kind == "cell":
             out = _cell(pg, req)
             if out.get("ok") and (req.get("value_ref") or req.get("text") or req.get("keys")):
