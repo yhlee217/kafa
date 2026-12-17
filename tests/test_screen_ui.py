@@ -2457,6 +2457,7 @@ def test_assistant_file_card_puts_a_wehago_file_where_it_belongs(screen, tmp_pat
     p.evaluate(f"S.progPeriod = {now!r}")
     panel = p.locator("aside.asst")
     expect(panel.get_by_role("button", name="파일")).to_be_visible()
+    panel.get_by_label("업무 비서에게 묻기").fill("쓰던 질문")                    # 홈이 다시 그려져도 남아야 한다
     panel.locator("input[type=file]").set_input_files(str(f))
     log = panel.locator(".asst-log")
     expect(log).to_contain_text("위하고 '신용카드' 다운로드본")
@@ -2468,6 +2469,7 @@ def test_assistant_file_card_puts_a_wehago_file_where_it_belongs(screen, tmp_pat
     nxt = log.locator(".prop", has_text="다음 할 일")                            # 2단계 — 진행표로 정한 다음 할 일(AI 없음)
     expect(nxt).to_contain_text(f"가나상사 · {now[:4]}년 {int(now[5:])}월분")
     expect(nxt).to_contain_text("'처리하기'를 누르면")
+    expect(p.locator("aside.asst").get_by_label("업무 비서에게 묻기")).to_have_value("쓰던 질문")
     assert not called                                                           # AI 는 부르지 않았다
     import openpyxl
     unk = tmp_path / "아무표.xlsx"
@@ -2478,4 +2480,27 @@ def test_assistant_file_card_puts_a_wehago_file_where_it_belongs(screen, tmp_pat
     expect(log).to_contain_text("알아보지 못한 파일")
     nxt.get_by_role("button", name="처리하기").click()                        # 다음 할 일 단추 — 그 일을 바로 한다
     expect(p).to_have_url(re.compile(r"#(dapji|work)"), timeout=20000)
+    assert not screen.errors, screen.errors
+
+
+def test_assistant_next_steps_follow_the_board_and_new_files_first(screen):
+    """파일 넣기 2단계 — 다음 할 일은 홈 보드와 같은 판단, 다만 처리 전 파일이 있으면 '처리하기'가 먼저(검토 후속). 달은 넣은 달 중 건수가 가장 많은 달."""
+    p = screen.page
+    _open(screen, "home")
+    got = p.evaluate("""() => {
+      const n = (c) => nextSteps({ target: "upload", client: "가나상사", period: "2026-11", c, d: { period: "2026-11" } }).map(([t, b]) => [t, b && b[0]]);
+      return {
+        upload_new: n({ client: "가나상사", stage: "upload", waiting: 1, sheet_rows: 0, sheet_pick: 0, problems: 0, label: "업로드본 있음" })[0],
+        upload: n({ client: "가나상사", stage: "upload", waiting: 0, sheet_rows: 0, sheet_pick: 0, problems: 0, label: "업로드본 있음" })[0],
+        review: n({ client: "가나상사", stage: "review", waiting: 0, sheet_rows: 3, sheet_pick: 2, problems: 0, label: "" })[0],
+        ready: n({ client: "가나상사", stage: "review", waiting: 0, sheet_rows: 3, sheet_pick: 0, problems: 0, label: "" })[0],
+        prep: n({ client: "가나상사", stage: "received", waiting: 1, sheet_rows: 0, sheet_pick: 0, problems: 0, label: "" })[0],
+        missing: n(null)[0],
+        period: [filePeriod({ "2026-10": 3, "2026-11": 5 }), filePeriod({}), filePeriod(undefined)],
+      };
+    }""")
+    assert got["upload_new"][1] == "처리하기" and "처리 전 파일 1개" in got["upload_new"][0]
+    assert got["upload"][1] == "위하고에 올렸어요" and got["review"][1] == "검토 계속"
+    assert got["ready"][1] == "업로드본 만들기" and got["prep"][1] == "처리하기" and "찾지 못했습니다" in got["missing"][0]
+    assert got["period"] == ["2026-11", "", ""]
     assert not screen.errors, screen.errors
