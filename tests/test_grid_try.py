@@ -168,3 +168,46 @@ def test_grid_level_lock_and_null_cells(page, tmp_path, capsys):
     assert collect.main(["try-type", "--how", "api"]) == 0 and page.evaluate("vals[0].VT") == "57"
     assert collect.main(["try-type", "--back"]) == 0 and page.evaluate("vals[0].VT") is None          # null 은 null 로
 
+
+
+# ── 콘솔 스크립트(평소 Edge 에서 F12 콘솔에 붙여 넣는 것 — kafa/fetch/console_try_type.js) ──
+
+def _console(page, html):
+    from pathlib import Path
+    load(page, html)
+    page.evaluate("activate()")
+    # 진짜 표처럼 — 확정(commit)하면 편집 칸의 값이 그 칸에 들어간다(번호만 받는 목록 칸)
+    page.evaluate("""gv.commit = function (force) { window.forced = force;
+      const v = document.getElementById('GRID_TOP_line').value.trim();
+      if (['57', '3', '58', ''].includes(v) && this.cur) vals[this.cur.itemIndex].VT = v; }""")
+    logs = []
+    page.on("console", lambda m: logs.append(m.text))
+    page.evaluate(Path("kafa/fetch/console_try_type.js").read_text(encoding="utf-8"))
+    return logs
+
+
+def test_console_script_reads_tries_and_undoes(page):
+    logs = _console(page, card())
+    page.evaluate("kafaRead()")
+    page.evaluate("kafaTry()")
+    assert page.evaluate("vals[0].VT") == "3" and page.evaluate("window.forced") is None    # 강제 확정은 쓰지 않는다
+    text = "\n".join(logs)
+    assert "지금 카과" in text and "편집 칸에 값 넣고 확정" in text and "✓ 바뀌었습니다" in text and "다른 칸: 그대로" in text
+    assert "가상상사" not in text and "550" not in text and page.evaluate("window.saved") is None
+    page.evaluate("kafaUndo()")
+    assert page.evaluate("vals[0].VT") == "57" and "✓ 원래 값으로" in "\n".join(logs)
+
+
+def test_console_script_refuses_like_the_tool(page):
+    logs = _console(page, card(editable=False))
+    page.evaluate("kafaTry('api')")
+    assert page.evaluate("vals[0].VT") == "57" and "읽기 전용" in "\n".join(logs)
+    logs = _console(page, card(labels=("카과", "일반", "가상상사")))
+    page.evaluate("kafaTry()")
+    assert "유형 칸으로 보이지 않아" in "\n".join(logs) and page.evaluate("vals[0].VT") == "57"
+    logs = _console(page, card())
+    page.evaluate("kafaTry('api')")
+    assert page.evaluate("vals[0].VT") == "3"
+    page.evaluate("vals.reverse()")                                    # 다시 조회 · 정렬
+    page.evaluate("kafaUndo()")
+    assert "다릅니다" in "\n".join(logs) and page.evaluate("vals[0].VT") == "3"

@@ -1,0 +1,161 @@
+// kafa — 위하고 반영 0단계 시험(콘솔용). 평소 쓰는 Edge 의 위하고 신용카드 화면에서 F12 › 콘솔에 통째로 붙여 넣고 Enter.
+// 자동화 창 없이(사람이 로그인한 보통 창) 첫째 줄 '유형' 칸을 읽고 · 바꿔 보고 · 되돌린다(2026-12-17 사용자).
+//   kafaRead()          지금 값 · 고를 수 있는 값 · 고칠 수 있는 칸인지
+//   kafaTry()           다른 유형으로 바꿔 본다(편집 칸에 값 넣고 확정) — 안 바뀌면 kafaTry('api')(표 기능으로 값 바로 넣기)
+//   kafaUndo()          마지막 시험을 되돌린다(같은 거래 · 값이 그대로일 때만)
+// 저장 · 전송은 누르지 않는다 — 위하고 화면을 눈으로 보고, 저장하지 않고 닫거나 새로 고침해도 원래대로다.
+// 찍는 것은 유형 낱말(카과 · 일반 …) · 칸 이름 · 줄 상태뿐이다(거래처 · 금액 · 번호는 찍지 않는다 — 결과를 그대로 붙여 보내도 된다).
+(() => {
+  const COL = '유형';                                                   // 화면의 유형 칸 머리글(다르면 여기를 바꾼다)
+  const CODE = {'일반': '3', '카과': '57', '카면': '58', '카영': '59', '화물': '63'};   // config/rules.yaml vat_type_codes 와 같게
+  const SWAP = {'카과': '일반', '일반': '카과', '카면': '카과', '카영': '카과', '화물': '카과'};
+  const ROW = 1;                                                        // 몇 번째 줄(1부터)
+  const say = (...a) => console.log('%c[kafa]', 'color:#0a7', ...a);
+  const BY_CODE = Object.fromEntries(Object.entries(CODE).map(([w, c]) => [c, w]));
+  const word = (s) => {
+    s = String(s == null ? '' : s).trim();
+    if (CODE[s]) return s;
+    const core = s.replace(/^\d+\s*[.\-:)]?\s*/, '');
+    if (CODE[core]) return core;
+    return BY_CODE[s] || '';
+  };
+  const norm = (t) => String(t == null ? '' : t).replace(/\s+/g, '').toLowerCase();
+
+  // 지금 쓰는 표(그림 표 — 줄을 한 번 누른 표). 이 창과 같은 출처의 프레임까지 본다
+  function findGrid() {
+    const wins = [];
+    const walk = (w) => { wins.push(w); try { for (let i = 0; i < w.frames.length; i++) { try { void w.frames[i].document; walk(w.frames[i]); } catch (e) {} } } catch (e) {} };
+    walk(window);
+    for (const w of wins) {
+      for (const k of ['Grids', 'RealGridJS', 'RealGrid']) {
+        try { const g = w[k] && w[k].getActiveGrid && w[k].getActiveGrid(); if (g) return {g, w}; } catch (e) {}
+      }
+    }
+    return null;
+  }
+
+  function locate() {
+    const hit = findGrid();
+    if (!hit) return {error: '그림 표를 찾지 못했습니다 — 표의 줄을 한 번 누른 뒤 다시. 그래도 안 되면 콘솔 위의 "top" 고르기에서 위하고 화면 프레임을 고르고 다시 붙여 넣으세요'};
+    const {g, w} = hit;
+    const flat = [];
+    const walkc = (cs) => { for (const c of cs || []) { if (c && c.columns) walkc(c.columns); else if (c) flat.push(c); } };
+    try { walkc(g.getColumns()); } catch (e) { return {error: '표의 칸을 읽지 못했습니다'}; }
+    const label = (c) => { const h = c.header; return h && typeof h === 'object' ? (h.text || '') : (h || ''); };
+    const heads = flat.filter((x) => x.visible !== false).map((x) => label(x) || x.fieldName || x.name).filter(Boolean);
+    const seen = flat.filter((x) => [label(x), x.fieldName, x.name].some((v) => norm(v) === norm(COL)) && x.visible !== false);
+    if (seen.length > 1) return {error: `'${COL}' 이름의 칸이 둘 이상이라 고르지 않았습니다`, heads};
+    const c = seen[0];
+    if (!c) return {error: `'${COL}' 칸이 없습니다 — 맨 위 COL 을 이 표의 칸 이름으로 바꾸세요`, heads};
+    const dp = g.getDataSource();
+    const items = g.getItemCount ? g.getItemCount() : dp.getRowCount();
+    const i = ROW - 1;
+    if (!(i >= 0 && i < items)) return {error: `${ROW}번째 줄이 없습니다(줄 수 ${items})`};
+    let dr = i;
+    if (g.getDataRow) { try { dr = g.getDataRow(i); } catch (e) { dr = -1; } }
+    if (!(dr >= 0)) return {error: `${ROW}번째 줄은 거래 줄이 아닙니다(묶음 · 합계 줄)`};
+    const field = c.fieldName || c.name;
+    const ed = c.editor || {};
+    const arr = (x) => Array.isArray(x) ? x.map((v) => String(v == null ? '' : v)) : [];
+    const values = arr(c.values).length ? arr(c.values) : arr(ed.values);
+    const labels = arr(c.labels).length ? arr(c.labels) : arr(ed.labels);
+    const opts = labels.length ? labels : values;
+    let eo = {};
+    try { eo = (g.getEditOptions ? g.getEditOptions() : g.editOptions) || {}; } catch (e) {}
+    const editable = !(eo.editable === false || eo.readOnly === true || c.editable === false || c.readOnly === true || ed.readOnly === true);
+    const typeCol = opts.length > 0 && opts.every((o) => !String(o).trim() || word(o));
+    const raw = () => { const v = dp.getValue(dr, field); return v == null ? '' : String(v); };
+    const isNull = () => dp.getValue(dr, field) == null;
+    const shown = (r) => { const k = values.indexOf(r); return k >= 0 && labels[k] ? labels[k] : r; };
+    const fp = (v) => { let h = 5381; const s = String(v == null ? '' : v); for (let k = 0; k < s.length; k++) h = ((h << 5) + h + s.charCodeAt(k)) | 0; return h >>> 0; };
+    const print = () => { const o = {}; let fs = [];
+      try { fs = (dp.getFields ? dp.getFields() : []).map((f) => f.fieldName || f.orgFieldName || f); } catch (e) {}
+      if (!fs.length) fs = flat.map((x) => x.fieldName).filter(Boolean);
+      for (const f of fs) if (f !== field) { try { o[f] = fp(dp.getValue(dr, f)); } catch (e) {} }
+      return JSON.stringify(o); };
+    const state = () => { try { return dp.getRowState ? String(dp.getRowState(dr)) : '?'; } catch (e) { return '?'; } };
+    return {g, w, c, dp, i, dr, field, values, labels, opts, editable, typeCol, raw, isNull, shown, print, state, col: label(c) || field,
+            editor: String(ed.type || ed.editorType || (c.lookupDisplay ? 'lookup' : '') || '')};
+  }
+
+  const show = (x, r) => (word(x.shown(r)) || (r === '' ? '(빈칸)' : '(유형 낱말 아님)'));
+
+  window.kafaRead = () => {
+    const x = locate();
+    if (x.error) { say('✗', x.error, x.heads ? '— 이 표의 칸: ' + x.heads.join(' · ') : ''); return; }
+    say(`${ROW}번째 줄 '${x.col}' · 지금 ${show(x, x.raw())} · 고칠 수 있는 칸: ${x.editable ? '예' : '아니오'}` + (x.editor ? ` · 편집기 ${x.editor}` : '')
+        + ` · 줄 상태 ${x.state()}`);
+    say('고를 수 있는 값: ' + (x.typeCol ? x.opts.map((o) => word(o) || '(?)').join(' · ') : '(유형 칸으로 보이지 않음)'));
+  };
+
+  // 편집 칸에 값 넣고 확정(사람이 고르는 길에 가장 가깝게 — 위하고의 연동 처리가 돌 수 있다) · 'api' 면 표 기능으로 값 바로 넣기
+  function put(x, text, how, toNull) {
+    if (how === 'api') { x.dp.setValue(x.dr, x.field, toNull ? null : text); return 'api'; }
+    x.g.setCurrent({itemIndex: x.i, column: x.c.name || x.field, fieldName: x.field});
+    try { x.g.setFocus && x.g.setFocus(); } catch (e) {}
+    x.g.showEditor();
+    const doc = x.w.document;
+    let a = doc.activeElement;
+    while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+    if (!a || !/_line$/.test(a.id || '') || !('value' in a)) {
+      try { x.g.cancel && x.g.cancel(); } catch (e) {}
+      throw new Error('편집 칸이 열리지 않았습니다 — kafaTry(\'api\') 로 시험하세요');
+    }
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(a), 'value');
+    setter && setter.set ? setter.set.call(a, text) : (a.value = text);
+    a.dispatchEvent(new Event('input', {bubbles: true}));
+    a.dispatchEvent(new Event('change', {bubbles: true}));
+    x.g.commit();                                                       // 강제 확정(true)은 쓰지 않는다 — 위하고 검사를 건너뛰지 않게
+    return 'edit';
+  }
+
+  window.kafaTry = (how) => {
+    const x = locate();
+    if (x.error) { say('✗', x.error); return; }
+    if (!x.typeCol) { say(`✗ '${x.col}' 칸은 유형 칸으로 보이지 않아 바꾸지 않았습니다`); return; }
+    if (!x.editable) { say('✗ 그 칸은 고칠 수 없는 칸(읽기 전용)이라 바꾸지 않았습니다'); return; }
+    const before = x.raw(), beforeNull = x.isNull(), bw = word(x.shown(before));
+    const optWords = x.opts.map(word);
+    let to = SWAP[bw] && optWords.includes(SWAP[bw]) ? SWAP[bw] : optWords.find((o) => o && o !== bw) || '';
+    if (!to) { say('✗ 바꿔 볼 유형을 정하지 못했습니다'); return; }
+    const toRaw = x.values.length ? x.values[optWords.indexOf(to)] : to;
+    const rowPrint = x.print();
+    const tries = how === 'api' ? [[toRaw, 'api']] : [...new Set([CODE[to], toRaw, to])].filter(Boolean).map((t) => [t, 'edit']);
+    let used = '', err = '';
+    for (const [text, h] of tries) {
+      try { used = put(x, text, h, false); } catch (e) { err = String(e.message || e); break; }
+      if (x.raw() === toRaw) break;
+    }
+    const after = x.raw();
+    const ok = after === toRaw;
+    if (after !== before || x.isNull() !== beforeNull) {
+      window.__kafaTry = {before, beforeNull, rowPrint, after, field: x.field, row: ROW, how: used || how || 'edit'};   // 되돌리기용(이 창에만)
+    }
+    say(`바꾸기 전: ${bw || (before === '' ? '(빈칸)' : '(유형 낱말 아님)')} → 바꿔 볼 값: ${to}`);
+    say(`바꾼 길: ${used === 'api' ? '표 기능(값 바로 넣기)' : '편집 칸에 값 넣고 확정'}` + (err ? ` — ${err}` : ''));
+    say(`바꾼 뒤: ${show(x, after)} ${ok ? '✓ 바뀌었습니다' : '✗ 바뀌지 않았습니다'} · 줄 상태 ${x.state()}`);
+    const otherChanged = x.print() !== rowPrint;
+    say('다른 칸: ' + (otherChanged ? '같은 줄의 다른 칸도 바뀌었습니다(위하고 연동 — 어떤 칸인지 화면에서 보세요)' : '그대로'));
+    if (!ok && how !== 'api') say("안 바뀌었으면 kafaTry('api') 로 표 기능도 시험해 보세요.");
+    say('저장은 누르지 마세요. 위하고 화면에서 그 줄 유형 · 공제 같은 칸을 보고 → kafaUndo() 로 되돌리거나, 저장하지 않고 새로 고침/닫기.');
+  };
+
+  window.kafaUndo = () => {
+    const t = window.__kafaTry;
+    const x = locate();
+    if (!t) { say('✗ 되돌릴 시험이 없습니다(이 창에서 kafaTry 를 하지 않았거나 이미 되돌림)'); return; }
+    if (x.error) { say('✗', x.error); return; }
+    if (x.field !== t.field || x.print() !== t.rowPrint) { say('✗ 그 줄이 시험한 거래와 다릅니다(다시 조회 · 정렬) — 되돌리지 않았습니다. 저장하지 않고 새로 고치면 원래대로입니다'); return; }
+    if (x.raw() !== t.after) { say('✗ 그 칸 값이 시험 뒤에 또 바뀌어 되돌리지 않았습니다'); return; }
+    let err = '';
+    try {
+      if (t.how === 'api' || t.beforeNull) put(x, t.before, 'api', t.beforeNull);
+      else put(x, t.before, 'edit', false);
+    } catch (e) { err = String(e.message || e); }
+    const ok = x.raw() === t.before && x.isNull() === t.beforeNull;
+    if (ok) window.__kafaTry = null;
+    say(`되돌리기: ${ok ? '✓ 원래 값으로' : '✗ 되돌리지 못했습니다' + (err ? ` — ${err}` : '') + ' — 저장하지 말고 새로 고치세요'} · 지금 ${show(x, x.raw())} · 줄 상태 ${x.state()}`);
+  };
+
+  say("준비됐습니다. 표의 줄을 한 번 누른 뒤 kafaRead() → kafaTry() → (화면 확인) → kafaUndo() 순서로 치세요.");
+})();
