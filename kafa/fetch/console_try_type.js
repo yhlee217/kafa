@@ -172,7 +172,7 @@
     const ok = after === toRaw;
     // 되돌리기용(이 창에만) — 바꾼 *뒤* 그 줄 모습을 남긴다(위하고 연동으로 다른 칸이 같이 바뀌어도 되돌릴 수 있게 — 2026-12-17 실화면)
     if (after !== before || x.isNull() !== beforeNull) {
-      window.__kafaTry = {before, beforeNull, rowPrint: x.print(), after, field: x.field, row: ROW, how: used || how || 'edit'};
+      window.__kafaTry = {before, beforeNull, rowPrint: x.print(), prints: x.prints(), after, field: x.field, row: ROW, how: used || how || 'edit'};
     }
     say(`바꾸기 전: ${bw || (before === '' ? '(빈칸)' : '(유형 낱말 아님)')} → 바꿔 볼 값: ${to}`);
     const HOW = {'event': '값 넣고 \'칸 고친 뒤 처리\' 불러 주기' + (x.lastCalled ? ` (부른 것: ${x.lastCalled.join(' · ') || '없음 — 표에 걸린 처리가 없음'})` : ''),
@@ -194,7 +194,16 @@
     const x = locate();
     if (!t) { say('✗ 되돌릴 시험이 없습니다(이 창에서 kafaTry 를 하지 않았거나 이미 되돌림)'); return; }
     if (x.error) { say('✗', x.error); return; }
-    if (x.field !== t.field || x.print() !== t.rowPrint) { say('✗ 그 줄이 바꾼 뒤 모습과 다릅니다(다시 조회 · 정렬 · 그새 고침) — 되돌리지 않았습니다. 저장하지 않고 새로 고치면 원래대로입니다'); return; }
+    // 같은 줄인지 — 바꾼 뒤 모습과 칸 대부분이 같으면 같은 줄(위하고가 저장한 뒤 수정 시각 같은 칸을 바꾼다 — 2026-12-17 실화면).
+    // 다른 칸이 많으면(다시 조회 · 정렬로 다른 거래) 되돌리지 않는다
+    const now = x.prints(), was = t.prints || {};
+    const keys = Object.keys(was);
+    const diff = keys.filter((k) => now[k] !== was[k]);
+    if (x.field !== t.field || !keys.length || diff.length > Math.max(2, Math.floor(keys.length * 0.1))) {
+      say(`✗ 그 줄이 바꾼 뒤 모습과 많이 다릅니다(다른 칸 ${diff.length}/${keys.length} — 다시 조회 · 정렬로 다른 거래일 수 있음) — 되돌리지 않았습니다. 손으로 원래 값(${word(x.shown(t.before)) || '원래 값'})으로 고쳐 주세요`);
+      return;
+    }
+    if (diff.length) say(`(바꾼 뒤 위하고가 고친 칸 ${diff.length}개 — ${diff.map((k) => x.headOf[k] || k).join(' · ')} — 같은 줄로 봅니다)`);
     if (x.raw() !== t.after) { say('✗ 그 칸 값이 시험 뒤에 또 바뀌어 되돌리지 않았습니다'); return; }
     let err = '';
     try {
