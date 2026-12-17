@@ -238,7 +238,7 @@ def add_client_folder(ctx, name: str) -> dict:
     return {"ok": True, "client": folder.name, "created": not existed, "renamed": folder.name != str(name or "").strip()}
 
 
-def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = False) -> dict:
+def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = False, how: str = "직접 넣기") -> dict:
     """위하고에서 받은 신용카드 파일을 1_받은자료/<수임처>/ 에 넣는다. 같은 이름이 있으면 번호를 붙인다.
     넣기 전에 거래가 이미 처리했거나 넣어 둔 자료와 겹치는지 본다 — 겹치면 넣지 않고 알린다(force 면 그래도 넣는다).
     겹친 건은 넣어도 처리하기 · 업로드본 만들기가 한 번만 쓴다(dup_guard)."""
@@ -274,7 +274,19 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
         n += 1
     dest.write_bytes(raw)
     from kafa import progress as pg
-    return {"ok": True, "client": folder.name, "file": dest.name, "months": file_months(paths, dest), "current": pg.default_period()}
+    months = file_months(paths, dest)
+    _log_collect(paths, folder.name, months, how, dest.name)
+    return {"ok": True, "client": folder.name, "file": dest.name, "months": months, "current": pg.default_period()}
+
+
+def _log_collect(paths, folder_name: str, months: dict, how: str, file: str) -> None:
+    """전표 수집 일자 · 시각 기억(사용자 2026-12-17) — 달마다 언제 · 어떻게 · 몇 줄(이름 · 금액 없이). 기록이 실패해도 넣기는 그대로."""
+    try:
+        from kafa.wehago_compare import log_event
+        for m, n in (months or {}).items():
+            log_event(paths.internal, folder_name, m, "수집", how=how, rows=n, file=file)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def personal_card_add(ctx, client: str, filename: str, data_b64: str, *, preview: bool = False, force: bool = False) -> dict:
@@ -307,7 +319,7 @@ def personal_card_add(ctx, client: str, filename: str, data_b64: str, *, preview
                     "sample": [{"date": r.날짜, "vendor": r.가맹점, "amount": str(r.금액)} for r in rows[:30 if got.ocr else 5]]}
         out = convert(rows, Path(d) / f"개인카드_{Path(name).stem}.xlsx", config_dir=ctx.config_dir, ocr=got.ocr)
         data = base64.b64encode(out.path.read_bytes()).decode()
-    res = save_upload(ctx, folder_name, out.path.name, data, force=force)
+    res = save_upload(ctx, folder_name, out.path.name, data, force=force, how="개인카드")
     if res.get("ok"):
         keep = _paths(ctx).internal / "개인카드원본" / folder_name
         keep.mkdir(parents=True, exist_ok=True)
@@ -3760,6 +3772,7 @@ def _save_card_month(ctx, name: str, src: Path, month: str) -> str:
         dest = folder / f"{y}년{int(m):02d}월_위하고 ({n}).xlsx"
         n += 1
     month_split.write(out, dest)
+    _log_collect(_paths(ctx), folder.name, {month: new}, "위하고 자동 받기", dest.name)
     return f"신용카드 {int(m)}월 새 건 {new}건" + (f"(이미 있는 {dup}건은 처리하기가 뺌)" if dup else "")
 
 
@@ -3840,3 +3853,125 @@ def collect_stop(ctx) -> dict:
         job.message = ("멈추는 중… 지금 단계가 끝나면 위하고 창을 닫습니다" if job.own_window
                        else "멈추는 중… 지금 단계가 끝나면 멈춥니다(위하고 창은 그대로)")
     return {"ok": True, "running": True}
+
+
+# ── 위하고 반영 1단계 — 대조표(계획 docs/proposals/위하고_올림_개선_계획.md, kafa/wehago_compare.py) ──
+
+def _after_path(ctx, folder: str, period: str) -> Path:
+    from kafa.wehago_compare import SNAP_DIR
+    return _paths(ctx).internal / SNAP_DIR / folder / f"{period}_고친뒤.xlsx"
+
+
+def compare_state(ctx, client: str, period: str) -> dict:
+    """대조표 — 고치기 전(처음 수집한 위하고 줄 + 그 줄의 kafa 값)과 고친 뒤(다시 받은 위하고 파일)를 잇고 비교한다.
+    kafa 값은 처리하기 · 업로드본 만들기 때 남긴 줄 기록에, 아직 업로드본을 만들지 않았으면 지금 전표 검토의 확정 계정 · 유형 · 올리지 않음을 얹는다."""
+    from kafa.config_loader import using_client
+    from kafa.desk import _names, _type_labels, find_sheet, read_sheet
+    from kafa.io_wehago.month_split import month_of
+    from kafa.io_wehago.reader import read_download_xlsx
+    from kafa.rules.accounts import map_account_name_to_code
+    from kafa.rules.vat_type import label_to_code
+    from kafa.wehago_compare import Line, compare, events, load_snapshot, norm_date
+    client, period = str(client or "").strip(), str(period or "").strip()
+    if not client or len(period) != 7:
+        raise ActionError("수임처와 달을 골라 주세요.")
+    paths = _paths(ctx)
+    folder = _client_dir_name(client)
+    snap = load_snapshot(paths.internal, folder)
+    sheet_rows = {}
+    if any(v.get("stage") == "prepare" for v in snap.values()):
+        sh = find_sheet(paths)
+        if sh is not None:
+            try:
+                for r in read_sheet(sh):
+                    if str(r.get("file") or "").split("/")[0] == folder:
+                        sheet_rows[(Path(str(r["file"])).name, str(r["row"]))] = r
+            except Exception:  # noqa: BLE001 — 전표 검토가 열려 있거나 깨졌으면 줄 기록의 값으로
+                pass
+    with using_client(folder):
+        names = _names(ctx.config_dir)
+        types = _type_labels(ctx.config_dir)
+
+        def code_of(v):
+            if v in (None, ""):
+                return ""
+            c = map_account_name_to_code(str(v), config_dir=ctx.config_dir)
+            return str(c) if c is not None else str(v).strip()
+
+        def type_of(v):
+            if v in (None, ""):
+                return ""
+            c = label_to_code(str(v), config_dir=ctx.config_dir)
+            return str(c) if c is not None else str(v).strip()
+
+        before: list[Line] = []
+        for fname, rec in sorted(snap.items()):
+            for ri, x in (rec.get("rows") or {}).items():
+                if norm_date(x.get("date"))[:7] != period:
+                    continue
+                k_acct = names.get(x.get("k_acct")) or (str(x.get("k_acct")) if x.get("k_acct") is not None else None)
+                k_type = types.get(x.get("k_type")) if x.get("k_type") is not None else None
+                skip = bool(x.get("skip"))
+                sr = sheet_rows.get((fname, str(ri))) if rec.get("stage") == "prepare" else None
+                if sr is not None:                          # 아직 업로드본 전 — 전표 검토에서 정한 값
+                    k_acct = str(sr.get("chosen") or "").strip() or None
+                    k_type = str(sr.get("type_chosen") or "").strip() or k_type
+                    skip = skip or bool(str(sr.get("exclude") or "").strip())
+                before.append(Line(idx=len(before), date=norm_date(x.get("date")), vendor=x.get("vendor") or "", total=int(x.get("total") or 0),
+                                   acct=x.get("w_acct") or "", vtype=x.get("w_type") or "", bizno=x.get("bizno") or "", item=x.get("item") or "",
+                                   supply=x.get("supply") or "", tax=x.get("tax") or "", status=x.get("w_status") or "",
+                                   kafa_acct=k_acct, kafa_type=k_type, skip=skip))
+        before.sort(key=lambda b: (b.date, b.idx))
+        for i, b in enumerate(before):
+            b.idx = i
+        after: list[Line] | None = None
+        ap = _after_path(ctx, folder, period)
+        if ap.exists():
+            after = []
+            for r in read_download_xlsx(ap):
+                if month_of(r) != period:
+                    continue
+                after.append(Line(idx=len(after), date=norm_date(f"{r.연도}-{r.일자}"), vendor=r.거래처, total=int(r.합계),
+                                  acct=r.차변계정 or "", vtype=r.유형 or "", bizno=r.사업자등록번호, item=r.품명,
+                                  supply=str(r.공급가액), tax=str(r.세액), status=r.전표상태 or ""))
+            after.sort(key=lambda a: (a.date, a.idx))
+            for i, a in enumerate(after):
+                a.idx = i
+        res = compare(before, after or [], norm_acct=code_of, norm_type=type_of) if after is not None else None
+    row = lambda x: {"date": x.date, "vendor": x.vendor, "total": x.total, "acct": x.acct, "type": x.vtype}   # noqa: E731
+    out_before = [{**row(b), "kafa": None if b.kafa_acct is None else [b.kafa_acct, b.kafa_type or ""], "skip": b.skip} for b in before]
+    out_after = None
+    if res is not None:
+        for b, info in zip(out_before, res.before):
+            b.update({"fixed": info["fixed"], "state": info["state"]})
+        out_after = [{**row(a), **info} for a, info in zip(after, res.after)]
+    return {"client": folder, "period": period, "events": events(paths.internal, folder, period),
+            "has_snapshot": bool(before), "before": out_before, "after": out_after,
+            "summary": res.summary if res is not None else None}
+
+
+def compare_after(ctx, client: str, period: str, filename: str, data_b64: str) -> dict:
+    """고친 뒤 위하고 신용카드 파일(다시 받은 것)을 넣는다 — 위하고 자료인지 보고, 그 달 거래가 있으면 남기고 대조표를 다시."""
+    from kafa.io_wehago.month_split import month_of
+    from kafa.io_wehago.reader import read_download_xlsx
+    from kafa.wehago_compare import log_event
+    folder, period = _client_dir_name(client), str(period or "").strip()
+    name = Path(str(filename or "").replace("\\", "/")).name
+    if Path(name).suffix.lower() != ".xlsx":
+        raise ActionError("위하고 '신용카드' 화면에서 다시 받은 엑셀(.xlsx)을 넣어 주세요.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    _inspect_upload(ctx, raw, ".xlsx")
+    dest = _after_path(ctx, folder, period)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.stem + "_새.xlsx")
+    tmp.write_bytes(raw)
+    n = sum(1 for r in read_download_xlsx(tmp) if month_of(r) == period)
+    if not n:
+        tmp.unlink(missing_ok=True)
+        raise ActionError(f"이 파일에는 {period[:4]}년 {int(period[5:])}월 거래가 없습니다 — 위하고 신용카드 화면에서 그 달이 든 자료를 받아 주세요.")
+    tmp.replace(dest)
+    log_event(_paths(ctx).internal, folder, period, "다시 받음", how="고친 뒤 파일 넣기", rows=n, file=name)
+    return compare_state(ctx, folder, period)

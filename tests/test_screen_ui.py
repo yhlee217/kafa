@@ -2321,3 +2321,38 @@ def test_in_screen_loading_shows_while_waiting(screen, monkeypatch):
     p.evaluate("location.hash = '#없는화면'")
     expect(p.locator("#vh h1")).to_have_text("오늘 할 일", timeout=8000)
     assert not screen.errors, screen.errors
+
+
+def test_compare_screen_before_after_tables(screen, tmp_path):
+    """위하고 반영 1단계 대조표 — 처리한 달의 고치기 전 표, 고친 뒤 파일을 넣으면 같으면 녹색 · 다르면 노란색(가짜 자료)."""
+    import shutil
+
+    _prepare(screen)
+    src = next(screen.base.joinpath("1_받은자료", "가나상사").glob("*.xlsx"))
+    wb = openpyxl.load_workbook(src)
+    ws = wb.active
+    head = [c.value for c in ws[1]]
+    ai, si = head.index("차변계정"), head.index("전표상태")
+    for row in ws.iter_rows(min_row=2):
+        if row[si].value == "미추천":
+            row[ai].value = "(판)소모품비"                          # 위하고에서 한 줄을 고쳤다
+            row[si].value = "확정가능"
+            break
+    after = tmp_path / "다시받음.xlsx"
+    wb.save(after)
+    p = screen.page
+    _open(screen, "home")
+    period = p.evaluate("(async () => (await api('/api/progress')).period)()")
+    p.evaluate(f"openCompare('가나상사', {period!r})")
+    _settled(screen)
+    expect(p.locator("#vh h1")).to_have_text("대조표 — 가나상사")
+    expect(p.locator("#view")).to_contain_text("위하고 — 고치기 전")
+    expect(p.locator("#view .strip")).to_contain_text("전표 수집")
+    p.locator("#vh input[type=file]").set_input_files(str(after))
+    expect(p.locator("#view")).to_contain_text("위하고 — 고친 뒤", timeout=10000)
+    expect(p.locator(".cmp-t tr.cmp-ok").first).to_be_visible()
+    expect(p.locator(".cmp-t tr.cmp-diff").first).to_be_visible()
+    expect(p.locator(".cmp-t .cmp-tag", has_text="고침")).not_to_have_count(0)
+    p.locator("#view .chip", has_text="같음(녹색)").click()
+    expect(p.locator(".cmp-t tr.cmp-diff")).to_have_count(0)
+    assert not screen.errors, screen.errors

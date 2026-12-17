@@ -689,6 +689,11 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
         rep.reference += sum(1 for c in classified if c.reference)
         # 계정 이름은 그 수임처 계정표로(처리하기가 그 수임처를 처리 중일 때 불린다)
         names = names_of.setdefault(ctx.client, _names(config_dir))
+        try:                                       # 대조표의 '고치기 전 · kafa 값'(kafa/wehago_compare.py) — 실패해도 처리하기는 그대로
+            from kafa.wehago_compare import save_snapshot
+            save_snapshot(paths.internal, ctx.client, Path(file_rel).name, classified, "prepare")
+        except Exception:  # noqa: BLE001
+            pass
         for c in classified:
             if c.reference and c.source is not None:
                 refs.append(reference_row(ctx.client, file_rel, c, names))
