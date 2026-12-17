@@ -119,6 +119,38 @@ def photo(ctx, filename: str, data_b64: str) -> dict:
         return assistant.photo_text(ctx, path, reader=getattr(ctx, "ocr_reader", None))
 
 
+FILE_MAX_BYTES = 40 * 1024 * 1024
+
+
+def file(ctx, filename: str, data_b64: str) -> dict:
+    """업무 비서 '파일' — 넣은 파일이 무엇인지 이 PC 에서 알아본다(AI 없음 — kafa/screen/file_kinds.py). 파일은 임시 폴더에서 읽고 바로 지운다.
+    돌려주는 것: 종류 · 건수 · 달 · 수임처 단서 · 넣을 곳(화면이 기존 넣기 기능을 부른다) · 이 PC 의 수임처 목록(고르기 칸)."""
+    import base64
+    import tempfile
+    from pathlib import Path
+
+    from kafa import assistant
+    from kafa.screen import file_kinds
+    name = Path(str(filename or "").replace("\\", "/")).name
+    ext = Path(name).suffix.lower()
+    if ext not in file_kinds.FILE_EXT:
+        raise assistant.AssistantError("엑셀(.xlsx · .xls) · CSV · PDF · 사진 · 위하고 수임처 파일(.json)을 넣어 주세요.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise assistant.AssistantError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    if not raw:
+        raise assistant.AssistantError("빈 파일입니다.")
+    if len(raw) > FILE_MAX_BYTES:
+        raise assistant.AssistantError("파일이 너무 큽니다(40MB 넘음).")
+    clients = assistant._clients(ctx)
+    with tempfile.TemporaryDirectory(prefix="kafa-asst-") as d:
+        path = Path(d) / name                       # 이름 그대로(기초정보는 파일 · 시트 이름도 본다) — 이 PC 임시 폴더에서만
+        path.write_bytes(raw)
+        got = file_kinds.detect(path, clients=clients, config_dir=ctx.config_dir)
+    return {"ok": True, "file": name, **got, "clients": clients}
+
+
 def confirm(ctx, pid: str, ok: bool) -> dict:
     from kafa import assistant
     r = assistant.confirm(ctx, _conv(ctx), pid, ok)
