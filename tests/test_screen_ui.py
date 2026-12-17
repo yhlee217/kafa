@@ -2225,4 +2225,11 @@ def test_payroll_month_on_home_and_work_screen(screen):
     expect(card).to_contain_text("차이 있음")
     card.get_by_role("button", name="맞추기 열기").click()
     expect(p.locator(".veil").last).to_contain_text("급여 맞추기")
+    p.keyboard.press("Escape")
+    _go(screen, "home")
+    p.locator(".batch-strip").get_by_role("button", name="보기").click()
+    p.locator(".veil").last.locator("tbody tr", has_text="가나상사").locator("td").first.click()   # 줄을 누르면 그달 급여 맞추기까지
+    _settled(screen)
+    expect(p.locator(".veil").last).to_contain_text("급여 맞추기")
+    assert p.evaluate("S.route") == "work"
     assert not screen.errors, screen.errors

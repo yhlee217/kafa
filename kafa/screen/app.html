@@ -2174,13 +2174,14 @@ async function viewWork() {
     me && me.vat ? el("section", { class: "card c" }, el("h3", { text: "다음 부가세 신고" }), vatMonths(me.vat)) : null,
     el("section", { class: "card c" }, el("h3", {}, "사업용 카드", small(d.cards.length ? "카드 관리" : "카드 등록", () => cardsDialog(d, refresh))),
       el("p", { class: "note", style: "margin:0", text: d.cards.length ? `${d.cards.length}장 등록 — 대행사 건의 실제 가게를 이 카드로 찾습니다` : "등록된 카드가 없습니다 — 대행사 조회에 필요합니다" })),
-    payrollWork(d, period, small, refresh),
+    payrollWork(d, period, small, refresh, me),
     el("section", { class: "card c" }, el("h3", {}, "처리 기준", small("상세 정보", () => openClient(d.name))),
       el("dl", { class: "kv" }, el("dt", { text: "직원" }), el("dd", { text: d.has_employees ? "있음" : "없음" }),
         el("dt", { text: "비고" }), el("dd", { text: d.note || "—" }),
         el("dt", { text: "AI 지시" }), el("dd", { text: d.prompt_summary || (d.prompt ? "있음" : "없음") }))));
   $("view").replaceChildren(el("div", { class: "work-g" },
     el("ol", { class: "steps-w", "aria-label": `${d.name} 이번 달 할 일` }, st1, st2, st3, st4), side));
+  if (S.openRecon === d.name) { S.openRecon = ""; reconDialog(d, refresh, period || lastMonth()); }   // 홈 '급여 차이'에서 줄을 눌러 왔다
 }
 
 // ── 휴지통 — 지운 것을 보고 원래 자리로 되살린다(2026-12-14) ──
@@ -2216,6 +2217,8 @@ async function viewTrash() {
 
 // ── 관리 › 설정 — 업데이트 · 사무실 이름 · 폴더 · 글자 크기 ──
 async function viewSettings() {
+  const toAI = S.toAI, toAcct = S.toAcct;               // 먼저 읽고 끈다 — 다 그리기 전에 떠나도 다음 '설정'이 엉뚱한 칸으로 가지 않게
+  S.toAI = S.toAcct = false;
   header("설정", "업데이트 · 사무실 이름 · 폴더 · 글자 크기 · 기본 계정과목 · AI(처음 보는 가맹점 묻기)");
   if (!S.app) { try { S.app = await api("/api/app"); } catch (e) { /* 버전 칸만 못 그린다 */ } }
   let office = S.office;
@@ -2261,8 +2264,8 @@ async function viewSettings() {
     el("p", { class: "note", style: "margin:0", text: "모든 수임처가 같이 쓰는 계정표입니다. 수임처마다 이름이 다르거나 따로 만든 계정은 관리 › 수임처 › 상세 정보의 '계정과목'에서 가져오거나 추가합니다." }),
     chart);
   $("view").replaceChildren(el("div", { class: "cl-grid" }, el("div", { class: "cl-col" }, ver, font), el("div", { class: "cl-col" }, off, folders)), acctBox, aiBox);
-  if (S.toAI) { S.toAI = false; aiBox.scrollIntoView({ block: "start" }); }
-  if (S.toAcct) { S.toAcct = false; acctBox.scrollIntoView({ block: "start" }); if (chart.focusSearch) chart.focusSearch(); }
+  if (toAI) aiBox.scrollIntoView({ block: "start" });
+  if (toAcct) { acctBox.scrollIntoView({ block: "start" }); if (chart.focusSearch) chart.focusSearch(); }
 }
 
 // ── 자료 넣기 ──
@@ -3319,26 +3322,28 @@ function basicsCard(d, card, small, refresh) {
 const CHART_KIND = { smarta: "SmartA 계정과목 추출", template: "업로드 양식", simple: "계정표" };
 // ── 급여 — 사원별 급여 계정표 · 급여 맞추기(kafa/payroll/, 계획 docs/proposals/급여_일반전표_자동화_계획.md) ──
 const PAY_STATE = { ok: ["b-ok", "✓ 맞음"], diff: ["b-bad", "차이 있음"], wait: ["b-mute", "자료 기다림"], empty: ["b-mute", "아직 넣지 않음"], broken: ["b-bad", "파일을 읽지 못함"] };
-function payrollWork(d, period, small, refresh) {
+function payrollWork(d, period, small, refresh, me) {
   // 수임처 작업 화면의 곁 칸 — 그달(귀속월) 급여 맞추기 상태와 바로 열기(계획 C2). 직원이 있거나 급여를 넣은 적 있는 곳만
   const pay = d.payroll || { people: [], months: [] };
   if (!d.has_employees && !pay.people.length && !(pay.months || []).length) return null;
   const month = period || lastMonth();
-  const m = (pay.months || []).find((x) => x.month === month);
-  const [cls, word] = PAY_STATE[pay.broken ? "broken" : m ? m.status : "empty"] || PAY_STATE.empty;
+  const m = (pay.months || []).find((x) => x.month === month);       // 상세의 최근 6달 — 맞춰 본 수(있을 때만)
+  // 상태는 진행표(그 달을 바로 읽음)를 먼저 — 상세의 달 목록은 최근 6달뿐이라 지난 달은 비어 보였다(검토)
+  const state = me && me.payroll ? me.payroll.status : pay.broken ? "broken" : m ? m.status : "empty";
+  const [cls, word] = PAY_STATE[state] || PAY_STATE.empty;
   const bad = pay.people.filter((x) => x.problem).length;
   return el("section", { class: "card c", "data-payroll": month },
     el("h3", {}, "급여 맞추기", small("맞추기 열기", () => reconDialog(d, refresh, month))),
     el("p", { style: "margin:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, el("span", { text: ym(month) }),
-      el("span", { class: "badge " + cls, text: word }), m && m.status !== "empty" ? el("span", { class: "note", text: `맞춰 본 것 ${m.checked}/${m.total}` }) : null),
+      el("span", { class: "badge " + cls, text: word }), m && m.status === state && state !== "empty" ? el("span", { class: "note", text: `맞춰 본 것 ${m.checked}/${m.total}` }) : null),
     el("p", { class: "note", style: "margin:0" }, pay.people.length ? `사원 ${pay.people.length}명` : "사원별 급여 계정이 아직 없습니다 — 상세 정보 › 급여에서 '사원 추가'",
       bad ? el("span", { class: "badge b-bad", style: "margin-left:8px", text: `계정 확인 ${bad}명` }) : null));
 }
 async function payrollDiffDialog(list, period) {
   // 홈 '급여 차이 N곳' — 그달 급여 맞추기에서 차이가 난 수임처(맞춰 볼 숫자는 수임처 작업 화면 › 급여 맞추기에서)
   const v = veil(el("h2", { text: `급여 맞추기 — ${ym(period)} 차이 있음 ${list.length}곳` }),
-    el("p", { class: "note", text: "급여 공제 · 4대보험 고지 · 원천세 신고 · 통장 이체 합계가 서로 맞지 않는 곳입니다. 줄을 누르면 그 수임처의 급여 맞추기를 엽니다." }),
-    modalGrid({ rows: list, height: "46vh", placeholder: "수임처 찾기", onRow: (c) => { v.remove(); openWork(c.client); },
+    el("p", { class: "note", text: "급여 공제 · 4대보험 고지 · 원천세 신고 · 통장 이체 합계가 서로 맞지 않는 곳입니다. 줄을 누르면 그 수임처 작업 화면에서 그달 급여 맞추기를 엽니다('작업 화면'은 화면만)." }),
+    modalGrid({ rows: list, height: "46vh", placeholder: "수임처 찾기", onRow: (c) => { v.remove(); S.openRecon = c.client; openWork(c.client); },
       cols: [{ h: "수임처", text: (c) => c.client, cls: "l" }, { h: "사원", text: (c) => c.payroll.people ? `${c.payroll.people}명` : "—", w: "70px" },
         { h: "", w: "110px", cell: (c) => el("button", { class: "btn btn-sec btn-sm", type: "button", text: "작업 화면", onclick: () => { v.remove(); openWork(c.client); } }) }] }),
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() })));
