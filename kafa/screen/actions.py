@@ -679,6 +679,8 @@ def split_waiting(ctx, client: str, filename: str, months=None, period: str = ""
         return {"ok": True, "split": {"file": target.name, "client": folder.name, "period": period, "months": plan,
                                       "existing": True, "keys": sheet.get("keys", {}),
                                       "legacy": bool(sheet.get("legacy")), "unknown": bool(sheet.get("unknown"))}}
+    if getattr(ctx, "pg_job", None) and ctx.pg_job.running:
+        raise ActionError("대행사 조회가 진행 중입니다 — 끝나거나 멈춘 뒤 나눠 주세요(조회 결과가 옛 파일에 붙지 않게).")
     states = {p_["month"]: p_["state"] for p_ in plan}
     months = sorted({str(m) for m in months if str(m) in states})
     bad = [m for m in months if states[m] == "filed"]
@@ -689,20 +691,14 @@ def split_waiting(ctx, client: str, filename: str, months=None, period: str = ""
     if sheet.get("rows") and (sheet.get("legacy") or sheet.get("unknown")):
         raise ActionError("전표 검토가 옛 형식이거나 읽지 못해 고친 칸을 옮길 수 없습니다 — '처리하기'를 다시 누른 뒤 나눠 주세요.")
     rows = read_download_xlsx(target)
+    # 이미 업로드본을 만든 건만 뺀다 — 다른 처리 전 파일과 겹치는 건은 빼지 않는다(그 줄이 이 파일 몫으로 전표 검토에 있을 수 있다 —
+    # 빼면 고친 칸이 말없이 사라진다. 겹친 건은 처리하기의 중복 막기가 지금처럼 한 번만 쓴다 — 검토 후속)
     done = set(load_json(paths.internal / folder.name / "_state" / "dup.json", []) or [])
-    waiting = []
-    for f in _waiting(folder):
-        if f == target:
-            continue
-        try:
-            waiting += read_download_xlsx(f)
-        except Exception:  # noqa: BLE001
-            continue
     stem = target.stem
     made, put, moved = [], [], {}            # moved: 원본 행 번호 → (새 파일 상대 경로, 새 행 번호)
     try:
         for m in months:
-            out, new, dup = month_split.pick(rows, m, done, waiting, config_dir=ctx.config_dir)
+            out, new, dup = month_split.pick(rows, m, done, (), config_dir=ctx.config_dir)
             if not new:
                 put.append({"month": m, "new": 0, "dup": dup})
                 continue
@@ -718,31 +714,47 @@ def split_waiting(ctx, client: str, filename: str, months=None, period: str = ""
                 if r.raw_index is not None:
                     moved[int(r.raw_index)] = (f"{folder.name}/{dest.name}", i)
             put.append({"month": m, "new": new, "dup": dup, "file": dest.name})
+    except Exception:
+        _drop_made(made)
+        raise
+    was_processed = rel in processed_files(paths) or bool(sheet.get("rows"))
+    # 원본을 먼저 휴지통으로(열려 있어 못 옮기면 여기서 멈춘다) → 그다음 전표 검토. 전표 검토를 못 고치면 원본을 제자리로 되돌린다
+    # (전표 검토가 새 파일을 가리키는데 원본이 남으면 다음 처리하기가 원본 몫으로 다시 만들어 고친 칸이 사라진다 — 검토 후속)
+    try:
+        trashed = _to_trash(ctx, target, f"받은자료/{folder.name}")
+    except Exception:
+        _drop_made(made)
+        raise
+    try:
         sheet_moved, sheet_dropped = _remap_sheet_rows(ctx, rel, moved)
     except Exception:
-        for f in made:                       # 전표 검토를 못 고쳤으면(엑셀에서 열림 등) 새 파일을 거두고 원본은 그대로
-            try:
-                f.unlink()
-            except OSError:
-                pass
+        try:
+            _move(trashed, target)
+        finally:
+            _drop_made(made)
         raise
     keys = {f"{rel}#{o}": f"{nf}#{ni}" for o, (nf, ni) in moved.items()}
     _remap_pg_results(ctx, keys)
+    _remap_answer_keys(ctx, keys)
     try:
         from kafa.wehago_compare import move_rows
         move_rows(paths.internal, folder.name, target.name, {o: (nf.split("/", 1)[1], ni) for o, (nf, ni) in moved.items()})
     except Exception:  # noqa: BLE001 — 대조표 기록은 다음 처리하기가 다시 남긴다
         pass
-    was_processed = rel in processed_files(paths) or bool(sheet.get("rows"))
-    _to_trash(ctx, target, f"받은자료/{folder.name}")
     if was_processed and made:
         record_processed(paths, made)
-    for f in made:
-        _log_collect(paths, folder.name, {file_month(paths, f): sum(1 for v in moved.values() if v[0].endswith("/" + f.name))},
-                     "달별로 나눔", f.name)
+    # 수집 기록은 남기지 않는다 — 나눈 때가 그 달 '전표 수집' 시각을 덮지 않게(자료가 실제로 들어온 때는 넣을 때 남았다 — 검토 후속)
     from kafa import progress as pg
     return {"ok": True, "client": folder.name, "files": [f.name for f in made], "put": put, "keys": keys,
             "sheet_moved": sheet_moved, "sheet_dropped": sheet_dropped, "current": pg.default_period()}
+
+
+def _drop_made(made) -> None:
+    for f in made:
+        try:
+            f.unlink()
+        except OSError:
+            pass
 
 
 def _sheet_month_rows(ctx, rel: str) -> dict:
@@ -751,15 +763,13 @@ def _sheet_month_rows(ctx, rel: str) -> dict:
     sheet = find_sheet(_paths(ctx))
     if sheet is None:
         return {"rows": 0}
-    if sheet.suffix.lower() == ".xls":
-        base = _sheet_rows_of(ctx, {rel})
-        return {"rows": base.get("rows") or 0, "legacy": True}
+    legacy = sheet.suffix.lower() == ".xls"             # 옛 형식은 고칠 수 없다 — 건수만 세어 그 파일 줄이 있으면 막는다(검토 후속)
     try:
         cells = _cells(sheet)
     except Exception:  # noqa: BLE001
-        return {"rows": 1, "unknown": True}
+        return {"rows": 1, "unknown": True, "legacy": legacy}
     if not cells:
-        return {"rows": 0}
+        return {"rows": 0, "legacy": legacy}
     head = {_txt(h): i for i, h in enumerate(cells[0]) if _txt(h)}
 
     def get(row, k):
@@ -779,7 +789,7 @@ def _sheet_month_rows(ctx, rel: str) -> dict:
         got["rows"] += 1
         got["edited"] += int(edited)
         keys[f"{rel}#{_txt(get(row, '행'))}"] = m
-    return {"rows": n, "months": out, "keys": keys}
+    return {"rows": n, "months": out, "keys": keys, "legacy": legacy}
 
 
 def _remap_sheet_rows(ctx, rel: str, moved: dict) -> tuple[int, int]:
@@ -823,6 +833,26 @@ def _remap_sheet_rows(ctx, rel: str, moved: dict) -> tuple[int, int]:
         except OSError as e:
             raise ActionError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 해 주세요.") from e
     return n_moved, len(drop)
+
+
+def _remap_answer_keys(ctx, keys: dict) -> None:
+    """수임처 답(_내부/client_answers.json) 가운데 한 건에 붙인 답('key': '파일#행')을 나눈 파일의 새 열쇠로(검토 후속)."""
+    if not keys:
+        return
+    answers = _load_answers(ctx)
+    hit = False
+    for x in answers:
+        if isinstance(x, dict) and x.get("key") in keys:
+            x["key"] = keys[x["key"]]
+            hit = True
+    if hit:
+        p = _paths(ctx).internal / ANSWERS_FILE
+        tmp = p.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps({"answers": answers}, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, p)
+        except OSError:
+            pass
 
 
 def _remap_pg_results(ctx, keys: dict) -> None:

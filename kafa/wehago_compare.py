@@ -300,6 +300,7 @@ def move_rows(internal, client: str, old_name: str, moved: dict) -> None:
         rec = data.pop(str(old_name), None)
         if not rec:
             return
+        fresh: set = set()
         for ri, row in (rec.get("rows") or {}).items():
             try:
                 to = moved.get(int(ri))
@@ -308,7 +309,13 @@ def move_rows(internal, client: str, old_name: str, moved: dict) -> None:
             if not to:
                 continue
             nf, ni = to
-            data.setdefault(nf, {"stage": rec.get("stage"), "at": rec.get("at"), "rows": {}})["rows"][str(ni)] = row
+            if nf not in fresh:
+                old_rec = data.pop(nf, None)
+                if old_rec:                     # 같은 이름의 앞 기록(업로드본을 만들고 보관함으로 간 파일)은 다른 열쇠로 남긴다(검토 후속)
+                    data[f"{nf}@{old_rec.get('at', '')}"] = old_rec
+                data[nf] = {"stage": rec.get("stage"), "at": rec.get("at"), "rows": {}}
+                fresh.add(nf)
+            data[nf]["rows"][str(ni)] = row
         _save(p, data)
 
 

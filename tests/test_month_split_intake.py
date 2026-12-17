@@ -187,3 +187,108 @@ def test_split_stops_when_review_sheet_is_open(tmp_path, monkeypatch):
     with pytest.raises(a.ActionError):
         a.split_waiting(ctx, "고객A", "한해치.xlsx", months=[now, "2020-01"], period=now)
     assert [p.name for p in folder.glob("*.xlsx")] == ["한해치.xlsx"]
+
+
+def _processed_two_files(tmp_path, monkeypatch):
+    """한 해 치 파일 + 같은 거래가 든 이번 달 파일 — 처리하기 뒤 한 해 치 파일 몫의 줄을 고친다."""
+    from kafa.desk import prepare
+    from tests.test_desk import _set
+    monkeypatch.setattr(pg, "next_vat", lambda *x, **k: None)
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    now = pg.default_period()
+    folder = b / "1_받은자료" / "고객A"
+    folder.mkdir(parents=True)
+    (tmp_path / "x").mkdir()
+    (folder / "2026카드.xlsx").write_bytes(base64.b64decode(_file(tmp_path, ["2020-01", now, now])))
+    (folder / "카드_이번달.xlsx").write_bytes(base64.b64decode(_file(tmp_path / "x", ["2020-01", now, now])))
+    prepare(b)
+    _set(b, "가게2", 메모="합성 메모", **{"확정 계정": "도서인쇄비"})
+    return b, Ctx(base=b), now, folder
+
+
+def test_split_keeps_edits_of_rows_also_in_another_waiting_file(tmp_path, monkeypatch):
+    """다른 처리 전 파일에도 있는 거래라도 이 파일 몫으로 전표 검토에 있으면 빼지 않고 옮긴다(검토 후속)."""
+    from kafa.desk import prepare
+    from tests.test_desk import _sheet
+    b, ctx, now, folder = _processed_two_files(tmp_path, monkeypatch)
+    r = a.split_waiting(ctx, "고객A", "2026카드.xlsx", months=[now], period=now)
+    assert r["sheet_moved"] == 2 and r["files"]
+    prepare(b)
+    _, _, _, rows = _sheet(b)
+    mine = [x for x in rows if x["거래처"] == "가게2"]
+    assert len(mine) == 1 and mine[0]["메모"] == "합성 메모" and mine[0]["확정 계정"] == "도서인쇄비"
+
+
+def test_split_puts_original_back_when_review_sheet_cannot_be_changed(tmp_path, monkeypatch):
+    """원본을 휴지통으로 옮긴 뒤 전표 검토를 못 고치면 원본을 제자리로 · 새 파일은 거둔다. 원본을 못 옮기면 아무것도 안 바뀐다(검토 후속)."""
+    from tests.test_desk import _sheet
+    b, ctx, now, folder = _processed_two_files(tmp_path, monkeypatch)
+    before = sorted(p.name for p in folder.glob("*.xlsx"))
+    _, _, _, rows0 = _sheet(b)
+
+    def locked(*x, **k):
+        raise a.ActionError("파일이 열려 있습니다.")
+    monkeypatch.setattr(a, "_to_trash", locked)
+    with pytest.raises(a.ActionError):
+        a.split_waiting(ctx, "고객A", "2026카드.xlsx", months=[now], period=now)
+    assert sorted(p.name for p in folder.glob("*.xlsx")) == before
+    assert _sheet(b)[3] == rows0
+
+
+def test_split_refuses_with_legacy_review_sheet_or_running_lookup(tmp_path, monkeypatch):
+    """옛 형식(.xls) 전표 검토에 이 파일 줄이 있으면 · 대행사 조회 중이면 나누지 않는다(검토 후속)."""
+    import os
+    import types
+
+    import xlwt
+    from tests.test_desk import _sheet
+    b, ctx, now, folder = _processed_two_files(tmp_path, monkeypatch)
+    ctx.pg_job = types.SimpleNamespace(running=True)
+    with pytest.raises(a.ActionError) as e:
+        a.split_waiting(ctx, "고객A", "2026카드.xlsx", months=[now], period=now)
+    assert "대행사 조회" in str(e.value)
+    ctx.pg_job = None
+    _, _, head, rows = _sheet(b)
+    wb = xlwt.Workbook()
+    ws = wb.add_sheet("전표검토")
+    for j, h in enumerate(head):
+        ws.write(0, j, h)
+    for i, r in enumerate(rows, 1):
+        for j, h in enumerate(head):
+            if r[h] is not None:
+                ws.write(i, j, r[h])
+    old = b / "3_전표검토" / "전표검토.xlsx"
+    xls = old.with_suffix(".xls")
+    wb.save(str(xls))
+    st = old.stat()
+    os.utime(xls, (st.st_atime + 60, st.st_mtime + 60))
+    from kafa.desk import find_sheet
+    if find_sheet(a._paths(ctx)) != xls:
+        old.unlink()
+    with pytest.raises(a.ActionError) as e:
+        a.split_waiting(ctx, "고객A", "2026카드.xlsx", months=[now], period=now)
+    assert "옛 형식" in str(e.value)
+    assert (folder / "2026카드.xlsx").exists()
+
+
+def test_split_moves_keyed_client_answers_and_sets_aside_old_snapshot(tmp_path, monkeypatch):
+    """한 건에 붙인 수임처 답의 열쇠도 옮기고, 대조표 기록에 같은 이름의 앞 기록이 있으면 섞지 않고 따로 둔다 · 수집 기록은 남기지 않는다(검토 후속)."""
+    import json
+
+    from kafa.wehago_compare import load_snapshot, _save, _snap_path
+    b, ctx, now, folder = _processed_two_files(tmp_path, monkeypatch)
+    rel = "고객A/2026카드.xlsx"
+    (b / "_내부" / "client_answers.json").write_text(json.dumps({"answers": [{"key": f"{rel}#2", "client": "고객A"}]}), encoding="utf-8")
+    new = f"2026카드_{now[:4]}년{now[5:]}월.xlsx"
+    snap = load_snapshot(b / "_내부", "고객A")
+    snap[new] = {"stage": "finish", "at": "2026-10-01 10:00", "rows": {"0": {"date": "옛"}}}
+    _save(_snap_path(b / "_내부", "고객A"), snap)
+    before = a.compare_state(ctx, "고객A", now)["events"]
+    r = a.split_waiting(ctx, "고객A", "2026카드.xlsx", months=[now], period=now)
+    got = json.loads((b / "_내부" / "client_answers.json").read_text(encoding="utf-8"))["answers"]
+    assert got[0]["key"] == r["keys"][f"{rel}#2"]
+    snap = load_snapshot(b / "_내부", "고객A")
+    assert snap[f"{new}@2026-10-01 10:00"]["rows"]["0"]["date"] == "옛"
+    assert all(v.get("date") != "옛" for v in snap[new]["rows"].values())
+    assert a.compare_state(ctx, "고객A", now)["events"] == before
