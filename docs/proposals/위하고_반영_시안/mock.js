@@ -325,5 +325,76 @@ window.MOCK = (() => {
         el("span", { class: "note", style: "margin-left:auto", text: "줄을 누르면 다른 표의 같은 건이 함께 밝아집니다(지금: 11-08 네이버파이낸셜)" }))),
       el("div", { style: "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px" }, one("k", kafa), one("w", weh)));
   }
-  return { queue, before, running, after, work, stopped, confirmSend, areaLoading, compare, compareSplit };
+  // ── 4c. 위하고 전 / 후(사용자 2026-12-17) — 전표 검토와 같은 촘촘한 표. 후 표는 kafa 와 같으면 녹색 · 다르면 노란색 ──
+  function beforeAfter() {
+    S.route = "uploads";
+    $("view").className = "view dapji";
+    header("대조표 — 가나상사", "2026년 11월분 · 위하고 신용카드 표를 고치기 전 / 고친 뒤로 — 고친 뒤 표는 kafa 와 같으면 녹색, 다르면 노란색",
+      btn("다시 읽기"), btn("원래대로 되돌리기"), btn("전송했어요", "btn-pri"));
+    crumb("위하고 반영", "가나상사", "대조표");
+    const R = [
+      ["11-02", "새벽정육점", "86,000", ["미추천", "카과"], ["(판)복리후생비", "카과"], ["(판)복리후생비", "카과"]],
+      ["11-03", "합성카페", "12,500", ["(판)접대비", "카과"], ["(판)접대비", "카과"], ["(판)접대비", "일반"]],
+      ["11-05", "한결인쇄", "4,500", ["미추천", "카과"], ["(판)소모품비", "카과"], ["(판)소모품비", "카과"], "1/3"],
+      ["11-05", "한결인쇄", "4,500", ["미추천", "카과"], ["(판)복리후생비", "카과"], ["(판)복리후생비", "카과"], "2/3"],
+      ["11-05", "한결인쇄", "4,500", ["미추천", "카과"], ["(판)소모품비", "카과"], ["(판)소모품비", "카과"], "3/3"],
+      ["11-08", "네이버파이낸셜", "39,000", ["미추천", "카과"], ["미추천", "카과"], ["(판)소모품비", "카과"]],
+      ["11-12", "한국도로공사", "3,300", ["미추천", "일반"], ["(판)여비교통비", "일반"], ["(판)여비교통비", "일반"], "1/2"],
+      ["11-12", "한국도로공사", "3,300", ["미추천", "일반"], ["미추천", "일반"], ["(판)여비교통비", "일반"], "2/2"],
+      ["11-14", "늘봄식당", "48,000", ["(판)복리후생비", "카과"], ["(판)복리후생비", "일반"], ["(판)복리후생비", "일반"]],
+      ["11-15", "합성편의점", "2,000", ["(판)복리후생비", "카과"], ["(판)복리후생비", "카과"], ["(판)복리후생비", "카과"], "1/3"],
+      ["11-15", "합성편의점", "2,000", ["(판)복리후생비", "카과"], ["(판)복리후생비", "카과"], ["(판)복리후생비", "카과"], "2/3"],
+      ["11-15", "합성편의점", "2,000", ["미추천", "카과"], ["미추천", "카과"], null, "3/3", "위하고 중복전표 · kafa 에 없음"],
+      ["11-20", "금융결제원", "32,100", ["(판)세금과공과", "일반"], ["(판)지급수수료", "일반"], ["(판)지급수수료", "일반"]],
+      ["11-29", "합성문구", "9,900", ["미추천", "카과"], ["미추천", "카과"], null, null, "처리 뒤 들어온 줄 · kafa 에 없음"],
+    ];
+    const GREEN = "#e3f3e8", YELLOW = "#fff4cc";
+    const th = (t, st) => el("th", { scope: "col", style: st || null }, el("span", { class: "th-sort", style: "cursor:default" }, t));
+    const grid = (after) => {
+      const rows = R.map(([d, v, t, pre, post, kafa, same, why], i) => {
+        const cur = after ? post : pre;
+        const eq = after && kafa && cur[0] === kafa[0] && cur[1] === kafa[1];
+        const fixed = post[0] !== pre[0] || post[1] !== pre[1];
+        const tone = !after ? (fixed ? "ai" : "mute") : eq ? "ok" : "warn";
+        const bg = !after ? null : eq ? GREEN : YELLOW;
+        const tdS = bg ? `background:${bg};` : "";
+        const cellStyle = (j) => tdS + (after && kafa && cur[j] !== kafa[j] ? "color:#8a4b06;font-weight:700;" : "")
+          + (after && cur[j] !== pre[j] ? "text-decoration:underline;text-decoration-color:#7fbf98;text-underline-offset:3px;" : "");
+        return el("tr", { class: i === 5 ? "sel" : "" },
+          el("td", { class: "pickc lane-" + tone, style: tdS, title: !after ? (fixed ? "kafa 가 고친 줄" : "") : eq ? "kafa 와 같음" : "kafa 와 다름" },
+            !after ? (fixed ? el("span", { style: "font-size:11px;font-weight:700;color:var(--ai)", text: "고침" }) : "")
+              : el("span", { style: `font-size:11px;font-weight:700;color:${eq ? "var(--ok)" : "#8a4b06"}`, text: eq ? "같음" : "다름" })),
+          el("td", { style: tdS, text: d }), el("td", { class: "vend", style: "text-align:left;" + tdS, text: v }),
+          el("td", { class: "r", style: tdS, text: t }),
+          el("td", { style: cellStyle(0), text: cur[0] }), el("td", { style: cellStyle(1), text: cur[1] }),
+          after ? el("td", { class: "note", style: "text-align:left;font-size:11px;max-width:150px;overflow:hidden;text-overflow:ellipsis;" + tdS,
+            title: [same ? `같은 건 ${same}` : "", why || "", kafa && !eq ? `kafa: ${kafa.join(" · ")}` : ""].filter(Boolean).join(" · "),
+            text: kafa && !eq ? `kafa: ${kafa[0] !== cur[0] ? kafa[0] : kafa[1]}` : why ? why.split(" · ")[0] : same ? `같은 건 ${same}` : "" }) : null);
+      });
+      const n = R.length, ok = R.filter(([, , , , post, kafa]) => kafa && post[0] === kafa[0] && post[1] === kafa[1]).length;
+      return el("section", { class: "grid card", style: after ? "flex:1.15 1 0" : "flex:1 1 0" },
+        el("div", { class: "grid-h" },
+          el("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" },
+            el("strong", { text: after ? "위하고 — 고친 뒤" : "위하고 — 고치기 전" }),
+            el("span", { class: "badge b-mute", text: after ? "12-17 14:32 다시 읽음" : "12-17 14:20 받은 그대로" })),
+          after ? el("div", { style: "display:flex;gap:6px" },
+            el("span", { class: "badge", style: `background:${GREEN};border-color:#9fcdb0;color:var(--ok)`, text: `kafa 와 같음 ${ok}` }),
+            el("span", { class: "badge", style: `background:${YELLOW};border-color:#e6bf80;color:#8a4b06`, text: `다름 ${n - ok}` }))
+            : el("span", { class: "note", text: `${n}줄` })),
+        el("div", { class: "scroll" }, el("table", { class: "wgrid" },
+          el("thead", {}, el("tr", {}, el("th", { scope: "col", class: "pickc", style: "width:46px" }, after ? "비교" : ""),
+            th("날짜"), th("거래처"), th("합계", "text-align:right"), th("확정 계정", "min-width:120px"), th("확정 유형"), after ? th("메모") : null)),
+          el("tbody", {}, rows))));
+    };
+    const strip = el("div", { class: "strip" },
+      el("div", { class: "prog" },
+        el("div", {}, el("strong", { class: "num", text: "9 / 14줄 kafa 와 같음" }), el("span", { class: "left", text: "5줄 다름" })),
+        el("div", { class: "track" }, el("div", { class: "fill", style: "width:64%" }))),
+      el("div", { class: "chips", role: "group" },
+        [["전체", 14, true, "all"], ["다름(노란색)", 5, false, "warn"], ["같음(녹색)", 9, false, "ok"], ["고친 줄", 7, false, "ai"], ["같은 건 여럿", "3묶음", false, "mute"]]
+          .map(([t, n, on, tone]) => el("button", { class: "chip", type: "button", "data-tone": tone, "aria-pressed": String(on) },
+            tone !== "all" ? el("span", { class: "dot" }) : null, t, el("span", { class: "num", text: String(n) })))));
+    $("view").replaceChildren(strip, el("div", { class: "main" }, grid(false), grid(true)));
+  }
+  return { queue, before, running, after, work, stopped, confirmSend, areaLoading, compare, compareSplit, beforeAfter };
 })();
