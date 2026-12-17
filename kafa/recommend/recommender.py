@@ -48,14 +48,14 @@ def recommend_account(
     if hit is not None:
         code, share = hit
         return Recommendation(code, round(share, 3),
-                              f"시드 사업자번호 최빈({share:.0%})", resolved=True)
+                              f"같은 가맹점(사업자번호) 처리 이력에서 가장 많이 쓴 계정({share:.0%})", resolved=True)
 
     # 2) 거래처명 정확
     hit = seed.top_by_vendor(row.거래처)
     if hit is not None:
         code, share = hit
         return Recommendation(code, round(share, 3),
-                              f"시드 거래처 최빈({share:.0%})", resolved=True)
+                              f"같은 거래처 이름 처리 이력에서 가장 많이 쓴 계정({share:.0%})", resolved=True)
 
     # 3) 거래처명 유사도 폴백
     vk = vendor_key(row.거래처)
@@ -69,7 +69,7 @@ def recommend_account(
         if top is not None:
             code, _ = top
             return Recommendation(code, round(min(best_score, cap), 3),
-                                  f"유사 거래처({best_score:.0%}) 폴백", resolved=True)
+                                  f"이름이 비슷한 거래처의 처리 이력(닮은 정도 {best_score:.0%})", resolved=True)
 
     # 4) 업종 최빈 — **이 수임처가 그 업종을 처리해온 방식**.
     #    처음 보는 가맹점의 마지막 단서. 기준이 수임처마다 다른 항목(음식점=접대비/복리후생비)을
@@ -83,7 +83,7 @@ def recommend_account(
         code, share, key, total = hit
         return Recommendation(
             code, round(min(share, ind_cap), 3),
-            f"업종 최빈({key} {total}건 중 {share:.0%}) — 이 수임처 이력 기준",
+            f"같은 업종({key.replace('|', ' · ')}) 처리 이력 {total}건 중 {share:.0%}가 이 계정(이 수임처 기준)",
             resolved=True)
 
     return Recommendation(None, 0.0, "근거 없음 → 담당자 확인", resolved=False)

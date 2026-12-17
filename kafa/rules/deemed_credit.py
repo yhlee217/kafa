@@ -40,7 +40,7 @@ def deemed_credit_flag(
         if is_todo(raw) or raw is None:
             # [보류] 회사정보 미확보 → 후보로 두되 검토 플래그.
             return RuleResult((True, Decimal(면세금액)), Verdict.REVIEW, RULE_PENDING,
-                              note="고객사 음식점 여부 미확정([보류]) → 의제 후보로 표기, 신고단계 확인.")
+                              note="이 수임처가 음식점인지 아직 정하지 않아 의제매입 후보로만 표시했습니다(부가세 신고 때 확인).")
         client_is_restaurant = bool(raw)
 
     if client_is_restaurant:

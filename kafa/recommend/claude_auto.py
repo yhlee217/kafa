@@ -236,7 +236,7 @@ def ask(question_file: Path, *, key: str | None = None, client=None, config_dir:
         try:
             answers, response = _ask_chunk(client, cfg, accounts, questions[i:i + size], names)
         except anthropic.AuthenticationError as e:
-            raise ClaudeKeyError("API 키가 맞지 않습니다. 'AI 질문' 화면에서 키를 다시 등록해 주세요.") from e
+            raise ClaudeKeyError("API 키가 맞지 않습니다. '관리 › 설정'의 AI 칸에서 키를 다시 등록해 주세요.") from e
         except anthropic.PermissionDeniedError as e:
             raise ClaudeKeyError("이 API 키로는 쓸 수 없습니다(권한 · 결제 확인).") from e
         except anthropic.RateLimitError:

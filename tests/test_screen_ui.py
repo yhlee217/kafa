@@ -715,7 +715,7 @@ def test_agent_without_a_driver_offers_its_lookup_page(screen):
     _go(screen, "dapji", "S.client='다온인쇄'; S.one=false")
     p.locator("tbody tr", has_text="엔에이치엔케이씨피").click()
     box = p.locator("#pg-box")
-    expect(box).to_contain_text("결제대행사(엔에이치엔한국사이버결제) 건")
+    expect(box).to_contain_text("결제대행사(KCP) 건")
     expect(box).to_contain_text("승인번호")
     box.get_by_role("button", name="조회 화면 열기 ↗").click()
     p.wait_for_timeout(300)
@@ -748,7 +748,7 @@ def test_review_shows_a_result_found_by_file(screen):
     _review(screen, "다온인쇄")
     p = screen.page
     p.locator("tbody tr", has_text="엔에이치엔케이씨피").click()
-    expect(p.locator("#pg-box")).to_contain_text("대행사 조회(엔에이치엔한국사이버결제 · 파일로 찾음): 합성상점 · 합성상품")
+    expect(p.locator("#pg-box")).to_contain_text("대행사 조회(KCP · 파일로 찾음): 합성상점 · 합성상품")
     assert not screen.errors, screen.errors
 
 
@@ -798,7 +798,7 @@ def test_found_merchant_offers_the_account_from_history(screen, monkeypatch):
     p = screen.page
     p.locator("tbody tr", has_text="토스페이먼츠").click()
     box = p.locator("#pg-box")
-    expect(box).to_contain_text("이력: 이 수임처는 이 가게(사업자번호로 찾음)를 '(판)소모품비'(으)로 처리했습니다(3건 중 3건)")
+    expect(box).to_contain_text("이력: 이 수임처는 이 가게(사업자번호로 찾음)를 '(판)소모품비'로 처리했습니다(3건 중 3건)")
     box.get_by_role("button", name="이 계정으로").click()
     expect(p.locator("#d-acct")).to_have_value("(판)소모품비")
     p.locator("#d-acct").press("Enter")
@@ -815,7 +815,7 @@ def test_office_name_is_saved_and_used_in_the_message(screen):
     _settled(screen)
     p.get_by_label("사무실 이름").fill("합성 세무회계")
     p.get_by_label("사무실 이름").press("Enter")
-    expect(p.locator("#banner-wrap")).to_contain_text("사무실 이름을 '합성 세무회계'(으)로 저장했습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("사무실 이름을 '합성 세무회계'로 저장했습니다")
     _settled(screen)
     msg = p.locator("section[data-ask='가나상사'] textarea").input_value()
     assert msg.startswith("안녕하세요. 합성 세무회계입니다.")
@@ -1441,7 +1441,7 @@ def test_clients_with_a_code_prefix_offer_merge(screen):
     expect(box).to_contain_text("[(109)] 갈비왕 → 갈비왕")
     box.get_by_role("button", name="합치기").click()
     p.locator(".veil").get_by_role("button", name="합치기").click()
-    expect(p.locator("#banner-wrap")).to_contain_text("'[(109)] 갈비왕'을(를) '갈비왕'(으)로 합쳤습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("'[(109)] 갈비왕'을 '갈비왕'으로 합쳤습니다")
     expect(p.locator(".warnbox", has_text="같은 수임처로 보이는")).to_have_count(0)
     expect(p.locator("tbody tr", has_text="갈비왕")).to_contain_text("111-11-11119")
 
@@ -1610,7 +1610,7 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     expect(t.locator("tr[data-key=pension]")).to_contain_text("✓ 맞음")
     expect(t.locator("tr[data-key=bank]")).to_contain_text("5,000")           # 차인지급액 ↔ 통장 — 차이 금액
     expect(t.locator("tr[data-key=health]")).to_contain_text("자료 기다림")
-    expect(dlg).to_contain_text("2026-11 차이 있음")
+    expect(dlg).to_contain_text("2026년 11월분 차이 있음")
     box = dlg.get_by_label("급여자료(그달 합계) 지급총액", exact=True)
     box.fill("3,000,000.00")                                                  # 소수점 — 3억으로 바꾸지 않고 저장 때 알린다
     box.blur()
@@ -1628,10 +1628,10 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     dlg.locator("summary", has_text="기간 합계로 맞추기").click()             # 반기 원천세는 기간 값으로
     dlg.get_by_label("기간 원천세 신고(근로소득) 소득세", exact=True).fill("0")
     dlg.get_by_role("button", name="기간 값 저장하고 맞춰 보기").click()
-    expect(dlg.locator(".recon-period")).to_contain_text("넣어 둔 달 1개(2026-11)")
+    expect(dlg.locator(".recon-period")).to_contain_text("넣어 둔 달 1개(2026년 11월분)")
     p.keyboard.press("Escape")                                                # 닫으면 상세의 급여 칸에도 그달 표시
     expect(p.locator(".veil")).to_have_count(1)
-    expect(p.locator(".cl-veil section.card", has=p.locator("h3", has_text="급여"))).to_contain_text("2026-11 차이 있음")
+    expect(p.locator(".cl-veil section.card", has=p.locator("h3", has_text="급여"))).to_contain_text("2026년 11월분 차이 있음")
     assert not screen.errors, screen.errors
 
 

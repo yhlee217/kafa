@@ -66,6 +66,12 @@ def tidy_basis(text: str) -> str:
     import re
     s = str(text or "")
     s = s.replace("AI(Claude) 추정: ", "AI 추정: ")
+    # 예전 전표 검토에 저장된 이력 추천 근거(2026-12-17 전 표기)도 쉬운 말로
+    s = re.sub(r"시드 사업자번호 최빈\((\d+%)\)", r"같은 가맹점(사업자번호) 처리 이력에서 가장 많이 쓴 계정(\1)", s)
+    s = re.sub(r"시드 거래처 최빈\((\d+%)\)", r"같은 거래처 이름 처리 이력에서 가장 많이 쓴 계정(\1)", s)
+    s = re.sub(r"유사 거래처\((\d+%)\) 폴백", r"이름이 비슷한 거래처의 처리 이력(닮은 정도 \1)", s)
+    s = re.sub(r"업종 최빈\((.+?) (\d+)건 중 (\d+%)\)\s*[—,]\s*이 수임처 이력 기준",
+               lambda m: f"같은 업종({m.group(1).replace('|', ' · ')}) 처리 이력 {m.group(2)}건 중 {m.group(3)}가 이 계정(이 수임처 기준)", s)
     s = re.sub(r"AI\(Claude\) 메모: 모름(\s*—\s*)?", lambda m: "판단 불가" + (": " if m.group(1) else ""), s)
     s = s.replace("AI(Claude) 메모: ", "추정 불가: ")
     return plain(s)

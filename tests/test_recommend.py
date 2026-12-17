@@ -64,7 +64,7 @@ def test_industry_fallback_resolves_unknown_vendor():
     row = InputRow(거래처="처음보는식당", 업태="음식점업", 종목="한식")
     rec = recommend_account(row, _ind_seed([(813, 4)]))
     assert rec.resolved and rec.account_code == 813
-    assert rec.confidence <= 0.55 and "업종 최빈" in rec.basis
+    assert rec.confidence <= 0.55 and "같은 업종" in rec.basis
 
 
 def test_industry_fallback_declines_on_tie():
@@ -151,7 +151,7 @@ def test_a_new_merchant_is_recommended_from_the_merged_history():
                    사업자등록번호="000-00-00000", 업태="소매업", 종목="")
     rec = recommend_account(row, idx)
     assert rec.resolved and rec.account_code == 811
-    assert "업종 최빈" in rec.basis
+    assert "같은 업종" in rec.basis
 
 
 def test_buckets_come_from_config_not_code():

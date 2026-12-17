@@ -1028,7 +1028,7 @@ def pg_state(ctx) -> dict:
             "manual": pg_manual_counts(ctx, st["rows"]),
             "missing_cards": sorted({t.client for t in targets if not counts.get(t.client)}),
             "running": bool(job and job.running), "message": _pg_message(ctx, "sheet"),
-            "ready": importlib.util.find_spec("playwright") is not None}
+            "labels": pg_labels(ctx), "ready": importlib.util.find_spec("playwright") is not None}
 
 
 def _manual_site(site: dict) -> dict:
@@ -1162,7 +1162,7 @@ def pg_results(ctx) -> dict:
         found.setdefault(k, {"merchant": a.get("merchant", ""), "bizno": ""})
     hints = _merchant_hints(ctx, st["rows"], found)
     job = ctx.pg_job
-    return {"results": results, "rows": rows, "asks": asks, "manual": manual, "answers": answers, "hints": hints,
+    return {"results": results, "rows": rows, "asks": asks, "manual": manual, "answers": answers, "hints": hints, "labels": pg_labels(ctx),
             "todo": len(todo),
             "todo_missing_cards": sorted({t.client for t in todo if not counts.get(t.client)}),
             "running": bool(job and job.running), "kind": ctx.pg_kind if job else "",
@@ -1371,7 +1371,7 @@ def pg_file_state(ctx) -> dict:
     from kafa.lookup.pg_file import result_path
     job, f = ctx.pg_job, _pg_file(ctx)
     base = {"running": bool(job and job.running), "message": _pg_message(ctx, "file"),
-            "ready": importlib.util.find_spec("playwright") is not None}
+            "labels": pg_labels(ctx), "ready": importlib.util.find_spec("playwright") is not None}
     if not f:
         return {"file": None, "targets": [], **base}
     rows = target_dicts(f["targets"], load_results(_paths(ctx).base), job, _card_counts())
@@ -1455,6 +1455,15 @@ def pg_file_export(ctx) -> dict:
     return {"ok": True, "result": out.name}
 
 
+def pg_labels(ctx) -> dict:
+    """대행사 화면 이름 — 열쇠(케이지이니시스) 대신 사람들이 아는 이름(KG이니시스). config/lookup/pg_sites.yaml 의 '표시'."""
+    from kafa.config_loader import load_pg_sites
+    from kafa.lookup.stage2 import PG_PAGE
+    spec = load_pg_sites(ctx.config_dir) or {}
+    sites = (spec.get("routes") or {}).get(PG_PAGE, {}).get("sites") or {}
+    return {name: str(site["표시"]) for name, site in sites.items() if isinstance(site, dict) and site.get("표시")}
+
+
 def pg_sites(ctx) -> dict:
     """한 건 조회 화면의 고를 것 — 조회기가 있는 대행사와, 카드가 등록된 수임처."""
     from kafa.config_loader import load_pg_sites
@@ -1465,7 +1474,8 @@ def pg_sites(ctx) -> dict:
     sites = [{"name": name, "auto": bool(site.get("자동")), "approval": needs_approval(site)}
              for name, site in ((spec.get("routes") or {}).get(PG_PAGE, {}).get("sites") or {}).items()
              if site.get("driver")]
-    return {"sites": sites, "clients": [{"name": c, "cards": masked_list(c)} for c in sorted(load_cards())]}
+    return {"sites": sites, "labels": pg_labels(ctx),
+            "clients": [{"name": c, "cards": masked_list(c)} for c in sorted(load_cards())]}
 
 
 def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index=None,
@@ -2152,7 +2162,7 @@ def client_detail(ctx, name: str) -> dict:
     registered = {str(k) for k in (load_clients(ctx.config_dir).get("clients") or {})}
     folder = _paths(ctx).inbox / _client_dir_name(name)
     if not name or (name not in registered and not folder.is_dir() and not _known_elsewhere(ctx, name)):
-        raise ActionError(f"'{name}' 수임처를 찾지 못했습니다 — 수임처 관리 목록에서 다시 골라 주세요."
+        raise ActionError(f"'{name}' 수임처를 찾지 못했습니다 — 관리 › 수임처 목록에서 다시 골라 주세요."
                           if name else "수임처를 골라 주세요.")
     prof = client_profile(name, ctx.config_dir)
     meal = prof.get("meal_account")
