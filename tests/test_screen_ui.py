@@ -710,7 +710,7 @@ def test_cards_dialog_takes_many_numbers_at_once(screen):
     veil.locator("summary", has_text="여러 장 한꺼번에").click()
     veil.get_by_label("여러 장 붙여넣기").fill("9410-0000-0000-1111 신한 법인\n9410-0000-0000-2222 국민 체크\n9410-0000-0000-1111")
     veil.get_by_role("button", name="붙여넣은 번호 등록").click()
-    expect(veil.get_by_role("status")).to_contain_text("카드 2장을 등록했습니다 — 이미 있는 1장은 건너뜀")
+    expect(veil.locator("p.note[role=status]")).to_contain_text("카드 2장을 등록했습니다 — 이미 있는 1장은 건너뜀")
     expect(veil).to_contain_text("9410-****-****-2222")
     veil.get_by_role("button", name="닫기").click()
     _settled(screen)
@@ -2435,4 +2435,40 @@ def test_split_already_put_multi_month_file_from_client_detail(screen, tmp_path)
     names = [x.name for x in folder.glob("예전한해치*.xlsx")]
     assert names == [f"예전한해치_{now[:4]}년{now[5:]}월.xlsx"], names
     expect(p.locator(".cl-veil .filerow", has_text="예전한해치_")).to_have_count(1)
+    assert not screen.errors, screen.errors
+
+
+def test_assistant_file_card_puts_a_wehago_file_where_it_belongs(screen, tmp_path):
+    """업무 비서 '파일' — 무엇인지 이 PC 에서 알아보고(AI 없음) 넣을 곳 카드를 보인다. 누르면 자료 넣기와 같은 길로 들어간다(2026-12-17 1단계)."""
+    from kafa import progress as pg
+    from tests.test_desk import _todo, _xlsx
+    now = pg.default_period()
+    r = _todo(vendor="합성비서가게", bizno="666-66-66661", 일자=f"{now[5:]}-03", 합계=17600)
+    r[0] = now[:4]
+    f = tmp_path / "가나상사_이번달.xlsx"
+    _xlsx(f, [r])
+    called = []
+    screen.ctx.assistant_runner = lambda *x, **k: called.append(1) or {"result": "", "is_error": False}
+    p = screen.page
+    _open(screen, "home")
+    p.evaluate(f"S.progPeriod = {now!r}")
+    panel = p.locator("aside.asst")
+    expect(panel.get_by_role("button", name="파일")).to_be_visible()
+    panel.locator("input[type=file]").set_input_files(str(f))
+    log = panel.locator(".asst-log")
+    expect(log).to_contain_text("위하고 '신용카드' 다운로드본")
+    expect(log).to_contain_text("AI 에게 보내지 않았습니다")
+    expect(panel.get_by_label("넣을 수임처")).to_have_value("가나상사")            # 파일 이름에서 찾음
+    log.get_by_role("button", name="자료 넣기").click()
+    expect(log).to_contain_text("가나상사에 파일 1개를 넣었습니다", timeout=8000)
+    assert (screen.base / "1_받은자료" / "가나상사" / f.name).exists()
+    assert not called                                                           # AI 는 부르지 않았다
+    unk = tmp_path / "아무표.xlsx"
+    _xlsx(unk, [])
+    import openpyxl
+    wb = openpyxl.Workbook()
+    wb.active.append(["이름", "메모"])
+    wb.save(unk)
+    panel.locator("input[type=file]").set_input_files(str(unk))
+    expect(log).to_contain_text("알아보지 못한 파일")
     assert not screen.errors, screen.errors

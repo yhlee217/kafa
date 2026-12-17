@@ -587,6 +587,7 @@ def _post_routes(ctx: Ctx, body: dict):
              # 업무 비서 — 묻기는 AI 를 기다리는 동안 다른 작업을 막지 않게 가벼운 쪽(대화마다 따로 잠금)
              "/api/assistant-ask": lambda: asst.ask(ctx, body.get("text", ""), body.get("attach", "")),
              "/api/assistant-photo": lambda: asst.photo(ctx, body.get("filename", ""), body.get("data", "")),
+             "/api/assistant-file": lambda: asst.file(ctx, body.get("filename", ""), body.get("data", "")),   # 알아보기만(바꾸지 않음)
              "/api/assistant-confirm": lambda: asst.confirm(ctx, body.get("id", ""), body.get("ok", True) is not False),
              "/api/assistant-reset": lambda: asst.reset(ctx),
              "/api/assistant-login": lambda: asst.login(ctx),
