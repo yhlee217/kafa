@@ -1,19 +1,22 @@
-"""위하고 반영 0단계 시험 — 신용카드 화면 그림 표(RealGridJS)의 한 칸을 읽고 · 바꿔 보고 · 되돌린다(2026-12-17 사용자:
+"""위하고 반영 0단계 시험 — 신용카드 화면 그림 표(RealGridJS)의 유형 칸 하나를 읽고 · 바꿔 보고 · 되돌린다(2026-12-17 사용자:
 "첫번째 줄의 확정 유형을 읽고 카과, 일반, 카면 등 값이 있으면 그걸 다른 값으로 바꾸는 작업 … 제대로 변경이 가능한지 부터 확인").
 
-콘솔 통로(kafa/fetch/console.py)의 요청 'grid_try' 로 돈다 — 위하고 창에서:
-- read: 그 줄 · 칸의 지금 값(글자 · 저장 값) · 고를 수 있는 값 · 고칠 수 있는 칸인지 · 그 줄 상태 · 그 줄의 다른 칸 지문(값은 돌려주지 않는다)
-- set: 표 부품으로 값을 바로 넣는다(dataProvider.setValue — 사람이 치는 길과 다를 수 있어 둘 다 시험)
-사람처럼 치는 길은 통로의 'cell'(커서 옮기기 + 치기 + Tab)을 쓴다.
-
-돌려주는 값은 유형 낱말(카과 · 일반 …)과 짧은 코드뿐 — 그 밖의 값이 오면 가린다(엉뚱한 칸을 골라도 값이 새지 않게).
+콘솔 통로(kafa/fetch/console.py)의 요청 'grid_try' 로 위하고 창이 있는 프로세스 안에서 돈다 — **판단은 모두 여기서(가리기 전 값으로)**,
+밖(명령 · Claude)에는 가린 보고만 돌려준다(검토 후속: 가린 글자를 실제 칸에 쓰지 않게).
+- read: 그 줄 · 칸의 지금 값 · 고를 수 있는 값 · 고칠 수 있는 칸인지 · 줄 상태
+- try: 읽기 → 유형 칸인지 확인(고를 수 있는 값이 유형 낱말 · 고칠 수 있는 칸) → 바꿀 값 → 바꾸기(사람처럼: 칸 열고 번호 + Tab ·
+  표 기능: dataProvider.setValue) → 다시 읽어 확인 → 이 PC 기록(_내부/collect_debug)
+- back: 마지막 시험을 되돌린다 — 그 줄이 같은 거래(다른 칸 지문)이고 지금 값이 시험 뒤 값일 때만
 저장 · 전송은 누르지 않는다(통로가 막는다).
 """
 from __future__ import annotations
 
+import json
+import re
 import time
+from pathlib import Path
 
-_LAST: dict = {}          # (줄, 칸) → 마지막으로 읽은 그 줄의 칸 지문 — 통로 프로세스 안에만(밖으로 내보내지 않는다)
+TRY_LOG = "0단계_유형시험.jsonl"          # _내부/collect_debug/ — 이 PC 에만(되돌리기에 쓰는 원래 값 포함)
 
 TRY_JS = r"""(arg) => {
   const norm = (t) => String(t == null ? '' : t).replace(/\s+/g, '').toLowerCase();
@@ -28,25 +31,26 @@ TRY_JS = r"""(arg) => {
   const label = (c) => { const h = c.header; return h && typeof h === 'object' ? (h.text || '') : (h || ''); };
   const want = norm(arg.col);
   const hit = (c) => [label(c), c.fieldName, c.name].some((x) => norm(x) === want);
-  const c = flat.find((x) => hit(x) && x.visible !== false) || flat.find(hit);
   const heads = flat.filter((x) => x.visible !== false).map((x) => label(x) || x.fieldName || x.name).filter(Boolean);
+  const seen = flat.filter((x) => hit(x) && x.visible !== false);
+  if (seen.length > 1) return {error: 'many-columns', columns: heads.slice(0, 40)};    // 같은 이름 칸이 둘이면 고르지 않는다
+  const c = seen[0];
   if (!c) return {error: 'no-column', columns: heads.slice(0, 40)};
   let dp = null;
   try { dp = g.getDataSource(); } catch (e) {}
   if (!dp) return {error: 'no-datasource', columns: heads.slice(0, 40)};
-  let n = -1;
-  try { n = dp.getRowCount(); } catch (e) {}
+  let items = -1;
+  try { items = g.getItemCount ? g.getItemCount() : dp.getRowCount(); } catch (e) {}
   const i = Number(arg.row) - 1;
-  if (!(i >= 0) || (n >= 0 && i >= n)) return {error: 'no-row', rows: n};
+  if (!(i >= 0) || (items >= 0 && i >= items)) return {error: 'no-row', rows: items};
   let dr = i;
-  try { if (g.getDataRow) { const d = g.getDataRow(i); if (d >= 0) dr = d; } } catch (e) {}
+  if (g.getDataRow) { try { dr = g.getDataRow(i); } catch (e) { dr = -1; } }
+  if (!(dr >= 0)) return {error: 'not-data-row', rows: items};                           // 묶음 머리 · 합계 줄은 건드리지 않는다
   const field = c.fieldName || c.name;
   const ed = c.editor || {};
   const arr = (x) => Array.isArray(x) ? x.map((v) => String(v == null ? '' : v)) : [];
   const values = arr(c.values).length ? arr(c.values) : arr(ed.values);
   const labels = arr(c.labels).length ? arr(c.labels) : arr(ed.labels);
-  const shown = (raw) => { const k = values.indexOf(String(raw == null ? '' : raw)); return k >= 0 && labels[k] ? labels[k] : String(raw == null ? '' : raw); };
-  // 그 줄의 칸들 — 값 대신 짧은 지문(글자로만)만: 고친 뒤 다른 칸이 바뀌지 않았는지 보려고
   const fp = (v) => { let h = 5381; const s = String(v == null ? '' : v); for (let k = 0; k < s.length; k++) h = ((h << 5) + h + s.charCodeAt(k)) | 0;
                       return (h >>> 0).toString(16).replace(/[0-9]/g, (d) => 'ghijklmnop'[d]); };
   const prints = () => { const out = {}; let fs = [];
@@ -55,94 +59,38 @@ TRY_JS = r"""(arg) => {
     for (const f of fs.slice(0, 80)) { try { out[String(f)] = fp(dp.getValue(dr, f)); } catch (e) {} }
     return out; };
   const state = () => { try { return dp.getRowState ? String(dp.getRowState(dr)) : null; } catch (e) { return null; } };
-  const read = () => { let raw = null; try { raw = dp.getValue(dr, field); } catch (e) {} return raw; };
-  const before = read();
-  const res = {ok: true, row: i + 1, rows: n, field: String(field), col: label(c) || field, columns: heads.slice(0, 40),
+  const read = () => { let raw = null; try { raw = dp.getValue(dr, field); } catch (e) {} return raw == null ? '' : String(raw); };
+  const res = {ok: true, row: i + 1, rows: items, field: String(field), col: label(c) || field, columns: heads.slice(0, 40),
                editable: !(c.editable === false || c.readOnly === true || ed.readOnly === true),
                editor: String(ed.type || ed.editorType || (c.lookupDisplay ? 'lookup' : '') || ''),
-               labels: {before: shown(before), raw_before: String(before == null ? '' : before), options: labels.length ? labels : values},
-               prints_before: prints(), state_before: state()};
+               values, labels, raw: read(), prints: prints(), state: state()};
   if (arg.op === 'set') {
-    let to = String(arg.to_raw == null ? '' : arg.to_raw);
-    const k = labels.indexOf(String(arg.to_label || ''));
-    if (!to) to = k >= 0 ? values[k] : String(arg.to_label || '');
-    try { g.commit && g.commit(true); } catch (e) {}
-    let how = '';
-    try { dp.setValue(dr, field, to); how = 'dataProvider.setValue'; }
-    catch (e) { try { g.setValue(i, field, to); how = 'gridView.setValue'; } catch (e2) { res.ok = false; res.error = 'set-failed'; } }
-    res.how = how;
+    try { dp.setValue(dr, field, String(arg.to_raw == null ? '' : arg.to_raw)); res.how = 'dataProvider.setValue'; }
+    catch (e) { return {error: 'set-failed'}; }                                          // 다른 표로 넘어가지 않는다(읽은 프레임에서만)
+    res.raw = read(); res.prints = prints(); res.state = state();
   }
-  const after = read();
-  res.labels.after = shown(after);
-  res.labels.raw_after = String(after == null ? '' : after);
-  res.prints_after = prints();
-  res.state_after = state();
   return res;
 }"""
 
-
-def run(pg, req: dict, cfg: dict | None = None) -> dict:
-    """그 탭의 그림 표에서 줄 · 칸을 읽거나(op=read) 표 부품으로 바꾼다(op=set). 지금 쓰는 표에 그 칸이 없으면 표 그릇을 눌러 찾는다(cell 과 같다)."""
-    from kafa.fetch.basics_script import _grid, settings
-    from kafa.fetch.console import _hit_at
-    from kafa.fetch.inspect import _frames_of
-    cfg = cfg if cfg is not None else settings()
-    arg = {"op": "set" if req.get("op") == "set" else "read", "row": req.get("row") or 1, "col": str(req.get("col") or "").strip(),
-           "to_label": str(req.get("to_label") or ""), "to_raw": req.get("to_raw")}
-    if not arg["col"]:
-        return {"ok": False, "error": "칸 이름(--col)을 주세요."}
-
-    def attempt(op):
-        last = None
-        for fr in _frames_of(pg):
-            try:
-                r = fr.evaluate(TRY_JS, {**arg, "op": op})
-            except Exception:  # noqa: BLE001 — 다른 출처 프레임 · 로딩 중
-                continue
-            if isinstance(r, dict) and r.get("ok") is not None and r.get("error") is None:
-                return r
-            if isinstance(r, dict) and (last is None or r.get("error") != "no-grid"):
-                last = r
-        return last or {"error": "no-grid"}
-
-    res = attempt("read")                                    # 먼저 읽기만 — 표를 찾은 뒤에만 바꾼다
-    if res.get("error") in ("no-grid", "no-column"):
-        _gp, rects = _grid(pg, "rects", containers=[str(x) for x in (cfg.get("grid_containers") or [])])
-        for rect in rects or []:
-            x, y = rect["x"] + min(rect["w"] * 0.25, 160), rect["y"] + float(cfg.get("grid_first_row_offset", 45))
-            if _hit_at(pg, x, y):
-                continue                                     # 사람만 누르는 버튼 자리는 누르지 않는다
-            pg.mouse.click(x, y)
-            time.sleep(0.3)
-            res = attempt("read")
-            if res.get("error") not in ("no-grid", "no-column"):
-                break
-    if res.get("error"):
-        return {"ok": False, "error": res["error"], "columns": res.get("columns") or [], "rows": res.get("rows")}
-    if arg["op"] == "set":
-        res = attempt("set")
-        if res.get("error"):
-            return {"ok": False, "error": res["error"]}
-    key = (arg["row"], arg["col"])
-    res["prints_prev"] = _LAST.get(key)                       # 앞 요청(사람처럼 치기 전 읽기)의 지문 — 사이에 다른 칸이 바뀌었는지
-    _LAST[key] = res.get("prints_after") or {}
-    return {"ok": bool(res.get("ok")), **{k: v for k, v in res.items() if k != "ok"}}
+# 사람처럼 칠 때 — 지금 입력이 가는 곳이 그림 표의 편집 칸인지(아니면 치지 않는다 · 검색 칸에 치지 않게)
+FOCUS_JS = r"""() => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+  return a ? {tag: a.tagName, id: a.id || '', cls: String(a.className || '').slice(0, 80)} : null; }"""
 
 
-def type_words(config_dir: str | None = None) -> set[str]:
-    """그대로 보여도 되는 유형 낱말 — rules.yaml vat_type_codes 의 이름 · 번호와 type_entry_codes."""
+# ── 설정 · 낱말 ──
+
+def type_words(config_dir: str | None = None) -> dict[str, str]:
+    """유형 낱말 → 번호(rules.yaml vat_type_codes) + type_entry_codes(번호 → 낱말)."""
     from kafa.config_loader import load_rules
     r = load_rules(config_dir)
-    out = {str(k) for k in (r.get("vat_type_codes") or {})} | {str(v) for v in (r.get("vat_type_codes") or {}).values()}
-    for k, v in (r.get("type_entry_codes") or {}).items():
-        out |= {str(k), str(v)}
+    out = {str(k): str(v) for k, v in (r.get("vat_type_codes") or {}).items()}
+    for code, word in (r.get("type_entry_codes") or {}).items():
+        out.setdefault(str(word), str(code))
     return out
 
 
 def settings(config_dir: str | None = None) -> dict:
     """config/fetch/wehago_fix.yaml 의 try_type."""
-    from pathlib import Path
-
     import yaml
 
     from kafa.config_loader import _DEFAULT_CONFIG_DIR
@@ -154,39 +102,234 @@ def settings(config_dir: str | None = None) -> dict:
     t = data.get("try_type") or {}
     return {"column": str(t.get("column") or "유형"), "swap": {str(k): str(v) for k, v in (t.get("swap") or {}).items()},
             "type_as": "label" if t.get("type_as") == "label" else "code",
-            "commit_keys": [str(k) for k in (t.get("commit_keys") or ["Tab"])], "settle": float(t.get("settle_seconds", 1.0))}
+            "commit_keys": [str(k) for k in (t.get("commit_keys") or ["Tab"])], "settle": float(t.get("settle_seconds", 1.0)),
+            "editor_suffix": str(t.get("editor_suffix") or "_line")}
+
+
+def word_of(label: str, words: dict[str, str]) -> str:
+    """'57.카과' · '57 카과' · '카과' · '57' → '카과'. 유형 낱말이 아니면 ''."""
+    s = str(label or "").strip()
+    if s in words:
+        return s
+    core = re.sub(r"^\d+\s*[.\-:)]?\s*", "", s)
+    if core in words:
+        return core
+    by_code = {v: k for k, v in words.items()}
+    return by_code.get(s, "")
 
 
 def pick_target(before: str, options: list[str], swap: dict) -> str:
-    """바꿔 볼 값 — swap 에 있으면 그것, 없으면 고를 수 있는 값 중 지금과 다른 첫 값. 모르면 ''."""
-    if before in swap and swap[before] != before:
+    """바꿔 볼 낱말 — swap 에 있으면 그것, 없으면 고를 수 있는 낱말 중 지금과 다른 첫 값. 모르면 ''."""
+    if before in swap and swap[before] != before and (not options or swap[before] in options):
         return swap[before]
     return next((o for o in options if o and o != before), "")
 
 
-def safe_labels(res: dict, vocab: set[str]) -> dict:
-    """돌려줄 값 정리 — 유형 낱말(vocab) · 3자리 이하 코드만 그대로, 그 밖은 첫 글자만(엉뚱한 칸을 골라도 값이 새지 않게)."""
-    def one(v):
-        s = str(v or "")
-        if not s or s in vocab or (s.isdigit() and len(s) <= 3):
-            return s
-        return s[:1] + "*" * min(len(s) - 1, 6)
-    lab = dict(res.get("labels") or {})
-    for k in ("before", "raw_before", "after", "raw_after"):
-        if k in lab:
-            lab[k] = one(lab[k])
-    lab["options"] = [one(x) for x in (lab.get("options") or [])][:30]
-    out = {**res, "labels": lab}
-    pb, pa, pp = res.get("prints_before") or {}, res.get("prints_after") or {}, res.get("prints_prev")
-    for k in ("prints_before", "prints_after", "prints_prev"):
-        out.pop(k, None)
-    field = str(res.get("field") or "")
+# ── 표 찾기(읽은 프레임에 고정) ──
 
-    def diff(a, b):
-        return sorted(f for f in set(a) | set(b) if f != field and a.get(f) != b.get(f))
-    # 바꾼 칸 말고 달라진 칸(칸 이름만 — 값은 없다). 이번 요청 안(표 기능으로 바꿈) · 앞 읽기 이후(사람처럼 친 뒤)
-    out["changed"] = {"columns": diff(pb, pa)}
-    if pp is not None:
-        out["changed_since_last"] = {"columns": diff(pp, pa)}
-    out["fields_checked"] = len(pb)
+def _locate(pg, arg: dict, cfg: dict, frame: int | None):
+    """(프레임, 읽은 결과) — frame 을 주면 그 프레임만. 표를 못 찾으면 표 그릇을 눌러(cell 과 같다) 다시."""
+    from kafa.fetch.basics_script import _grid, settings as basics_settings
+    from kafa.fetch.console import _hit_at
+    from kafa.fetch.inspect import _frames_of
+    bcfg = basics_settings()
+
+    def attempt():
+        frames = _frames_of(pg)
+        if frame is not None:
+            frames = frames[frame:frame + 1]
+        last = None
+        for fr in frames:
+            try:
+                r = fr.evaluate(TRY_JS, {**arg, "op": "read"})
+            except Exception:  # noqa: BLE001 — 다른 출처 프레임 · 로딩 중
+                continue
+            if isinstance(r, dict) and r.get("ok"):
+                return fr, r
+            if isinstance(r, dict) and (last is None or r.get("error") != "no-grid"):
+                last = r
+        return None, last or {"error": "no-grid"}
+
+    fr, res = attempt()
+    if fr is None and res.get("error") in ("no-grid", "no-column"):
+        _gp, rects = _grid(pg, "rects", containers=[str(x) for x in (bcfg.get("grid_containers") or [])])
+        for rect in rects or []:
+            x, y = rect["x"] + min(rect["w"] * 0.25, 160), rect["y"] + float(bcfg.get("grid_first_row_offset", 45))
+            if _hit_at(pg, x, y):
+                continue                                     # 사람만 누르는 버튼 자리는 누르지 않는다
+            pg.mouse.click(x, y)
+            time.sleep(0.3)
+            fr, res = attempt()
+            if fr is not None or res.get("error") not in ("no-grid", "no-column"):
+                break
+    return fr, res
+
+
+def _shown(raw: str, r: dict) -> str:
+    vals, labs = r.get("values") or [], r.get("labels") or []
+    return labs[vals.index(raw)] if raw in vals and vals.index(raw) < len(labs) and labs[vals.index(raw)] else raw
+
+
+def _is_type_column(r: dict, words: dict[str, str]) -> bool:
+    """고를 수 있는 값이 모두 유형 낱말(또는 그 번호)이면 유형 칸 — 아니면 쓰지 않고, 값도 다 가린다."""
+    opts = (r.get("labels") or []) or (r.get("values") or [])
+    return bool(opts) and all(word_of(o, words) for o in opts if str(o).strip())
+
+
+def _diff(a: dict, b: dict, field: str) -> list[str]:
+    return sorted(f for f in set(a or {}) | set(b or {}) if f != field and (a or {}).get(f) != (b or {}).get(f))
+
+
+def _row_print(r: dict) -> str:
+    """그 줄의 다른 칸 지문을 하나로 — 되돌릴 때 같은 거래인지 본다(값은 없다)."""
+    p = {k: v for k, v in (r.get("prints") or {}).items() if k != r.get("field")}
+    return json.dumps(p, sort_keys=True)
+
+
+# ── 보고(밖으로 — 가린 것) ──
+
+def report(r: dict, words: dict[str, str], extra: dict | None = None) -> dict:
+    """유형 칸이면 유형 낱말만, 아니면 값은 하나도 돌려주지 않는다(검토 후속: 엉뚱한 칸의 작은 금액도)."""
+    typed = _is_type_column(r, words)
+
+    def one(v):
+        w = word_of(_shown(str(v or ""), r), words) if typed else ""
+        return w if w else ("" if not str(v or "") else "(가림)")
+    out = {"ok": bool(r.get("ok")), "row": r.get("row"), "rows": r.get("rows"), "editable": r.get("editable"),
+           "editor": r.get("editor"), "type_column": typed, "state": r.get("state"),
+           "headers": [str(r.get("col") or "")], "columns": r.get("columns") or [],
+           "labels": {"now": one(r.get("raw")), "options": [word_of(o, words) or "(가림)" for o in ((r.get("labels") or []) or (r.get("values") or []))][:30]
+                      if typed else []},
+           "fields_checked": len(r.get("prints") or {})}
+    if extra:
+        out.update(extra)
     return out
+
+
+# ── 요청 ──
+
+def handle(pg, req: dict, *, base: Path, words_human=(), allow=(), names=(), vocab=frozenset()) -> dict:
+    """op: read · try · back. 사람처럼 치는 길은 통로의 cell · keys 와 같은 막기(사람만 누르는 버튼 · 키)를 지난다."""
+    from kafa.fetch.console import _cell, _input
+    cfg = settings()
+    words = type_words()
+    op = req.get("op") if req.get("op") in ("read", "try", "back") else "read"
+    row = int(req.get("row") or 1)
+    col = str(req.get("col") or cfg["column"]).strip()
+    frame = req.get("frame") if isinstance(req.get("frame"), int) else None
+    arg = {"row": row, "col": col}
+    fr, r0 = _locate(pg, arg, cfg, frame)
+    if fr is None:
+        err = r0.get("error")
+        msg = {"no-grid": "그림 표를 찾지 못했습니다(신용카드 화면의 표에서 줄을 한 번 눌러 두세요)",
+               "no-column": f"'{col}' 칸이 없습니다", "many-columns": f"'{col}' 이름의 칸이 둘 이상이라 고르지 않았습니다",
+               "no-row": f"{row}번째 줄이 없습니다(줄 수 {r0.get('rows')})", "not-data-row": f"{row}번째 줄은 거래 줄이 아닙니다(묶음 · 합계 줄)"}
+        return {"ok": False, "error": msg.get(err, f"읽지 못했습니다({err})"), "columns": r0.get("columns") or []}
+    log = Path(base) / "_내부" / "collect_debug" / TRY_LOG
+    if op == "read":
+        return report(r0, words)
+    if not _is_type_column(r0, words):
+        return {**report(r0, words), "ok": False, "error": f"'{col}' 칸은 유형 칸으로 보이지 않아 바꾸지 않았습니다(고를 수 있는 값이 카과 · 일반 … 이 아님)"}
+    if not r0.get("editable"):
+        return {**report(r0, words), "ok": False, "error": "그 칸은 고칠 수 없는 칸(읽기 전용)이라 바꾸지 않았습니다"}
+    labels = r0.get("labels") or r0.get("values") or []
+    opt_words = [word_of(o, words) for o in labels]
+    before_word = word_of(_shown(r0["raw"], r0), words)
+    how = "api" if req.get("how") == "api" else "keys"
+    rec_back = None
+    if op == "back":
+        try:
+            lines = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines() if x.strip()]
+        except (OSError, ValueError):
+            lines = []
+        rec_back = next((x for x in reversed(lines) if x.get("row") == row and x.get("field") == r0["field"]
+                         and not x.get("back") and x.get("ok") and not x.get("undone")), None)
+        if not rec_back:
+            return {**report(r0, words), "ok": False, "error": "되돌릴 시험 기록이 없습니다"}
+        if rec_back.get("row_print") != _row_print(r0):
+            return {**report(r0, words), "ok": False,
+                    "error": "그 줄이 시험한 거래와 다릅니다(다시 조회 · 정렬 · 수임처가 바뀜) — 되돌리지 않았습니다. 위하고에서 저장하지 않고 닫으면 원래대로입니다"}
+        if rec_back.get("raw_after") != r0["raw"]:
+            return {**report(r0, words), "ok": False, "error": "그 칸 값이 시험 뒤에 또 바뀌어 되돌리지 않았습니다"}
+        to_raw, to_word = str(rec_back.get("raw_before") or ""), str(rec_back.get("before_word") or "")
+        how = rec_back.get("how") or how
+    else:
+        to_word = str(req.get("to") or "") or pick_target(before_word, [w for w in opt_words if w], cfg["swap"])
+        if not to_word or to_word == before_word or to_word not in opt_words:
+            return {**report(r0, words), "ok": False, "error": "바꿔 볼 유형을 정하지 못했습니다(--to 일반 처럼, 그 칸에서 고를 수 있는 값으로)"}
+        to_raw = (r0.get("values") or labels)[opt_words.index(to_word)] if r0.get("values") else to_word
+    blocked: list = []
+    if how == "api":
+        try:
+            r1 = fr.evaluate(TRY_JS, {**arg, "op": "set", "to_raw": to_raw})
+        except Exception as e:  # noqa: BLE001
+            r1 = {"error": type(e).__name__}
+        if not isinstance(r1, dict) or not r1.get("ok"):
+            return {**report(r0, words), "ok": False, "error": "표 기능으로 넣지 못했습니다"}
+        typed = "표 기능(값 바로 넣기)"
+    else:
+        put = _cell(pg, {"row": row, "col": col})
+        if not put.get("ok"):
+            return {**report(r0, words), "ok": False, "error": f"칸으로 가지 못했습니다: {put.get('error')}"}
+        try:
+            foc = fr.evaluate(FOCUS_JS)
+        except Exception:  # noqa: BLE001
+            foc = None
+        if not foc or not str(foc.get("id") or "").endswith(cfg["editor_suffix"]):
+            return {**report(r0, words), "ok": False,
+                    "error": "칸의 편집 자리가 열리지 않아 치지 않았습니다(입력이 다른 곳 — 검색 칸 등 — 으로 갈 수 있어서)"}
+        if to_raw == "" and op == "back":                  # 처음에 빈칸이었으면 지우고 Tab
+            res_in = _input(pg, {"kind": "keys", "keys": ["Delete"] + cfg["commit_keys"]}, [], words_human, names, vocab)
+            text = "(지우기)"
+        else:
+            text = words.get(to_word, to_word) if cfg["type_as"] == "code" and to_word in words else (to_word or to_raw)
+            res_in = _input(pg, {"kind": "keys", "text": text, "keys": cfg["commit_keys"]}, [], words_human, names, vocab)
+        if not res_in.get("ok"):
+            return {**report(r0, words), "ok": False, "error": f"치지 못했습니다: {res_in.get('error')}"}
+        time.sleep(cfg["settle"])
+        typed = f"사람처럼(칸 열고 '{text}' 치고 {'+'.join(cfg['commit_keys'])})"
+        try:
+            r1 = fr.evaluate(TRY_JS, {**arg, "op": "read"})
+        except Exception:  # noqa: BLE001
+            r1 = {}
+        if not isinstance(r1, dict) or not r1.get("ok"):
+            return {**report(r0, words), "ok": False, "error": "바꾼 뒤 다시 읽지 못했습니다"}
+    from kafa.fetch.console import take_blocked
+    blocked = take_blocked(pg)
+    after_word = word_of(_shown(r1["raw"], r1), words)
+    changed = (r1["raw"] == to_raw) or (bool(to_word) and after_word == to_word)
+    other = _diff(r0.get("prints"), r1.get("prints"), r0["field"])
+    rec = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "row": row, "col": col, "field": r0["field"], "how": how, "back": op == "back",
+           "before_word": before_word, "raw_before": r0["raw"], "to_word": to_word, "after_word": after_word, "raw_after": r1["raw"],
+           "ok": bool(changed), "editable": r0.get("editable"), "editor": r0.get("editor"), "state": [r0.get("state"), r1.get("state")],
+           "other_changed": other, "blocked": blocked, "row_print": _row_print(r1)}
+    log.parent.mkdir(parents=True, exist_ok=True)
+    if rec_back is not None and changed:
+        rec["undone_at"] = rec_back.get("at")
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    if rec_back is not None and changed:                   # 되돌린 시험은 다시 되돌리지 않게 표시
+        try:
+            lines = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines() if x.strip()]
+            for x in lines:
+                if x.get("at") == rec_back.get("at") and x.get("row") == row and x.get("field") == r0["field"] and not x.get("back"):
+                    x["undone"] = True
+            log.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines), encoding="utf-8")
+        except (OSError, ValueError):
+            pass
+    out = report(r1, words, {"before": before_word or ("(빈칸)" if not r0["raw"] else "(가림)"),
+                             "to": to_word or "(빈칸)", "after": after_word or ("(빈칸)" if not r1["raw"] else "(가림)"),
+                             "changed": bool(changed), "typed": typed, "state_before": r0.get("state"),
+                             "other_changed": {"columns": other}, "blocked": blocked, "back": op == "back"})
+    out["ok"] = bool(changed)
+    return out
+
+
+TEXT_KEYS = ("before", "to", "after", "typed", "error")
+
+
+def pack(out: dict) -> dict:
+    """보일 글(유형 낱말 · 안내 문구)을 'texts' 아래로 — 통로의 가림(mask_value)이 화면 글자로 두는 자리. 값은 이 글에 들어가지 않는다."""
+    texts = {k: out.pop(k) for k in TEXT_KEYS if k in out}
+    return {**out, "texts": texts}
+

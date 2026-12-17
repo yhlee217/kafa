@@ -901,103 +901,48 @@ def _console_cmd(args) -> int:
     return 0 if res.get("ok") else 1
 
 
-TRY_LOG = "0단계_유형시험.jsonl"          # _내부/collect_debug/ — 시험마다 한 줄(줄 번호 · 유형 낱말 · 결과만 — 이름 · 번호 없음)
-
-
 def _try_type(args) -> int:
     """위하고 반영 0단계 시험 — 신용카드 화면 첫째 줄(--row)의 유형을 읽고 다른 값으로 바꿔 본 뒤 다시 읽어 바뀌었는지 본다
     (2026-12-17 사용자). 콘솔 통로(python -m kafa.collect console)가 열려 있고, 그 창에 신용카드 화면이 떠 있어야 한다.
+    판단(유형 칸인지 · 바꿀 값 · 되돌려도 되는지)은 통로 안에서 가리기 전 값으로 한다 — 여기는 가린 보고만 찍는다(kafa/fetch/grid_try.py).
     저장 · 전송은 누르지 않는다(통로가 막는다) — 위하고 화면에서 눈으로 확인하고, 되돌리려면 --back."""
     import json
 
-    from kafa.config_loader import load_rules
-    from kafa.desk import Paths, base_dir
-    from kafa.fetch import console, grid_try
+    from kafa.fetch import console
     port = args.port or console.DEFAULT_PORT
-    cfg = grid_try.settings()
-    col = str(args.col or cfg["column"])
-    row = int(args.row or 1)
-    base = base_dir(args.base)
-    Paths(base).ensure()
-    log = base / "_내부" / "collect_debug" / TRY_LOG
-    codes = {str(k): str(v) for k, v in (load_rules().get("vat_type_codes") or {}).items()}
-
-    def ask(req):
-        return console.send({"tab": args.tab, "frame": args.frame, **req}, port)
-
-    first = ask({"kind": "grid_try", "op": "read", "row": row, "col": col})
-    if not first.get("ok"):
-        print(f"읽지 못했습니다: {first.get('error')}")
-        if first.get("columns"):
-            print("이 표의 칸: " + " · ".join(str(c) for c in first["columns"]))
-        print("위하고 창에 신용카드 화면(표)이 떠 있는지, 표의 줄을 한 번 눌러 두었는지 봐 주세요.")
+    op = "back" if args.back else "try"
+    req = {"kind": "grid_try", "op": op, "row": int(args.row or 1), "how": args.how, "tab": args.tab, "frame": args.frame}
+    if args.col:
+        req["col"] = args.col
+    if args.to:
+        req["to"] = args.to
+    res = console.send(req, port)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=1))
+    res = {**res, **(res.get("texts") or {})}               # 보일 글은 texts 아래(통로가 화면 글자로 두는 자리)
+    lab = res.get("labels") or {}
+    if res.get("row") is not None:
+        print(f"칸: {res.get('row')}번째 줄 · '{(res.get('headers') or [''])[0]}' (표 줄 {res.get('rows')}개) · "
+              f"고칠 수 있는 칸: {'예' if res.get('editable') else '아니오'}" + (f" · 편집기 {res.get('editor')}" if res.get("editor") else ""))
+    if lab.get("options"):
+        print("고를 수 있는 값: " + " · ".join(lab["options"]))
+    if not res.get("changed") and res.get("error"):
+        print(f"✗ {res['error']}")
+        if res.get("columns") and not res.get("row"):
+            print("이 표의 칸: " + " · ".join(str(c) for c in res["columns"]))
         return 1
-    lab = first.get("labels") or {}
-    before, raw_before = str(lab.get("before") or ""), str(lab.get("raw_before") or "")
-    options = [str(x) for x in lab.get("options") or []]
-    last = None
-    if args.back:
-        try:
-            lines = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines() if x.strip()]
-            last = next((x for x in reversed(lines) if x.get("row") == row and x.get("col") == col and not x.get("back")), None)
-        except (OSError, ValueError):
-            last = None
-        if not last:
-            print("되돌릴 시험 기록이 없습니다.")
-            return 1
-        target, target_raw = str(last.get("before") or ""), str(last.get("raw_before") or "")
-    else:
-        target = str(args.to or grid_try.pick_target(before, options, cfg["swap"]))
-        target_raw = ""
-    if not target or target == before:
-        print(f"바꿔 볼 값을 정하지 못했습니다(지금 '{before}'). --to 일반 처럼 주세요.")
-        return 1
-    if args.how == "api":
-        res = ask({"kind": "grid_try", "op": "set", "row": row, "col": col, "to_label": target, "to_raw": target_raw or None})
-        typed = "표 기능(값 바로 넣기)"
-    else:
-        text = codes.get(target, target) if cfg["type_as"] == "code" else target
-        if args.back and target_raw and cfg["type_as"] == "code":
-            text = codes.get(target, target_raw)
-        put = ask({"kind": "cell", "row": row, "col": col, "text": text, "keys": cfg["commit_keys"]})
-        typed = f"사람처럼(칸 열고 '{text}' 치고 {'+'.join(cfg['commit_keys'])})"
-        if not put.get("ok"):
-            print(f"칸에 치지 못했습니다: {put.get('error')}" + (f" · 막힘: {put['blocked']}" if put.get("blocked") else ""))
-            return 1
-        time.sleep(cfg["settle"])
-        res = ask({"kind": "grid_try", "op": "read", "row": row, "col": col})
-    if not res.get("ok"):
-        print(f"바꾸지 못했습니다: {res.get('error')}")
-        return 1
-    lab2 = res.get("labels") or {}
-    after, raw_after = str(lab2.get("after") or lab2.get("before") or ""), str(lab2.get("raw_after") or lab2.get("raw_before") or "")
-    changed = after == target or (target_raw and raw_after == target_raw)
-    other = (res.get("changed_since_last") or res.get("changed") or {}).get("columns") or []
-    rec = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "row": row, "col": col, "how": args.how, "back": bool(args.back),
-           "before": before, "raw_before": raw_before, "to": target, "after": after, "raw_after": raw_after, "ok": bool(changed),
-           "editable": first.get("editable"), "editor": first.get("editor"), "state": [first.get("state_before"), res.get("state_after")],
-           "other_changed": other, "blocked": res.get("blocked") or []}
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    print(f"칸: {row}번째 줄 · '{first.get('col')}' (표 줄 {first.get('rows')}개) · 고칠 수 있는 칸: {'예' if first.get('editable') else '아니오'}"
-          + (f" · 편집기 {first.get('editor')}" if first.get("editor") else ""))
-    if options:
-        print("고를 수 있는 값: " + " · ".join(options))
-    print(f"{'되돌리기' if args.back else '바꾸기'} 전: {before}" + (f" (저장 값 {raw_before})" if raw_before and raw_before != before else ""))
-    print(f"바꾼 길: {typed} → '{target}'")
-    print(f"바꾼 뒤: {after}" + (f" (저장 값 {raw_after})" if raw_after and raw_after != after else "")
-          + ("  ✓ 바뀌었습니다" if changed else "  ✗ 바뀌지 않았습니다"))
-    print(f"줄 상태: {first.get('state_before')} → {res.get('state_after')}")
+    print(f"{'되돌리기' if res.get('back') else '바꾸기'} 전: {res.get('before')}")
+    print(f"바꾼 길: {res.get('typed')} → '{res.get('to')}'")
+    print(f"바꾼 뒤: {res.get('after')}" + ("  ✓ 바뀌었습니다" if res.get("changed") else "  ✗ 바뀌지 않았습니다"))
+    print(f"줄 상태: {res.get('state_before')} → {res.get('state')}")
+    other = (res.get("other_changed") or {}).get("columns") or []
     print("다른 칸: " + (f"함께 바뀐 칸 {len(other)}개 — {' · '.join(map(str, other))}" if other
                         else f"바뀐 칸 없음(확인한 칸 {res.get('fields_checked', 0)}개)"))
     if res.get("blocked"):
         print(f"⚠ 저장 · 전송을 누르려다 막힌 것: {res['blocked']}")
     print("저장은 누르지 않았습니다. 위하고 화면에서 그 줄의 유형 · 공제 같은 연동 칸이 어떻게 보이는지 눈으로 확인해 주세요."
-          + ("" if args.back else " 되돌리려면: python -m kafa.collect try-type --back"))
-    if args.json:
-        print(json.dumps(rec, ensure_ascii=False, indent=1))
-    return 0 if changed else 1
+          + ("" if res.get("back") else " 되돌리려면: python -m kafa.collect try-type --back"))
+    return 0 if res.get("changed") else 1
 
 
 if __name__ == "__main__":

@@ -454,7 +454,7 @@ def handle(page, req: dict, *, base: Path, names=(), words=None, allow=None, set
             out = _input(pg, req, rows, words, names, vocab)
         elif kind == "grid_try":                                  # 위하고 반영 0단계 시험 — 그림 표 한 칸 읽기 · 바꾸기(kafa/fetch/grid_try.py)
             from kafa.fetch import grid_try
-            out = mask_value(grid_try.safe_labels(grid_try.run(pg, req), grid_try.type_words()), names)
+            out = mask_value(grid_try.pack(grid_try.handle(pg, req, base=base, words_human=words, allow=allow, names=names, vocab=vocab)), names)
         elif kind == "cell":
             out = _cell(pg, req)
             if out.get("ok") and (req.get("value_ref") or req.get("text") or req.get("keys")):
