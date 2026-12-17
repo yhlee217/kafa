@@ -998,14 +998,14 @@ def _results_linked(ctx, sheet_rows) -> tuple[dict, dict]:
 
 def _memo_to_row(ctx, file: str, row: int, line: str, replace: str = "") -> None:
     """전표 검토의 그 건 메모에 조회 결과 한 줄 — 비어 있을 때만(아버님이 쓴 메모는 덮지 않는다).
-    replace: 메모가 이 글로 시작하면(프로그램이 쓴 줄) 새 줄로 바꾼다 — 고쳐 보낸 수임처 답."""
+    replace: 메모가 **이 글 그대로**면(프로그램이 쓴 옛 줄) 새 줄로 바꾼다 — 고쳐 보낸 수임처 답. 덧붙인 글이 있으면 그대로 둔다."""
     if not line or not ctx.lock.acquire(timeout=20):
         return
     try:
         from kafa.screen.server import save_changes, sheet_state
         now = next((r for r in sheet_state(ctx)["rows"] if r.get("file") == file and r.get("row") == row), None)
         cur = str((now or {}).get("memo") or "").strip()
-        if now is None or (cur and not (replace and cur.startswith(replace))):
+        if now is None or (cur and not (replace and cur == replace.strip())):
             return                        # 조회하는 사이에 메모를 쓰셨으면 그대로
         save_changes(ctx, [{"file": file, "row": row, "memo": line}])
     except Exception:  # noqa: BLE001 — 전표 검토가 엑셀에 열려 있으면 메모만 못 적는다
@@ -2661,28 +2661,33 @@ ANSWER_MEMO = "[수임처 답 "        # 프로그램이 메모에 쓴 줄의 �
 
 def _store_answers(ctx, who: str, got: list[dict], source: str) -> dict:
     """받은 답을 쌓고(같은 수임처 · 날짜 · 금액 · 결제수단은 새 답으로) 전표 검토의 같은 건 메모에 적는다.
-    메모가 비었거나 프로그램이 쓴 '[수임처 답 …]' 줄이면 새 답으로 바꾸고, 사람이 쓴 메모는 그대로 둔다(사용성 점검 6차 남은 것)."""
+    메모가 비었거나 **프로그램이 쓴 그 줄 그대로**면 새 답으로 바꾸고, 사람이 쓰거나 덧붙인 메모는 그대로 둔다(사용성 점검 6차 남은 것).
+    화면에서 적은 답은 전표 검토 건(key)을 함께 남긴다 — 같은 날 · 같은 금액 결제가 둘이어도 그 건에 붙게."""
     from datetime import datetime as _dt
 
     from kafa.lookup.ask import answer_line, link_answers
     from kafa.screen.server import sheet_state
     stamp = _dt.now().strftime("%Y-%m-%d %H:%M")
     new = [{**a, "client": who, "file": source, "at": stamp} for a in got]
-    key = lambda a: (a.get("client"), a.get("date"), int(a.get("amount") or 0), a.get("site"))   # noqa: E731
-    before = {key(a): a for a in _load_answers(ctx)}
-    keys = {key(a) for a in new}
-    unchanged, changed = 0, []
+    base = lambda a: (a.get("client"), a.get("date"), int(a.get("amount") or 0), a.get("site"))   # noqa: E731
+
+    def same(old, a):                                 # a 가 old 를 바꾸는가 — 건(key)을 아는 답은 그 건 것 · 건을 모르는 답만
+        return base(old) == base(a) and (old.get("key") or "") in ("", a.get("key") or "") \
+            and (a.get("key") or not old.get("key"))
+    loaded = _load_answers(ctx)
+    unchanged, changed, prev_lines = 0, [], {}
     for a in new:
-        old = before.get(key(a))
+        old = next((o for o in reversed(loaded) if same(o, a)), None)
         if not old:
             continue
+        prev_lines[id(a)] = answer_line(old)
         if (old.get("merchant"), old.get("product")) == (a.get("merchant"), a.get("product")):
             unchanged += 1
         else:
             was = " · ".join(p for p in (old.get("merchant"), old.get("product")) if p)
             now = " · ".join(p for p in (a.get("merchant"), a.get("product")) if p)
             changed.append(f"{str(a.get('date'))[5:]} {int(a.get('amount') or 0):,}원: {was} → {now}")
-    kept = [a for a in before.values() if key(a) not in keys]
+    kept = [o for o in loaded if not any(same(o, a) for a in new)]     # 목록 그대로 — 같은 날 · 금액 답 둘도 지우지 않는다
     p = _paths(ctx).internal / ANSWERS_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps({"answers": kept + new}, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -2694,11 +2699,12 @@ def _store_answers(ctx, who: str, got: list[dict], source: str) -> dict:
         line, cur = answer_line(a), memo.get(k, "")
         if cur == line:
             continue
-        if cur and not cur.startswith(ANSWER_MEMO):
-            kept_memo += 1                         # 사람이 쓴 메모 — 오른쪽 '수임처 답'에만
+        old_line = prev_lines.get(id(a), "")
+        if cur and cur != old_line:
+            kept_memo += 1                         # 사람이 쓰거나 덧붙인 메모 — 오른쪽 '수임처 답'에만
             continue
         file, _, row = k.rpartition("#")
-        _memo_to_row(ctx, file, int(row), line, replace=ANSWER_MEMO)
+        _memo_to_row(ctx, file, int(row), line, replace=cur)
         written += 1
     return {"ok": True, "client": who, "filled": len(new), "attached": len(hit), "memo": written,
             "memo_kept": kept_memo, "unmatched": len(new) - len(hit), "unchanged": unchanged, "changed": changed}
@@ -2757,7 +2763,8 @@ def pg_answer_add(ctx, client: str, items: list) -> dict:
         merchant = str((it or {}).get("merchant") or "").strip()[:60]
         product = str((it or {}).get("product") or "").strip()[:60]
         if r and (merchant or product):
-            got.append({"date": r["date"], "amount": r["amount"], "site": r["site"], "merchant": merchant, "product": product})
+            got.append({"date": r["date"], "amount": r["amount"], "site": r["site"], "merchant": merchant, "product": product,
+                        "key": r["key"]})
     if not got:
         raise ActionError("적은 답이 없습니다 — 산 곳이나 산 것을 한 칸 이상 적어 주세요.")
     return _store_answers(ctx, client, got, "직접 적음")

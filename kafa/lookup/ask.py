@@ -189,9 +189,11 @@ def _sheet_rows(path: Path) -> list[list]:
 
 _DATE_PATS = (re.compile(r"(?<!\d)(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*일?"),
               re.compile(r"(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*일"),
-              re.compile(r"(?<![\d,])(\d{1,2})\s*[-./]\s*(\d{1,2})(?![\d,])"))
+              re.compile(r"(?<![\d,.:])(\d{1,2})[-./](\d{1,2})(?![\d:]|[.,]\d)"))   # 11/25 · 11.25 — 붙여 쓴 것만(목록 번호 '1. 11/25' 를 날짜로 읽지 않게)
+_LEAD = re.compile(r"^(?:\d{1,2}[.)]\s+|\[[^\]]*\]\s*|\([^)]*\)\s*)+")      # 목록 번호 · 카톡 [이름] [오후 2:30]
+_DROP = re.compile(r"^(?:환불|취소|결제|구매|주문)\s*(?:[-:：]\s*|\s+)")
 _AMOUNT = re.compile(r"(?<![\d,])(\d{1,3}(?:,\d{3})+|\d{3,})(?![\d,])\s*원?")
-_SEP = re.compile(r"\s*[,·/|]\s*|\s+-\s+")
+_SEP = re.compile(r"\s*[,·|]\s*|\s+[-/]\s+")          # 빗금은 띄어 쓴 것만('3/4인치'는 나누지 않는다)
 
 
 def parse_reply(text: str, items: list[dict]) -> tuple[list[dict], list[str]]:
@@ -206,7 +208,7 @@ def parse_reply(text: str, items: list[dict]) -> tuple[list[dict], list[str]]:
         if not line:
             continue
         md = None
-        rest = line
+        rest = _LEAD.sub("", line)
         for pat in _DATE_PATS:
             m = pat.search(rest)
             if m:
@@ -226,8 +228,10 @@ def parse_reply(text: str, items: list[dict]) -> tuple[list[dict], list[str]]:
         if len(cands) != 1:
             miss.append(line)
             continue
-        rest = re.sub(r"^[\s:：—–\-=>→]+|[\s.。]+$", "", rest.strip())
+        rest = re.sub(r"\s+", " ", rest).strip()
+        rest = re.sub(r"^[\s,·/|:：—–\-=>→]+|[\s.。]+$", "", rest)
         rest = re.sub(r"^(?:은|는|이|가)\s+", "", rest)
+        rest = _DROP.sub("", rest)
         parts = [p.strip(" :：—–-") for p in _SEP.split(rest, maxsplit=1) if p.strip(" :：—–-")]
         if not parts:
             miss.append(line)
@@ -252,10 +256,13 @@ def link_answers(sheet_rows: list[dict], answers: list[dict], *, config_dir: str
                display_name(site.get("창구", ""), config_dir=config_dir))
         by.setdefault(key, []).append(row)
     out: dict[str, dict] = {}
-    for a in answers:
+    for a in answers:                     # 뒤의(새) 답이 앞의 답을 이긴다 — 쌓인 순서가 받은 순서
         cands = by.get((a.get("client", ""), a.get("date", ""), int(a.get("amount") or 0),
                         display_name(a.get("site", ""), config_dir=config_dir)), [])
-        if len(cands) == 1 and cands[0]["key"] not in out:
+        mine = [c for c in cands if a.get("key") and c["key"] == a["key"]]   # 화면에서 그 건에 적은 답
+        if mine:
+            out[mine[0]["key"]] = a
+        elif len(cands) == 1 and not a.get("key"):
             out[cands[0]["key"]] = a
     return out
 

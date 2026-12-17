@@ -237,3 +237,36 @@ def test_request_saved_again_as_old_excel_is_read(tmp_path):
     wb.save(str(out))
     r = a.pg_answers_import(ctx, "자료요청_고객A_20261212.xls", base64.b64encode(out.read_bytes()).decode())
     assert (r["client"], r["filled"], r["attached"]) == ("고객A", 1, 1)
+
+
+def test_reply_parsing_skips_numbering_names_and_leading_words():
+    from kafa.lookup.ask import parse_reply
+    items = [{"date": "2026-11-25", "amount": 55000}, {"date": "2026-01-11", "amount": 55000},
+             {"date": "2026-11-26", "amount": -33000}, {"date": "2026-11-27", "amount": 12000}]
+    got, miss = parse_reply("1. 11/25 55,000원 다이소, 사무용품\n[홍길동] [오후 2:30] 11월 26일 33,000원 환불 - 쿠팡\n"
+                            "11/27, 12,000원, 3/4인치 볼트", items)
+    assert [(g["date"], g["merchant"], g["product"]) for g in got] == [
+        ("2026-11-25", "다이소", "사무용품"), ("2026-11-26", "쿠팡", ""), ("2026-11-27", "3/4인치 볼트", "")] and not miss
+
+
+def test_two_same_payments_each_get_their_own_answer_and_added_memo_text_is_kept(tmp_path):
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [
+        _todo(vendor="쿠팡(주)", bizno="333-33-33335", 업태="도소매", 종목="전자상거래", 일자="03-07", 합계=9900),
+        _todo(vendor="쿠팡(주)", bizno="333-33-33335", 업태="도소매", 종목="전자상거래", 일자="03-07", 합계=9900)])
+    prepare(b)
+    ctx = Ctx(base=b)
+    one, two = a._app_order_rows(ctx, "고객A")
+    r = a.pg_answer_add(ctx, "고객A", [{"key": one["key"], "merchant": "합성상점", "product": "볼펜"},
+                                     {"key": two["key"], "merchant": "합성문구", "product": "공책"}])
+    assert (r["attached"], r["memo"], r["unmatched"]) == (2, 2, 0)               # 같은 날 · 같은 금액이어도 그 건에
+    rows = {x["key"]: x for x in a.pg_answer_rows(ctx, "고객A")["rows"]}
+    assert (rows[one["key"]]["merchant"], rows[two["key"]]["merchant"]) == ("합성상점", "합성문구")
+    memo = {x["key"]: x for x in sheet_state(ctx)["rows"]}
+    assert save_changes(ctx, [{"file": memo[one["key"]]["file"], "row": memo[one["key"]]["row"],
+                               "memo": "[수임처 답 쿠팡] 합성상점 · 볼펜 — 소모품비로"}])["ok"]   # 프로그램 줄 뒤에 덧붙임
+    r = a.pg_answer_add(ctx, "고객A", [{"key": one["key"], "merchant": "합성마트", "product": "볼펜"}])
+    assert (r["memo"], r["memo_kept"]) == (0, 1)
+    assert next(x for x in sheet_state(ctx)["rows"] if x["key"] == one["key"])["memo"] == "[수임처 답 쿠팡] 합성상점 · 볼펜 — 소모품비로"
+    assert len(json_answers(b)) == 2
