@@ -1775,8 +1775,9 @@ function assistantPanel(a) {
   // 파일 넣기 1단계(2026-12-17 사용자) — 무엇인지 이 PC 에서 알아보고(AI 없음) 넣을 곳을 카드로 제안한다. 넣기는 기존 기능 그대로.
   // 사진 · 스캔은 예전처럼 글자로 읽어 질문에 붙일 수 있고(AI 가 될 때), 개인카드 넣기도 함께 제안한다
   // 칸이 다시 만들어져도(홈 다시 그림 · 연결 확인) 늦게 온 결과는 지금 보이는 칸에 그린다(검토 후속)
-  S.asstRedraw = () => { if (box.isConnected) drawLog(); };
-  const redraw = () => (S.asstRedraw || (() => {}))();
+  // 홈이 다시 그려질 때 만들었다가 버린 칸(오래된 화면 막기)도 있으니, 화면에 붙어 있는 칸만 다시 그린다
+  S.asstPanels = (S.asstPanels || []).filter((x) => x.box.isConnected).concat([{ box, draw: () => drawLog() }]).slice(-6);
+  const redraw = () => (S.asstPanels || []).forEach((x) => { if (x.box.isConnected) x.draw(); });
   const pickFile = el("input", { type: "file", accept: ".xlsx,.xls,.csv,.pdf,.json,image/*", style: "display:none", onchange: async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
     const it = { f, r: null, at: a.turns.length, wait: true };
@@ -1894,9 +1895,15 @@ function assistantPanel(a) {
           if (t.client && !client) { banner("bad", "넣을 수임처를 골라 주세요."); sel.focus(); return; }
           if (it.busy) return;
           it.busy = true; redraw();                       // 넣는 동안은 다시 그려도 단추가 막혀 있다(두 번 넣지 않게)
-          try { const said = await runFileTarget(t, it.f, client, r); if (said) { it.done = said; } }
-          catch (x) { banner("bad", x.message); }
+          try {
+            const said = await runFileTarget(t, it.f, client, r);
+            if (said) { it.done = said; it.next = { target: t.id, client: client || r.client_hint || "", period: filePeriod(r), wait: true }; }
+          } catch (x) { banner("bad", x.message); }
           it.busy = false; redraw();
+          if (it.next && it.next.wait) {
+            await loadNext(it.next, redraw);
+            if (S.route === "home" && ["upload", "personal_card", "survey", "basics"].includes(t.id)) quietly(viewHome);   // 보드의 건수도 새로
+          }
         } }));
       const no = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "안 함", disabled: !!it.busy, onclick: () => { it.done = "넣지 않았습니다."; redraw(); } });
       kids.push(el("div", { class: "prop" },
@@ -1906,6 +1913,7 @@ function assistantPanel(a) {
         el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, ...btns, ocr, no),
         it.busy ? el("div", { class: "note", style: "font-size:.82em", text: "넣는 중…" }) : null));
     } else if (it.done) kids.push(el("span", { class: "ok", style: "color:var(--ok);font-weight:600;font-size:.9em", text: "✓ " + it.done }));
+    if (it.next) kids.push(nextBlock(it.next));
     kids.push(el("div", { class: "note", style: "font-size:.78em;color:var(--ok)", text: "이 PC 에서만 알아봤습니다 — 파일은 AI 에게 보내지 않았습니다" }));
     return [me, el("div", { class: "ai" }, ...kids)];
   }
@@ -1954,6 +1962,54 @@ function assistantPanel(a) {
         onclick: (e) => loginClaude(e.currentTarget) }) : null,
       null));
   return box;
+}
+// 파일 넣기 2단계(2026-12-17) — 넣은 뒤 다음 할 일. 그 수임처 · 그 달의 진행표(홈 보드와 같은 판단 boardCol)로 정하고 AI 는 쓰지 않는다
+function filePeriod(r) {
+  const ms = Object.keys((r && r.months) || {});
+  if (ms.length === 1) return ms[0];
+  const want = S.progPeriod || (S.prog && S.prog.period) || "";
+  return want && ms.includes(want) ? want : want || "";
+}
+async function loadNext(n, redraw) {
+  try {
+    const d = await api("/api/progress?period=" + encodeURIComponent(n.period || ""), undefined, { bg: true });
+    n.d = d; n.period = d.period; n.c = d.clients.find((x) => x.client === n.client) || null;
+  } catch (e) { n.err = e.message; }
+  n.wait = false; redraw();
+}
+function nextSteps(n) {
+  // [[설명, [단추 이름, 누르면, 주 단추]] …] — 넣은 곳마다
+  const c = n.c, who = n.client, d = n.d || {};
+  const work = ["수임처 화면", () => openWork(who), false];
+  if (n.target === "upload" || n.target === "personal_card") {
+    if (!c) return [[`${who || "그 수임처"}를 ${ym(n.period)} 진행표에서 찾지 못했습니다.`, who ? work : null]];
+    const col = boardCol(c);
+    if (col === "prep") return [[`자료 받음 — '처리하기'를 누르면 계정을 채운 전표 검토를 만듭니다.`, ["처리하기", (e) => doPrepare(e.currentTarget, who), true]], ["", work]];
+    if (col === "review") return [[`전표 검토 — ${[c.sheet_pick ? `계정 없음 ${c.sheet_pick}건` : "", c.problems ? `고칠 곳 ${c.problems}건` : ""].filter(Boolean).join(" · ")}`,
+      ["검토 계속", () => openReview(who, c.problems > 0), true]], ["", work]];
+    if (col === "ready" && c.stage === "review") return [["전표 검토가 다 찼습니다 — 업로드본을 만드세요.", ["업로드본 만들기", (e) => finishFrom(who, e.currentTarget), true]], ["", work]];
+    if (col === "ready" && c.stage === "upload") return [["업로드본이 있습니다 — 위하고에 올린 뒤 표시하세요(올리기는 직접).", ["위하고에 올렸어요", () => markDialog(d.period, [c]), true]], ["", work]];
+    if (col === "done") return [[`${ym(d.period)}은 끝으로 표시돼 있습니다 — 새로 넣은 자료는 다음 처리 때 들어갑니다.`, work]];
+    return [[c.label || "", work]];
+  }
+  if (n.target === "pg_answers") return [["답을 붙인 건을 전표 검토에서 확정하세요.", who ? ["전표 검토 열기", () => openReview(who, false), true] : ["전표 검토 열기", () => go("dapji"), true]],
+    ["아직 답이 없는 건은 다시 물을 수 있습니다.", ["확인 요청 보기", () => { S.pgTab = "ask"; go("pg"); }, false]]];
+  if (n.target === "pg_file") return [["대행사 조회 화면에서 '조회 시작'을 누르세요 — 끝나면 결과 엑셀이 '5_대행사조회'에 생깁니다.", ["대행사 조회 열기", () => { S.pgTab = "file"; go("pg"); }, true]]];
+  if (n.target === "basics") return [["수임처 상세에서 가져온 거래처 · 카드 · 기본 정보를 확인하세요.", ["수임처 상세", () => openClient(who), true]]];
+  if (n.target === "survey") return [["수임처 목록에서 개인/법인 · 직원 유무가 맞는지 보세요.", ["수임처 목록", () => go("clients"), true]]];
+  if (n.target === "compare_after") return [["대조표에서 노란 줄(kafa 와 다른 줄)을 확인하세요.", ["대조표 열기", () => openCompare(who, n.period), true]]];
+  return [];
+}
+function nextBlock(n) {
+  if (n.wait) return el("div", { class: "note", style: "font-size:.85em", text: "다음 할 일을 보는 중…" });
+  if (n.err) return el("div", { class: "note", style: "font-size:.85em", text: "다음 할 일을 불러오지 못했습니다 — " + n.err });
+  const steps = nextSteps(n).filter(([t, b]) => t || b);
+  if (!steps.length) return null;
+  const where = [n.client, n.period ? ym(n.period) : ""].filter(Boolean).join(" · ");
+  return el("div", { class: "prop", style: "gap:4px" }, el("strong", { text: "다음 할 일" + (where ? ` (${where})` : "") }),
+    ...steps.map(([t, b]) => el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" },
+      t ? el("span", { style: "font-size:.88em;flex:1 1 160px", text: t }) : null,
+      b ? el("button", { class: "btn btn-sm " + (b[2] ? "btn-pri" : "btn-sec"), type: "button", text: b[0], onclick: b[1] }) : null)));
 }
 async function runFileTarget(t, f, client, r) {
   // 업무 비서 파일 카드의 '넣을 곳' — 그 화면에서 누른 것과 같은 기존 넣기 기능(같은 검사 · 같은 창). 넣었으면 대화 칸에 남길 한 줄

@@ -2465,13 +2465,17 @@ def test_assistant_file_card_puts_a_wehago_file_where_it_belongs(screen, tmp_pat
     log.get_by_role("button", name="자료 넣기").click()
     expect(log).to_contain_text("가나상사에 파일 1개를 넣었습니다", timeout=8000)
     assert (screen.base / "1_받은자료" / "가나상사" / f.name).exists()
+    nxt = log.locator(".prop", has_text="다음 할 일")                            # 2단계 — 진행표로 정한 다음 할 일(AI 없음)
+    expect(nxt).to_contain_text(f"가나상사 · {now[:4]}년 {int(now[5:])}월분")
+    expect(nxt).to_contain_text("'처리하기'를 누르면")
     assert not called                                                           # AI 는 부르지 않았다
-    unk = tmp_path / "아무표.xlsx"
-    _xlsx(unk, [])
     import openpyxl
+    unk = tmp_path / "아무표.xlsx"
     wb = openpyxl.Workbook()
     wb.active.append(["이름", "메모"])
     wb.save(unk)
     panel.locator("input[type=file]").set_input_files(str(unk))
     expect(log).to_contain_text("알아보지 못한 파일")
+    nxt.get_by_role("button", name="처리하기").click()                        # 다음 할 일 단추 — 그 일을 바로 한다
+    expect(p).to_have_url(re.compile(r"#(dapji|work)"), timeout=20000)
     assert not screen.errors, screen.errors
