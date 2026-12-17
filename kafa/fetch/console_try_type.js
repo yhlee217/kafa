@@ -63,8 +63,10 @@
     let eo = {};
     try { eo = (g.getEditOptions ? g.getEditOptions() : g.editOptions) || {}; } catch (e) {}
     const editable = !(eo.editable === false || eo.readOnly === true || c.editable === false || c.readOnly === true || ed.readOnly === true);
-    const typeCol = opts.length > 0 && opts.every((o) => !String(o).trim() || word(o));
     const raw = () => { const v = dp.getValue(dr, field); return v == null ? '' : String(v); };
+    // 유형 칸인지 — 고를 수 있는 값 목록이 있으면 그것이 모두 유형 낱말일 때. 목록이 없는 칸(번호를 치거나 코드도움 창으로 고르는 칸)은
+    // 칸 이름이 COL 이고 지금 값이 유형 낱말(또는 그 번호)일 때(2026-12-17 실화면: 위하고 신용카드 유형 칸은 목록이 없었다)
+    const typeCol = opts.length > 0 ? opts.every((o) => !String(o).trim() || word(o)) : !!word(raw());
     const isNull = () => dp.getValue(dr, field) == null;
     const shown = (r) => { const k = values.indexOf(r); return k >= 0 && labels[k] ? labels[k] : r; };
     const fp = (v) => { let h = 5381; const s = String(v == null ? '' : v); for (let k = 0; k < s.length; k++) h = ((h << 5) + h + s.charCodeAt(k)) | 0; return h >>> 0; };
@@ -74,8 +76,11 @@
       for (const f of fs) if (f !== field) { try { o[f] = fp(dp.getValue(dr, f)); } catch (e) {} }
       return JSON.stringify(o); };
     const state = () => { try { return dp.getRowState ? String(dp.getRowState(dr)) : '?'; } catch (e) { return '?'; } };
+    // 칸 설정의 이름표만(값은 빼고) — 0단계에서 이 칸이 어떤 편집기 · 코드도움인지 알아보려고
+    const keys = (o) => { try { return Object.keys(o || {}).filter((k) => typeof o[k] !== 'function').slice(0, 30); } catch (e) { return []; } };
     return {g, w, c, dp, i, dr, field, values, labels, opts, editable, typeCol, raw, isNull, shown, print, state, col: label(c) || field,
-            editor: String(ed.type || ed.editorType || (c.lookupDisplay ? 'lookup' : '') || '')};
+            editor: String(ed.type || ed.editorType || (c.lookupDisplay ? 'lookup' : '') || ''), colKeys: keys(c), edKeys: keys(ed),
+            button: String(c.button || ''), noList: opts.length === 0};
   }
 
   const show = (x, r) => (word(x.shown(r)) || (r === '' ? '(빈칸)' : '(유형 낱말 아님)'));
@@ -85,7 +90,11 @@
     if (x.error) { say('✗', x.error, x.heads ? '— 이 표의 칸: ' + x.heads.join(' · ') : ''); return; }
     say(`${ROW}번째 줄 '${x.col}' · 지금 ${show(x, x.raw())} · 고칠 수 있는 칸: ${x.editable ? '예' : '아니오'}` + (x.editor ? ` · 편집기 ${x.editor}` : '')
         + ` · 줄 상태 ${x.state()}`);
-    say('고를 수 있는 값: ' + (x.typeCol ? x.opts.map((o) => word(o) || '(?)').join(' · ') : '(유형 칸으로 보이지 않음)'));
+    const r = x.raw();
+    say('저장 값 모양: ' + (r === '' ? '빈칸' : /^\d+$/.test(r) ? `번호(${word(r) ? r : '#'})` : word(r) ? `글자(${r})` : '그 밖'));
+    say('고를 수 있는 값: ' + (x.noList ? '(목록 없음 — 번호를 치거나 코드도움으로 고르는 칸으로 보임)'
+        : x.typeCol ? x.opts.map((o) => word(o) || '(?)').join(' · ') : '(유형 칸으로 보이지 않음)'));
+    say('칸 설정: ' + x.colKeys.join(',') + (x.edKeys.length ? ' | 편집기 설정: ' + x.edKeys.join(',') : '') + (x.button ? ' | 단추: ' + x.button : ''));
   };
 
   // 편집 칸에 값 넣고 확정(사람이 고르는 길에 가장 가깝게 — 위하고의 연동 처리가 돌 수 있다) · 'api' 면 표 기능으로 값 바로 넣기
@@ -115,10 +124,11 @@
     if (!x.typeCol) { say(`✗ '${x.col}' 칸은 유형 칸으로 보이지 않아 바꾸지 않았습니다`); return; }
     if (!x.editable) { say('✗ 그 칸은 고칠 수 없는 칸(읽기 전용)이라 바꾸지 않았습니다'); return; }
     const before = x.raw(), beforeNull = x.isNull(), bw = word(x.shown(before));
-    const optWords = x.opts.map(word);
+    const optWords = x.noList ? Object.keys(CODE) : x.opts.map(word);
     let to = SWAP[bw] && optWords.includes(SWAP[bw]) ? SWAP[bw] : optWords.find((o) => o && o !== bw) || '';
     if (!to) { say('✗ 바꿔 볼 유형을 정하지 못했습니다'); return; }
-    const toRaw = x.values.length ? x.values[optWords.indexOf(to)] : to;
+    // 넣을 저장 값 — 목록이 있으면 그 값, 없으면 지금 저장 값 모양대로(번호면 번호, 글자면 글자)
+    const toRaw = x.values.length ? x.values[optWords.indexOf(to)] : (/^\d+$/.test(before) ? CODE[to] : to);
     const rowPrint = x.print();
     const tries = how === 'api' ? [[toRaw, 'api']] : [...new Set([CODE[to], toRaw, to])].filter(Boolean).map((t) => [t, 'edit']);
     let used = '', err = '';
@@ -150,7 +160,13 @@
     let err = '';
     try {
       if (t.how === 'api' || t.beforeNull) put(x, t.before, 'api', t.beforeNull);
-      else put(x, t.before, 'edit', false);
+      else {
+        // 편집 칸에는 원래 값의 번호 먼저, 안 되면 원래 저장 값 그대로(목록 없는 칸은 번호를 받는 경우가 많다)
+        for (const text of [...new Set([CODE[word(x.shown(t.before))], t.before])].filter((v) => v != null)) {
+          put(x, text, 'edit', false);
+          if (x.raw() === t.before) break;
+        }
+      }
     } catch (e) { err = String(e.message || e); }
     const ok = x.raw() === t.before && x.isNull() === t.beforeNull;
     if (ok) window.__kafaTry = null;

@@ -211,3 +211,21 @@ def test_console_script_refuses_like_the_tool(page):
     page.evaluate("vals.reverse()")                                    # 다시 조회 · 정렬
     page.evaluate("kafaUndo()")
     assert "다릅니다" in "\n".join(logs) and page.evaluate("vals[0].VT") == "3"
+
+
+def test_console_script_handles_a_type_column_without_a_list(page):
+    """위하고 실화면(2026-12-17) — 유형 칸에 고를 수 있는 값 목록이 없다(번호를 치거나 코드도움으로 고르는 칸). 지금 값이 유형 낱말이면 유형 칸."""
+    html = card().replace("values: CODES, labels: LABELS,", "").replace("VT: '57'", "VT: '카과'").replace("VT: \"57\"", "VT: \"카과\"")
+    logs = _console(page, html)
+    page.evaluate("""gv.commit = function () { const v = document.getElementById('GRID_TOP_line').value.trim();
+      const m = {'57': '카과', '3': '일반', '58': '카면'}; if (this.cur && (m[v] || Object.values(m).includes(v))) vals[this.cur.itemIndex].VT = m[v] || v; }""")
+    page.evaluate("kafaRead()")
+    text = "\n".join(logs)
+    assert "저장 값 모양: 글자(카과)" in text and "목록 없음" in text and "칸 설정:" in text and "가상상사" not in text
+    page.evaluate("kafaTry()")
+    assert page.evaluate("vals[0].VT") == "일반" and "✓ 바뀌었습니다" in "\n".join(logs)
+    page.evaluate("kafaUndo()")
+    assert page.evaluate("vals[0].VT") == "카과" and "✓ 원래 값으로" in "\n".join(logs)
+    page.evaluate("vals[0].VT = '가상값'")                              # 지금 값이 유형 낱말이 아니면 유형 칸으로 보지 않는다
+    page.evaluate("kafaTry()")
+    assert page.evaluate("vals[0].VT") == "가상값" and "유형 칸으로 보이지 않아" in "\n".join(logs)
