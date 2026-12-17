@@ -81,12 +81,12 @@ def login(ctx) -> dict:
     return {"ok": True}
 
 
-def ask(ctx, text: str, attach: str = "") -> dict:
+def ask(ctx, text: str, attach: str = "", attach_kind: str = "photo") -> dict:
     from kafa import assistant
     conv = _conv(ctx)
     if conv.lock.locked():
         raise assistant.AssistantError("앞 질문에 답하는 중입니다 — 끝난 뒤 물어 주세요.")
-    return assistant.ask(ctx, conv, text, attach=attach)
+    return assistant.ask(ctx, conv, text, attach=attach, attach_kind=attach_kind)
 
 
 PHOTO_EXT = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".pdf"}
@@ -149,6 +149,91 @@ def file(ctx, filename: str, data_b64: str) -> dict:
         path.write_bytes(raw)
         got = file_kinds.detect(path, clients=clients, config_dir=ctx.config_dir)
     return {"ok": True, "file": name, **got, "clients": clients}
+
+
+# ── 파일 넣기 3단계 — 모르는 표의 가린 요약 · 양식 바꾸기(kafa/screen/file_ai.py) ──
+
+TABLE_EXT = {".xlsx", ".xls", ".csv"}
+
+
+def _table_file(filename: str, data_b64: str, d):
+    """화면이 보낸 표 파일 → 임시 폴더의 파일(이름은 원래대로 — 이 PC 안에서만)."""
+    import base64
+    from pathlib import Path
+
+    from kafa import assistant
+    name = Path(str(filename or "").replace("\\", "/")).name
+    if Path(name).suffix.lower() not in TABLE_EXT:
+        raise assistant.AssistantError("엑셀(.xlsx · .xls) · CSV 표만 요약 · 양식 바꾸기를 할 수 있습니다.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise assistant.AssistantError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    if not raw or len(raw) > FILE_MAX_BYTES:
+        raise assistant.AssistantError("빈 파일이거나 너무 큽니다(40MB 넘음).")
+    path = Path(d) / name
+    path.write_bytes(raw)
+    return path
+
+
+def file_summary(ctx, filename: str, data_b64: str, samples: bool = True) -> dict:
+    """표 → 가린 요약(보낼 글 — 화면이 먼저 보인다) · 칸 이름(이 PC 화면용) · AI 없이 짐작한 대응 · 기억한 대응."""
+    import tempfile
+
+    from kafa import assistant
+    from kafa.screen import file_ai
+    names = assistant.Names(assistant._clients(ctx), assistant._vendors(ctx))
+    with tempfile.TemporaryDirectory(prefix="kafa-asst-") as d:
+        path = _table_file(filename, data_b64, d)
+        try:
+            got = file_ai.summary(path, names=names, config_dir=ctx.config_dir, samples=bool(samples))
+        except file_ai.FileAIError as e:
+            raise assistant.AssistantError(str(e)) from e
+        except Exception as e:  # noqa: BLE001 — 깨진 엑셀 등
+            raise assistant.AssistantError(f"표를 읽지 못했습니다({type(e).__name__}).") from e
+    got["remembered"] = file_ai.remembered(_internal(ctx), got["sig"])
+    got["shapes"] = [{"kind": x["kind"], "values": x["values"]} for x in got["shapes"]]
+    return {"ok": True, **got}
+
+
+def file_map(ctx, text: str, target: str, request: str, width: int, labels: dict | None = None) -> dict:
+    """양식 바꾸기의 칸 대응을 AI 에게 — 보내는 것은 화면이 보인(담당자가 고칠 수 있는) 가린 요약뿐. 답은 정해진 칸만 남겨 돌려준다."""
+    from kafa import assistant
+    from kafa.screen import file_ai
+    conv = _conv(ctx)
+    if conv.lock.locked():
+        raise assistant.AssistantError("앞 질문에 답하는 중입니다 — 끝난 뒤 물어 주세요.")
+    raw = assistant.map_columns(ctx, conv, text, target, request)
+    try:
+        return {"ok": True, "mapping": file_ai.unlabel(file_ai.validate(raw, int(width or 0)), labels or {})}
+    except file_ai.FileAIError as e:
+        raise assistant.AssistantError(f"AI 가 정한 대응이 모자랍니다({e}) — 직접 골라 주세요.") from e
+
+
+def file_convert(ctx, filename: str, data_b64: str, mapping: dict, remember: bool = True) -> dict:
+    """대응표를 원본 전체에 적용 → 새 엑셀(_내부/업무비서/파일/). 결과 요약과 파일(화면이 내려받기 · 개인카드 넣기 · 대행사 조회에 쓴다)."""
+    import base64
+    import tempfile
+
+    from kafa import assistant
+    from kafa.screen import file_ai
+    out_dir = _internal(ctx) / "업무비서" / "파일"
+    with tempfile.TemporaryDirectory(prefix="kafa-asst-") as d:
+        path = _table_file(filename, data_b64, d)
+        try:
+            got = file_ai.convert(path, mapping or {}, out_dir, config_dir=ctx.config_dir)
+            sig = got.pop("sig")                       # 요약과 같은 머리줄 계산(검토 후속)
+        except file_ai.FileAIError as e:
+            raise assistant.AssistantError(str(e)) from e
+    if remember:
+        file_ai.remember(_internal(ctx), sig, got["mapping"])
+    dest = got.pop("file")
+    return {"ok": True, **got, "name": dest.name, "data": base64.b64encode(dest.read_bytes()).decode(), "sig": sig}
+
+
+def file_forget(ctx, sig: str = "") -> dict:
+    from kafa.screen import file_ai
+    return {"ok": True, "removed": file_ai.forget(_internal(ctx), str(sig or "") or None)}
 
 
 def confirm(ctx, pid: str, ok: bool) -> dict:
