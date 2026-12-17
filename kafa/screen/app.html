@@ -888,30 +888,76 @@ const SPLIT_STATE = {
   filed: ["b-bad", "신고 기간 지남 — 넣지 않음"], later: ["b-mute", "아직 차례 아님"],
 };
 function monthSplitDialog(client, sp) {
-  // 여러 달이 든 파일 — 달마다 건수 · 상태를 보이고 고른 달만 넣는다. 기본은 처리할 달만, 신고 기간이 지난 달은 고를 수 없다
+  // 여러 달이 든 파일 — 달마다 건수 · 상태를 보이고 고른 달만 넣는다. 기본은 처리할 달만, 신고 기간이 지난 달은 고를 수 없다.
+  // sp.existing 이면 이미 넣은 파일 나누기 — 그 달 전표 검토 건수(고친 · 확정한 것)도 보이고, 고르지 않은 달은 빠진다고 알린다
   return new Promise((done) => {
+    const ex = !!sp.existing;
+    const mine = {};                                     // 이 PC 에서 '확정'만 누른 건도 고친 것으로 센다
+    const saved = store.get(REVIEWED_KEY, {}) || {};       // 전표 검토 화면 밖에서는 S.reviewed 가 비어 있을 수 있다 — 저장한 표시로
+    for (const [k, m] of Object.entries(sp.keys || {})) if ((S.reviewed && S.reviewed.has(k)) || k in saved) mine[m] = (mine[m] || 0) + 1;
     const rows = sp.months.map((m) => {
       const box = el("input", { type: "checkbox", checked: m.state === "now", disabled: m.state === "filed", "aria-label": `${ym(m.month)} 넣기` });
-      return { m, box };
+      return { m, box, touched: Math.max(m.sheet_edited || 0, mine[m.month] || 0) };
     });
-    const v = veil(el("h2", { text: `달별로 나눠 넣기 — ${client}` }),
-      el("p", { text: `'${sp.file}'에 여러 달 거래가 들어 있습니다. 카드 매입은 거래한 날짜의 달로 처리합니다 — 넣을 달만 고르세요.` }),
+    const head = ["넣기", "달", "건수", "상태"].concat(ex ? ["전표 검토"] : []);
+    const lost = el("p", { class: "warnbox", style: "margin:0;display:none" });
+    const showLost = () => {
+      if (!ex) return;
+      const out = rows.filter((x) => !x.box.checked && (x.m.sheet_rows || 0) > 0);
+      const n = out.reduce((a, x) => a + x.m.sheet_rows, 0), t = out.reduce((a, x) => a + x.touched, 0);
+      lost.style.display = n ? "" : "none";
+      lost.textContent = n ? `고르지 않은 달(${out.map((x) => ym(x.m.month)).join(" · ")})의 전표 검토 ${n}건${t ? `(고치거나 확정한 ${t}건 포함)` : ""}은 빠집니다. 원본 파일은 휴지통에서 되살릴 수 있지만 고친 칸은 돌아오지 않습니다.` : "";
+    };
+    rows.forEach((x) => x.box.addEventListener("change", showLost));
+    const v = veil(el("h2", { text: `${ex ? "달별로 나누기" : "달별로 나눠 넣기"} — ${client}` }),
+      el("p", { text: ex ? `'${sp.file}'에 여러 달 거래가 들어 있습니다. 카드 매입은 거래한 날짜의 달로 처리합니다 — 남길 달을 고르면 달마다 따로 파일을 만들고 원본은 휴지통으로 옮깁니다. 이미 처리했으면 고친 계정 · 유형 · 메모는 새 파일로 따라갑니다.`
+        : `'${sp.file}'에 여러 달 거래가 들어 있습니다. 카드 매입은 거래한 날짜의 달로 처리합니다 — 넣을 달만 고르세요.` }),
       el("div", { class: "scroll", style: "max-height:46vh;overflow:auto;border:1px solid var(--line2);border-radius:8px" },
         el("table", { class: "wgrid", style: "width:100%" },
-          el("thead", {}, el("tr", {}, ["넣기", "달", "건수", "상태"].map((h) => el("th", { text: h })))),
-          el("tbody", {}, rows.map(({ m, box }) => el("tr", { style: m.state === "filed" ? "color:var(--fg3)" : "" },
+          el("thead", {}, el("tr", {}, head.map((h) => el("th", { text: h })))),
+          el("tbody", {}, rows.map(({ m, box, touched }) => el("tr", { style: m.state === "filed" ? "color:var(--fg3)" : "" },
             el("td", { class: "c" }, box), el("td", { text: ym(m.month) }), el("td", { class: "r", text: `${m.rows}건` }),
-            el("td", {}, el("span", { class: "badge " + (SPLIT_STATE[m.state] || SPLIT_STATE.open)[0], text: (SPLIT_STATE[m.state] || SPLIT_STATE.open)[1] }))))))),
+            el("td", {}, el("span", { class: "badge " + (SPLIT_STATE[m.state] || SPLIT_STATE.open)[0], text: (SPLIT_STATE[m.state] || SPLIT_STATE.open)[1] })),
+            ex ? el("td", { class: "r", text: m.sheet_rows ? `${m.sheet_rows}건${touched ? `(고침 ${touched})` : ""}` : "—" }) : null))))),
+      lost,
       el("p", { class: "note", text: "이미 업로드본을 만들었거나 넣어 둔 같은 거래는 넣을 때 뺍니다. '이미 위하고에 올림' 달을 다시 넣으면 두 번 들어갈 수 있으니 확인한 뒤에만 고르세요. 신고 기간이 지난 달에 빠진 거래가 있으면 담당자와 따로 확인합니다." }),
       el("div", { class: "row" },
         el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => { v.remove(); done(null); } }),
-        el("button", { class: "btn btn-pri", type: "button", text: "고른 달 넣기", onclick: () => {
+        el("button", { class: "btn btn-pri", type: "button", text: ex ? "고른 달로 나누기" : "고른 달 넣기", onclick: () => {
           const pick = rows.filter((x) => x.box.checked).map((x) => x.m.month);
-          if (!pick.length) { banner("bad", "넣을 달을 하나 이상 골라 주세요."); return; }
+          if (!pick.length) { banner("bad", ex ? "남길 달을 하나 이상 골라 주세요." : "넣을 달을 하나 이상 골라 주세요."); return; }
           v.remove(); done(pick);
         } })));
+    showLost();
     v._close = () => { v.remove(); done(null); };
   });
+}
+async function splitFileAsk(client, filename) {
+  // 이미 넣은 여러 달 파일 나누기(사용자 2026-12-17) — 달을 고르면 달마다 파일, 전표 검토 · 확정 표시는 새 파일로 따라간다
+  if (S.dirty && S.dirty.size) { banner("bad", "전표 검토에 아직 저장하지 않은 고침이 있습니다 — 전표 검토에서 저장한 뒤 나눠 주세요."); return false; }
+  const period = S.progPeriod || (S.prog && S.prog.period) || "";
+  let pv;
+  try { pv = await api("/api/split-file", { client, filename, period }); } catch (e) { banner("bad", e.message); return false; }
+  const months = await monthSplitDialog(client, pv.split);
+  if (!months) return false;
+  try {
+    const r = await api("/api/split-file", { client, filename, period, months });
+    moveReviewed(r.keys || {});
+    const got = (r.put || []).map((p) => `${ym(p.month)} ${p.new}건${p.dup ? `(이미 있는 ${p.dup}건 뺌)` : ""}`);
+    banner("info", `'${filename}'을 달별로 나눴습니다 — 파일 ${r.files.length}개. 원본은 휴지통에 있습니다.`,
+      [got.join(" · ")].concat(r.sheet_moved ? [`전표 검토 ${r.sheet_moved}건은 새 파일로 옮겼습니다(고친 칸 그대로).`] : [])
+        .concat(r.sheet_dropped ? [`고르지 않은 달의 전표 검토 ${r.sheet_dropped}건은 뺐습니다.`] : []));
+    return true;
+  } catch (e) { banner("bad", e.message); return false; }
+}
+function moveReviewed(keys) {
+  // 나눈 파일의 '확정' 표시를 새 열쇠로(이 PC 에만 있는 표시 — 서버가 옮긴 열쇠 대응표대로)
+  const saved = store.get(REVIEWED_KEY, {}) || {};
+  for (const [a, b] of Object.entries(keys)) {
+    if (a in saved) { saved[b] = saved[a]; delete saved[a]; }
+    if (S.reviewed && S.reviewed.has(a)) { S.reviewed.delete(a); S.reviewed.add(b); }
+  }
+  store.set(REVIEWED_KEY, saved);
 }
 function takeMonthNotes() { const n = S.monthNotes || []; S.monthNotes = []; return n.length ? ["거래 달 안내:"].concat(n) : []; }
 function monthNote(client, name, months, current) {
@@ -2270,7 +2316,8 @@ async function viewWork() {
   drop.addEventListener("dragleave", () => { drop.style.borderColor = ""; });
   drop.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); drop.style.borderColor = ""; upload([...e.dataTransfer.files]); });
   const fileRows = d.files.filter((f) => (f.period || f.month || (prog && prog.current) || "") === thisMonth).map((f) => el("div", { class: "filerow" },
-    el("span", { text: `${f.name} · ${f.mtime}` + (f.month && f.month !== thisMonth ? ` · ${ym(f.month)} 거래` : "") + (f.processed ? " · 처리함" : "") }),
+    el("span", { text: `${f.name} · ${f.mtime}` + (f.month && f.month !== thisMonth ? ` · ${ym(f.month)} 거래` : "") + (f.nmonths > 1 ? ` · 여러 달(${f.nmonths})` : "") + (f.processed ? " · 처리함" : "") }),
+    f.nmonths > 1 ? small("달별로 나누기", async () => { if (await splitFileAsk(d.name, f.name)) { refreshOverview(); refresh(); } }) : null,
     small("삭제", async () => { if (await removeFileAsk(d.name, f.name)) { refreshOverview(); refresh(); } }, true)));
   // 이번 차례 달 · 이번 부가세 신고에 들어가는 지난 달이면 넣을 수 있다(넣은 파일은 거래 날짜대로 그 달로 처리된다)
   const canPut = current || openMonth(prog || {}, me);
@@ -2514,7 +2561,7 @@ async function viewIntake() {
     if (box.childElementCount) { box.replaceChildren(); return; }
     const { files } = await api("/api/files?client=" + encodeURIComponent(c.name));
     box.append(el("ul", { class: "files" }, files.length ? files.map((f) => el("li", {},
-      el("span", { text: `${f.name} · ${f.mtime}` + (f.month ? ` · ${ym(f.month)} 거래` : "") + (f.processed ? " · 처리함" : " · 처리 전") }))) : el("li", { class: "note", text: "넣은 파일이 없습니다" })),
+      el("span", { text: `${f.name} · ${f.mtime}` + (f.month ? ` · ${ym(f.month)} 거래` : "") + (f.nmonths > 1 ? ` · 여러 달(${f.nmonths}) — 상세에서 달별로 나누기` : "") + (f.processed ? " · 처리함" : " · 처리 전") }))) : el("li", { class: "note", text: "넣은 파일이 없습니다" })),
       files.length ? el("p", { class: "note", style: "margin:4px 0 0;font-size:.85em", text: "삭제는 수임처 이름을 눌러 상세 정보에서 합니다." }) : null);
   }
   draw();
@@ -3562,7 +3609,8 @@ async function viewClient() {
       el("button", { class: "btn btn-pri btn-sm", type: "button", text: "파일 넣기", onclick: () => pickFile.click() }), pickFile,
       d.files.length ? small("전체 삭제", async () => { if (await removeAllFilesAsk(d.name)) { refreshOverview(); refresh(); } }, true) : null),
     ...(d.files.length ? d.files.map((f) => el("div", { class: "filerow" },
-      el("span", { text: `${f.name} · ${f.mtime}` + (f.month ? ` · ${ym(f.month)} 거래` : "") + (f.processed ? " · 처리함" : "") }),
+      el("span", { text: `${f.name} · ${f.mtime}` + (f.month ? ` · ${ym(f.month)} 거래` : "") + (f.nmonths > 1 ? ` · 여러 달(${f.nmonths})` : "") + (f.processed ? " · 처리함" : "") }),
+      f.nmonths > 1 ? small("달별로 나누기", async () => { if (await splitFileAsk(d.name, f.name)) { refreshOverview(); refresh(); } }) : null,
       small("삭제", async () => { if (await removeFileAsk(d.name, f.name)) { refreshOverview(); refresh(); } }, true)))
       : [missing || el("p", { class: "note", style: "margin:0", text: "넣은 파일이 없습니다." })]),
     drop);

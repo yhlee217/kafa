@@ -652,6 +652,200 @@ def remove_all_waiting(ctx, client: str, preview: bool = False) -> dict:
     return {"ok": True, "removed": len(files), "sheet_rows": rows}
 
 
+def split_waiting(ctx, client: str, filename: str, months=None, period: str = "") -> dict:
+    """이미 넣은 여러 달 파일을 달별로 나눈다(사용자 2026-12-17 '이미 들어간 건 월별로 분류가 안 된 거 같은데').
+    months 가 없으면 달마다 건수 · 상태 · 그 달 전표 검토 건수(고친 것)만. 있으면 고른 달마다 '<파일>_<YYYY>년<MM>월.xlsx' 를 쓰고
+    (넣기와 같은 month_split.pick — 업로드본을 만든 건 · 다른 처리 전 파일에 있는 건은 뺀다) 원본은 휴지통으로.
+    처리한 파일이면 그 건의 전표 검토 줄(고친 계정 · 유형 · 메모) · 대행사 조회 결과 · 대조표 기록을 새 파일 · 새 행으로 옮긴다 —
+    다시 처리하지 않아도 된다. 고르지 않은 달의 전표 검토 줄은 빠진다(원본은 휴지통에서 되살릴 수 있다)."""
+    from kafa.io_wehago import month_split
+    from kafa.io_wehago.reader import read_download_xlsx
+    from kafa.jsonstore import load_json
+    paths = _paths(ctx)
+    folder = paths.inbox / _client_dir_name(client)
+    target = folder / Path(str(filename or "")).name
+    if target.parent != folder or not target.is_file() or target.suffix.lower() != ".xlsx":
+        raise ActionError("그 파일을 찾지 못했습니다.")
+    rel = f"{folder.name}/{target.name}"
+    raw = target.read_bytes()
+    plan = _month_plan(ctx, client, raw, period)
+    if not plan:
+        raise ActionError("위하고 '신용카드' 파일로 읽지 못해 달별로 나눌 수 없습니다.")
+    sheet = _sheet_month_rows(ctx, rel)
+    if months is None:
+        for p_ in plan:
+            got = (sheet.get("months") or {}).get(p_["month"]) or {}
+            p_["sheet_rows"], p_["sheet_edited"] = got.get("rows", 0), got.get("edited", 0)
+        return {"ok": True, "split": {"file": target.name, "client": folder.name, "period": period, "months": plan,
+                                      "existing": True, "keys": sheet.get("keys", {}),
+                                      "legacy": bool(sheet.get("legacy")), "unknown": bool(sheet.get("unknown"))}}
+    states = {p_["month"]: p_["state"] for p_ in plan}
+    months = sorted({str(m) for m in months if str(m) in states})
+    bad = [m for m in months if states[m] == "filed"]
+    if bad:
+        raise ActionError(f"{', '.join(f'{m[:4]}년 {int(m[5:])}월' for m in bad)}은 부가세 신고 기간이 지난 달이라 나눠 넣지 않습니다.")
+    if not months:
+        raise ActionError("남길 달을 하나 이상 골라 주세요.")
+    if sheet.get("rows") and (sheet.get("legacy") or sheet.get("unknown")):
+        raise ActionError("전표 검토가 옛 형식이거나 읽지 못해 고친 칸을 옮길 수 없습니다 — '처리하기'를 다시 누른 뒤 나눠 주세요.")
+    rows = read_download_xlsx(target)
+    done = set(load_json(paths.internal / folder.name / "_state" / "dup.json", []) or [])
+    waiting = []
+    for f in _waiting(folder):
+        if f == target:
+            continue
+        try:
+            waiting += read_download_xlsx(f)
+        except Exception:  # noqa: BLE001
+            continue
+    stem = target.stem
+    made, put, moved = [], [], {}            # moved: 원본 행 번호 → (새 파일 상대 경로, 새 행 번호)
+    try:
+        for m in months:
+            out, new, dup = month_split.pick(rows, m, done, waiting, config_dir=ctx.config_dir)
+            if not new:
+                put.append({"month": m, "new": 0, "dup": dup})
+                continue
+            y, mm = m.split("-")
+            dest = folder / f"{stem}_{y}년{int(mm):02d}월.xlsx"
+            n = 2
+            while dest.exists():
+                dest = folder / f"{stem}_{y}년{int(mm):02d}월 ({n}).xlsx"
+                n += 1
+            month_split.write(out, dest)
+            made.append(dest)
+            for i, r in enumerate(out):
+                if r.raw_index is not None:
+                    moved[int(r.raw_index)] = (f"{folder.name}/{dest.name}", i)
+            put.append({"month": m, "new": new, "dup": dup, "file": dest.name})
+        sheet_moved, sheet_dropped = _remap_sheet_rows(ctx, rel, moved)
+    except Exception:
+        for f in made:                       # 전표 검토를 못 고쳤으면(엑셀에서 열림 등) 새 파일을 거두고 원본은 그대로
+            try:
+                f.unlink()
+            except OSError:
+                pass
+        raise
+    keys = {f"{rel}#{o}": f"{nf}#{ni}" for o, (nf, ni) in moved.items()}
+    _remap_pg_results(ctx, keys)
+    try:
+        from kafa.wehago_compare import move_rows
+        move_rows(paths.internal, folder.name, target.name, {o: (nf.split("/", 1)[1], ni) for o, (nf, ni) in moved.items()})
+    except Exception:  # noqa: BLE001 — 대조표 기록은 다음 처리하기가 다시 남긴다
+        pass
+    was_processed = rel in processed_files(paths) or bool(sheet.get("rows"))
+    _to_trash(ctx, target, f"받은자료/{folder.name}")
+    if was_processed and made:
+        record_processed(paths, made)
+    for f in made:
+        _log_collect(paths, folder.name, {file_month(paths, f): sum(1 for v in moved.values() if v[0].endswith("/" + f.name))},
+                     "달별로 나눔", f.name)
+    from kafa import progress as pg
+    return {"ok": True, "client": folder.name, "files": [f.name for f in made], "put": put, "keys": keys,
+            "sheet_moved": sheet_moved, "sheet_dropped": sheet_dropped, "current": pg.default_period()}
+
+
+def _sheet_month_rows(ctx, rel: str) -> dict:
+    """그 파일의 전표 검토 줄 — 달마다 건수 · 고친 건수, 행 번호 → 키(화면이 '확정' 표시를 더 센다)."""
+    from kafa.desk import _cells, _day, _txt, find_sheet
+    sheet = find_sheet(_paths(ctx))
+    if sheet is None:
+        return {"rows": 0}
+    if sheet.suffix.lower() == ".xls":
+        base = _sheet_rows_of(ctx, {rel})
+        return {"rows": base.get("rows") or 0, "legacy": True}
+    try:
+        cells = _cells(sheet)
+    except Exception:  # noqa: BLE001
+        return {"rows": 1, "unknown": True}
+    if not cells:
+        return {"rows": 0}
+    head = {_txt(h): i for i, h in enumerate(cells[0]) if _txt(h)}
+
+    def get(row, k):
+        return row[head[k]] if k in head and head[k] < len(row) else ""
+    out: dict[str, dict] = {}
+    keys: dict[str, str] = {}
+    n = 0
+    for row in cells[1:]:
+        if _txt(get(row, "파일")) != rel:
+            continue
+        n += 1
+        m = _day(get(row, "거래일자"))[:7]
+        edited = bool(_txt(get(row, "메모")) or _txt(get(row, "올리지 않음"))
+                      or _txt(get(row, "확정 계정")) != _txt(get(row, "추천 계정"))
+                      or _txt(get(row, "확정 유형")) != _txt(get(row, "추천 유형")))
+        got = out.setdefault(m, {"rows": 0, "edited": 0})
+        got["rows"] += 1
+        got["edited"] += int(edited)
+        keys[f"{rel}#{_txt(get(row, '행'))}"] = m
+    return {"rows": n, "months": out, "keys": keys}
+
+
+def _remap_sheet_rows(ctx, rel: str, moved: dict) -> tuple[int, int]:
+    """전표 검토에서 그 파일의 줄을 새 파일 · 새 행으로 옮기고(moved), 옮길 곳이 없는 줄(고르지 않은 달)은 뺀다.
+    엑셀에서 열려 있으면 아무것도 바꾸지 않고 멈춘다(ActionError)."""
+    import openpyxl
+
+    from kafa.desk import SHEET, _txt, find_sheet
+    sheet = find_sheet(_paths(ctx))
+    if sheet is None or sheet.suffix.lower() == ".xls":
+        return 0, 0
+    try:
+        wb = openpyxl.load_workbook(sheet)
+    except OSError as e:
+        raise ActionError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 해 주세요.") from e
+    ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
+    head = {_txt(c.value): c.column for c in ws[1] if _txt(c.value)}
+    if "파일" not in head or "행" not in head:
+        return 0, 0
+    drop, n_moved = [], 0
+    for r in range(2, ws.max_row + 1):
+        if _txt(ws.cell(r, head["파일"]).value) != rel:
+            continue
+        try:
+            ri = int(float(_txt(ws.cell(r, head["행"]).value)))
+        except ValueError:
+            drop.append(r)
+            continue
+        if ri in moved:
+            nf, ni = moved[ri]
+            ws.cell(r, head["파일"]).value = nf
+            ws.cell(r, head["행"]).value = ni
+            n_moved += 1
+        else:
+            drop.append(r)
+    for r in reversed(drop):
+        ws.delete_rows(r)
+    if n_moved or drop:
+        try:
+            wb.save(sheet)
+        except OSError as e:
+            raise ActionError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 해 주세요.") from e
+    return n_moved, len(drop)
+
+
+def _remap_pg_results(ctx, keys: dict) -> None:
+    """대행사 조회 결과(_내부/pg_lookup.json — '파일#행' 열쇠)를 나눈 파일의 새 열쇠로."""
+    if not keys:
+        return
+    from kafa.lookup.pg_auto import load_results, store_path
+    try:
+        data = load_results(ctx.base)
+        hit = {k: v for k, v in data.items() if k in keys}
+        if not hit:
+            return
+        for k, v in hit.items():
+            data[keys[k]] = v
+            del data[k]
+        p = store_path(ctx.base)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, p)
+    except (OSError, ValueError):
+        pass
+
+
 def waiting_files(ctx, client: str) -> list[dict]:
     paths = _paths(ctx)
     folder = paths.inbox / _client_dir_name(client)
@@ -661,7 +855,7 @@ def waiting_files(ctx, client: str) -> list[dict]:
     except Exception:  # noqa: BLE001
         done = set()
     done |= processed_files(paths)
-    return [{"name": p.name, "size": p.stat().st_size, "month": file_month(paths, p),
+    return [{"name": p.name, "size": p.stat().st_size, "month": file_month(paths, p), "nmonths": len(file_months(paths, p)),
              "processed": f"{folder.name}/{p.name}" in done,
              "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M")}
             for p in _waiting(folder)]
@@ -2329,7 +2523,7 @@ def client_detail(ctx, name: str) -> dict:
     for p in _waiting(folder):
         m = file_month(paths, p)
         files.append({"name": p.name, "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M"),
-                      "month": m, "period": count_month(m, current, marked),   # period = 그 파일을 세는 달(화면이 이 달로 보인다)
+                      "month": m, "nmonths": len(file_months(paths, p)), "period": count_month(m, current, marked),   # period = 그 파일을 세는 달(화면이 이 달로 보인다)
                       "processed": f"{folder.name}/{p.name}" in done_files})
     from kafa.client_info import get as get_info
     from kafa.client_info import masked as mask_info

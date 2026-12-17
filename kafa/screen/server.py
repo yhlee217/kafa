@@ -509,7 +509,10 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/client-rename": lambda: a.rename_client(ctx, body.get("client", ""), body.get("new", "")),
              "/api/client-merge": lambda: a.merge_clients(ctx, body.get("drop", ""), body.get("keep", "")),
              "/api/claude-auto": lambda: run_prepare(ctx, auto=True),
-             "/api/update-apply": lambda: a.update_apply(ctx)}
+             "/api/update-apply": lambda: a.update_apply(ctx),
+             # 이미 넣은 여러 달 파일 나누기 — 전표 검토 · 파일을 함께 바꾸니 처리하기 · 업로드본 만들기와 겹치지 않게(잠금)
+             "/api/split-file": lambda: a.split_waiting(ctx, body.get("client", ""), body.get("filename", ""),
+                                                        months=body.get("months"), period=body.get("period", ""))}
     light = {"/api/folder": lambda: a.add_client_folder(ctx, body.get("client", "")),
              "/api/upload": lambda: a.save_upload(ctx, body.get("client", ""), body.get("filename", ""),
                                                   body.get("data", ""), force=bool(body.get("force")),
