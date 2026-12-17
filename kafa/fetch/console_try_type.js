@@ -1,7 +1,7 @@
 // kafa — 위하고 반영 0단계 시험(콘솔용). 평소 쓰는 Edge 의 위하고 신용카드 화면에서 F12 › 콘솔에 통째로 붙여 넣고 Enter.
 // 자동화 창 없이(사람이 로그인한 보통 창) 첫째 줄 '유형' 칸을 읽고 · 바꿔 보고 · 되돌린다(2026-12-17 사용자).
 //   kafaRead()          지금 값 · 고를 수 있는 값 · 고칠 수 있는 칸인지
-//   kafaTry()           다른 유형으로 바꿔 본다(편집 칸에 값 넣고 확정) — 안 바뀌면 kafaTry('api')(표 기능으로 값 바로 넣기)
+//   kafaTry()           다른 유형으로 바꿔 본다(편집 칸 열고 편집 값 넣기 + 확정) — 안 바뀌면 kafaTry('grid')(표 화면 기능) · kafaTry('api')(값 바로 넣기)
 //   kafaUndo()          마지막 시험을 되돌린다(같은 거래 · 값이 그대로일 때만)
 // 저장 · 전송은 누르지 않는다 — 위하고 화면을 눈으로 보고, 저장하지 않고 닫거나 새로 고침해도 원래대로다.
 // 찍는 것은 유형 낱말(카과 · 일반 …) · 칸 이름 · 줄 상태뿐이다(거래처 · 금액 · 번호는 찍지 않는다 — 결과를 그대로 붙여 보내도 된다).
@@ -55,7 +55,8 @@
     if (g.getDataRow) { try { dr = g.getDataRow(i); } catch (e) { dr = -1; } }
     if (!(dr >= 0)) return {error: `${ROW}번째 줄은 거래 줄이 아닙니다(묶음 · 합계 줄)`};
     const field = c.fieldName || c.name;
-    const ed = c.editor || {};
+    const ed = c.editor && typeof c.editor === 'object' ? c.editor : {};   // 위하고는 편집기를 글자(예: 'line')로 둔다(2026-12-17 실화면)
+    const edName = typeof c.editor === 'string' ? c.editor : String(ed.type || ed.editorType || '');
     const arr = (x) => Array.isArray(x) ? x.map((v) => String(v == null ? '' : v)) : [];
     const values = arr(c.values).length ? arr(c.values) : arr(ed.values);
     const labels = arr(c.labels).length ? arr(c.labels) : arr(ed.labels);
@@ -70,16 +71,19 @@
     const isNull = () => dp.getValue(dr, field) == null;
     const shown = (r) => { const k = values.indexOf(r); return k >= 0 && labels[k] ? labels[k] : r; };
     const fp = (v) => { let h = 5381; const s = String(v == null ? '' : v); for (let k = 0; k < s.length; k++) h = ((h << 5) + h + s.charCodeAt(k)) | 0; return h >>> 0; };
-    const print = () => { const o = {}; let fs = [];
+    // 그 줄의 다른 칸 지문(값 대신) — 되돌릴 때 같은 줄인지 · 바꾼 뒤 어떤 칸이 함께 바뀌었는지(칸 이름만)
+    const prints = () => { const o = {}; let fs = [];
       try { fs = (dp.getFields ? dp.getFields() : []).map((f) => f.fieldName || f.orgFieldName || f); } catch (e) {}
       if (!fs.length) fs = flat.map((x) => x.fieldName).filter(Boolean);
       for (const f of fs) if (f !== field) { try { o[f] = fp(dp.getValue(dr, f)); } catch (e) {} }
-      return JSON.stringify(o); };
+      return o; };
+    const print = () => JSON.stringify(prints());
     const state = () => { try { return dp.getRowState ? String(dp.getRowState(dr)) : '?'; } catch (e) { return '?'; } };
     // 칸 설정의 이름표만(값은 빼고) — 0단계에서 이 칸이 어떤 편집기 · 코드도움인지 알아보려고
     const keys = (o) => { try { return Object.keys(o || {}).filter((k) => typeof o[k] !== 'function').slice(0, 30); } catch (e) { return []; } };
-    return {g, w, c, dp, i, dr, field, values, labels, opts, editable, typeCol, raw, isNull, shown, print, state, col: label(c) || field,
-            editor: String(ed.type || ed.editorType || (c.lookupDisplay ? 'lookup' : '') || ''), colKeys: keys(c), edKeys: keys(ed),
+    const headOf = Object.fromEntries(flat.map((x) => [x.fieldName, label(x) || x.fieldName]));   // 칸 이름(화면 머리글)
+    return {g, w, c, dp, i, dr, field, values, labels, opts, editable, typeCol, raw, isNull, shown, print, prints, headOf, state, col: label(c) || field,
+            editor: edName || (c.lookupDisplay ? 'lookup' : ''), colKeys: keys(c), edKeys: keys(ed).concat(keys(c.editorOptions).map((k) => 'editorOptions.' + k)),
             button: String(c.button || ''), noList: opts.length === 0};
   }
 
@@ -100,6 +104,11 @@
   // 편집 칸에 값 넣고 확정(사람이 고르는 길에 가장 가깝게 — 위하고의 연동 처리가 돌 수 있다) · 'api' 면 표 기능으로 값 바로 넣기
   function put(x, text, how, toNull) {
     if (how === 'api') { x.dp.setValue(x.dr, x.field, toNull ? null : text); return 'api'; }
+    if (how === 'grid') {                                               // 표 화면 기능으로 값 넣기(위하고 연동이 돌 수 있다)
+      if (!x.g.setValue) throw new Error('표에 setValue 기능이 없습니다');
+      x.g.setValue(x.i, x.field, toNull ? null : text);
+      return 'grid';
+    }
     x.g.setCurrent({itemIndex: x.i, column: x.c.name || x.field, fieldName: x.field});
     try { x.g.setFocus && x.g.setFocus(); } catch (e) {}
     x.g.showEditor();
@@ -110,12 +119,16 @@
       try { x.g.cancel && x.g.cancel(); } catch (e) {}
       throw new Error('편집 칸이 열리지 않았습니다 — kafaTry(\'api\') 로 시험하세요');
     }
-    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(a), 'value');
-    setter && setter.set ? setter.set.call(a, text) : (a.value = text);
-    a.dispatchEvent(new Event('input', {bubbles: true}));
-    a.dispatchEvent(new Event('change', {bubbles: true}));
+    if (x.g.setEditValue) {                                             // 표가 편집 중인 값으로 받는 길(RealGrid 기능) — 있으면 이것
+      x.g.setEditValue(text);
+    } else {
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(a), 'value');
+      setter && setter.set ? setter.set.call(a, text) : (a.value = text);
+      a.dispatchEvent(new Event('input', {bubbles: true}));
+      a.dispatchEvent(new Event('change', {bubbles: true}));
+    }
     x.g.commit();                                                       // 강제 확정(true)은 쓰지 않는다 — 위하고 검사를 건너뛰지 않게
-    return 'edit';
+    return x.g.setEditValue ? 'edit-value' : 'edit';
   }
 
   window.kafaTry = (how) => {
@@ -129,8 +142,8 @@
     if (!to) { say('✗ 바꿔 볼 유형을 정하지 못했습니다'); return; }
     // 넣을 저장 값 — 목록이 있으면 그 값, 없으면 지금 저장 값 모양대로(번호면 번호, 글자면 글자)
     const toRaw = x.values.length ? x.values[optWords.indexOf(to)] : (/^\d+$/.test(before) ? CODE[to] : to);
-    const rowPrint = x.print();
-    const tries = how === 'api' ? [[toRaw, 'api']] : [...new Set([CODE[to], toRaw, to])].filter(Boolean).map((t) => [t, 'edit']);
+    const before0 = x.prints();
+    const tries = how === 'api' || how === 'grid' ? [[toRaw, how]] : [...new Set([CODE[to], toRaw, to])].filter(Boolean).map((t) => [t, 'edit']);
     let used = '', err = '';
     for (const [text, h] of tries) {
       try { used = put(x, text, h, false); } catch (e) { err = String(e.message || e); break; }
@@ -138,15 +151,20 @@
     }
     const after = x.raw();
     const ok = after === toRaw;
+    // 되돌리기용(이 창에만) — 바꾼 *뒤* 그 줄 모습을 남긴다(위하고 연동으로 다른 칸이 같이 바뀌어도 되돌릴 수 있게 — 2026-12-17 실화면)
     if (after !== before || x.isNull() !== beforeNull) {
-      window.__kafaTry = {before, beforeNull, rowPrint, after, field: x.field, row: ROW, how: used || how || 'edit'};   // 되돌리기용(이 창에만)
+      window.__kafaTry = {before, beforeNull, rowPrint: x.print(), after, field: x.field, row: ROW, how: used || how || 'edit'};
     }
     say(`바꾸기 전: ${bw || (before === '' ? '(빈칸)' : '(유형 낱말 아님)')} → 바꿔 볼 값: ${to}`);
-    say(`바꾼 길: ${used === 'api' ? '표 기능(값 바로 넣기)' : '편집 칸에 값 넣고 확정'}` + (err ? ` — ${err}` : ''));
+    const HOW = {'api': '자료 기능(값 바로 넣기 — 연동 없음)', 'grid': '표 화면 기능(setValue)', 'edit-value': '편집 칸 열고 편집 값 넣기(setEditValue) + 확정',
+                 'edit': '편집 칸 열고 입력 칸 값 + 확정'};
+    say(`바꾼 길: ${HOW[used] || HOW[how] || '편집 칸'}` + (err ? ` — ${err}` : ''));
     say(`바꾼 뒤: ${show(x, after)} ${ok ? '✓ 바뀌었습니다' : '✗ 바뀌지 않았습니다'} · 줄 상태 ${x.state()}`);
-    const otherChanged = x.print() !== rowPrint;
-    say('다른 칸: ' + (otherChanged ? '같은 줄의 다른 칸도 바뀌었습니다(위하고 연동 — 어떤 칸인지 화면에서 보세요)' : '그대로'));
-    if (!ok && how !== 'api') say("안 바뀌었으면 kafaTry('api') 로 표 기능도 시험해 보세요.");
+    const after0 = x.prints();
+    const moved = Object.keys({...before0, ...after0}).filter((f) => before0[f] !== after0[f]).map((f) => x.headOf[f] || f);
+    say('다른 칸: ' + (moved.length ? `같은 줄에서 함께 바뀐 칸 ${moved.length}개 — ${moved.join(' · ')}(위하고 연동 — 값은 화면에서 보세요)` : '그대로'));
+    if (!ok && !how) say("안 바뀌었으면 kafaTry('grid') → (안 되면) kafaTry('api') 차례로 시험해 보세요.");
+    if (!ok && how === 'grid') say("안 바뀌었으면 kafaTry('api') 로 시험해 보세요.");
     say('저장은 누르지 마세요. 위하고 화면에서 그 줄 유형 · 공제 같은 칸을 보고 → kafaUndo() 로 되돌리거나, 저장하지 않고 새로 고침/닫기.');
   };
 
@@ -155,11 +173,12 @@
     const x = locate();
     if (!t) { say('✗ 되돌릴 시험이 없습니다(이 창에서 kafaTry 를 하지 않았거나 이미 되돌림)'); return; }
     if (x.error) { say('✗', x.error); return; }
-    if (x.field !== t.field || x.print() !== t.rowPrint) { say('✗ 그 줄이 시험한 거래와 다릅니다(다시 조회 · 정렬) — 되돌리지 않았습니다. 저장하지 않고 새로 고치면 원래대로입니다'); return; }
+    if (x.field !== t.field || x.print() !== t.rowPrint) { say('✗ 그 줄이 바꾼 뒤 모습과 다릅니다(다시 조회 · 정렬 · 그새 고침) — 되돌리지 않았습니다. 저장하지 않고 새로 고치면 원래대로입니다'); return; }
     if (x.raw() !== t.after) { say('✗ 그 칸 값이 시험 뒤에 또 바뀌어 되돌리지 않았습니다'); return; }
     let err = '';
     try {
       if (t.how === 'api' || t.beforeNull) put(x, t.before, 'api', t.beforeNull);
+      else if (t.how === 'grid') put(x, t.before, 'grid', false);
       else {
         // 편집 칸에는 원래 값의 번호 먼저, 안 되면 원래 저장 값 그대로(목록 없는 칸은 번호를 받는 경우가 많다)
         for (const text of [...new Set([CODE[word(x.shown(t.before))], t.before])].filter((v) => v != null)) {

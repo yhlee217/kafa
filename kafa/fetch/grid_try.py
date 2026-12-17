@@ -364,7 +364,8 @@ def handle(pg, req: dict, *, base: Path, words_human=(), allow=(), names=(), voc
            "before_word": before_word, "raw_before": r0["raw"], "raw_null_before": bool(r0.get("raw_null")), "to_word": to_word,
            "after_word": after_word, "raw_after": raw_after, "ok": bool(changed), "touched": bool(touched and moved_any),
            "editable": r0.get("editable"), "editor": r0.get("editor"), "state": [r0.get("state"), r1.get("state") if r1 else None],
-           "other_changed": other, "blocked": blocked, "row_print": _row_print(r0), "error": fail}
+           # 되돌릴 때 비교할 그 줄 모습 — 바꾼 *뒤*(위하고 연동으로 다른 칸이 같이 바뀌어도 되돌릴 수 있게 — 2026-12-17 실화면)
+           "other_changed": other, "blocked": blocked, "row_print": _row_print(r1 or r0), "error": fail}
     log.parent.mkdir(parents=True, exist_ok=True)
     if rec_back is not None and changed:
         rec["undone_at"] = rec_back.get("at")
