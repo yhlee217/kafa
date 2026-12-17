@@ -2504,3 +2504,65 @@ def test_assistant_next_steps_follow_the_board_and_new_files_first(screen):
     assert got["ready"][1] == "업로드본 만들기" and got["prep"][1] == "처리하기" and "찾지 못했습니다" in got["missing"][0]
     assert got["period"] == ["2026-11", "", ""]
     assert not screen.errors, screen.errors
+
+
+def test_assistant_convert_unknown_table_with_ai_mapping_then_put_as_personal_card(screen, tmp_path):
+    """파일 넣기 3단계 — 모르는 표: 양식 바꾸기 창에서 AI 에게 칸 대응을 묻고(가린 요약만) 이 PC 에서 바꿔 개인카드로 넣는다."""
+    import json
+    from tests.test_file_ai import _odd
+    seen = []
+
+    def runner(system, prompt, names, ask_id):
+        seen.append(prompt)
+        return {"result": json.dumps({"target": "statement", "columns": [{"to": "날짜", "from": "C1"}, {"to": "가맹점", "from": "C2"},
+                                                                         {"to": "금액", "from": "C3"}],
+                                      "negate": {"from": "C4", "equals": ["취소"]}, "confidence": 0.8, "note": "합성 표"}), "is_error": False}
+    screen.ctx.assistant_runner = runner
+    f = _odd(tmp_path / "거래내역_정리본.xlsx")
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator("input[type=file]").set_input_files(str(f))
+    log = panel.locator(".asst-log")
+    expect(log).to_contain_text("알아보지 못한 파일")
+    log.get_by_role("button", name="양식 바꾸기").click()
+    dlg = p.locator(".veil", has=p.locator("h2", has_text="양식 바꾸기")).last
+    expect(dlg).to_contain_text("칸 5개 · 4줄")
+    dlg.locator("summary", has_text="AI 에게 칸 대응 묻기").click()
+    preview = dlg.get_by_label("AI 에게 보낼 표 요약")
+    assert "가나상사" not in preview.input_value() and "김합성" not in preview.input_value()
+    assert not seen                                                              # 누르기 전에는 아무것도 안 간다
+    dlg.get_by_role("button", name="AI 에게 칸 대응 묻기").click()
+    expect(dlg.locator("p[role=status]")).to_contain_text("확신 80%")
+    assert seen and "가나상사" not in seen[0] and "12,000" not in seen[0]
+    expect(dlg.get_by_label("금액(꼭)")).to_have_value("2")
+    dlg.get_by_role("button", name="바꾸기", exact=True).click()
+    expect(dlg).to_contain_text("3건 · 합계 3,500원 · 취소 2건")
+    expect(dlg).to_contain_text("못 바꾼 줄 1줄")
+    dlg.get_by_label("개인카드로 넣을 수임처").select_option("가나상사")
+    dlg.get_by_role("button", name="개인카드로 넣기").click()
+    p.locator(".veil", has=p.locator("h2", has_text="대표자 개인카드 넣기")).get_by_role("button", name="넣기", exact=True).click()
+    expect(p.locator("#banner-wrap")).to_contain_text("대표자 개인카드 3건을 넣었습니다", timeout=8000)
+    assert list((screen.base / "1_받은자료" / "가나상사").glob("개인카드_*"))
+    assert not screen.errors, screen.errors
+
+
+def test_assistant_asks_ai_what_an_unknown_table_is_with_the_masked_summary_first(screen, tmp_path):
+    from tests.test_file_ai import _odd
+    seen = []
+    screen.ctx.assistant_runner = lambda system, prompt, names, ask_id: seen.append(prompt) or {"result": "카드 이용내역으로 보입니다.", "is_error": False}
+    f = _odd(tmp_path / "모르는표.xlsx")
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator("input[type=file]").set_input_files(str(f))
+    panel.locator(".asst-log").get_by_role("button", name="AI 에게 무엇인지 묻기").click()
+    box = panel.get_by_label("함께 보낼 파일 요약")
+    expect(box).to_be_visible()
+    expect(panel.locator(".asst-att")).to_contain_text("파일 요약")
+    assert "가나상사" not in box.input_value() and not seen
+    panel.get_by_role("button", name="보내기").click()
+    expect(panel.locator(".asst-log")).to_contain_text("카드 이용내역으로 보입니다.")
+    expect(panel.locator(".asst-log")).to_contain_text("파일 요약")
+    assert "함께 보낸 파일 요약" in seen[0] and "가나상사" not in seen[0]
+    assert not screen.errors, screen.errors

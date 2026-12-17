@@ -1762,10 +1762,15 @@ function assistantPanel(a) {
     if (msg) { attBox.replaceChildren(el("div", { class: bad ? "warnbox" : "note", style: "font-size:.85em" }, msg, " ", bad ? x : null)); return; }
     attText.value = att.text;
     draft.att = att;
+    const isFile = att.kind === "file";
+    attText.setAttribute("aria-label", isFile ? "함께 보낼 파일 요약" : "함께 보낼 사진 글자");
     attBox.replaceChildren(el("div", { class: "note", style: "font-size:.82em;display:flex;gap:6px;align-items:center;flex-wrap:wrap" },
-      el("b", { text: `사진 글자 ${att.lines}줄` }), "— 이 PC 에서 읽었습니다. 사진은 보내지 않고 아래 글만 질문과 함께 보냅니다."
-        + (att.cut ? " 길어서 앞부분만 넣었습니다." : ""), x),
-      el("div", { class: "warnbox", style: "font-size:.82em;margin:0", text: "수임처 · 아는 거래처 · 번호 · 상호 · 대표자 · 주소 칸은 가렸지만, 처음 보는 가게 · 사람 이름은 남아 있을 수 있습니다 — 보내기 전에 한 번 보고 지워 주세요." }),
+      el("b", { text: `${isFile ? "파일 요약" : "사진 글자"} ${att.lines}줄` }),
+      isFile ? "— 이 PC 에서 만들었습니다. 파일은 보내지 않고 아래 요약(칸 이름 · 칸 모양 · 가린 표본)만 질문과 함께 보냅니다."
+        : "— 이 PC 에서 읽었습니다. 사진은 보내지 않고 아래 글만 질문과 함께 보냅니다." + (att.cut ? " 길어서 앞부분만 넣었습니다." : ""), x),
+      el("div", { class: "warnbox", style: "font-size:.82em;margin:0", text: isFile
+        ? "글은 (글), 금액 · 번호는 #, 구분 값은 (값1)처럼 가렸지만 칸 이름에 이름이 들어 있을 수 있습니다 — 보내기 전에 한 번 보고 지워 주세요."
+        : "수임처 · 아는 거래처 · 번호 · 상호 · 대표자 · 주소 칸은 가렸지만, 처음 보는 가게 · 사람 이름은 남아 있을 수 있습니다 — 보내기 전에 한 번 보고 지워 주세요." }),
       attText);
   };
   let attSeq = 0;                                       // 사진을 다시 고르면 앞에 읽던 것은 버린다
@@ -1889,6 +1894,27 @@ function assistantPanel(a) {
       ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "글자로 읽어 질문에 붙이기", disabled: !!it.busy,
         title: "이 PC 에서 글자로 읽고 이름 · 번호를 가린 글을 입력 칸 위에 보입니다 — 보내기를 눌러야 질문과 함께 갑니다",
         onclick: () => { it.done = "글자로 읽어 입력 칸 위에 두었습니다 — 보고 고친 뒤 질문과 함께 보내세요."; readPhoto(it.f); redraw(); } }) : null;
+    // 3단계 — 알아보지 못한 표: AI 에게 무엇인지 묻기(가린 요약을 입력 칸 위에 먼저) · 양식 바꾸기(칸 대응은 AI 또는 직접, 바꾸기는 이 PC)
+    if (r.kind === "unknown" && /\.(xlsx|xls|csv)$/i.test(it.f.name)) {
+      const aiOk = a.ready && a.enabled;
+      const askB = aiOk ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "AI 에게 무엇인지 묻기",
+        title: "이 PC 에서 칸 이름 · 칸 모양 · 가린 표본만 요약해 입력 칸 위에 보입니다 — 보내기를 눌러야 갑니다(파일은 안 보냄)",
+        onclick: async (e) => {
+          await busy(e.currentTarget, "요약 중…", async () => {
+            try {
+              const x = await api("/api/assistant-file-summary", { filename: it.f.name, data: await readB64(it.f) });
+              att = { text: x.text, lines: x.text.split("\n").length, kind: "file" }; drawAtt();
+              if (!input.value.trim()) { input.value = "이 파일이 무엇인지, kafa 에서 다음에 무엇을 하면 되는지 알려줘"; draft.q = input.value; }
+              input.focus();
+            } catch (x) { banner("bad", x.message); }
+          });
+        } }) : null;
+      const convB = el("button", { class: "btn btn-pri btn-sm", type: "button", text: "양식 바꾸기",
+        title: "카드사 이용내역 표준 모양(개인카드 넣기 · 대행사 조회) 또는 원하는 칸만 골라 새 엑셀로 — 바꾸기는 이 PC 에서",
+        onclick: () => convertDialog(it.f, aiOk, r.clients || [], r.client_hint || "") });
+      kids.push(el("div", { class: "prop" }, el("strong", { text: "이 표로 할 수 있는 것" }),
+        el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, convB, askB)));
+    }
     if (r.targets.length && !it.done) {
       const need = r.targets.some((t) => t.client);
       const names = [...new Set([r.client_hint, ...(r.clients || [])].filter(Boolean))];
@@ -1935,13 +1961,14 @@ function assistantPanel(a) {
     input.value = ""; draft.q = "";
     const kept = attach ? { ...att, text: attach } : null;   // 보내기가 실패하면 사진 글을 되돌린다(다시 읽지 않게)
     if (attach) dropAtt();
-    a.turns.push({ role: "user", text: (q || "(사진만)") + (attach ? `\n[사진 글자 ${attach.split("\n").length}줄 함께 보냄]` : "") });
+    const attKind = kept && kept.kind === "file" ? "file" : "photo";
+    a.turns.push({ role: "user", text: (q || (attKind === "file" ? "(파일 요약만)" : "(사진만)")) + (attach ? `\n[${attKind === "file" ? "파일 요약" : "사진 글자"} ${attach.split("\n").length}줄 함께 보냄]` : "") });
     drawLog();
     const wait = el("div", { class: "ai note", text: "생각하는 중…" });
     log.append(wait); log.scrollTop = log.scrollHeight;
     sendBtn.disabled = true; input.disabled = true; S.asstAsking = true;
     try {
-      const r = await api("/api/assistant-ask", { text: q, attach });
+      const r = await api("/api/assistant-ask", { text: q, attach, attach_kind: attKind });
       a.turns.push({ role: "assistant", text: r.text, sources: r.sources, proposals: r.proposals });
     } catch (e) {
       a.turns.push({ role: "assistant", text: "⚠ " + e.message + (kept ? " — 사진 글은 입력 칸 위에 그대로 두었습니다." : "") });
@@ -1979,6 +2006,127 @@ function assistantPanel(a) {
         onclick: (e) => loginClaude(e.currentTarget) }) : null,
       null));
   return box;
+}
+// 파일 넣기 3단계(2026-12-17) — 양식 바꾸기: 칸 대응은 AI(가린 요약만 — 보내기 전에 보이고 고칠 수 있다) 또는 직접, 바꾸기는 이 PC.
+// 카드사 이용내역 표준 모양으로 바꾸면 개인카드 넣기 · 대행사 조회에 그대로 넣을 수 있고, 칸만 골라 새 엑셀로 내려받을 수도 있다
+const STMT_FIELDS = [["날짜", "날짜(꼭)"], ["금액", "금액(꼭)"], ["가맹점", "가맹점"], ["승인번호", "승인번호"], ["카드", "카드"], ["사업자번호", "사업자번호"]];
+async function convertDialog(f, aiOk, clients, hint) {
+  let s;
+  const data = await readB64(f);
+  try { s = await api("/api/assistant-file-summary", { filename: f.name, data }); } catch (e) { banner("bad", e.message); return; }
+  const head = s.head;
+  const colSel = (val, label) => el("select", { "aria-label": label }, el("option", { value: "", text: "(비움)" }),
+    ...head.map((h, j) => el("option", { value: String(j), text: `C${j + 1} ${h}`, selected: val === j })));
+  const tgt = el("select", { "aria-label": "바꿀 양식" },
+    el("option", { value: "statement", text: "카드사 이용내역 표준 — 개인카드 넣기 · 대행사 조회에 넣을 수 있음" }),
+    el("option", { value: "columns", text: "칸만 골라 새 엑셀(이름 바꾸기 · 거르기)" }));
+  const stmt = el("div", { style: "display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center" });
+  const stmtSel = {};
+  for (const [k, label] of STMT_FIELDS) { stmtSel[k] = colSel(null, label); stmt.append(el("span", { text: label }), stmtSel[k]); }
+  const negCol = colSel(null, "취소 칸"), negVals = el("input", { type: "text", "aria-label": "취소 값", placeholder: "예: 취소, 환불", style: "min-width:0" });
+  stmt.append(el("span", { text: "취소 · 환불" }), el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, negCol, el("span", { class: "note", text: "이 값이면 금액을 음수로" }), negVals));
+  const cols = el("div", { style: "display:flex;flex-direction:column;gap:4px" });
+  const colRows = head.map((h, j) => {
+    const on = el("input", { type: "checkbox", "aria-label": `C${j + 1} 넣기` });
+    const name = el("input", { type: "text", value: h, "aria-label": `C${j + 1} 새 이름`, style: "min-width:0;flex:1" });
+    cols.append(el("label", { style: "display:flex;gap:6px;align-items:center" }, on, el("span", { class: "note", style: "width:42px", text: `C${j + 1}` }), name));
+    return { j, on, name };
+  });
+  const fltCol = colSel(null, "거를 칸"), fltVals = el("input", { type: "text", "aria-label": "거를 값", placeholder: "이 값인 줄만(쉼표로)", style: "min-width:0" });
+  const split = (v) => v.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+  function fill(m) {
+    if (!m) return;
+    tgt.value = m.target === "columns" ? "columns" : "statement";
+    if (tgt.value === "statement") {
+      for (const [k] of STMT_FIELDS) { const c = (m.columns || []).find((x) => x.to === k); stmtSel[k].value = c ? String(c.from_index) : ""; }
+    } else {
+      colRows.forEach((x) => { const c = (m.columns || []).find((y) => y.from_index === x.j); x.on.checked = !!c; if (c) x.name.value = c.to; });
+    }
+    negCol.value = m.negate ? String(m.negate.from_index) : ""; negVals.value = m.negate ? m.negate.equals.join(", ") : "";
+    fltCol.value = m.filter ? String(m.filter.from_index) : ""; fltVals.value = m.filter ? m.filter.equals.join(", ") : "";
+    show();
+  }
+  function collect() {
+    const t = tgt.value;
+    const columns = t === "statement"
+      ? STMT_FIELDS.filter(([k]) => stmtSel[k].value !== "").map(([k]) => ({ to: k, from_index: Number(stmtSel[k].value) }))
+      : colRows.filter((x) => x.on.checked).map((x) => ({ to: x.name.value.trim() || head[x.j], from_index: x.j }));
+    const negate = t === "statement" && negCol.value !== "" && split(negVals.value).length ? { from_index: Number(negCol.value), equals: split(negVals.value) } : null;
+    const filter = fltCol.value !== "" && split(fltVals.value).length ? { from_index: Number(fltCol.value), equals: split(fltVals.value) } : null;
+    return { target: t, columns, negate, filter };
+  }
+  const stmtBox = el("div", {}, stmt), colsBox = el("div", { class: "scroll", style: "max-height:30vh;overflow:auto" }, cols);
+  const show = () => { stmtBox.style.display = tgt.value === "statement" ? "" : "none"; colsBox.style.display = tgt.value === "columns" ? "" : "none"; };
+  tgt.onchange = show;
+  const said = el("p", { class: "note", role: "status", style: "margin:0" });
+  // AI 에게 칸 대응 묻기 — 보낼 요약을 먼저 보이고 고칠 수 있게(파일은 안 보냄)
+  const preview = el("textarea", { rows: 6, "aria-label": "AI 에게 보낼 표 요약", style: "width:100%;font-size:.82em" }); preview.value = s.text;
+  const req = el("input", { type: "text", "aria-label": "AI 에게 바라는 것", placeholder: "예: 이용일 · 가맹점 · 금액만, 취소는 음수로", style: "width:100%" });
+  const aiBtn = el("button", { class: "btn btn-sec", type: "button", text: "AI 에게 칸 대응 묻기", onclick: async (e) => {
+    await busy(e.currentTarget, "AI 가 보는 중…", async () => {
+      try {
+        const x = await api("/api/assistant-file-map", { text: preview.value, target: tgt.value, request: req.value, width: head.length, labels: s.labels || {} });
+        fill(x.mapping);
+        said.textContent = `AI 가 칸 대응을 채웠습니다(확신 ${Math.round((x.mapping.confidence || 0) * 100)}%) — 맞는지 보고 고친 뒤 '바꾸기'를 누르세요.` + (x.mapping.note ? ` ${x.mapping.note}` : "");
+      } catch (x) { said.textContent = x.message; }
+    });
+  } });
+  const aiBox = aiOk ? el("details", {}, el("summary", { class: "note", style: "cursor:pointer", text: "AI 에게 칸 대응 묻기 — 보낼 요약 보기 · 고치기(파일은 보내지 않습니다)" }),
+    el("div", { style: "display:flex;flex-direction:column;gap:6px;margin-top:6px" },
+      el("div", { class: "warnbox", style: "font-size:.82em;margin:0", text: "칸 이름 · 칸 모양 · 가린 표본만 보냅니다(글은 (글), 금액 · 번호는 #, 구분 값은 (값1)). 칸 이름에 이름이 있으면 지워 주세요." }),
+      preview, req, el("div", {}, aiBtn))) : el("p", { class: "note", text: "AI 가 꺼져 있어 칸 대응은 직접 고릅니다." });
+  const keep = el("input", { type: "checkbox", checked: true, "aria-label": "이 칸 모양 기억" });
+  const result = el("div", { style: "display:flex;flex-direction:column;gap:8px" });
+  const goBtn = el("button", { class: "btn btn-pri", type: "button", text: "바꾸기", onclick: async (e) => {
+    await busy(e.currentTarget, "바꾸는 중…", async () => {
+      let x;
+      try { x = await api("/api/assistant-file-convert", { filename: f.name, data, mapping: collect(), remember: keep.checked }); }
+      catch (err) { result.replaceChildren(el("p", { class: "warnbox", role: "alert", text: err.message })); return; }
+      showResult(x);
+    });
+  } });
+  function showResult(x) {
+    const bytes = Uint8Array.from(atob(x.data), (c) => c.charCodeAt(0));
+    const blob = new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const made = new File([blob], x.name, { type: blob.type });
+    const dl = el("a", { class: "btn btn-sec", href: URL.createObjectURL(blob), download: x.name, text: "바꾼 파일 내려받기" });
+    const facts = x.target === "statement"
+      ? [`${x.rows}건`, `합계 ${won(Number(x.total))}원`, x.cancels ? `취소 ${x.cancels}건` : "", Object.keys(x.months).map(ym).join(" · ")]
+      : [`${x.rows}줄`, `칸 ${x.mapping.columns.length}개`];
+    const kids = [el("div", { class: "card", style: "padding:10px 14px;display:flex;gap:14px;flex-wrap:wrap" },
+      el("b", { text: "바꾼 결과(이 PC)" }), el("span", { text: facts.filter(Boolean).join(" · ") }),
+      x.bad_count ? el("span", { style: "color:var(--bad)", text: `못 바꾼 줄 ${x.bad_count}줄(${x.bad.slice(0, 5).map((b) => `${b.line}째 ${b.why}`).join(", ")}${x.bad_count > 5 ? " …" : ""})` }) : null,
+      x.cut ? el("span", { class: "note", text: "줄이 많아 앞부분만 바꿨습니다" }) : null)];
+    const row = el("div", { class: "row", style: "flex-wrap:wrap" }, dl);
+    if (x.target === "statement") {
+      const who = el("select", { "aria-label": "개인카드로 넣을 수임처" }, el("option", { value: "", text: "수임처 고르기" }),
+        ...[...new Set([hint, ...clients].filter(Boolean))].map((n) => el("option", { value: n, text: n, selected: n === hint })));
+      row.append(who, el("button", { class: "btn btn-pri", type: "button", text: "개인카드로 넣기", onclick: async () => {
+        if (!who.value) { banner("bad", "넣을 수임처를 골라 주세요."); who.focus(); return; }
+        if (await putPersonalCard(who.value, made)) { v.remove(); refreshOverview(); }
+      } }), el("button", { class: "btn btn-sec", type: "button", text: "대행사 조회 파일로", onclick: async () => {
+        try { await api("/api/pg-file-load", { filename: x.name, data: x.data }); v.remove(); S.pgTab = "file"; go("pg"); }
+        catch (err) { banner("bad", err.message); }
+      } }));
+    }
+    result.replaceChildren(...kids, row);
+    result.scrollIntoView({ block: "nearest" });          // 창이 길어 결과가 아래에 가리지 않게
+  }
+  const memo = s.remembered ? el("p", { class: "note", style: "margin:0" }, "이 칸 모양은 전에 쓴 대응표로 채웠습니다 — AI 에게 묻지 않았습니다. ",
+    el("button", { class: "link", type: "button", text: "기억 지우기", onclick: async (e) => { try { await api("/api/assistant-file-forget", { sig: s.sig }); e.currentTarget.parentElement.textContent = "기억을 지웠습니다."; } catch (x) { banner("bad", x.message); } } }))
+    : s.guess && s.guess.complete ? el("p", { class: "note", style: "margin:0", text: "칸 이름으로 날짜 · 금액 칸을 찾아 채웠습니다 — 맞는지 보세요." }) : null;
+  const v = veil(el("h2", { text: `양식 바꾸기 — ${f.name}` }),
+    el("p", { class: "note", text: `칸 ${head.length}개 · ${s.rows}줄. 칸 대응을 고른 뒤 '바꾸기'를 누르면 이 PC 에서 바꿉니다(파일은 어디에도 보내지 않습니다).` }),
+    memo, el("label", { class: "field" }, el("span", { text: "바꿀 양식" }), tgt), stmtBox, colsBox,
+    el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" }, el("span", { text: "거르기" }), fltCol, fltVals),
+    aiBox, said,
+    el("label", { style: "display:flex;gap:6px;align-items:center" }, keep, el("span", { class: "note", text: "이 칸 모양을 기억(다음에 같은 모양이면 AI 에게 묻지 않고 채움)" })),
+    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() }), goBtn),
+    result);
+  v.querySelector(".box") && v.querySelector(".box").classList.add("wide");
+  v._close = () => v.remove();
+  fill(s.remembered || (s.guess && s.guess.columns.length ? s.guess : null));
+  show();
 }
 // 파일 넣기 2단계(2026-12-17) — 넣은 뒤 다음 할 일. 그 수임처 · 그 달의 진행표(홈 보드와 같은 판단 boardCol)로 정하고 AI 는 쓰지 않는다
 function filePeriod(months) {

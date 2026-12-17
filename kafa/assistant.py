@@ -538,7 +538,7 @@ def photo_text(ctx, path, *, reader=None) -> dict:
     return {"text": text[:most], "lines": len(got.lines), "pages": got.pages, "cut": len(text) > most}
 
 
-def _prompt(conv: Conversation, names: Names, text: str, attach: str = "") -> str:
+def _prompt(conv: Conversation, names: Names, text: str, attach: str = "", kind: str = "photo") -> str:
     lines = []
     past = conv.turns[-HISTORY_KEEP:]
     if past:
@@ -547,7 +547,12 @@ def _prompt(conv: Conversation, names: Names, text: str, attach: str = "") -> st
             lines.append(("담당자: " if t["role"] == "user" else "비서: ") + names.out(t["text"]))
         lines.append("")
     lines.append("지금 질문: " + names.out(text))
-    if attach:
+    if attach and kind == "file":
+        lines += ["", "함께 보낸 파일 요약(담당자 PC 에서 만든 것 — 칸 이름 · 칸 모양 · 가린 표본만. 파일 자체는 보내지 않았다. "
+                      "kafa 가 알아보지 못한 표다. 무엇으로 보이는지, kafa 에서 다음에 무엇을 하면 되는지 알려 주고, "
+                      "카드 이용내역처럼 보이면 업무 비서 카드의 '양식 바꾸기'로 바꿀 수 있다고 알려 준다):",
+                  "<<<", attach, ">>>"]
+    elif attach:
         lines += ["", "함께 보낸 사진의 글자(담당자 PC 에서 읽은 것 — 수임처 · 상호 · 사람 이름 · 주소 · 번호는 가렸고, 글자를 잘못 읽었을 수 있음):",
                   "<<<", attach, ">>>"]
     return "\n".join(lines)
@@ -720,7 +725,8 @@ def _read_proposals(ctx, conv: Conversation, ask_id: str) -> list[Proposal]:
     return out
 
 
-def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runner=None, attach: str = "") -> dict:
+def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runner=None, attach: str = "",
+        attach_kind: str = "photo") -> dict:
     """질문 하나 → {"text", "sources", "proposals"}. 이 PC 의 Claude Code CLI(구독 로그인)가 답한다.
     runner: 시험에서 CLI 대신(system, prompt, names, ask_id → CLI 의 json 결과)."""
     from kafa.office import load_name
@@ -728,8 +734,10 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
     attach = "\n".join(ln.rstrip() for ln in str(attach or "").splitlines() if ln.strip())
     if attach:                                       # 화면에서 고친 글도 보내기 전에 한 번 더 가린다
         attach = Names(_clients(ctx), _vendors(ctx)).out(mask_photo(attach, ctx.config_dir))[:_photo_max(ctx.config_dir)]
+    kind = "file" if attach_kind == "file" else "photo"
     if not text and attach:
-        text = "함께 보낸 사진의 내용을 쉽게 알려 주고, 할 일이 있으면 알려 주세요."
+        text = ("함께 보낸 파일이 무엇인지, 다음에 무엇을 하면 되는지 알려 주세요." if kind == "file"
+                else "함께 보낸 사진의 내용을 쉽게 알려 주고, 할 일이 있으면 알려 주세요.")
     if not text:
         raise AssistantError("물어볼 말을 적어 주세요.")
     cfg = settings(ctx.config_dir)
@@ -744,7 +752,7 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
     system = system_prompt(today, names.out(office), web=cfg["web"], domains=cfg["domains"])
     ask_id = "a" + uuid.uuid4().hex[:10]
     with conv.lock:
-        prompt = _prompt(conv, names, text, attach)
+        prompt = _prompt(conv, names, text, attach, kind)
         runner = runner or getattr(ctx, "assistant_runner", None)
         data = (runner(system, prompt, names, ask_id) if runner
                 else _run_cli(ctx, cfg, system=system, prompt=prompt, names=names, ask_id=ask_id))
@@ -758,9 +766,51 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
             seen.add(s_["url"])
             uniq.append(s_)
     props = [{"id": p.id, "text": p.text} for p in made]
-    conv.turns.append({"role": "user", "text": text + (f"\n[사진 글자 {len(attach.splitlines())}줄 함께 보냄]" if attach else "")})
+    what = "파일 요약" if kind == "file" else "사진 글자"
+    conv.turns.append({"role": "user", "text": text + (f"\n[{what} {len(attach.splitlines())}줄 함께 보냄]" if attach else "")})
     conv.turns.append({"role": "assistant", "text": answer, "sources": uniq, "proposals": props})
     return {"text": answer, "sources": uniq, "proposals": props}
+
+
+MAP_SYSTEM = """너는 세무사무실 프로그램 kafa 의 표 양식 도우미다. 담당자가 넣은 표의 '가린 요약'(칸 이름 · 칸 모양 · 가린 표본)을 보고
+그 표를 다른 양식으로 바꿀 '칸 대응표'만 정한다. 표의 실제 값은 볼 수 없고, 바꾸기는 담당자 PC 의 프로그램이 한다.
+반드시 JSON 하나만 답한다(설명 문장 · 코드 · 수식 금지). 칸은 요약에 나온 이름 'C1', 'C2' … 로만 가리킨다.
+모양: {"target": "statement" 또는 "columns",
+ "columns": [{"to": 대상 칸 이름, "from": "C번호"}],
+ "negate": {"from": "C번호", "equals": [이 값이면 금액을 음수로(취소 · 환불)]} 또는 null,
+ "filter": {"from": "C번호", "equals": [이 값인 줄만 남김]} 또는 null,
+ "confidence": 0~1, "note": 담당자에게 한 줄(한국어)}
+target "statement"(카드사 이용내역 표준 — 개인카드 넣기 · 대행사 조회가 읽는다): to 는 날짜 · 금액 · 가맹점 · 승인번호 · 카드 · 사업자번호 중에서,
+날짜 · 금액은 꼭. target "columns"(담당자가 원하는 칸만 고른 새 엑셀): to 는 새 칸 이름, 순서대로. 모르겠으면 그 칸은 빼고 confidence 를 낮춘다."""
+
+
+def map_columns(ctx, conv: Conversation, summary: str, target: str, request: str = "", *, runner=None) -> dict:
+    """양식 바꾸기의 칸 대응만 AI 에게(파일 넣기 3단계). 보내는 것은 화면이 보인 가린 요약(한 번 더 가림) · 바꿀 양식 · 담당자 요청뿐.
+    돌려주는 것은 AI 답의 JSON(검사는 kafa/screen/file_ai.validate 가)."""
+    from kafa.screen.file_ai import FileAIError, parse_ai
+    cfg = settings(ctx.config_dir)
+    if not cfg["enabled"]:
+        raise AssistantError("업무 비서가 꺼져 있습니다(설정 assistant.enabled).")
+    names = Names(_clients(ctx), _vendors(ctx))
+    body = "\n".join(ln.rstrip() for ln in str(summary or "").splitlines() if ln.strip())
+    body = names.out(mask_photo(body, ctx.config_dir))[:_photo_max(ctx.config_dir)]
+    if not body:
+        raise AssistantError("보낼 표 요약이 없습니다.")
+    want = "statement" if target != "columns" else "columns"
+    req = names.out(" ".join(str(request or "").split())[:500])
+    prompt = "\n".join([f"바꿀 양식: {want}", f"담당자 요청: {req or '(없음)'}", "표 요약:", "<<<", body, ">>>"])
+    with conv.lock:
+        runner = runner or getattr(ctx, "assistant_runner", None)
+        ask_id = "m" + uuid.uuid4().hex[:10]
+        data = (runner(MAP_SYSTEM, prompt, names, ask_id) if runner
+                else _run_cli(ctx, {**cfg, "web": False}, system=MAP_SYSTEM, prompt=prompt, names=names, ask_id=ask_id))
+    try:
+        got = parse_ai(names.back(str(data.get("result") or "")))
+    except FileAIError as e:
+        raise AssistantError(str(e)) from e
+    if isinstance(got, dict) and want == "statement":
+        got["target"] = "statement"
+    return got
 
 
 def confirm(ctx, conv: Conversation, pid: str, ok: bool = True) -> dict:
