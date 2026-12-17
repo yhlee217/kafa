@@ -3938,7 +3938,7 @@ def compare_state(ctx, client: str, period: str) -> dict:
             for i, a in enumerate(after):
                 a.idx = i
         res = compare(before, after or [], norm_acct=code_of, norm_type=type_of) if after is not None else None
-    row = lambda x: {"date": x.date, "vendor": x.vendor, "total": x.total, "acct": x.acct, "type": x.vtype}   # noqa: E731
+    row = lambda x: {"date": x.date, "vendor": x.vendor, "item": x.item, "total": x.total, "acct": x.acct, "type": x.vtype}   # noqa: E731
     out_before = [{**row(b), "kafa": None if b.kafa_acct is None else [b.kafa_acct, b.kafa_type or ""], "skip": b.skip} for b in before]
     out_after = None
     if res is not None:

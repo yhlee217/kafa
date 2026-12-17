@@ -2356,3 +2356,18 @@ def test_compare_screen_before_after_tables(screen, tmp_path):
     p.locator("#view .chip", has_text="같음(녹색)").click()
     expect(p.locator(".cmp-t tr.cmp-diff")).to_have_count(0)
     assert not screen.errors, screen.errors
+
+
+def test_review_table_shows_item_name_short_with_hover(screen):
+    """전표 검토 표에 품명 칸(사용자 2026-12-17) — 없으면 흐린 '—', 있으면 짧게 · 마우스를 올리면 전체."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    expect(p.locator(".grid thead")).to_contain_text("품명")
+    cell = p.locator(".grid tbody td.item").first
+    expect(cell).to_be_visible()
+    assert cell.get_attribute("title") in ("품명 없음",) or cell.get_attribute("title").startswith("품명: ")
+    p.evaluate("S.rows[0]['품명'] = '아주 긴 합성 품명 사무용품 묶음 상자 열두 개'; renderDapji()")
+    long = p.locator(".grid tbody td.item:not(.none)").first
+    expect(long).to_have_attribute("title", "품명: 아주 긴 합성 품명 사무용품 묶음 상자 열두 개")
+    assert not screen.errors, screen.errors

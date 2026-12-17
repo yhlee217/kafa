@@ -593,6 +593,10 @@ body.asst-drag { cursor: ew-resize; user-select: none; }
 .wgrid tbody tr:hover td { background: #eef4f1; }
 .wgrid tbody tr.sel td { background: #dcefeb; }
 .wgrid tbody tr.bad td { background: var(--bad-bg); }
+.wgrid td.item { max-width: 130px; overflow: hidden; text-overflow: ellipsis; text-align: left; color: var(--fg2); }
+.wgrid td.item.none { color: #a7b0ac; text-align: center; }
+:root.big .wgrid td.item { max-width: 120px; }
+:root.big .dapji .wgrid .acct { min-width: 130px; }
 .wgrid .pickc { min-width: 46px; padding-left: 9px !important; }
 .wgrid .pickc .pick { width: 14px; height: 14px; margin: 0 4px 0 0; }
 .wgrid td.lane-warn { box-shadow: inset 3px 0 0 var(--warn); } .wgrid td.lane-ai { box-shadow: inset 3px 0 0 var(--ai); }
@@ -3053,23 +3057,23 @@ async function viewCompare() {
         el("strong", { text: "위하고 — 고치기 전" }), el("span", { class: "badge b-mute", text: col ? `수집 ${when(col)}` : "처음 받은 그대로" })),
         el("span", { class: "note", text: `${B.length}줄` })),
       el("div", { class: "scroll" }, el("table", { class: "wgrid cmp-t" },
-        el("thead", {}, el("tr", {}, el("th", { scope: "col", class: "pickc", style: "width:46px" }, ""), th("날짜"), th("거래처"), th("합계", "text-align:right"),
+        el("thead", {}, el("tr", {}, el("th", { scope: "col", class: "pickc", style: "width:46px" }, ""), th("날짜"), th("거래처"), th("품명"), th("합계", "text-align:right"),
           th("확정 계정", "min-width:110px"), th("확정 유형"))),
         el("tbody", {}, kb.length ? kb.map((i) => { const b = B[i];
           const tone = b.state === "only_before" ? "warn" : b.fixed ? "ai" : "mute";
           return el("tr", { "data-i": i, title: b.kafa ? `kafa: ${b.kafa.filter(Boolean).join(" · ") || "계정 없음"}${b.skip ? " · 올리지 않음" : ""}` : "" },
             el("td", { class: "pickc lane-" + tone }, b.fixed ? el("span", { class: "cmp-tag", style: "color:var(--ai)", text: "고침" })
               : b.state === "only_before" ? el("span", { class: "cmp-tag", style: "color:#8a4b06", text: "없음" }) : ""),
-            el("td", { text: md(b.date) }), el("td", { class: "vend", style: "text-align:left", text: b.vendor }), el("td", { class: "r", text: won(b.total) }),
+            el("td", { text: md(b.date) }), el("td", { class: "vend", style: "text-align:left", text: b.vendor }), itemCell(b.item), el("td", { class: "r", text: won(b.total) }),
             el("td", { text: acctTxt(b.acct) }), el("td", { text: b.type || "" })); })
-          : [el("tr", {}, el("td", { colspan: 6, class: "note", style: "padding:24px;text-align:center",
+          : [el("tr", {}, el("td", { colspan: 7, class: "note", style: "padding:24px;text-align:center",
             text: d.has_snapshot ? "이 보기에는 줄이 없습니다." : "이 달은 아직 처리하기를 하지 않았습니다 — 처리하기 뒤에 kafa 값과 함께 보입니다." }))]))));
     const afterGrid = A ? el("section", { class: "grid card", style: "flex:1.15 1 0", "aria-label": "위하고 고친 뒤" },
       el("div", { class: "grid-h" }, el("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" },
         el("strong", { text: "위하고 — 고친 뒤" }), el("span", { class: "badge b-mute", text: re ? `다시 받음 ${when(re)}` : "다시 받은 것" })),
         el("div", { style: "display:flex;gap:6px" }, el("span", { class: "badge cmp-ok-b", text: `kafa 와 같음 ${eqN}` }), el("span", { class: "badge cmp-diff-b", text: `다름 ${A.length - eqN}` }))),
       el("div", { class: "scroll" }, el("table", { class: "wgrid cmp-t" },
-        el("thead", {}, el("tr", {}, el("th", { scope: "col", class: "pickc", style: "width:58px" }, "비교"), th("날짜"), th("거래처"), th("합계", "text-align:right"),
+        el("thead", {}, el("tr", {}, el("th", { scope: "col", class: "pickc", style: "width:58px" }, "비교"), th("날짜"), th("거래처"), th("품명"), th("합계", "text-align:right"),
           th("확정 계정", "min-width:110px"), th("확정 유형"), th("메모"))),
         el("tbody", {}, ka.length ? ka.map((i) => { const x = A[i]; const b = x.before !== null ? B[x.before] : null;
           const [word, color] = CMP_STATE[x.state] || ["", ""];
@@ -3080,10 +3084,10 @@ async function viewCompare() {
             x.note, x.same ? `같은 건 ${x.same}` : ""].filter(Boolean);
           return el("tr", { class: cls, "data-i": i },
             el("td", { class: "pickc lane-" + (x.state === "same" ? "ok" : x.state === "skip" ? "mute" : "warn") }, el("span", { class: "cmp-tag", style: `color:${color}`, text: word })),
-            el("td", { text: md(x.date) }), el("td", { class: "vend", style: "text-align:left", text: x.vendor }), el("td", { class: "r", text: won(x.total) }),
+            el("td", { text: md(x.date) }), el("td", { class: "vend", style: "text-align:left", text: x.vendor }), itemCell(x.item), el("td", { class: "r", text: won(x.total) }),
             cell("acct", acctTxt(x.acct), b ? acctTxt(b.acct) : null), cell("type", x.type || "", b ? b.type || "" : null),
             el("td", { class: "note cmp-memo", title: memo.join(" · "), text: memo[0] || "" })); })
-          : [el("tr", {}, el("td", { colspan: 7, class: "note", style: "padding:24px;text-align:center", text: "이 보기에는 줄이 없습니다." }))]))))
+          : [el("tr", {}, el("td", { colspan: 8, class: "note", style: "padding:24px;text-align:center", text: "이 보기에는 줄이 없습니다." }))]))))
       : el("section", { class: "grid card", style: "flex:1.15 1 0;padding:22px 24px;gap:12px" },
         el("strong", { text: "위하고 — 고친 뒤" }),
         el("p", { style: "margin:0", text: "위하고 신용카드 화면에서 고친 뒤(또는 업로드본을 올린 뒤) 이 달 신용카드 자료를 다시 받아 '고친 뒤 위하고 파일 넣기'로 넣으세요." }),
@@ -4425,6 +4429,7 @@ const SORT_KEYS = {
   vendor: { dir: 1, v: (r) => r.vendor || "" },
   amount: { dir: -1, v: (r) => Number(String(r.total || "0").replace(/,/g, "")) || 0 },
   ind: { dir: 1, v: (r) => [r["업태"], r["종목"]].filter(Boolean).join(" · ") },
+  item: { dir: 1, v: (r) => r["품명"] || "" },
   suggested: { dir: 1, v: (r) => r.suggested || "" },
   conf: { dir: -1, v: (r) => confNum(r.conf) },
   chosen: { dir: 1, v: (r) => (r.exclude ? "" : r.chosen) || "" },
@@ -4665,13 +4670,14 @@ function gridPane() {
   const thead = el("thead", {}, el("tr", {},
     el("th", { scope: "col", class: "pickc", style: "width:70px" }, allBox(rows)),
     sortTh("날짜", "date"), S.client ? null : sortTh("수임처", "client"),
-    sortTh("거래처", "vendor"), sortTh("합계", "amount", { style: "text-align:right" }),
+    sortTh("거래처", "vendor"), sortTh("품명", "item", { title: "카드 자료의 품명 — 대개 비어 있다(—). 길면 줄여 보이고 마우스를 올리면 전체" }),
+    sortTh("합계", "amount", { style: "text-align:right" }),
     sortTh("업종", "ind", { class: "col-ind" }), sortTh("추천", "suggested"),
-    sortTh("확신", "conf"), sortTh("확정 계정", "chosen", { style: "min-width:190px" }),
+    sortTh("확신", "conf"), sortTh("확정 계정", "chosen", { style: "min-width:170px" }),
     S.hasType ? el("th", { scope: "col", style: "width:86px" }, "확정 유형 ", tip(TYPE_HELP)) : null,
     el("th", { scope: "col", style: "text-align:center", text: "업로드 제외" })));
   const tbody = el("tbody", {});
-  if (!rows.length) tbody.append(el("tr", {}, el("td", { colspan: 11, style: "padding:28px;text-align:center;color:var(--fg3)", text: "이 보기에는 건이 없습니다." })));
+  if (!rows.length) tbody.append(el("tr", {}, el("td", { colspan: 12, style: "padding:28px;text-align:center;color:var(--fg3)", text: "이 보기에는 건이 없습니다." })));
   rows.forEach((r, i) => tbody.append(rowEl(r, i)));
   return el("section", { class: "grid card", "aria-label": "전표 검토 표" }, head, bulkBar(rows), el("div", { class: "scroll" }, el("table", { class: "wgrid" }, thead, tbody)));
 }
@@ -4748,12 +4754,18 @@ function rowEl(r, idx) {
     el("td", { class: "num", style: "color:var(--fg2)", text: (r.date || "").slice(5) }),
     S.client ? null : el("td", { class: "cli", style: "font-size:.9em;color:var(--fg2)", text: r.client }),
     el("td", { class: "vend", title: r.vendor, text: r.vendor }),
+    itemCell(r["품명"]),
     el("td", { class: "num r", text: won(r.total) }),
     el("td", { class: "ind col-ind", text: [r["업태"], r["종목"]].filter(Boolean).join(" · ") }),
     el("td", {}, el("div", { class: "reco" }, el("span", { class: SRC[r.source] || "badge b-mute", text: SRC_SHORT[r.source] || r.source, title: (CONF_NA[r.source] || [])[1] || "" }), r.suggested ? el("span", { style: "font-size:.92em", text: r.suggested }) : null)),
     el("td", {}, confCell(r)),
     el("td", {}, acct), typeSel ? el("td", {}, typeSel) : null, el("td", { class: "c" }, ex));
   return tr;
+}
+function itemCell(v) {
+  // 품명 — 짧게(넘치면 …), 마우스를 올리면 전체, 없으면 흐린 '—'(카드 자료는 대개 비어 있다 — 사용자 2026-12-17)
+  const t = String(v || "").trim();
+  return el("td", { class: "item" + (t ? "" : " none"), title: t ? `품명: ${t}` : "품명 없음", text: t || "—" });
 }
 function detailPane() {
   const r = S.rows.find((x) => x.key === S.sel);
