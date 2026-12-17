@@ -419,14 +419,26 @@ def test_code_help_and_registering_an_unknown_code(screen):
 
 
 def test_accounts_screen_lists_and_filters(screen):
+    """기본 계정과목은 설정 안에(2026-12-17 사용자 — 관리에 '계정과목' 탭을 따로 두지 않는다). 예전 주소 #accounts 는 그 칸으로."""
     _open(screen, "accounts")
     p = screen.page
-    expect(p.locator("#vh h1")).to_have_text("계정과목")
-    p.get_by_label("계정 찾기").fill("복리후생")
-    expect(p.locator(".acct-t tbody")).to_contain_text("(판)복리후생비")
-    p.locator(".chips button", has_text="판관비").click()
-    codes = p.eval_on_selector_all(".acct-t tbody tr", "rs => rs.map(r => r.dataset.code)")
+    expect(p.locator("#vh h1")).to_have_text("설정")
+    box = p.locator("#set-accts")
+    expect(box.locator("h2")).to_have_text("기본 계정과목")
+    box.get_by_label("계정 찾기").fill("복리후생")
+    expect(box.locator(".acct-t tbody")).to_contain_text("(판)복리후생비")
+    box.locator(".chips button", has_text="판관비").click()
+    codes = box.locator(".acct-t tbody tr").evaluate_all("rs => rs.map(r => r.dataset.code)")
     assert codes and all(c.startswith("8") for c in codes)
+    p.locator('.rail-b[data-rail="m"]').click()
+    expect(p.locator(".rail-pop")).not_to_contain_text("계정과목")              # 관리 메뉴엔 없다
+    p.keyboard.press("Escape")
+    _go(screen, "client", "S.cSel = '가나상사'")                               # 수임처 계정표는 수임처 상세에서
+    p.locator(".cl-veil section.card", has=p.locator("h3", has_text="계정과목")).get_by_role("button", name="계정표 보기").click()
+    dlg = p.locator(".veil").last
+    expect(dlg.locator("h2")).to_have_text("계정표 — 가나상사")
+    expect(dlg.locator(".acct-t tbody tr").first).to_be_visible()
+    assert not screen.errors, screen.errors
 
 
 def test_typing_a_code_and_enter_fills_the_name_and_moves_down(screen):
@@ -529,7 +541,7 @@ def test_home_marks_uploaded_clients_done(screen):
 
 
 def test_client_work_screen_and_manage_tabs(screen):
-    """수임처 작업(그 달 4칸) · 위 띠의 지금 위치 · 관리 탭(수임처 · 계정과목 · 클로드 · 설정)."""
+    """수임처 작업(그 달 4칸) · 위 띠의 지금 위치 · 관리 탭(수임처 · 설정 · 휴지통)."""
     p = screen.page
     _open(screen, "home")
     p.locator(".bcard[data-client='가나상사'] .nm").click()
@@ -556,9 +568,11 @@ def test_client_work_screen_and_manage_tabs(screen):
     p.get_by_label("사무실 이름").fill("합성 세무회계")
     p.get_by_label("사무실 이름").press("Enter")
     expect(p.locator("#banner-wrap")).to_contain_text("합성 세무회계")
-    p.locator("#subnav").get_by_role("button", name="계정과목").click()
+    expect(p.locator("#subnav")).not_to_contain_text("계정과목")              # 기본 계정과목은 설정 안에(2026-12-17)
+    expect(p.locator("#set-accts h2")).to_have_text("기본 계정과목")
+    p.locator("#subnav").get_by_role("button", name="휴지통").click()
     _settled(screen)
-    expect(p.locator("#vh h1")).to_have_text("계정과목")
+    expect(p.locator("#vh h1")).to_have_text("휴지통")
     p.locator("#nav .brand").click()
     _settled(screen)
     expect(p.locator("#vh h1")).to_have_text("오늘 할 일")
@@ -1365,7 +1379,7 @@ def test_app_is_fixed_to_the_window_and_board_columns_scroll_inside(screen):
     col = p.locator(".bcol").filter(has=p.locator(".bcard")).first
     col.evaluate("c => { c.scrollTop = c.scrollHeight; }")
     expect(p.locator(".home-top")).to_be_in_viewport()                        # 위는 그대로
-    for route in ("intake", "clients", "accounts"):
+    for route in ("intake", "clients", "settings"):
         _go(screen, route)
         assert p.evaluate("document.documentElement.scrollHeight") <= p.evaluate("innerHeight") + 2
         expect(p.locator("#nav")).to_be_in_viewport()
@@ -2187,4 +2201,35 @@ def test_client_list_checkbox_cells_stay_table_cells(screen):
         got = p.evaluate(f"(() => {{ const x = getComputedStyle(document.querySelector('{sel}')); return [x.display, x.paddingTop]; }})()")
         assert got[0] == "table-cell" and got[1] != "18px", (sel, got)
     p.screenshot(path=str(screen.base / "clients.png"))
+    assert not screen.errors, screen.errors
+
+
+def test_payroll_month_on_home_and_work_screen(screen):
+    """급여 맞추기 차이가 홈 '여러 수임처 한꺼번에'에 '급여 차이 N곳'으로, 수임처 작업 화면 곁 칸에 그달 상태로(계획 C2)."""
+    from kafa.payroll import reconcile as rc
+    _prepare(screen)
+    p = screen.page
+    _open(screen, "home")
+    period = p.evaluate("(async () => (await api('/api/progress')).period)()")
+    rc.save_month("가나상사", period, {"payroll": {"gross": 3000000, "pension": 135000, "net": 2865000},
+                                     "notice": {"pension": 130000}})                   # 국민연금 5,000원 차이
+    _go(screen, "home")                                                                 # 다시 그린다
+    strip = p.locator(".batch-strip")
+    expect(strip).to_contain_text("급여 차이 1곳")
+    strip.get_by_role("button", name="보기").click()
+    dlg = p.locator(".veil").last
+    expect(dlg).to_contain_text("차이 있음 1곳")
+    dlg.get_by_role("button", name="작업 화면").click()
+    _settled(screen)
+    card = p.locator("[data-payroll]")
+    expect(card).to_contain_text("차이 있음")
+    card.get_by_role("button", name="맞추기 열기").click()
+    expect(p.locator(".veil").last).to_contain_text("급여 맞추기")
+    p.keyboard.press("Escape")
+    _go(screen, "home")
+    p.locator(".batch-strip").get_by_role("button", name="보기").click()
+    p.locator(".veil").last.locator("tbody tr", has_text="가나상사").locator("td").first.click()   # 줄을 누르면 그달 급여 맞추기까지
+    _settled(screen)
+    expect(p.locator(".veil").last).to_contain_text("급여 맞추기")
+    assert p.evaluate("S.route") == "work"
     assert not screen.errors, screen.errors

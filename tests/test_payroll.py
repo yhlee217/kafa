@@ -248,3 +248,21 @@ def test_unreadable_payroll_file_stops_delete_and_merge_before_anything_is_remov
     assert ci.get("가나") == {"ceo": "가대표"}                              # 아무것도 지우지 않았다
     with pytest.raises(a.ActionError, match="합치지 않았습니다"):
         a.merge_clients(ctx, "[(1)] 가나", "가나")
+
+
+def test_progress_shows_each_clients_payroll_month_without_amounts(tmp_path):
+    """홈 · 작업 화면의 급여 칸 — 그달 상태와 사원 수만(금액 · 이름은 내보내지 않는다, 계획 C2)."""
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    for n in ("가나상사", "다라식당", "마바상회"):
+        (base / "1_받은자료" / n).mkdir(parents=True)
+    rc.save_month("가나상사", "2026-11", {**PAY, "bank": {"net": 2630000}})       # 통장과 6,100원 차이
+    rc.save_month("다라식당", "2026-11", PAY)
+    got = {c["client"]: c["payroll"] for c in a.progress(Ctx(base=base), "2026-11")["clients"]}
+    assert got["가나상사"] == {"status": "diff", "people": 0} and got["다라식당"]["status"] == "ok"
+    assert got["마바상회"] is None                                                     # 급여를 넣은 적 없음
+    assert a.progress(Ctx(base=base), "2026-10")["clients"][0]["payroll"]["status"] == "empty"
+    assert "2630000" not in str(got) and "3000000" not in str(got)
