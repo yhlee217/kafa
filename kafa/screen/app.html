@@ -346,7 +346,7 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .crumb button { border: 0; background: none; padding: 4px 2px; color: var(--accent); text-decoration: underline; font-size: 1em; cursor: pointer; }
 .crumb b { color: var(--fg); }
 .upd .path { font-size: .78em; color: var(--fg3); white-space: nowrap; }
-/* 관리 묶음의 탭(수임처 · 계정과목 · AI · 설정) */
+/* 관리 묶음의 탭(수임처 · 설정 · 휴지통) */
 .subnav { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 28px 0; }
 .subnav button { min-height: 46px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--line); background: var(--white);
   font-size: 1.02em; color: var(--fg); cursor: pointer; }
@@ -959,11 +959,12 @@ const ICON = {
 const ROUTES = [
   ["이번 달", [["home", "홈"], ["work", "수임처 작업"]]],
   ["카드 매입", [["intake", "자료 넣기"], ["dapji", "전표 검토"], ["pg", "대행사 조회"], ["uploads", "업로드본"]]],
-  ["관리", [["clients", "수임처"], ["accounts", "계정과목"], ["settings", "설정"], ["trash", "휴지통"]]],
+  ["관리", [["clients", "수임처"], ["settings", "설정"], ["trash", "휴지통"]]],
 ];
 // 관리 탭(수임처 상세 client 도 관리에 속한다). 휴지통도 관리 안에(2026-12-16 사용자: "휴지통은 관리로 빼는 게 맞다")
 // AI(처음 보는 가맹점 묻기) 설정은 '설정' 탭 안으로(2026-12-16 사용자) — 예전 주소 #claude 는 설정의 AI 칸으로
-const MANAGE = ["clients", "accounts", "settings", "trash"];
+// 계정과목은 따로 두지 않는다(2026-12-17 사용자) — 기본 계정표는 설정 안, 수임처 계정표는 수임처 상세. 예전 주소 #accounts 는 설정의 계정 칸으로
+const MANAGE = ["clients", "settings", "trash"];
 const routeName = (id) => (ROUTES.flatMap(([, items]) => items).find(([k]) => k === id) || [id, id])[1];
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -1010,13 +1011,13 @@ function renderNav() {
     railBtn(null, "홈", "K", { cls: "brand", title: "홈으로", current: S.route === "home", onclick: () => { S.railOpen = ""; go("home"); } }),
     el("span", { class: "rail-sep", "aria-hidden": "true" }),
     railBtn("w", "위하고", "W", { cls: "wh", title: "위하고 창 — 로그인은 직접, 자동 받기도 이 창에서" }),
-    railBtn("m", "관리", icon("manage"), { current: manage, count: asks || null, countTitle: "AI에게 물을 것", title: "관리 — 수임처 · 계정과목 · 설정 · 휴지통" }),
+    railBtn("m", "관리", icon("manage"), { current: manage, count: asks || null, countTitle: "AI에게 물을 것", title: "관리 — 수임처 · 설정 · 휴지통" }),
     railBtn("f", "글자 크기", icon("textsize"), { title: "글자 크기 — 보통 · 크게" }),
     el("div", { style: "flex:1" }),
     railBtn("u", "업데이트", icon("intake"), { dot: updNews, dotTitle: "새 버전 있음", title: "업데이트 · 버전" }));
   fillHeaderBits();
   drawRailPop();
-  // 관리 탭 — 수임처 · 계정과목 · 설정 · 휴지통
+  // 관리 탭 — 수임처 · 설정(기본 계정과목 · AI 포함) · 휴지통
   $("subnav").replaceChildren(...(manage ? MANAGE.map((id) => el("button", { type: "button", class: id === "trash" ? "trash-tab" : null,
     title: id === "trash" ? "지운 파일 · 수임처를 보고 되살립니다" : null, text: id === "trash" ? null : routeName(id),
     "aria-current": S.route === id || (id === "clients" && S.route === "client") ? "page" : false, onclick: () => go(id) }, id === "trash" ? [icon("trash"), "휴지통"] : null)) : []));
@@ -1037,7 +1038,7 @@ function drawRailPop() {
       "aria-current": S.route === id || (id === "clients" && S.route === "client") ? "page" : null, onclick: () => { close(); go(id); } },
       id === "trash" ? icon("trash") : null, name, right ? el("span", { class: "r", text: right }) : null);
     body = [el("h4", { text: "관리" }), el("div", { role: "menu", style: "display:flex;flex-direction:column" },
-      item("clients", "수임처"), item("accounts", "계정과목"),
+      item("clients", "수임처"),
       item("settings", "설정", asks ? `AI 물을 것 ${asks}` : "AI 연결 · 사무실 이름 · 폴더"),
       // 대행사 조회 · 업로드본 — 홈 · 전표 검토에서만 가던 화면을 여기서도(사용성 점검 6차)
       el("span", { style: "height:1px;background:var(--line2);margin:4px 6px" }),
@@ -1196,7 +1197,7 @@ async function refreshOverview() {
 const LOAD_WHAT = { home: "오늘 할 일 · 수임처 진행 · 일정을 모으고 있습니다", work: "그 수임처의 이번 달 파일 · 전표 검토 · 업로드본을 모으고 있습니다",
   dapji: "전표 검토 엑셀을 읽고 계정표 · 대행사 조회 결과를 맞추고 있습니다", pg: "대행사 조회 결과와 카드 목록을 모으고 있습니다",
   intake: "받은자료 폴더를 보고 있습니다", uploads: "업로드본 목록을 모으고 있습니다", clients: "수임처 목록 · 기본 정보를 모으고 있습니다",
-  client: "수임처 정보 · 처리 이력을 모으고 있습니다", accounts: "계정과목표를 읽고 있습니다", settings: "설정 · AI 연결 상태를 읽고 있습니다",
+  client: "수임처 정보 · 처리 이력을 모으고 있습니다", settings: "설정 · AI 연결 상태를 읽고 있습니다",
   trash: "휴지통을 보고 있습니다" };
 const LOAD_HINT = { dapji: "전표 검토 엑셀이 엑셀에서 열려 있으면 닫아 주세요. 건이 아주 많으면 더 걸릴 수 있습니다.",
   _: "그대로면 홈으로 갔다가 다시 눌러 보세요. 계속 멈춰 있으면 화면을 사진으로 찍어 아드님께 보내 주세요." };
@@ -1226,6 +1227,7 @@ function loadingView(route, title) {
 async function go(route) {
   if (route === "manage") route = "clients";                      // '관리' = 수임처 탭부터
   if (route === "claude") { route = "settings"; S.toAI = true; }   // 예전 'AI' 탭 — 이제 설정 안의 AI 칸
+  if (route === "accounts") { route = "settings"; S.toAcct = true; }   // 예전 '계정과목' 탭 — 이제 설정 안의 기본 계정과목 칸
   document.querySelectorAll(".veil.cl-veil").forEach((x) => x.remove());   // 다른 화면으로 가면 수임처 상세 모달은 닫는다
   if (route === "client") {                                          // 예전 '수임처 상세' 화면 — 이제 수임처 목록 위의 모달
     await go("clients");
@@ -1260,7 +1262,7 @@ async function go(route) {
   v.replaceChildren(loadingView(route, title));
   try {
     await Promise.race([moved, ({ home: viewHome, work: viewWork, intake: viewIntake, claude: () => { S.toAI = true; return viewSettings(); }, dapji: viewDapji, pg: viewPg, uploads: viewUploads,
-      clients: viewClients, client: viewClient, accounts: viewAccounts, settings: viewSettings, trash: viewTrash }[route] || viewHome)()]);
+      clients: viewClients, client: viewClient, settings: viewSettings, trash: viewTrash }[route] || viewHome)()]);
   } catch (e) { if (!(e && e.stale)) await screenError(e); }
   finally { if (S.loadingSeq === seq) S.loadingSeq = 0; }
   if (seq !== S.navSeq) return;                       // 늦게 끝난 옛 화면 — 지금 화면은 다른 go 가 그린다
@@ -2214,7 +2216,7 @@ async function viewTrash() {
 
 // ── 관리 › 설정 — 업데이트 · 사무실 이름 · 폴더 · 글자 크기 ──
 async function viewSettings() {
-  header("설정", "업데이트 · 사무실 이름 · 폴더 · 글자 크기 · AI(처음 보는 가맹점 묻기)");
+  header("설정", "업데이트 · 사무실 이름 · 폴더 · 글자 크기 · 기본 계정과목 · AI(처음 보는 가맹점 묻기)");
   if (!S.app) { try { S.app = await api("/api/app"); } catch (e) { /* 버전 칸만 못 그린다 */ } }
   let office = S.office;
   if (office === undefined) { try { office = S.office = (await api("/api/overview")).office || ""; } catch (e) { office = ""; } }
@@ -2251,8 +2253,16 @@ async function viewSettings() {
     el("h2", { style: "margin:8px 0 0;font-size:1.15em", text: "AI — 처음 보는 가맹점의 계정 묻기" }),
     el("p", { class: "note", style: "margin:0", text: "처음 보는 가맹점의 계정을 AI에게 물어 전표 검토를 채웁니다 — API 키를 등록하면 처리하기 때 자동으로 묻습니다." }),
     el("div", { class: "how" }, ai));
-  $("view").replaceChildren(el("div", { class: "cl-grid" }, el("div", { class: "cl-col" }, ver, font), el("div", { class: "cl-col" }, off, folders)), aiBox);
+  // 기본 계정과목 — 모든 수임처가 같이 쓰는 표(위하고 SmartA 추출본). 수임처마다 다른 이름 · 따로 만든 계정은 수임처 상세 › 계정과목에서(2026-12-17 사용자)
+  let chart = null;
+  try { chart = accountTable(await api("/api/account-chart?client="), {}); } catch (e) { chart = el("p", { class: "warnbox", text: "기본 계정표를 읽지 못했습니다: " + e.message }); }
+  const acctBox = el("section", { id: "set-accts", class: "card", style: "padding:18px 20px;display:flex;flex-direction:column;gap:10px" },
+    el("h2", { style: "margin:0;font-size:1.15em", text: "기본 계정과목" }),
+    el("p", { class: "note", style: "margin:0", text: "모든 수임처가 같이 쓰는 계정표입니다. 수임처마다 이름이 다르거나 따로 만든 계정은 관리 › 수임처 › 상세 정보의 '계정과목'에서 가져오거나 추가합니다." }),
+    chart);
+  $("view").replaceChildren(el("div", { class: "cl-grid" }, el("div", { class: "cl-col" }, ver, font), el("div", { class: "cl-col" }, off, folders)), acctBox, aiBox);
   if (S.toAI) { S.toAI = false; aiBox.scrollIntoView({ block: "start" }); }
+  if (S.toAcct) { S.toAcct = false; acctBox.scrollIntoView({ block: "start" }); if (chart.focusSearch) chart.focusSearch(); }
 }
 
 // ── 자료 넣기 ──
@@ -3528,7 +3538,7 @@ function accountsCard(d, card, small, refresh) {
       refresh();
     } catch (x) { banner("bad", x.message); }
   } });
-  const actions = el("span", { style: "display:flex;gap:6px" }, small("가져오기", () => pickFile.click()), pickFile,
+  const actions = el("span", { style: "display:flex;gap:6px" }, small("계정표 보기", () => chartDialog(d.name)), small("가져오기", () => pickFile.click()), pickFile,
     small("계정 추가", () => addAccountDialog(d, refresh)),
     a ? small("기본으로", async () => {
       if (!await askOk("기본 계정표로", `${d.name}의 가져온 계정표와 직접 추가한 계정을 지우고 기본 계정표를 씁니다.`, "기본으로")) return;
@@ -3555,6 +3565,17 @@ function accountsCard(d, card, small, refresh) {
   }
   kids.push(el("p", { class: "note", style: "margin:0;font-size:.85em", text: "가져오기: 위하고 SmartA '계정과목 및 적요 추출' 엑셀, 또는 그 수임처에서 받은 업로드 양식(계정과목 시트)." }));
   return card("계정과목", actions, ...kids);
+}
+async function chartDialog(client) {
+  // 그 수임처 계정표 — 기본 계정표에 그 수임처의 가져온 표 · 직접 추가를 겹친 것(예전 '계정과목' 탭에서 수임처를 고른 것과 같다)
+  let data;
+  try { data = await api("/api/account-chart?client=" + encodeURIComponent(client)); } catch (e) { banner("bad", e.message); return; }
+  const table = accountTable(data, {});
+  const v = veil(el("h2", { text: `계정표 — ${client}` }),
+    el("p", { class: "note", text: data.has_chart ? "기본 계정표에 이 수임처의 가져온 계정표 · 직접 추가한 계정을 겹쳐 보여 줍니다." : "이 수임처는 기본 계정표를 씁니다." }),
+    table, el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() })));
+  v.querySelector(".box").classList.add("wide");
+  table.focusSearch();
 }
 function addAccountDialog(d, after) {
   const nm = el("input", { type: "text", class: "big-in", placeholder: "예: 촬영비", "aria-label": "계정 이름" });
@@ -3684,22 +3705,6 @@ function fit(input) { input.style.flex = "1 1 auto"; input.style.minWidth = "0";
 function helpBtn(input, client) {
   return el("button", { class: "btn btn-sec btn-sm", type: "button", title: "계정과목 코드도움 (F2)", "aria-label": "계정과목 코드도움",
     onclick: () => codeHelp(client, (r) => { input.value = r.name; input.dispatchEvent(new Event("change", { bubbles: true })); input.focus(); }) }, icon("search"));
-}
-async function viewAccounts() {
-  const clients = (await api("/api/clients")).clients || [];
-  if (S.acctClient && !clients.some((c) => c.name === S.acctClient)) S.acctClient = "";
-  const data = await api("/api/account-chart?client=" + encodeURIComponent(S.acctClient || ""));
-  const sel = el("select", { class: "pick-sel", "aria-label": "수임처", onchange: (e) => { S.acctClient = e.target.value; go("accounts"); } },
-    el("option", { value: "", text: "기본 계정표", selected: !S.acctClient }),
-    clients.map((c) => el("option", { value: c.name, text: c.name, selected: S.acctClient === c.name })));
-  header("계정과목", "코드 · 이름으로 찾기 — 수임처를 고르면 그 수임처 계정표(가져온 표 · 직접 추가)를 겹쳐 보여 줍니다", sel,
-    S.acctClient ? el("button", { class: "btn btn-sec", type: "button", text: "계정 추가", onclick: () => addAccountDialog({ name: S.acctClient }, () => go("accounts")) }) : null,
-    S.acctClient ? el("button", { class: "btn btn-sec", type: "button", text: "수임처 상세", onclick: () => openClient(S.acctClient) }) : null);
-  const table = accountTable(data, {});
-  $("view").replaceChildren(el("section", { class: "card", style: "padding:18px 20px;display:flex;flex-direction:column;gap:10px" },
-    S.acctClient && !data.has_chart ? el("p", { class: "note", style: "margin:0", text: "이 수임처는 기본 계정표를 씁니다. 수임처 상세의 '계정과목'에서 계정표를 가져오거나 계정을 추가할 수 있습니다." }) : null,
-    table));
-  table.focusSearch();
 }
 function registerBox(r, e) {
   // 계정표에 없어 막힌 값 — 그 수임처 계정으로 등록한다(숫자면 이름을, 이름이면 코드를 받는다)
