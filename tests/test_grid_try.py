@@ -23,7 +23,7 @@ def card(labels=("카과", "일반", "카면"), first="57", editable=True):
   const dp = {
     getRowCount: () => vals.length, getValue: (i, f) => vals[i][f], getRowState: (i) => state[i],
     getFields: () => [{fieldName: 'DT'}, {fieldName: 'VN'}, {fieldName: 'AMT'}, {fieldName: 'VT'}],
-    setValue(i, f, v) { vals[i][f] = String(v); state[i] = 'updated'; },
+    setValue(i, f, v) { vals[i][f] = v == null ? null : String(v); state[i] = 'updated'; },
   };
   const gv = {
     cur: null,
@@ -40,10 +40,18 @@ def card(labels=("카과", "일반", "카면"), first="57", editable=True):
   // 사람이 치는 길 — 번호(또는 낱말)를 치고 Tab 이면 그 값, 지우고 Tab 이면 빈칸
   ed.addEventListener('keydown', (e) => { if (e.key === 'Tab') { e.preventDefault();
     if (window.postOnTab) fetch('/save', {method: 'POST'}).catch(() => {});
+    if (window.breakOnTab) { const g0 = active; setTimeout(() => {}, 0); active = null; window.breakOnTab = 0; }
     const v = ed.value.trim(); const k = v === '' ? '' : CODES.indexOf(v) >= 0 ? v : LABELS.indexOf(v) >= 0 ? CODES[LABELS.indexOf(v)] : null;
     if (k !== null && gv.cur.fieldName === 'VT') dp.setValue(gv.cur.itemIndex, 'VT', k); } });
-  window.vals = vals; window.gv = gv;
+  window.vals = vals; window.gv = gv; window.activate = () => { active = gv; };
+  gv.getCurrent = () => gv.cur ? {itemIndex: gv.cur.itemIndex, fieldName: gv.cur.fieldName} : null;
 </script></body>""" % (json.dumps(list(labels), ensure_ascii=False), json.dumps(first), "true" if editable else "false")
+
+
+def load(pg, html):
+    """화면을 새로 띄운다 — 같은 창에 다시 쓰면 앞 스크립트의 변수가 남아 새 스크립트가 돌지 않는다."""
+    pg.goto("about:blank")
+    pg.set_content(html)
 
 
 @pytest.fixture
@@ -57,7 +65,7 @@ def page(tmp_path, monkeypatch):
 
 
 def test_read_gives_only_type_words(page, tmp_path):
-    page.set_content(card())
+    load(page, card())
     r = _h(page, {"kind": "grid_try", "op": "read", "row": 1, "col": "유형"}, tmp_path)
     assert r["ok"] and r["type_column"] and r["labels"] == {"now": "카과", "options": ["카과", "일반", "카면"]} and r["editable"]
     wrong = _h(page, {"kind": "grid_try", "op": "read", "row": 1, "col": "합계"}, tmp_path)
@@ -68,7 +76,7 @@ def test_read_gives_only_type_words(page, tmp_path):
 
 
 def test_try_then_back_like_a_person(page, tmp_path, capsys):
-    page.set_content(card())
+    load(page, card())
     assert collect.main(["try-type"]) == 0
     out = capsys.readouterr().out
     assert "바꾸기 전: 카과" in out and "'3' 치고 Tab" in out and "바꾼 뒤: 일반" in out and "✓ 바뀌었습니다" in out
@@ -82,7 +90,7 @@ def test_try_then_back_like_a_person(page, tmp_path, capsys):
 
 
 def test_coded_labels_api_path_and_back_refuses_another_row(page, tmp_path, capsys):
-    page.set_content(card(labels=("57.카과", "3.일반", "58.카면")))
+    load(page, card(labels=("57.카과", "3.일반", "58.카면")))
     assert collect.main(["try-type", "--how", "api", "--to", "카면"]) == 0
     assert page.evaluate("vals[0].VT") == "58" and "표 기능" in capsys.readouterr().out       # 가린 글자가 아니라 실제 코드로
     page.evaluate("vals.reverse()")                                                           # 다시 조회 · 정렬로 줄이 바뀜
@@ -91,17 +99,17 @@ def test_coded_labels_api_path_and_back_refuses_another_row(page, tmp_path, caps
 
 
 def test_refuses_read_only_and_non_type_columns(page, tmp_path, capsys):
-    page.set_content(card(editable=False))
+    load(page, card(editable=False))
     assert collect.main(["try-type", "--how", "api"]) == 1 and "읽기 전용" in capsys.readouterr().out
     assert page.evaluate("vals[0].VT") == "57"
-    page.set_content(card())
+    load(page, card())
     assert collect.main(["try-type", "--col", "거래처", "--how", "api"]) == 1
     out = capsys.readouterr().out
     assert "유형 칸으로 보이지 않아" in out and "가상상사" not in out and page.evaluate("vals[0].VN") == "가상상사"
 
 
 def test_blank_cell_goes_back_to_blank_and_blocked_save_is_reported(page, tmp_path, capsys):
-    page.set_content(card(first=""))
+    load(page, card(first=""))
     page.evaluate("window.postOnTab = 1")
     assert collect.main(["try-type"]) == 0
     out = capsys.readouterr().out
@@ -114,3 +122,49 @@ def test_word_of_and_pick_target():
     assert grid_try.word_of("57.카과", w) == "카과" and grid_try.word_of("3", w) == "일반" and grid_try.word_of("가상상사", w) == ""
     assert grid_try.pick_target("카과", ["카과", "일반"], {"카과": "일반"}) == "일반"
     assert grid_try.pick_target("카과", ["카과", "카면"], {"카과": "일반"}) == "카면"                # swap 값이 목록에 없으면 목록에서
+
+
+def test_back_of_a_non_word_value_does_not_show_it_and_restores_it(page, tmp_path, capsys):
+    load(page, card(labels=("카과", "일반", "4321")))                     # 목록에 유형 낱말이 아닌 것이 있으면 유형 칸이 아니다
+    assert collect.main(["try-type"]) == 1 and "유형 칸으로 보이지 않아" in capsys.readouterr().out
+    load(page, card(first="58", labels=("카과", "일반", "72.카과")))       # 같은 낱말(카과)에 코드가 둘
+    assert collect.main(["try-type"]) == 0 and page.evaluate("vals[0].VT") == "3"
+    capsys.readouterr()
+    assert collect.main(["try-type", "--back"]) == 0
+    out = capsys.readouterr().out
+    assert page.evaluate("vals[0].VT") == "58" and "'58' 치고" in out              # 원래 코드 그대로(57 이 아니라)
+
+
+def test_keys_stay_in_the_pinned_frame(page, tmp_path):
+    page.set_content("<iframe id=f style='width:800px;height:500px'></iframe>" + card().replace("<body", "<div").replace("</body>", "</div>"))
+    page.evaluate("activate()")
+    page.frames[0].evaluate("(h) => { const f = document.getElementById('f'); f.srcdoc = h; }", card())
+    page.wait_for_timeout(500)
+    inner = page.frames[1]
+    inner.evaluate("activate()")
+    r = _h(page, {"kind": "grid_try", "op": "try", "row": 1, "frame": 1}, tmp_path)
+    assert r["ok"] and inner.evaluate("vals[0].VT") == "3" and page.evaluate("vals[0].VT") == "57"   # 바깥 표는 그대로
+    assert page.evaluate("gv.cur") is None                                                            # 바깥 표에 커서도 안 감
+
+
+def test_reread_failure_is_logged_and_can_be_undone(page, tmp_path, capsys):
+    load(page, card())
+    page.evaluate("window.breakOnTab = 1")
+    assert collect.main(["try-type"]) == 1
+    out = capsys.readouterr().out
+    assert "다시 읽지 못했습니다" in out and "저장하지 말고 닫으세요" in out and page.evaluate("vals[0].VT") == "3"
+    log = (tmp_path / "_내부" / "collect_debug" / grid_try.TRY_LOG).read_text(encoding="utf-8")
+    assert '"touched": true' in log
+    assert collect.main(["try-type", "--back"]) == 0 and page.evaluate("vals[0].VT") == "57"
+
+
+def test_grid_level_lock_and_null_cells(page, tmp_path, capsys):
+    load(page, card())
+    page.evaluate("gv.getEditOptions = () => ({editable: false})")
+    assert collect.main(["try-type", "--how", "api"]) == 1 and "읽기 전용" in capsys.readouterr().out
+    assert page.evaluate("vals[0].VT") == "57"
+    load(page, card())
+    page.evaluate("vals[0].VT = null")
+    assert collect.main(["try-type", "--how", "api"]) == 0 and page.evaluate("vals[0].VT") == "57"
+    assert collect.main(["try-type", "--back"]) == 0 and page.evaluate("vals[0].VT") is None          # null 은 null 로
+
