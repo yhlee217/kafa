@@ -182,3 +182,58 @@ def test_office_name_goes_into_the_request(tmp_path):
     from kafa.lookup.ask import read_answers
     assert read_answers(b / "5_대행사조회" / "자료요청" / r["file"])[0] == "고객A"          # 줄이 늘어도 되읽기는 그대로
     assert a.office_save(ctx, "")["office"] == "" and not office_path().exists()
+
+
+# ── 고쳐 보낸 답 · 문자로 받은 답(사용성 점검 6차 남은 것) ──
+
+def test_a_corrected_answer_replaces_the_program_memo_and_says_what_changed(tmp_path):
+    b, ctx = _base(tmp_path)
+    name, data = _answered_file(b, ctx, fill={"네이버페이": ("합성문구", "볼펜")})
+    a.pg_answers_import(ctx, name, data)
+    assert _row(ctx, "네이버파이낸셜(주)")["memo"] == "[수임처 답 네이버페이] 합성문구 · 볼펜"
+    item = next(x for x in a._app_order_rows(ctx, "고객A") if x["site"] == "네이버페이")
+    r = a.pg_answer_add(ctx, "고객A", [{"key": item["key"], "merchant": "합성마트", "product": "볼펜"}])   # 고쳐 보냄
+    assert r["memo"] == 1 and r["changed"] == ["03-03 32,000원: 합성문구 · 볼펜 → 합성마트 · 볼펜"]
+    assert _row(ctx, "네이버파이낸셜(주)")["memo"] == "[수임처 답 네이버페이] 합성마트 · 볼펜"   # 프로그램이 쓴 메모는 새 답으로
+    r = a.pg_answer_add(ctx, "고객A", [{"key": item["key"], "merchant": "합성마트", "product": "볼펜"}])
+    assert (r["unchanged"], r["changed"], r["memo"]) == (1, [], 0)                              # 같은 답 — 바뀐 것 없음
+    assert len(json_answers(b)) == 1
+
+
+def test_reply_pasted_from_a_text_message_is_matched_by_date_and_amount(tmp_path):
+    b, ctx = _base(tmp_path)
+    got = a.pg_answer_parse(ctx, "고객A", "안녕하세요\n3/3 32,000원 — 합성마트, 사무용품\n3월 9일 8,800원 합성카페 / 음료 환불\n3/20 1,000 모름")
+    assert [(m["date"], m["amount"], m["merchant"], m["product"]) for m in got["matched"]] == [
+        ("2026-03-03", 32000, "합성마트", "사무용품"), ("2026-03-09", -8800, "합성카페", "음료 환불")]   # 환불은 부호 없이 써도
+    assert got["unmatched"] == ["안녕하세요", "3/20 1,000 모름"]
+    r = a.pg_answer_add(ctx, "고객A", [{"key": m["key"], "merchant": m["merchant"], "product": m["product"]} for m in got["matched"]])
+    assert (r["filled"], r["attached"], r["memo"]) == (2, 2, 2)
+    assert json_answers(b)[0]["file"] == "직접 적음"
+    with pytest.raises(a.ActionError):
+        a.pg_answer_add(ctx, "고객A", [{"key": got["matched"][0]["key"], "merchant": " ", "product": ""}])
+    with pytest.raises(a.ActionError):
+        a.pg_answer_add(ctx, "고객B", [{"key": got["matched"][0]["key"], "merchant": "x"}])        # 다른 수임처 건은 받지 않는다
+
+
+def test_request_saved_again_as_old_excel_is_read(tmp_path):
+    import base64
+
+    import xlwt
+    b, ctx = _base(tmp_path)
+    name, _ = _answered_file(b, ctx, fill={"네이버페이": ("합성마트", "사무용품")})
+    src = openpyxl.load_workbook(b / "5_대행사조회" / "자료요청" / name).active
+    wb = xlwt.Workbook()
+    ws = wb.add_sheet("자료요청")
+    date_style = xlwt.easyxf(num_format_str="YYYY-MM-DD")
+    for i, row in enumerate(src.iter_rows(values_only=True)):
+        for j, v in enumerate(row):
+            if v is None:
+                continue
+            if hasattr(v, "year"):
+                ws.write(i, j, v, date_style)
+            else:
+                ws.write(i, j, v)
+    out = b / "답장.xls"
+    wb.save(str(out))
+    r = a.pg_answers_import(ctx, "자료요청_고객A_20261212.xls", base64.b64encode(out.read_bytes()).decode())
+    assert (r["client"], r["filled"], r["attached"]) == ("고객A", 1, 1)

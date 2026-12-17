@@ -133,13 +133,8 @@ def read_answers(path: str | Path) -> tuple[str, list[dict]]:
 
     우리가 보낸 양식(_write_xlsx)을 그대로 읽는다 — 첫 줄 제목의 수임처, '결제일 … 실제 구입처 · 무엇을 구입' 머리줄 아래 줄들.
     두 칸이 다 빈 줄(아직 안 채운 건)은 뺀다. 양식이 아니면 ValueError."""
-    from openpyxl import load_workbook
-
     from kafa.lookup.statements import normalize_date
-    wb = load_workbook(path, data_only=True, read_only=True)
-    ws = wb["자료요청"] if "자료요청" in wb.sheetnames else wb.active
-    rows = [list(r) for r in ws.iter_rows(values_only=True)]
-    wb.close()
+    rows = _sheet_rows(Path(path))
     first = str((rows[0][0] if rows and rows[0] else "") or "")
     client = first.split(TITLE_TAIL)[0].strip() if TITLE_TAIL in first else ""
     head = next((i for i, r in enumerate(rows)
@@ -162,6 +157,84 @@ def read_answers(path: str | Path) -> tuple[str, list[dict]]:
         out.append({"date": date, "amount": int(normalize_amount(cell(r, "금액"))),
                     "site": str(cell(r, "결제수단") or "").strip(), "merchant": merchant[:60], "product": product[:60]})
     return client, out
+
+
+def _sheet_rows(path: Path) -> list[list]:
+    """요청서 첫 시트('자료요청')의 줄들 — .xlsx 는 openpyxl, 옛 엑셀로 다시 저장해 보낸 .xls 는 xlrd(날짜 칸은 날짜로)."""
+    if path.suffix.lower() == ".xls":
+        import xlrd
+        wb = xlrd.open_workbook(str(path))
+        names = wb.sheet_names()
+        ws = wb.sheet_by_name("자료요청") if "자료요청" in names else wb.sheet_by_index(0)
+        out = []
+        for r in range(ws.nrows):
+            row = []
+            for c in range(ws.ncols):
+                cell = ws.cell(r, c)
+                if cell.ctype == xlrd.XL_CELL_DATE:
+                    row.append(xlrd.xldate_as_datetime(cell.value, wb.datemode))
+                elif cell.ctype == xlrd.XL_CELL_NUMBER and float(cell.value).is_integer():
+                    row.append(int(cell.value))
+                else:
+                    row.append(cell.value)
+            out.append(row)
+        return out
+    from openpyxl import load_workbook
+    wb = load_workbook(path, data_only=True, read_only=True)
+    ws = wb["자료요청"] if "자료요청" in wb.sheetnames else wb.active
+    rows = [list(r) for r in ws.iter_rows(values_only=True)]
+    wb.close()
+    return rows
+
+
+_DATE_PATS = (re.compile(r"(?<!\d)(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*일?"),
+              re.compile(r"(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*일"),
+              re.compile(r"(?<![\d,])(\d{1,2})\s*[-./]\s*(\d{1,2})(?![\d,])"))
+_AMOUNT = re.compile(r"(?<![\d,])(\d{1,3}(?:,\d{3})+|\d{3,})(?![\d,])\s*원?")
+_SEP = re.compile(r"\s*[,·/|]\s*|\s+-\s+")
+
+
+def parse_reply(text: str, items: list[dict]) -> tuple[list[dict], list[str]]:
+    """문자 · 카톡으로 받은 답('11/25 55,000원 — 다이소, 사무용품')을 물어본 건에 잇는다.
+
+    items = [{date: 'YYYY-MM-DD', amount: 정수(환불은 음수), ...}]. 줄마다 날짜(월 · 일)와 금액(부호 없이)이 같은 건이
+    **딱 하나**일 때만 잇는다. 남은 글을 쉼표 · 가운뎃점 · 빗금으로 나눠 앞은 산 곳, 뒤는 산 것.
+    → ([{**item, merchant, product, line}], 잇지 못한 줄)."""
+    got, miss, used = [], [], set()
+    for raw in str(text or "").splitlines():
+        line = raw.strip().lstrip("-·*•▶■ ").strip()
+        if not line:
+            continue
+        md = None
+        rest = line
+        for pat in _DATE_PATS:
+            m = pat.search(rest)
+            if m:
+                g = m.groups()
+                md = (int(g[-2]), int(g[-1]))
+                rest = rest[:m.start()] + " " + rest[m.end():]
+                break
+        am = _AMOUNT.search(rest)
+        amount = int(am.group(1).replace(",", "")) if am else None
+        if am:
+            rest = rest[:am.start()] + " " + rest[am.end():]
+        if md is None or amount is None:
+            miss.append(line)
+            continue
+        cands = [i for i, it in enumerate(items) if i not in used and abs(int(it.get("amount") or 0)) == amount
+                 and str(it.get("date") or "")[5:10] == f"{md[0]:02d}-{md[1]:02d}"]
+        if len(cands) != 1:
+            miss.append(line)
+            continue
+        rest = re.sub(r"^[\s:：—–\-=>→]+|[\s.。]+$", "", rest.strip())
+        rest = re.sub(r"^(?:은|는|이|가)\s+", "", rest)
+        parts = [p.strip(" :：—–-") for p in _SEP.split(rest, maxsplit=1) if p.strip(" :：—–-")]
+        if not parts:
+            miss.append(line)
+            continue
+        used.add(cands[0])
+        got.append({**items[cands[0]], "merchant": parts[0][:60], "product": (parts[1] if len(parts) > 1 else "")[:60], "line": line})
+    return got, miss
 
 
 def link_answers(sheet_rows: list[dict], answers: list[dict], *, config_dir: str | None = None) -> dict:

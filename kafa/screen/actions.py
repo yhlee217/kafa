@@ -996,14 +996,16 @@ def _results_linked(ctx, sheet_rows) -> tuple[dict, dict]:
     return merged, linked
 
 
-def _memo_to_row(ctx, file: str, row: int, line: str) -> None:
-    """전표 검토의 그 건 메모에 조회 결과 한 줄 — 비어 있을 때만(아버님이 쓴 메모는 덮지 않는다)."""
+def _memo_to_row(ctx, file: str, row: int, line: str, replace: str = "") -> None:
+    """전표 검토의 그 건 메모에 조회 결과 한 줄 — 비어 있을 때만(아버님이 쓴 메모는 덮지 않는다).
+    replace: 메모가 이 글로 시작하면(프로그램이 쓴 줄) 새 줄로 바꾼다 — 고쳐 보낸 수임처 답."""
     if not line or not ctx.lock.acquire(timeout=20):
         return
     try:
         from kafa.screen.server import save_changes, sheet_state
         now = next((r for r in sheet_state(ctx)["rows"] if r.get("file") == file and r.get("row") == row), None)
-        if now is None or str(now.get("memo") or "").strip():
+        cur = str((now or {}).get("memo") or "").strip()
+        if now is None or (cur and not (replace and cur.startswith(replace))):
             return                        # 조회하는 사이에 메모를 쓰셨으면 그대로
         save_changes(ctx, [{"file": file, "row": row, "memo": line}])
     except Exception:  # noqa: BLE001 — 전표 검토가 엑셀에 열려 있으면 메모만 못 적는다
@@ -2624,15 +2626,12 @@ def _answers_linked(ctx, sheet_rows) -> dict:
 
 
 def pg_answers_import(ctx, filename: str, data_b64: str, client: str = "") -> dict:
-    """수임처가 '실제 구입처 · 무엇을 구입'을 채워 보낸 자료요청서를 넣는다 — 답을 쌓고, 전표 검토의 같은 건 메모(비어 있을 때만)에 적는다."""
-    from datetime import datetime as _dt
-
-    from kafa.lookup.ask import answer_line, link_answers, read_answers
+    """수임처가 '실제 구입처 · 무엇을 구입'을 채워 보낸 자료요청서를 넣는다(.xlsx · 옛 엑셀로 다시 저장한 .xls) — _store_answers."""
+    from kafa.lookup.ask import read_answers
     from kafa.lookup.pg_file import FOLDER as PG_FOLDER
-    from kafa.screen.server import sheet_state
     name = Path(str(filename or "").replace("\\", "/")).name
-    if Path(name).suffix.lower() != ".xlsx":
-        raise ActionError("보내 드린 자료요청서 엑셀(.xlsx)을 넣어 주세요.")
+    if Path(name).suffix.lower() not in (".xlsx", ".xls"):
+        raise ActionError("보내 드린 자료요청서 엑셀(.xlsx · .xls)을 넣어 주세요.")
     try:
         raw = base64.b64decode(data_b64 or "", validate=True)
     except (ValueError, TypeError) as e:
@@ -2645,31 +2644,123 @@ def pg_answers_import(ctx, filename: str, data_b64: str, client: str = "") -> di
     except ValueError as e:
         raise ActionError(str(e)) from e
     except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일
-        raise ActionError(f"파일을 읽지 못했습니다({type(e).__name__}).") from e
+        raise ActionError("파일을 읽지 못했습니다 — 엑셀로 열리지 않는 파일입니다.") from e
     if not who:                                   # 제목 줄을 지웠으면 파일 이름(자료요청_<수임처>_<날짜>.xlsx)에서
-        m = re.match(r"자료요청_(?:\d{3}_)?(.+?)(?:_\d{8})?(?: \(\d+\))?\.xlsx$", name)
+        m = re.match(r"자료요청_(?:\d{3}_)?(.+?)(?:_\d{8})?(?: \(\d+\))?\.xlsx?$", name)
         who = m.group(1) if m else ""
     who = who or str(client or "").strip()
     if not who:
         raise ActionError("어느 수임처의 답인지 모르겠습니다 — 첫 줄 제목이 지워졌으면 수임처를 골라 다시 넣어 주세요.")
     if not got:
         raise ActionError(f"{who}: 채워진 줄이 없습니다('실제 구입처' · '무엇을 구입' 칸).")
+    return _store_answers(ctx, who, got, name)
+
+
+ANSWER_MEMO = "[수임처 답 "        # 프로그램이 메모에 쓴 줄의 머리 — 이 줄만 새 답으로 바꾼다(사람이 쓴 메모는 그대로)
+
+
+def _store_answers(ctx, who: str, got: list[dict], source: str) -> dict:
+    """받은 답을 쌓고(같은 수임처 · 날짜 · 금액 · 결제수단은 새 답으로) 전표 검토의 같은 건 메모에 적는다.
+    메모가 비었거나 프로그램이 쓴 '[수임처 답 …]' 줄이면 새 답으로 바꾸고, 사람이 쓴 메모는 그대로 둔다(사용성 점검 6차 남은 것)."""
+    from datetime import datetime as _dt
+
+    from kafa.lookup.ask import answer_line, link_answers
+    from kafa.screen.server import sheet_state
     stamp = _dt.now().strftime("%Y-%m-%d %H:%M")
-    new = [{**a, "client": who, "file": name, "at": stamp} for a in got]
-    keys = {(a["client"], a["date"], a["amount"], a["site"]) for a in new}
-    kept = [a for a in _load_answers(ctx) if (a.get("client"), a.get("date"), a.get("amount"), a.get("site")) not in keys]
+    new = [{**a, "client": who, "file": source, "at": stamp} for a in got]
+    key = lambda a: (a.get("client"), a.get("date"), int(a.get("amount") or 0), a.get("site"))   # noqa: E731
+    before = {key(a): a for a in _load_answers(ctx)}
+    keys = {key(a) for a in new}
+    unchanged, changed = 0, []
+    for a in new:
+        old = before.get(key(a))
+        if not old:
+            continue
+        if (old.get("merchant"), old.get("product")) == (a.get("merchant"), a.get("product")):
+            unchanged += 1
+        else:
+            was = " · ".join(p for p in (old.get("merchant"), old.get("product")) if p)
+            now = " · ".join(p for p in (a.get("merchant"), a.get("product")) if p)
+            changed.append(f"{str(a.get('date'))[5:]} {int(a.get('amount') or 0):,}원: {was} → {now}")
+    kept = [a for a in before.values() if key(a) not in keys]
     p = _paths(ctx).internal / ANSWERS_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps({"answers": kept + new}, ensure_ascii=False, indent=1), encoding="utf-8")
     rows = sheet_state(ctx)["rows"]
     hit = link_answers(rows, new, config_dir=ctx.config_dir)
     memo = {r["key"]: str(r.get("memo") or "").strip() for r in rows}
-    written = [k for k in hit if not memo.get(k)]
-    for k in written:
+    written = kept_memo = 0
+    for k, a in hit.items():
+        line, cur = answer_line(a), memo.get(k, "")
+        if cur == line:
+            continue
+        if cur and not cur.startswith(ANSWER_MEMO):
+            kept_memo += 1                         # 사람이 쓴 메모 — 오른쪽 '수임처 답'에만
+            continue
         file, _, row = k.rpartition("#")
-        _memo_to_row(ctx, file, int(row), answer_line(hit[k]))
-    return {"ok": True, "client": who, "filled": len(new), "attached": len(hit), "memo": len(written),
-            "memo_kept": len(hit) - len(written), "unmatched": len(new) - len(hit)}
+        _memo_to_row(ctx, file, int(row), line, replace=ANSWER_MEMO)
+        written += 1
+    return {"ok": True, "client": who, "filled": len(new), "attached": len(hit), "memo": written,
+            "memo_kept": kept_memo, "unmatched": len(new) - len(hit), "unchanged": unchanged, "changed": changed}
+
+
+def _app_order_rows(ctx, client: str) -> list[dict]:
+    """그 수임처의 간편결제 건(전표 검토) — 답을 적을 수 있는 건. 이미 답한 건 · 계정을 고른 건도 넣는다(답 고치기)."""
+    from kafa.lookup.ask import display_name
+    from kafa.lookup.stage2 import APP_ORDER, route_for
+    from kafa.lookup.statements import normalize_amount, normalize_date
+    from kafa.screen.server import sheet_state
+    out = []
+    for r in sheet_state(ctx)["rows"]:
+        if r.get("client") != client or r.get("exclude"):
+            continue
+        경로, site = route_for(r.get("vendor", ""), config_dir=ctx.config_dir)
+        if 경로 != APP_ORDER:
+            continue
+        out.append({"key": r["key"], "date": normalize_date(r.get("date")), "amount": int(normalize_amount(r.get("total", ""))),
+                    "site": display_name(site.get("창구", ""), config_dir=ctx.config_dir)})
+    return out
+
+
+def pg_answer_rows(ctx, client: str) -> dict:
+    """'받은 답 적기' 창 — 그 수임처의 간편결제 건과 지금 받아 둔 답."""
+    from kafa.lookup.ask import link_answers
+    from kafa.screen.server import sheet_state
+    client = str(client or "").strip()
+    rows = _app_order_rows(ctx, client) if client else []
+    linked = link_answers(sheet_state(ctx)["rows"], _load_answers(ctx), config_dir=ctx.config_dir) if rows else {}
+    return {"client": client, "rows": [{**r, "merchant": (linked.get(r["key"]) or {}).get("merchant", ""),
+                                        "product": (linked.get(r["key"]) or {}).get("product", "")} for r in rows]}
+
+
+def pg_answer_parse(ctx, client: str, text: str) -> dict:
+    """문자 · 카톡으로 받은 답을 붙여넣으면 그 수임처의 간편결제 건과 날짜 · 금액으로 맞춰 본다(저장은 하지 않는다)."""
+    from kafa.lookup.ask import parse_reply
+    client = str(client or "").strip()
+    if not client:
+        raise ActionError("수임처를 골라 주세요.")
+    items = _app_order_rows(ctx, client)
+    if not items:
+        raise ActionError(f"{client}: 전표 검토에 간편결제(네이버페이 · 쿠팡 등) 건이 없습니다.")
+    got, miss = parse_reply(text, items)
+    return {"matched": [{k: g[k] for k in ("key", "date", "amount", "site", "merchant", "product", "line")} for g in got],
+            "unmatched": miss}
+
+
+def pg_answer_add(ctx, client: str, items: list) -> dict:
+    """화면에서 적은 답(전표 검토 건 key 와 산 곳 · 산 것) — 문자 · 카톡으로 받은 답. 받은 엑셀과 같은 곳에 쌓는다."""
+    client = str(client or "").strip()
+    rows = {r["key"]: r for r in _app_order_rows(ctx, client)} if client else {}
+    got = []
+    for it in items or []:
+        r = rows.get(str((it or {}).get("key") or ""))
+        merchant = str((it or {}).get("merchant") or "").strip()[:60]
+        product = str((it or {}).get("product") or "").strip()[:60]
+        if r and (merchant or product):
+            got.append({"date": r["date"], "amount": r["amount"], "site": r["site"], "merchant": merchant, "product": product})
+    if not got:
+        raise ActionError("적은 답이 없습니다 — 산 곳이나 산 것을 한 칸 이상 적어 주세요.")
+    return _store_answers(ctx, client, got, "직접 적음")
 
 
 def _asks_from_rows(ctx, sheet_rows, include_chosen: bool = False):
