@@ -261,7 +261,19 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
     # 카드 매입은 거래한 날짜의 달로 처리한다 — 신고 기간이 지난 달 · 이미 위하고에 올린 달을 다시 넣으면 두 번 들어간다
     if how != "개인카드":
         plan = _month_plan(ctx, client, raw, period)
-        if months is None and plan and (len(plan) > 1 or (period and plan[0]["month"] != period)):
+        # 화면(지금 보는 달을 늘 보낸다)에서는 신고 기간이 지난 달이 든 파일을 한 달짜리여도 창으로 — 그 달은 고를 수 없다
+        # (같은 자료가 파일 모양에 따라 갈리지 않게, 검토 후속). 달 없이 오는 넣기(프로그램 안 호출)는 예전대로
+        if months is None and plan and (len(plan) > 1 or (period and (plan[0]["month"] != period
+                                                                      or plan[0]["state"] == "filed"))):
+            if not force:
+                # 다른 수임처에 넣어 둔 · 처리한 자료와 겹치면 먼저 묻는다(수임처를 잘못 골랐을 수 있다 — 검토 후속).
+                # 이 수임처 안에서 겹친 건은 달별로 넣을 때 말없이 뺀다(month_split.pick)
+                found = _overlaps(ctx, raw, Path(name).suffix.lower(), keys)
+                others = [x for x in (found or {}).get("found", []) if x["client"] != folder.name]
+                if others:
+                    dup = {"rows": found["rows"], "found": others, "other_any": True,
+                           "other_client": max(x["rows"] for x in others) * 2 >= found["rows"]}
+                    return {"ok": False, "duplicate": dup, "file": name, "client": _client_dir_name(client)}
             return {"ok": False, "split": {"file": name, "client": _client_dir_name(client), "period": period, "months": plan}}
         if months is not None:
             return _save_months(ctx, client, name, raw, [str(m) for m in months], plan, how)
@@ -289,14 +301,21 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
 
 
 def _rows_of_raw(ctx, raw: bytes):
+    """넣는 파일의 거래 — 요청마다 다른 임시 파일로 읽는다(동시에 넣어도 섞이지 않게, 검토 후속)."""
     from kafa.io_wehago.reader import read_download_xlsx
-    tmp = _paths(ctx).internal / "_넣기_달나누기.xlsx"
-    tmp.parent.mkdir(parents=True, exist_ok=True)
-    tmp.write_bytes(raw)
+    internal = _paths(ctx).internal
+    internal.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(suffix=".xlsx", prefix="_넣기_", dir=str(internal))
+    os.close(fd)                 # Windows 는 열려 있는 파일을 지우지 못한다 — 핸들을 먼저 닫는다
+    tmp = Path(name)
     try:
+        tmp.write_bytes(raw)
         return read_download_xlsx(tmp)
     finally:
-        tmp.unlink(missing_ok=True)
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _month_plan(ctx, client: str, raw: bytes, period: str = "") -> list[dict]:
@@ -316,7 +335,8 @@ def _month_plan(ctx, client: str, raw: bytes, period: str = "") -> list[dict]:
     want = str(period or "").strip() or current
     cycle, _ = pg.vat_cycle(client_profile(client, ctx.config_dir), ctx.config_dir)
     vat = pg.next_vat(cycle, config_dir=ctx.config_dir) or {}
-    first_open = min(vat.get("months") or [want])           # 다음 부가세 신고에 드는 첫 달 — 그 앞 달은 신고 기간이 지났다
+    # 다음 부가세 신고에 드는 첫 달 — 그 앞 달은 신고 기간이 지났다. 신고 달력이 없으면 아무 달도 막지 않는다(검토 후속)
+    first_open = min(vat.get("months") or [""])
     marks = pg.load_marks(_paths(ctx).internal)
     out = []
     for m, n in sorted(counts.items()):

@@ -843,24 +843,45 @@ function askOk(title, text, okLabel, permanent) {
   });
 }
 async function putFile(client, f) {
-  // 넣기 전에 서버가 거래가 겹치는지 본다 — 겹치면 '넣지 않기 / 그래도 넣기'를 묻는다. 넣었으면 true
+  // 넣기 전에 서버가 거래가 겹치는지 본다 — 겹치면 '넣지 않기 / 그래도 넣기'를 묻는다.
+  // 넣은 파일 수를 돌려준다(달별로 나누면 여러 개) — 0 은 겹쳐서 · 새 건이 없어 안 넣음, null 은 사용자가 취소
   const data = await readB64(f);
   const period = S.progPeriod || (S.prog && S.prog.period) || "";
+  let force = false;
   let r = await api("/api/upload", { client, filename: f.name, data, period });
-  if (r.split) {                                         // 여러 달이 든 파일 — 달별로 나눠 고른 달만(사용자 2026-12-17)
-    const months = await monthSplitDialog(client, r.split);
-    if (!months) return false;
-    r = await api("/api/upload", { client, filename: f.name, data, period, months });
-    const got = (r.put || []).map((p) => `${ym(p.month)} ${p.new}건${p.dup ? `(이미 있는 ${p.dup}건 뺌)` : ""}`);
-    S.monthNotes = (S.monthNotes || []).concat([`${client} '${f.name}' — 달별로 나눠 넣음: ${got.join(" · ") || "새 건 없음"}`]);
-    return (r.files || []).length > 0;
-  }
   if (r.duplicate) {
-    if (!(await askDuplicate(f.name, r.duplicate, client))) return false;
+    if (!(await askDuplicate(f.name, r.duplicate, client))) return 0;
+    force = true;
     r = await api("/api/upload", { client, filename: f.name, data, period, force: true });
   }
+  if (r.split) {                                         // 여러 달이 든 파일 — 달별로 나눠 고른 달만(사용자 2026-12-17)
+    const months = await monthSplitDialog(client, r.split);
+    if (!months) return null;
+    r = await api("/api/upload", { client, filename: f.name, data, period, months, force });
+    const got = (r.put || []).map((p) => `${ym(p.month)} ${p.new}건${p.dup ? `(이미 있는 ${p.dup}건 뺌)` : ""}`);
+    S.monthNotes = (S.monthNotes || []).concat([`${client} '${f.name}' — 달별로 나눠 넣음: ${got.join(" · ") || "새 건 없음"}`]);
+    return (r.files || []).length;
+  }
   monthNote(client, f.name, r.months, r.current);
-  return true;
+  return 1;
+}
+async function putFiles(client, files, bad) {
+  // 여러 파일 넣기 — 넣은 파일 수 · 안 넣은 파일 수 · 취소한 파일 수(부르는 화면이 알린다)
+  let ok = 0, skip = 0, cancel = 0;
+  for (const f of files) {
+    try { const n = await putFile(client, f); if (n === null) cancel++; else if (n > 0) ok += n; else skip++; }
+    catch (e) { bad.push(`${f.name}: ${e.message}`); }
+  }
+  return { ok, skip, cancel };
+}
+function putBanner(who, got, bad) {
+  // 넣기 결과 알림 — 못 넣은 것 · 넣은 수 · 겹쳐서(새 건 없어) 안 넣은 수 · 취소한 수, 달별로 나눈 안내는 아래 줄에
+  const notes = (got.skip ? [`겹치거나 새 건이 없는 파일 ${got.skip}개는 넣지 않았습니다.`] : [])
+    .concat(got.cancel ? [`취소한 파일 ${got.cancel}개는 넣지 않았습니다.`] : []).concat(takeMonthNotes());
+  const pre = who ? `${who}: ` : "";
+  if (bad.length) banner("bad", `${pre}${bad.length}개를 넣지 못했습니다.`, bad.concat(notes));
+  else if (got.ok) banner("info", `${who ? `${who}에 ` : ""}파일 ${got.ok}개를 넣었습니다. 다 넣었으면 '처리하기'를 누르세요.`, notes);
+  else if (notes.length) banner("info", notes[0], notes.slice(1));
 }
 const SPLIT_STATE = {
   now: ["b-ok", "처리할 달"], open: ["b-hist", "같은 신고 기간 — 아직 안 끝남"], done: ["b-warn", "이미 위하고에 올림"],
@@ -892,7 +913,7 @@ function monthSplitDialog(client, sp) {
     v._close = () => { v.remove(); done(null); };
   });
 }
-function takeMonthNotes() { const n = S.monthNotes || []; S.monthNotes = []; return n.length ? ["다른 달 거래가 든 파일:"].concat(n) : []; }
+function takeMonthNotes() { const n = S.monthNotes || []; S.monthNotes = []; return n.length ? ["거래 달 안내:"].concat(n) : []; }
 function monthNote(client, name, months, current) {
   // 넣은 파일의 거래 달이 지금 보는 달과 다르면 알린다 — 그 파일은 거래 달로 세고 처리한다(2026-12-16 사용성 점검)
   const want = S.progPeriod || current || (S.prog && S.prog.current) || "";
@@ -2236,14 +2257,12 @@ async function viewWork() {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
     try { if (await putPersonalCard(d.name, f)) { refreshOverview(); refresh(); } } catch (err) { banner("bad", err.message); } } });
   async function upload(files) {
-    let ok = 0; let skip = 0; const bad = [];
+    const bad = []; let got = { ok: 0, skip: 0, cancel: 0 };
     S.monthNotes = [];                                   // 이번에 넣은 파일 것만
     await withArea(drop.closest(".card") || drop, files.length > 1 ? `파일 ${files.length}개 넣는 중…` : "파일 넣는 중…", async () => {
-      for (const f of files) { try { if (await putFile(d.name, f)) ok++; else skip++; } catch (e) { bad.push(`${f.name}: ${e.message}`); } }
+      got = await putFiles(d.name, files, bad);
     });
-    if (bad.length) banner("bad", `${bad.length}개를 넣지 못했습니다.`, bad.concat(takeMonthNotes()));
-    else if (ok) banner("info", `파일 ${ok}개를 넣었습니다. 다 넣었으면 '처리하기'를 누르세요.`, (skip ? [`겹치는 파일 ${skip}개는 넣지 않았습니다.`] : []).concat(takeMonthNotes()));
-    else if (skip) banner("info", `겹치는 파일 ${skip}개는 넣지 않았습니다.`);
+    putBanner("", got, bad);
     refreshOverview(); refresh();
   }
   const drop = el("div", { class: "dropzone", style: "cursor:pointer", onclick: () => pickFile.click(), text: "여기에 위하고 '신용카드' 엑셀을 끌어다 놓으세요" });
@@ -2475,21 +2494,19 @@ async function viewIntake() {
   }
   async function upload(c, files, status) {
     if (!files.length) return;
-    let ok = 0; let skip = 0; const bad = [];
+    let ok = 0; let skip = 0; let cancel = 0; const bad = [];
     S.monthNotes = [];                                   // 이번에 넣은 파일 것만
-    for (const f of files) {
-      status.textContent = `넣는 중… ${ok + 1}/${files.length}`;
-      try { if (await putFile(c.name, f)) ok++; else skip++; }
-      catch (e) { bad.push(`${f.name}: ${e.message}`); }
+    for (const [i, f] of files.entries()) {
+      status.textContent = `넣는 중… ${i + 1}/${files.length}`;
+      const one = await putFiles(c.name, [f], bad);
+      ok += one.ok; skip += one.skip; cancel += one.cancel;
     }
-    c.waiting += ok;
+    c.waiting += ok;                                     // 달별로 나누면 파일 하나가 여러 개가 된다
     status.className = c.waiting ? "badge b-ok" : "badge b-mute";
     status.textContent = c.waiting ? `${c.waiting}개` : "없음";
     const box = status.parentElement && status.parentElement.querySelector("div");
     if (ok && box && box.childElementCount) { box.replaceChildren(); showFiles(c, box); }   // 열어 둔 목록도 새로
-    if (bad.length) banner("bad", `${c.name}: ${bad.length}개를 넣지 못했습니다.`, bad.concat(takeMonthNotes()));
-    else if (ok) banner("info", `${c.name}에 파일 ${ok}개를 넣었습니다. 다 넣었으면 '처리하기'를 누르세요.`, (skip ? [`겹치는 파일 ${skip}개는 넣지 않았습니다.`] : []).concat(takeMonthNotes()));
-    else if (skip) banner("info", `겹치는 파일 ${skip}개는 넣지 않았습니다.`);
+    putBanner(c.name, { ok, skip, cancel }, bad);
     refreshOverview();
   }
   async function showFiles(c, box) {
@@ -3528,14 +3545,9 @@ async function viewClient() {
     stat(`${d.files.length}개`, "처리 전 파일"), stat(`${d.sheet.pick}건`, "계정 없음"), stat(`${d.sheet.reco}건`, "추천 검토"), stat(`${d.uploads.length}개`, "업로드본")));
   const pickFile = el("input", { type: "file", accept: ".xlsx", multiple: true, style: "display:none", onchange: (e) => { const fs = [...e.target.files]; e.target.value = ""; upload(fs); } });
   async function upload(files) {
-    let ok = 0; let skip = 0; const bad = [];
+    const bad = [];
     S.monthNotes = [];                                   // 이번에 넣은 파일 것만
-    for (const f of files) {
-      try { if (await putFile(d.name, f)) ok++; else skip++; } catch (e) { bad.push(`${f.name}: ${e.message}`); }
-    }
-    if (bad.length) banner("bad", `${bad.length}개를 넣지 못했습니다.`, bad.concat(takeMonthNotes()));
-    else if (ok) banner("info", `파일 ${ok}개를 넣었습니다. 다 넣었으면 '처리하기'를 누르세요.`, (skip ? [`겹치는 파일 ${skip}개는 넣지 않았습니다.`] : []).concat(takeMonthNotes()));
-    else if (skip) banner("info", `겹치는 파일 ${skip}개는 넣지 않았습니다.`);
+    putBanner("", await putFiles(d.name, files, bad), bad);
     refreshOverview(); refresh();
   }
   const drop = el("div", { class: "dropzone", style: "cursor:pointer", onclick: () => pickFile.click(), text: "여기에 위하고 '신용카드' 엑셀을 끌어다 놓아도 됩니다" });

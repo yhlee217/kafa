@@ -1938,7 +1938,7 @@ def test_escape_on_duplicate_question_keeps_putting_the_rest(screen, tmp_path):
         p.keyboard.press("Escape")
         asked += 1
         p.wait_for_timeout(300)
-    expect(p.locator("#banner-wrap")).to_contain_text("겹치는 파일 2개는 넣지 않았습니다")   # 멈추지 않고 끝까지
+    expect(p.locator("#banner-wrap")).to_contain_text("겹치거나 새 건이 없는 파일 2개는 넣지 않았습니다")   # 멈추지 않고 끝까지
     expect(p.locator(".veil")).to_have_count(1)                              # 수임처 상세 창만 남는다
     assert not screen.errors, screen.errors
 
@@ -2388,7 +2388,14 @@ def test_multi_month_file_dialog_defaults_to_processing_month(screen, tmp_path):
     p = screen.page
     _open(screen, "intake")
     p.evaluate(f"S.progPeriod = {now!r}")
-    p.locator("tbody tr", has_text="가나상사").locator("input[type=file][multiple]").set_input_files(str(f))
+    put = p.locator("tbody tr", has_text="가나상사").locator("input[type=file][multiple]")
+    put.set_input_files(str(f))
+    dlg = p.locator(".veil").last
+    expect(dlg.locator("h2")).to_contain_text("달별로 나눠 넣기")
+    dlg.get_by_role("button", name="취소").click()                    # 취소는 '겹침'이 아니라 취소로 알린다(검토 후속)
+    expect(p.locator("#banner-wrap")).to_contain_text("취소한 파일 1개", timeout=8000)
+    expect(p.locator("#banner-wrap")).not_to_contain_text("겹치")
+    put.set_input_files(str(f))
     dlg = p.locator(".veil").last
     expect(dlg.locator("h2")).to_contain_text("달별로 나눠 넣기")
     old = dlg.get_by_label("2020년 1월분 넣기")
