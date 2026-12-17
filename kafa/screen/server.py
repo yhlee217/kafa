@@ -512,7 +512,8 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/update-apply": lambda: a.update_apply(ctx)}
     light = {"/api/folder": lambda: a.add_client_folder(ctx, body.get("client", "")),
              "/api/upload": lambda: a.save_upload(ctx, body.get("client", ""), body.get("filename", ""),
-                                                  body.get("data", ""), force=bool(body.get("force"))),
+                                                  body.get("data", ""), force=bool(body.get("force")),
+                                                  months=body.get("months"), period=body.get("period", "")),
              "/api/remove-file": lambda: a.remove_waiting(ctx, body.get("client", ""), body.get("filename", ""),
                                                       preview=bool(body.get("preview"))),
              "/api/remove-all-files": lambda: a.remove_all_waiting(ctx, body.get("client", ""), preview=bool(body.get("preview"))),

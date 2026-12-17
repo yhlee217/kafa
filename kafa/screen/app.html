@@ -845,13 +845,52 @@ function askOk(title, text, okLabel, permanent) {
 async function putFile(client, f) {
   // 넣기 전에 서버가 거래가 겹치는지 본다 — 겹치면 '넣지 않기 / 그래도 넣기'를 묻는다. 넣었으면 true
   const data = await readB64(f);
-  let r = await api("/api/upload", { client, filename: f.name, data });
+  const period = S.progPeriod || (S.prog && S.prog.period) || "";
+  let r = await api("/api/upload", { client, filename: f.name, data, period });
+  if (r.split) {                                         // 여러 달이 든 파일 — 달별로 나눠 고른 달만(사용자 2026-12-17)
+    const months = await monthSplitDialog(client, r.split);
+    if (!months) return false;
+    r = await api("/api/upload", { client, filename: f.name, data, period, months });
+    const got = (r.put || []).map((p) => `${ym(p.month)} ${p.new}건${p.dup ? `(이미 있는 ${p.dup}건 뺌)` : ""}`);
+    S.monthNotes = (S.monthNotes || []).concat([`${client} '${f.name}' — 달별로 나눠 넣음: ${got.join(" · ") || "새 건 없음"}`]);
+    return (r.files || []).length > 0;
+  }
   if (r.duplicate) {
     if (!(await askDuplicate(f.name, r.duplicate, client))) return false;
-    r = await api("/api/upload", { client, filename: f.name, data, force: true });
+    r = await api("/api/upload", { client, filename: f.name, data, period, force: true });
   }
   monthNote(client, f.name, r.months, r.current);
   return true;
+}
+const SPLIT_STATE = {
+  now: ["b-ok", "처리할 달"], open: ["b-hist", "같은 신고 기간 — 아직 안 끝남"], done: ["b-warn", "이미 위하고에 올림"],
+  filed: ["b-bad", "신고 기간 지남 — 넣지 않음"], later: ["b-mute", "아직 차례 아님"],
+};
+function monthSplitDialog(client, sp) {
+  // 여러 달이 든 파일 — 달마다 건수 · 상태를 보이고 고른 달만 넣는다. 기본은 처리할 달만, 신고 기간이 지난 달은 고를 수 없다
+  return new Promise((done) => {
+    const rows = sp.months.map((m) => {
+      const box = el("input", { type: "checkbox", checked: m.state === "now", disabled: m.state === "filed", "aria-label": `${ym(m.month)} 넣기` });
+      return { m, box };
+    });
+    const v = veil(el("h2", { text: `달별로 나눠 넣기 — ${client}` }),
+      el("p", { text: `'${sp.file}'에 여러 달 거래가 들어 있습니다. 카드 매입은 거래한 날짜의 달로 처리합니다 — 넣을 달만 고르세요.` }),
+      el("div", { class: "scroll", style: "max-height:46vh;overflow:auto;border:1px solid var(--line2);border-radius:8px" },
+        el("table", { class: "wgrid", style: "width:100%" },
+          el("thead", {}, el("tr", {}, ["넣기", "달", "건수", "상태"].map((h) => el("th", { text: h })))),
+          el("tbody", {}, rows.map(({ m, box }) => el("tr", { style: m.state === "filed" ? "color:var(--fg3)" : "" },
+            el("td", { class: "c" }, box), el("td", { text: ym(m.month) }), el("td", { class: "r", text: `${m.rows}건` }),
+            el("td", {}, el("span", { class: "badge " + (SPLIT_STATE[m.state] || SPLIT_STATE.open)[0], text: (SPLIT_STATE[m.state] || SPLIT_STATE.open)[1] }))))))),
+      el("p", { class: "note", text: "이미 업로드본을 만들었거나 넣어 둔 같은 거래는 넣을 때 뺍니다. '이미 위하고에 올림' 달을 다시 넣으면 두 번 들어갈 수 있으니 확인한 뒤에만 고르세요. 신고 기간이 지난 달에 빠진 거래가 있으면 담당자와 따로 확인합니다." }),
+      el("div", { class: "row" },
+        el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => { v.remove(); done(null); } }),
+        el("button", { class: "btn btn-pri", type: "button", text: "고른 달 넣기", onclick: () => {
+          const pick = rows.filter((x) => x.box.checked).map((x) => x.m.month);
+          if (!pick.length) { banner("bad", "넣을 달을 하나 이상 골라 주세요."); return; }
+          v.remove(); done(pick);
+        } })));
+    v._close = () => { v.remove(); done(null); };
+  });
 }
 function takeMonthNotes() { const n = S.monthNotes || []; S.monthNotes = []; return n.length ? ["다른 달 거래가 든 파일:"].concat(n) : []; }
 function monthNote(client, name, months, current) {

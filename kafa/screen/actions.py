@@ -238,7 +238,8 @@ def add_client_folder(ctx, name: str) -> dict:
     return {"ok": True, "client": folder.name, "created": not existed, "renamed": folder.name != str(name or "").strip()}
 
 
-def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = False, how: str = "직접 넣기") -> dict:
+def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = False, how: str = "직접 넣기",
+                months=None, period: str = "") -> dict:
     """위하고에서 받은 신용카드 파일을 1_받은자료/<수임처>/ 에 넣는다. 같은 이름이 있으면 번호를 붙인다.
     넣기 전에 거래가 이미 처리했거나 넣어 둔 자료와 겹치는지 본다 — 겹치면 넣지 않고 알린다(force 면 그래도 넣는다).
     겹친 건은 넣어도 처리하기 · 업로드본 만들기가 한 번만 쓴다(dup_guard)."""
@@ -256,6 +257,14 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
     if len(raw) > MAX_FILE:
         raise ActionError("파일이 너무 큽니다(40MB 넘음).")
     keys = _inspect_upload(ctx, raw, Path(name).suffix.lower())   # 위하고 자료가 아니면 넣지 않는다(그래도 넣기로도)
+    # 달별로 나눠 넣기(사용자 2026-12-17) — 여러 달이 든 파일(한 해 치 등)은 달마다 건수 · 상태를 보이고 고른 달만 넣는다.
+    # 카드 매입은 거래한 날짜의 달로 처리한다 — 신고 기간이 지난 달 · 이미 위하고에 올린 달을 다시 넣으면 두 번 들어간다
+    if how != "개인카드":
+        plan = _month_plan(ctx, client, raw, period)
+        if months is None and plan and (len(plan) > 1 or (period and plan[0]["month"] != period)):
+            return {"ok": False, "split": {"file": name, "client": _client_dir_name(client), "period": period, "months": plan}}
+        if months is not None:
+            return _save_months(ctx, client, name, raw, [str(m) for m in months], plan, how)
     if not force:
         found = _overlaps(ctx, raw, Path(name).suffix.lower(), keys)
         if found and found["found"]:
@@ -277,6 +286,96 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
     months = file_months(paths, dest)
     _log_collect(paths, folder.name, months, how, dest.name)
     return {"ok": True, "client": folder.name, "file": dest.name, "months": months, "current": pg.default_period()}
+
+
+def _rows_of_raw(ctx, raw: bytes):
+    from kafa.io_wehago.reader import read_download_xlsx
+    tmp = _paths(ctx).internal / "_넣기_달나누기.xlsx"
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_bytes(raw)
+    try:
+        return read_download_xlsx(tmp)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _month_plan(ctx, client: str, raw: bytes, period: str = "") -> list[dict]:
+    """파일에 든 달마다 — 건수 · 상태(now 처리할 달 · open 같은 신고 기간 · done 이미 위하고 올림 · filed 신고 기간 지남 · later 아직 차례 아님)."""
+    from kafa import progress as pg
+    from kafa.config_loader import client_profile
+    from kafa.io_wehago.month_split import month_of
+    rows = _rows_of_raw(ctx, raw)
+    counts: dict[str, int] = {}
+    for r in rows:
+        m = month_of(r)
+        if m:
+            counts[m] = counts.get(m, 0) + 1
+    if not counts:
+        return []
+    current = pg.default_period()
+    want = str(period or "").strip() or current
+    cycle, _ = pg.vat_cycle(client_profile(client, ctx.config_dir), ctx.config_dir)
+    vat = pg.next_vat(cycle, config_dir=ctx.config_dir) or {}
+    first_open = min(vat.get("months") or [want])           # 다음 부가세 신고에 드는 첫 달 — 그 앞 달은 신고 기간이 지났다
+    marks = pg.load_marks(_paths(ctx).internal)
+    out = []
+    for m, n in sorted(counts.items()):
+        if m < first_open:
+            st = "filed"
+        elif (marks.get(m) or {}).get(client) or (marks.get(m) or {}).get(_client_dir_name(client)):
+            st = "done"
+        elif m == want:
+            st = "now"
+        elif m > current:
+            st = "later"
+        else:
+            st = "open"
+        out.append({"month": m, "rows": n, "state": st})
+    return out
+
+
+def _save_months(ctx, client: str, name: str, raw: bytes, months: list[str], plan: list[dict], how: str) -> dict:
+    """고른 달만 달마다 따로 넣는다 — 이미 업로드본을 만들었거나 넣어 둔 같은 건은 뺀다(자동 받기와 같은 month_split.pick)."""
+    from kafa.io_wehago import month_split
+    from kafa.io_wehago.reader import read_download_xlsx
+    from kafa.jsonstore import load_json
+    states = {p["month"]: p["state"] for p in plan}
+    bad = [m for m in months if states.get(m) == "filed"]
+    if bad:
+        raise ActionError(f"{', '.join(f'{m[:4]}년 {int(m[5:])}월' for m in bad)}은 부가세 신고 기간이 지난 달이라 넣지 않습니다 — 빠진 거래가 있으면 담당자와 확인해 주세요.")
+    months = [m for m in months if m in states]
+    if not months:
+        raise ActionError("넣을 달을 하나 이상 골라 주세요.")
+    paths = _paths(ctx)
+    folder = paths.inbox / _client_dir_name(client)
+    rows = _rows_of_raw(ctx, raw)
+    done = set(load_json(paths.internal / folder.name / "_state" / "dup.json", []) or [])
+    waiting = []
+    for f in _waiting(folder):
+        try:
+            waiting += read_download_xlsx(f)
+        except Exception:  # noqa: BLE001
+            continue
+    stem = Path(name).stem
+    put, files = [], []
+    for m in sorted(months):
+        out, new, dup = month_split.pick(rows, m, done, waiting, config_dir=ctx.config_dir)
+        if not new:
+            put.append({"month": m, "new": 0, "dup": dup})
+            continue
+        y, mm = m.split("-")
+        dest = folder / f"{stem}_{y}년{int(mm):02d}월.xlsx"
+        n = 2
+        while dest.exists():
+            dest = folder / f"{stem}_{y}년{int(mm):02d}월 ({n}).xlsx"
+            n += 1
+        month_split.write(out, dest)
+        _log_collect(paths, folder.name, {m: new}, how, dest.name)
+        put.append({"month": m, "new": new, "dup": dup, "file": dest.name})
+        files.append(dest.name)
+    from kafa import progress as pg
+    return {"ok": True, "client": folder.name, "file": ", ".join(files), "files": files, "split": None, "put": put,
+            "months": {p["month"]: p["new"] for p in put if p["new"]}, "current": pg.default_period()}
 
 
 def _log_collect(paths, folder_name: str, months: dict, how: str, file: str) -> None:

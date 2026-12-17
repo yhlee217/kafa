@@ -2371,3 +2371,31 @@ def test_review_table_shows_item_name_short_with_hover(screen):
     long = p.locator(".grid tbody td.item:not(.none)").first
     expect(long).to_have_attribute("title", "품명: 아주 긴 합성 품명 사무용품 묶음 상자 열두 개")
     assert not screen.errors, screen.errors
+
+
+def test_multi_month_file_dialog_defaults_to_processing_month(screen, tmp_path):
+    """여러 달이 든 파일을 넣으면 달별로 — 처리할 달만 골라진 채, 신고 기간이 지난 달은 고를 수 없다(사용자 2026-12-17)."""
+    from kafa import progress as pg
+    from tests.test_desk import _todo, _xlsx
+    now = pg.default_period()
+    rows = []
+    for i, m in enumerate(["2020-01", now]):
+        r = _todo(vendor=f"합성가게{i}", bizno=f"444-44-4444{i}", 일자=f"{m[5:]}-0{1 + i}", 합계=13200 + i * 1100)
+        r[0] = m[:4]
+        rows.append(r)
+    f = tmp_path / "한해치.xlsx"
+    _xlsx(f, rows)
+    p = screen.page
+    _open(screen, "intake")
+    p.evaluate(f"S.progPeriod = {now!r}")
+    p.locator("tbody tr", has_text="가나상사").locator("input[type=file][multiple]").set_input_files(str(f))
+    dlg = p.locator(".veil").last
+    expect(dlg.locator("h2")).to_contain_text("달별로 나눠 넣기")
+    old = dlg.get_by_label("2020년 1월분 넣기")
+    expect(old).to_be_disabled()
+    expect(dlg.locator("tbody")).to_contain_text("신고 기간 지남")
+    expect(dlg.get_by_label(f"{now[:4]}년 {int(now[5:])}월분 넣기")).to_be_checked()
+    dlg.get_by_role("button", name="고른 달 넣기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("달별로 나눠 넣음", timeout=8000)
+    assert any(x.name.startswith("한해치_") for x in screen.base.joinpath("1_받은자료", "가나상사").glob("*.xlsx"))
+    assert not screen.errors, screen.errors
