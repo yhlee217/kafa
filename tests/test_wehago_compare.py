@@ -101,7 +101,7 @@ def test_compare_state_before_and_after_with_collect_log(tmp_path):
     assert next(x for x in st["before"] if x["vendor"] == "가나다인쇄소")["kafa"][0] == "(판)도서인쇄비"
     # 위하고에서 고치고(인쇄소만) 다시 받은 파일 — 약국은 그대로, 새 줄 하나
     fixed = [list(x) for x in rows]
-    fixed[1][14] = "(판)도서인쇄비"
+    fixed[1][14] = "도서인쇄비"                                        # 위하고는 '(판)' 없이 — 같은 계정(코드로 비교, 검토)
     fixed.append(_todo(vendor="새가게", bizno="444-44-44445", 일자="03-28", 합계=3300))
     after = tmp_path / "다시.xlsx"
     _xlsx(after, fixed)
@@ -115,3 +115,35 @@ def test_compare_state_before_and_after_with_collect_log(tmp_path):
     import pytest as _pt
     with _pt.raises(a.ActionError):
         a.compare_after(ctx, "고객A", "2026-04", "다시.xlsx", base64.b64encode(after.read_bytes()).decode())   # 그 달 거래 없음
+
+
+def test_records_survive_finish_reuse_and_rename(tmp_path):
+    """검토 후속 — 업로드본 만들기 뒤에도 '위하고 원래 값'은 처리하기 때 것, 같은 이름의 새 파일이 앞 기록을 지우지 않음, 이름 바꾸기에 따라감,
+    같은 계정을 다르게 적어도 같음, 중복으로 빠진 줄은 고치기 전에 넣지 않음."""
+    from types import SimpleNamespace as NS
+
+    from kafa import wehago_compare as wc
+    from kafa.rules.models import ClassifiedRow, InputRow
+
+    def cr(acct, k, skip_reason=""):
+        src = InputRow(연도="2026", 일자="03-15", 거래처="가나다인쇄소", 합계=22000, 차변계정=acct, 유형="카과", raw_index=0)
+        return ClassifiedRow(차변계정코드=k, 유형코드=57, source=src, skipped=bool(skip_reason), skip_reason=skip_reason)
+    wc.save_snapshot(tmp_path, "고객A", "3월.xlsx", [cr("", None)], "prepare")
+    wc.save_snapshot(tmp_path, "고객A", "3월.xlsx", [cr("(판)도서인쇄비", 826)], "finish")   # 업로드본 만들기 — 줄에 정한 값이 얹혀 옴
+    row = wc.load_snapshot(tmp_path, "고객A")["3월.xlsx"]["rows"]["0"]
+    assert row["w_acct"] == "" and row["k_acct"] == 826                      # 위하고 원래 값은 처리하기 때 것
+    wc.save_snapshot(tmp_path, "고객A", "3월.xlsx", [cr("", None)], "prepare")   # 같은 이름의 새 파일
+    snap = wc.load_snapshot(tmp_path, "고객A")
+    assert len(snap) == 2 and any("@" in k for k in snap)
+    wc.log_event(tmp_path, "고객A", "2026-03", "수집", how="직접 넣기", rows=1)
+    wc.move_client(tmp_path, "고객A", "고객B")
+    assert wc.load_snapshot(tmp_path, "고객A") == {} and len(wc.load_snapshot(tmp_path, "고객B")) == 2
+    assert wc.events(tmp_path, "고객B", "2026-03")[0]["how"] == "직접 넣기"
+    del NS
+
+
+def test_account_key_code_first_then_bare_name():
+    from kafa.wehago_compare import AcctKey
+    assert AcctKey(826, "(판)도서인쇄비") == AcctKey(None, "도서인쇄비")        # 한쪽을 모르면 표시 뗀 이름으로
+    assert AcctKey(826, "(판)도서인쇄비") != AcctKey(526, "(제)도서인쇄비")     # 둘 다 알면 코드로(판관 ≠ 제조)
+    assert AcctKey(None, "") == AcctKey(None, "")

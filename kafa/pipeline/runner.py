@@ -212,12 +212,6 @@ def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
                 db.upsert_client(client)
                 ing = db.upsert_vouchers(client, period, res["classified"],
                                          source_file=f.name)
-                try:                                # 대조표의 kafa 값을 마지막 결정으로(kafa/wehago_compare.py) — 실패해도 업로드본은 그대로
-                    from kafa.wehago_compare import log_event, save_snapshot
-                    save_snapshot(out_dir, client, f.name, res["classified"], "finish")
-                    log_event(out_dir, client, period, "반영", how="업로드본 만들기", rows=len(res["classified"]), file=f.name)
-                except Exception:  # noqa: BLE001
-                    pass
 
                 # DB 적재 대사 — 키가 겹치거나 빠지면 그만큼 전표가 사라진 것이다.
                 # 원본을 보관함으로 옮기지 않으므로 고친 뒤 다시 돌리면 된다.
@@ -242,6 +236,12 @@ def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
                     hold(res["files"])
                     shutil.move(str(moved), str(f))
                     raise
+                try:                                # 끝까지 된 파일만 — 대조표의 kafa 값을 마지막 결정으로(kafa/wehago_compare.py). 실패해도 업로드본은 그대로
+                    from kafa.wehago_compare import log_finish, save_snapshot
+                    save_snapshot(out_dir, client, f.name, res["classified"], "finish")
+                    log_finish(out_dir, client, res["classified"], f.name)
+                except Exception:  # noqa: BLE001
+                    pass
 
                 result.outcomes.append(FileOutcome(
                     file=f.name, client=client, period=period,

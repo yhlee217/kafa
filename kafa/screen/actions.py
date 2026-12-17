@@ -1961,6 +1961,11 @@ def rename_client(ctx, old: str, new: str) -> dict:
     client_basics.rename(old, new)
     from kafa.payroll import store as payroll_store
     payroll_store.rename(old, new)
+    try:                                                        # 대조표 기록(줄 기록 · 고친 뒤 파일 · 수집 기록)
+        from kafa.wehago_compare import move_client
+        move_client(_paths(ctx).internal, _client_dir_name(old), _client_dir_name(new))
+    except Exception:  # noqa: BLE001
+        pass
     from kafa.screen import wehago_clients
     wl = wehago_clients.load_links()
     if old in wl:                                               # 위하고 바로가기 번호
@@ -2118,6 +2123,12 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
     from kafa.payroll import store as payroll_store
     if payroll_store.path_for(drop) != payroll_store.path_for(keep):
         payroll_store.merge(drop, keep)                        # 사원 · 맞추기 숫자 — keep 에 없는 것만 채움(겹치면 keep 것)
+    if _client_dir_name(drop) != _client_dir_name(keep):
+        try:                                                    # 대조표 기록 — 합친다(겹친 파일 이름은 따로 남긴다)
+            from kafa.wehago_compare import move_client
+            move_client(_paths(ctx).internal, _client_dir_name(drop), _client_dir_name(keep), merge=True)
+        except Exception:  # noqa: BLE001
+            pass
     wl = wehago_clients.load_links()
     if drop in wl:
         wl.setdefault(keep, wl[drop])
@@ -3892,11 +3903,13 @@ def compare_state(ctx, client: str, period: str) -> dict:
         names = _names(ctx.config_dir)
         types = _type_labels(ctx.config_dir)
 
+        from kafa.wehago_compare import AcctKey
+
         def code_of(v):
             if v in (None, ""):
-                return ""
-            c = map_account_name_to_code(str(v), config_dir=ctx.config_dir)
-            return str(c) if c is not None else str(v).strip()
+                return AcctKey(None, "")
+            c = getattr(map_account_name_to_code(str(v), config_dir=ctx.config_dir), "value", None)   # RuleResult — 코드만
+            return AcctKey(c, names.get(c, str(v)) if c is not None else str(v))
 
         def type_of(v):
             if v in (None, ""):
@@ -3904,11 +3917,15 @@ def compare_state(ctx, client: str, period: str) -> dict:
             c = label_to_code(str(v), config_dir=ctx.config_dir)
             return str(c) if c is not None else str(v).strip()
 
+        from kafa.desk import _EXCLUDE_WORDS
+        from kafa.dup_guard import SKIP_REASON
         before: list[Line] = []
         for fname, rec in sorted(snap.items()):
             for ri, x in (rec.get("rows") or {}).items():
                 if norm_date(x.get("date"))[:7] != period:
                     continue
+                if x.get("skip_reason") == SKIP_REASON or str(x.get("w_status") or "").startswith("중복"):
+                    continue                                # 다른 파일에 이미 있는 거래 · 위하고 중복전표 — 고치기 전에 두 번 넣지 않는다
                 k_acct = names.get(x.get("k_acct")) or (str(x.get("k_acct")) if x.get("k_acct") is not None else None)
                 k_type = types.get(x.get("k_type")) if x.get("k_type") is not None else None
                 skip = bool(x.get("skip"))
@@ -3916,7 +3933,7 @@ def compare_state(ctx, client: str, period: str) -> dict:
                 if sr is not None:                          # 아직 업로드본 전 — 전표 검토에서 정한 값
                     k_acct = str(sr.get("chosen") or "").strip() or None
                     k_type = str(sr.get("type_chosen") or "").strip() or k_type
-                    skip = skip or bool(str(sr.get("exclude") or "").strip())
+                    skip = skip or str(sr.get("exclude") or "").strip().lower() in _EXCLUDE_WORDS   # 업로드본 만들기와 같은 뜻만
                 before.append(Line(idx=len(before), date=norm_date(x.get("date")), vendor=x.get("vendor") or "", total=int(x.get("total") or 0),
                                    acct=x.get("w_acct") or "", vtype=x.get("w_type") or "", bizno=x.get("bizno") or "", item=x.get("item") or "",
                                    supply=x.get("supply") or "", tax=x.get("tax") or "", status=x.get("w_status") or "",

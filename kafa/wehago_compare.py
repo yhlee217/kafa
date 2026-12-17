@@ -60,6 +60,28 @@ def key(line: Line) -> tuple:
     return (norm_date(line.date), vendor_core(line.vendor), int(line.total))
 
 
+_BAND = re.compile(r"\((?:판|제|도|관|분)\)")
+
+
+class AcctKey:
+    """계정 비교 열쇠 — 둘 다 코드로 알 수 있으면 코드로, 한쪽이라도 모르면 '(판)' 같은 표시를 뗀 이름으로(위하고가 '도서인쇄비'처럼 적은 것)."""
+    __slots__ = ("code", "core")
+
+    def __init__(self, code, name):
+        self.code = code
+        self.core = re.sub(r"\s+", "", _BAND.sub("", str(name or "")))
+
+    def __eq__(self, other):
+        if not isinstance(other, AcctKey):
+            return NotImplemented
+        if self.code is not None and other.code is not None:
+            return self.code == other.code
+        return self.core == other.core
+
+    def __hash__(self):
+        return hash(self.core)
+
+
 def _same(a: str | None, b: str | None, norm) -> bool:
     return (norm(a) if a is not None else None) == (norm(b) if b is not None else None)
 
@@ -172,6 +194,19 @@ def compare(before: list[Line], after: list[Line], *, norm_acct=None, norm_type=
 
 SNAP_DIR = "대조"
 LOG_FILE = "collect_log.json"
+_LOCK = __import__("threading").Lock()      # 넣기 · 자동 받기 · 처리하기가 한꺼번에 써도 기록이 서로 지우지 않게
+
+
+def _save(p, obj) -> None:
+    """한 번에 바꾼다(반쯤 쓴 파일을 남기지 않게)."""
+    import json
+    import os
+    from pathlib import Path
+    p = Path(p)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False), "utf-8")
+    os.replace(tmp, p)
 
 
 def _snap_path(internal, client: str):
@@ -192,7 +227,7 @@ def snapshot_rows(classified) -> dict:
             "date": f"{s.연도}-{s.일자}".strip("-"), "vendor": s.거래처, "total": int(s.합계), "bizno": s.사업자등록번호,
             "item": s.품명, "supply": str(s.공급가액), "tax": str(s.세액), "w_acct": s.차변계정 or "", "w_type": s.유형 or "",
             "w_status": s.전표상태 or "", "k_acct": k_acct, "k_type": c.유형코드,
-            "skip": bool(c.skipped and not c.reference), "ref": bool(c.reference)}
+            "skip": bool(c.skipped and not c.reference), "skip_reason": c.skip_reason or "", "ref": bool(c.reference)}
     return out
 
 
@@ -200,11 +235,24 @@ def save_snapshot(internal, client: str, file_name: str, classified, stage: str)
     """수임처 · 파일마다 줄 기록을 남긴다(처리하기 = 'prepare', 업로드본 만들기 = 'finish' — 뒤의 것이 앞의 것을 덮는다)."""
     from datetime import datetime
 
-    from kafa.jsonstore import load_json, save_json
-    p = _snap_path(internal, client)
-    data = load_json(p, {})
-    data[str(file_name)] = {"stage": stage, "at": datetime.now().strftime("%Y-%m-%d %H:%M"), "rows": snapshot_rows(classified)}
-    save_json(p, data)
+    from kafa.jsonstore import load_json
+    rows = snapshot_rows(classified)
+    with _LOCK:
+        p = _snap_path(internal, client)
+        data = load_json(p, {})
+        prev = data.get(str(file_name))
+        if prev and stage == "prepare" and prev.get("stage") == "finish":
+            # 같은 이름의 새 파일(앞 파일은 업로드본을 만들고 보관함으로 갔다) — 앞 파일 기록은 다른 열쇠로 남긴다
+            data[f"{file_name}@{prev.get('at', '')}"] = prev
+            prev = None
+        if prev and stage == "finish":
+            # 업로드본 만들기는 담당자가 정한 값을 줄에 얹은 뒤 처리한다 — '위하고 원래 값'은 처리하기 때 남긴 것을 그대로
+            for ri, r in rows.items():
+                old = (prev.get("rows") or {}).get(ri)
+                if old:
+                    r.update({k: old.get(k, r[k]) for k in ("w_acct", "w_type", "w_status")})
+        data[str(file_name)] = {"stage": stage, "at": datetime.now().strftime("%Y-%m-%d %H:%M"), "rows": rows}
+        _save(p, data)
 
 
 def load_snapshot(internal, client: str) -> dict:
@@ -217,15 +265,61 @@ def log_event(internal, client: str, period: str, what: str, how: str = "", rows
     from datetime import datetime
     from pathlib import Path
 
-    from kafa.jsonstore import load_json, save_json
+    from kafa.jsonstore import load_json
     if not client or not period:
         return
-    p = Path(internal) / LOG_FILE
-    data = load_json(p, {})
-    data.setdefault(str(client), {}).setdefault(str(period), []).append(
-        {"what": what, "how": how, "rows": int(rows or 0), "file": Path(str(file or "")).name,
-         "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
-    save_json(p, data)
+    with _LOCK:
+        p = Path(internal) / LOG_FILE
+        data = load_json(p, {})
+        data.setdefault(str(client), {}).setdefault(str(period), []).append(
+            {"what": what, "how": how, "rows": int(rows or 0), "file": Path(str(file or "")).name,
+             "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+        _save(p, data)
+
+
+def log_finish(internal, client: str, classified, file: str) -> None:
+    """반영(업로드본 만들기)을 그 파일에 든 달마다 — 수집과 같게."""
+    months: dict[str, int] = {}
+    for c in classified:
+        s = c.source
+        if s is not None:
+            m = norm_date(f"{s.연도}-{s.일자}".strip("-"))[:7]
+            if len(m) == 7:
+                months[m] = months.get(m, 0) + 1
+    for m, n in months.items():
+        log_event(internal, client, m, "반영", how="업로드본 만들기", rows=n, file=file)
+
+
+def move_client(internal, old: str, new: str, merge: bool = False) -> None:
+    """수임처 이름 바꾸기 · 합치기 — 줄 기록 · 고친 뒤 파일 · 수집 기록을 따라 옮긴다."""
+    import shutil
+    from pathlib import Path
+
+    from kafa.jsonstore import load_json
+    internal = Path(internal)
+    with _LOCK:
+        po, pn = _snap_path(internal, old), _snap_path(internal, new)
+        if po.exists():
+            a = load_json(po, {})
+            b = load_json(pn, {}) if pn.exists() else {}
+            for k, v in a.items():
+                b[k if k not in b else f"{k}@{old}"] = v
+            _save(pn, b)
+            po.unlink()
+        do, dn = internal / SNAP_DIR / po.stem, internal / SNAP_DIR / pn.stem
+        if do.is_dir():
+            dn.mkdir(parents=True, exist_ok=True)
+            for f in do.iterdir():
+                if not (dn / f.name).exists():
+                    shutil.move(str(f), str(dn / f.name))
+            shutil.rmtree(do, ignore_errors=True)
+        lp = internal / LOG_FILE
+        log = load_json(lp, {})
+        if old in log:
+            mine = log.setdefault(new, {})
+            for m, evs in log.pop(old).items():
+                mine[m] = sorted(mine.get(m, []) + evs, key=lambda e: e.get("at", ""))
+            _save(lp, log)
 
 
 def events(internal, client: str, period: str) -> list[dict]:
