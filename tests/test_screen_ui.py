@@ -2188,3 +2188,27 @@ def test_client_list_checkbox_cells_stay_table_cells(screen):
         assert got[0] == "table-cell" and got[1] != "18px", (sel, got)
     p.screenshot(path=str(screen.base / "clients.png"))
     assert not screen.errors, screen.errors
+
+
+def test_payroll_month_on_home_and_work_screen(screen):
+    """급여 맞추기 차이가 홈 '여러 수임처 한꺼번에'에 '급여 차이 N곳'으로, 수임처 작업 화면 곁 칸에 그달 상태로(계획 C2)."""
+    from kafa.payroll import reconcile as rc
+    _prepare(screen)
+    p = screen.page
+    _open(screen, "home")
+    period = p.evaluate("(async () => (await api('/api/progress')).period)()")
+    rc.save_month("가나상사", period, {"payroll": {"gross": 3000000, "pension": 135000, "net": 2865000},
+                                     "notice": {"pension": 130000}})                   # 국민연금 5,000원 차이
+    _go(screen, "home")                                                                 # 다시 그린다
+    strip = p.locator(".batch-strip")
+    expect(strip).to_contain_text("급여 차이 1곳")
+    strip.get_by_role("button", name="보기").click()
+    dlg = p.locator(".veil").last
+    expect(dlg).to_contain_text("차이 있음 1곳")
+    dlg.get_by_role("button", name="작업 화면").click()
+    _settled(screen)
+    card = p.locator("[data-payroll]")
+    expect(card).to_contain_text("차이 있음")
+    card.get_by_role("button", name="맞추기 열기").click()
+    expect(p.locator(".veil").last).to_contain_text("급여 맞추기")
+    assert not screen.errors, screen.errors

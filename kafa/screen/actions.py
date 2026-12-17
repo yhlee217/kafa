@@ -2551,7 +2551,8 @@ def progress(ctx, period: str = "") -> dict:
                    "future": sum(1 for m in months if m["state"] == "future")}
         out.append({"client": name, "stage": stage, "label": label, "waiting": waiting, "sheet_rows": len(mine),
                     "sheet_pick": pick, "problems": problems, "uploads": uploads.get(folder, 0),
-                    "processed": processed.get(name, 0), "marked": marks.get(name, ""), "vat": vat})
+                    "processed": processed.get(name, 0), "marked": marks.get(name, ""), "vat": vat,
+                    "payroll": _payroll_month(ctx, name, period)})
     out.sort(key=lambda x: (pg.STAGE_ORDER.index(x["stage"]), x["client"]))
     # 다가오는 부가세 신고마다 덜 끝난 수임처 수(나오기 전 달은 빼고 센다)
     vat_due: dict[tuple, dict] = {}
@@ -2568,6 +2569,21 @@ def progress(ctx, period: str = "") -> dict:
             "periods": sorted((p for p in periods if len(p) == 7 and p[4] == "-"), reverse=True)[:12],
             "clients": out, "deadlines": pg.upcoming(config_dir=ctx.config_dir),
             "behind": [{"period": p, "clients": sorted(n)} for p, n in sorted(behind.items(), reverse=True)]}
+
+
+def _payroll_month(ctx, name: str, period: str) -> dict | None:
+    """진행표 · 홈의 급여 칸 — 그 수임처 그달(귀속월) 급여 맞추기 상태와 사원 수. 급여 파일이 없으면 None(넣은 적 없음).
+    합계 · 상태만(사원 이름 · 금액은 내보내지 않는다)."""
+    from kafa.payroll import reconcile, store
+    try:
+        if not store.path_for(name).exists():
+            return None
+        data = store.load(name)
+        vals = (data.get("recon") or {}).get(period)
+        st = reconcile.check(vals, ctx.config_dir)["status"] if vals else "empty"
+        return {"status": st, "people": len(data.get("people") or {})}
+    except Exception:  # noqa: BLE001 — 급여 파일이 깨져도 진행표는 그린다
+        return {"status": "broken", "people": 0}
 
 
 def calendar(ctx, month: str = "") -> dict:

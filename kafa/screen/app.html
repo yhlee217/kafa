@@ -1492,6 +1492,9 @@ async function viewHome() {
   const bit = (label, title, btn) => el("span", { class: "bi", title }, el("b", { text: label }), btn);
   if (todoN) bits.push(bit(`대행사 건 ${todoN}건`, "결제대행사 이름만 찍힌 건의 실제 가게를 찾습니다", smallBtn("한꺼번에 조회", () => { S.pgTab = "sheet"; go("pg"); }, true)));
   if (asks) bits.push(bit(`간편결제 ${asks}건`, "네이버페이 · 쿠팡처럼 카드번호로 못 찾는 건 — 보낼 글을 만들어 드립니다", smallBtn("보낼 글", () => { S.pgTab = "ask"; go("pg"); })));
+  const payDiff = (d.clients || []).filter((c) => c.payroll && c.payroll.status === "diff");
+  if (payDiff.length) bits.push(bit(`급여 차이 ${payDiff.length}곳`, `${ym(d.period)} 급여 맞추기에서 금액이 맞지 않는 곳`,
+    smallBtn("보기", () => payrollDiffDialog(payDiff, d.period))));
   if (ov.questions) bits.push(bit(`AI에게 물을 것 ${ov.questions}가지`, ov.claude_auto ? "처리하기 때 저절로 묻습니다" : "자동 묻기를 켜면 처리하기 때 저절로 묻습니다",
     smallBtn("AI 설정", () => { S.toAI = true; go("settings"); })));
   const cards = bits.length ? [el("section", { class: "card batch-strip", "aria-label": "여러 수임처 한꺼번에" },
@@ -2169,6 +2172,7 @@ async function viewWork() {
     me && me.vat ? el("section", { class: "card c" }, el("h3", { text: "다음 부가세 신고" }), vatMonths(me.vat)) : null,
     el("section", { class: "card c" }, el("h3", {}, "사업용 카드", small(d.cards.length ? "카드 관리" : "카드 등록", () => cardsDialog(d, refresh))),
       el("p", { class: "note", style: "margin:0", text: d.cards.length ? `${d.cards.length}장 등록 — 대행사 건의 실제 가게를 이 카드로 찾습니다` : "등록된 카드가 없습니다 — 대행사 조회에 필요합니다" })),
+    payrollWork(d, period, small, refresh),
     el("section", { class: "card c" }, el("h3", {}, "처리 기준", small("상세 정보", () => openClient(d.name))),
       el("dl", { class: "kv" }, el("dt", { text: "직원" }), el("dd", { text: d.has_employees ? "있음" : "없음" }),
         el("dt", { text: "비고" }), el("dd", { text: d.note || "—" }),
@@ -3304,6 +3308,31 @@ function basicsCard(d, card, small, refresh) {
 // 수임처 계정과목 — 같은 코드라도 수임처마다 이름이 다르거나(SmartA 에서 고쳐 씀) 따로 만든 계정(회사설정 칸)이 있다
 const CHART_KIND = { smarta: "SmartA 계정과목 추출", template: "업로드 양식", simple: "계정표" };
 // ── 급여 — 사원별 급여 계정표 · 급여 맞추기(kafa/payroll/, 계획 docs/proposals/급여_일반전표_자동화_계획.md) ──
+const PAY_STATE = { ok: ["b-ok", "✓ 맞음"], diff: ["b-bad", "차이 있음"], wait: ["b-mute", "자료 기다림"], empty: ["b-mute", "아직 넣지 않음"], broken: ["b-bad", "파일을 읽지 못함"] };
+function payrollWork(d, period, small, refresh) {
+  // 수임처 작업 화면의 곁 칸 — 그달(귀속월) 급여 맞추기 상태와 바로 열기(계획 C2). 직원이 있거나 급여를 넣은 적 있는 곳만
+  const pay = d.payroll || { people: [], months: [] };
+  if (!d.has_employees && !pay.people.length && !(pay.months || []).length) return null;
+  const month = period || lastMonth();
+  const m = (pay.months || []).find((x) => x.month === month);
+  const [cls, word] = PAY_STATE[pay.broken ? "broken" : m ? m.status : "empty"] || PAY_STATE.empty;
+  const bad = pay.people.filter((x) => x.problem).length;
+  return el("section", { class: "card c", "data-payroll": month },
+    el("h3", {}, "급여 맞추기", small("맞추기 열기", () => reconDialog(d, refresh, month))),
+    el("p", { style: "margin:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, el("span", { text: ym(month) }),
+      el("span", { class: "badge " + cls, text: word }), m && m.status !== "empty" ? el("span", { class: "note", text: `맞춰 본 것 ${m.checked}/${m.total}` }) : null),
+    el("p", { class: "note", style: "margin:0" }, pay.people.length ? `사원 ${pay.people.length}명` : "사원별 급여 계정이 아직 없습니다 — 상세 정보 › 급여에서 '사원 추가'",
+      bad ? el("span", { class: "badge b-bad", style: "margin-left:8px", text: `계정 확인 ${bad}명` }) : null));
+}
+async function payrollDiffDialog(list, period) {
+  // 홈 '급여 차이 N곳' — 그달 급여 맞추기에서 차이가 난 수임처(맞춰 볼 숫자는 수임처 작업 화면 › 급여 맞추기에서)
+  const v = veil(el("h2", { text: `급여 맞추기 — ${ym(period)} 차이 있음 ${list.length}곳` }),
+    el("p", { class: "note", text: "급여 공제 · 4대보험 고지 · 원천세 신고 · 통장 이체 합계가 서로 맞지 않는 곳입니다. 줄을 누르면 그 수임처의 급여 맞추기를 엽니다." }),
+    modalGrid({ rows: list, height: "46vh", placeholder: "수임처 찾기", onRow: (c) => { v.remove(); openWork(c.client); },
+      cols: [{ h: "수임처", text: (c) => c.client, cls: "l" }, { h: "사원", text: (c) => c.payroll.people ? `${c.payroll.people}명` : "—", w: "70px" },
+        { h: "", w: "110px", cell: (c) => el("button", { class: "btn btn-sec btn-sm", type: "button", text: "작업 화면", onclick: () => { v.remove(); openWork(c.client); } }) }] }),
+    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() })));
+}
 const RECON_MARK = { ok: ["b-ok", "✓ 맞음"], diff: ["b-bad", "차이 있음"], wait: ["b-mute", "자료 기다림"], empty: ["b-mute", "비어 있음"] };
 function todayStr() { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; }
 function lastMonth() { const t = new Date(); t.setDate(1); t.setMonth(t.getMonth() - 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}`; }
