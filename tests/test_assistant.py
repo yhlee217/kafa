@@ -312,3 +312,43 @@ def test_login_check_that_cannot_tell_does_not_stay_checking(ctx, monkeypatch):
         time.sleep(0.05)
     assert st["ready"] is True and not st["checking"]
     assistant._LOGIN_OK.clear()
+
+
+# ── 사진 넣기(이 PC 에서 글자 읽기 → 가린 글만) ──
+
+def _fake_ocr(lines):
+    from kafa.ocr import Result
+
+    def read(path, config_dir=None):
+        assert Path(path).name.startswith("photo")             # 원래 파일 이름(거래처 이름일 수 있다)은 쓰지 않는다
+        return Result(lines=lines, engine="test", pages=1)
+    return read
+
+
+def test_photo_is_read_on_this_pc_and_only_masked_text_goes_with_the_question(ctx):
+    import base64
+
+    from kafa.screen import assistant_actions as asst
+    ctx.ocr_reader = _fake_ocr(["가나상사 귀하", "사업자번호 123-45-67890", "2026-11-25 합계 55,000원", "카드 9410-1234-5678-1111"])
+    got = asst.photo(ctx, "가나상사_영수증.jpg", base64.b64encode(b"\xff\xd8fake").decode())
+    assert got["lines"] == 4 and "가나상사" not in got["text"] and "123-45-67890" not in got["text"]
+    assert "1234-5678" not in got["text"] and "2026-11-25" in got["text"] and "수임처" in got["text"]
+    seen = {}
+
+    def runner(system, prompt, names, ask_id):
+        seen["prompt"] = prompt
+        return {"result": "수임처1 영수증입니다.", "is_error": False}
+    ctx.assistant_runner = runner
+    r = asst.ask(ctx, "", got["text"] + "\n가나상사 메모")                       # 질문 없이 사진만 · 담당자가 덧붙인 이름도 가린다
+    assert "사진의 글자" in seen["prompt"] and "가나상사" not in seen["prompt"]
+    assert r["text"] == "가나상사 영수증입니다."
+    turn = ctx.assistant.turns[-2]["text"]
+    assert "[사진 글자 5줄 함께 보냄]" in turn
+    r = asst.ask(ctx, "다음 질문", "")
+    assert "사진의 글자" not in seen["prompt"] and "<<<" not in seen["prompt"]      # 앞 대화엔 사진 글을 다시 싣지 않는다
+    with pytest.raises(assistant.AssistantError):
+        asst.photo(ctx, "메모.txt", base64.b64encode(b"x").decode())
+    ctx.ocr_reader = _fake_ocr([])
+    with pytest.raises(assistant.AssistantError) as e:
+        asst.photo(ctx, "a.png", base64.b64encode(b"x").decode())
+    assert "글자를 찾지 못했습니다" in str(e.value)

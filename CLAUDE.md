@@ -93,6 +93,7 @@ kafa/
   assistant.py        업무 비서(홈 오른쪽 칸) — 이 PC 의 Claude Code CLI(구독, `claude -p`)가 답한다. 도구는 웹 검색 · 웹 읽기
                       (law.go.kr · nts.go.kr 만)과 assistant_mcp.py(일정 · 예약 보기 · 진행 · 처리 건수 · 바꾸는 일은 '제안'만)뿐.
                       보내는 글: 수임처 → 수임처N(되돌림), 거래처 → (상호), 번호 → #(날짜 · 시각은 남김). 제안은 화면 단추로만 적용
+                      사진 넣기: 사진 · 스캔은 이 PC 에서 글자 읽기(ocr.py) → 같은 가림 → 화면에 먼저 보이고 보내기를 눌러야 그 글만(사진은 안 보냄)
   assistant_mcp.py    업무 비서 전용 MCP 서버(stdio, 의존 패키지 없음) — 질문마다 names.json · 제안 파일(_내부/업무비서/)
   schedule.py         사무실 일정 · 자동 실행 예약(_내부/schedule.json). screen/scheduler.py 가 켜져 있는 동안 30초마다 실행
                       (처리하기는 사람 없이, 위하고 자동 받기는 창이 열려 있을 때만 — 아니면 홈 '지금 하기'). 7일 안 따라잡기

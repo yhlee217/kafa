@@ -62,6 +62,7 @@ class Ctx:
     plain_wehago: object = None        # 시험에서 일반 브라우저 위하고 창 찾기 · 닫기 대신((찾기, 닫기) 한 쌍)
     assistant: object = None           # 업무 비서 대화(kafa/assistant.py Conversation — 메모리에만)
     assistant_runner: object = None    # 시험에서 Claude Code CLI 대신 끼운다(system, prompt, names, ask_id → CLI json)
+    ocr_reader: object = None          # 시험에서 글자 읽기(kafa.ocr.read) 대신 끼운다(path, config_dir= → Result)
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()
@@ -578,7 +579,8 @@ def _post_routes(ctx: Ctx, body: dict):
                                                  body.get("label", "")),
              "/api/card-remove": lambda: a.card_remove(ctx, body.get("client", ""), body.get("index", -1)),
              # 업무 비서 — 묻기는 AI 를 기다리는 동안 다른 작업을 막지 않게 가벼운 쪽(대화마다 따로 잠금)
-             "/api/assistant-ask": lambda: asst.ask(ctx, body.get("text", "")),
+             "/api/assistant-ask": lambda: asst.ask(ctx, body.get("text", ""), body.get("attach", "")),
+             "/api/assistant-photo": lambda: asst.photo(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/assistant-confirm": lambda: asst.confirm(ctx, body.get("id", ""), body.get("ok", True) is not False),
              "/api/assistant-reset": lambda: asst.reset(ctx),
              "/api/assistant-login": lambda: asst.login(ctx),

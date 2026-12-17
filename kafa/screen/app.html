@@ -1570,6 +1570,28 @@ function assistantPanel(a) {
   const input = el("textarea", { "aria-label": "업무 비서에게 묻기", placeholder: a.ready ? "무엇이든 물어보세요" : "지금은 물어볼 수 없습니다(위 안내)",
     disabled: !a.ready || !a.enabled, onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } } });
   const sendBtn = el("button", { class: "btn btn-pri", type: "submit", text: "보내기", disabled: !a.ready || !a.enabled });
+  // 사진 넣기(2026-12-17) — 사진은 이 PC 에서 글자로 읽고(kafa/ocr.py) 이름 · 번호를 가린 글만 보낸다. 그 글을 먼저 보여 주고 고칠 수 있게
+  let att = null;                                       // {text, lines, cut} — 가린 사진 글자
+  const attBox = el("div", { class: "asst-att", style: "display:none" });
+  const attText = el("textarea", { "aria-label": "함께 보낼 사진 글자", rows: 5, style: "width:100%;height:auto;font-size:.85em;resize:vertical" });
+  const dropAtt = () => { att = null; attText.value = ""; attBox.style.display = "none"; attBox.replaceChildren(); };
+  const drawAtt = (msg, bad) => {
+    attBox.style.display = "";
+    const x = el("button", { class: "link", type: "button", text: "✕ 빼기", "aria-label": "사진 빼기", onclick: dropAtt });
+    if (msg) { attBox.replaceChildren(el("div", { class: bad ? "warnbox" : "note", style: "font-size:.85em" }, msg, " ", bad ? x : null)); return; }
+    attText.value = att.text;
+    attBox.replaceChildren(el("div", { class: "note", style: "font-size:.82em;display:flex;gap:6px;align-items:center;flex-wrap:wrap" },
+      el("b", { text: `사진 글자 ${att.lines}줄` }), "— 이 PC 에서 읽고 이름 · 번호는 가렸습니다. 사진은 보내지 않고 아래 글만 질문과 함께 보냅니다(고치거나 지워도 됩니다)."
+        + (att.cut ? " 길어서 앞부분만 넣었습니다." : ""), x), attText);
+  };
+  const pickPhoto = el("input", { type: "file", accept: "image/*,.pdf", style: "display:none", onchange: async (e) => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    drawAtt("사진 글자를 이 PC 에서 읽는 중…");
+    try { att = await api("/api/assistant-photo", { filename: f.name, data: await readB64(f) }); drawAtt(); input.focus(); }
+    catch (x) { att = null; drawAtt(x.message, true); }
+  } });
+  const photoBtn = el("button", { class: "btn btn-sec", type: "button", text: "사진", disabled: !a.ready || !a.enabled,
+    title: "영수증 · 고지서 · 화면 사진 — 이 PC 에서 글자로 읽고 이름 · 번호를 가린 글만 보냅니다", onclick: () => pickPhoto.click() });
   let fresh = null;                                     // 방금 넣은 줄(잠깐 색을 칠한다)
   async function reload() {
     try { a = await api("/api/assistant"); S.asst = a; } catch (e) { return; }
@@ -1610,7 +1632,7 @@ function assistantPanel(a) {
     });
   }
   function bubble(t) {
-    if (t.role === "user") return el("div", { class: "me", text: t.text });
+    if (t.role === "user") return el("div", { class: "me", style: "white-space:pre-line", text: t.text });
     const props = (t.proposals || []).map((p) => {
       const card = el("div", { class: "prop" }, el("strong", { text: p.text }));
       const settle = async (ok, btns) => {
@@ -1645,15 +1667,17 @@ function assistantPanel(a) {
   }
   async function send(text) {
     const q = (text || input.value).trim();
-    if (!q || sendBtn.disabled) return;
+    const attach = att && !text ? attText.value.trim() : "";
+    if ((!q && !attach) || sendBtn.disabled) return;
     input.value = "";
-    a.turns.push({ role: "user", text: q });
+    if (attach) dropAtt();
+    a.turns.push({ role: "user", text: (q || "(사진만)") + (attach ? `\n[사진 글자 ${attach.split("\n").length}줄 함께 보냄]` : "") });
     drawLog();
     const wait = el("div", { class: "ai note", text: "생각하는 중…" });
     log.append(wait); log.scrollTop = log.scrollHeight;
     sendBtn.disabled = true; input.disabled = true;
     try {
-      const r = await api("/api/assistant-ask", { text: q });
+      const r = await api("/api/assistant-ask", { text: q, attach });
       a.turns.push({ role: "assistant", text: r.text, sources: r.sources, proposals: r.proposals });
     } catch (e) { a.turns.push({ role: "assistant", text: "⚠ " + e.message }); }
     sendBtn.disabled = false; input.disabled = false; input.focus();
@@ -1676,7 +1700,8 @@ function assistantPanel(a) {
     list, log,
     el("div", { class: "asst-f" },
       el("div", { class: "qs" }, quick("이번 주 일정"), quick("덜 끝난 수임처"), quick("이번 달 처리 건수")),
-      el("form", { onsubmit: (e) => { e.preventDefault(); send(); } }, input, sendBtn),
+      attBox,
+      el("form", { onsubmit: (e) => { e.preventDefault(); send(); } }, photoBtn, pickPhoto, input, sendBtn),
       a.need_login ? el("button", { class: "btn btn-pri", type: "button", text: "Claude 로그인", title: "구독 계정으로 로그인합니다(브라우저가 열립니다 — 한 번만)",
         onclick: (e) => loginClaude(e.currentTarget) }) : null,
       null));

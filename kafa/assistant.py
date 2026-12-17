@@ -503,7 +503,26 @@ def _work_dir(ctx):
     return d
 
 
-def _prompt(conv: Conversation, names: Names, text: str) -> str:
+PHOTO_MAX = 4000          # 사진 글자(가린 것)는 이만큼까지만 보낸다
+
+
+def photo_text(ctx, path, *, reader=None) -> dict:
+    """사진 · 스캔(그림 · PDF) → 이 PC 에서 글자 읽기(kafa.ocr) → 질문과 같은 가림(수임처 → 수임처N · 거래처 → (상호) · 번호 → #).
+    사진 파일은 밖으로 나가지 않는다 — 돌려주는 것은 가린 글뿐이고, 화면이 담당자에게 먼저 보인 뒤 질문과 함께 보낸다(2026-12-17)."""
+    from kafa import ocr
+    try:
+        got = (reader or ocr.read)(path, config_dir=ctx.config_dir)
+    except ocr.OcrError as e:
+        raise AssistantError(str(e)) from e
+    names = Names(_clients(ctx), _vendors(ctx))
+    text = names.out("\n".join(got.lines)).strip()
+    if not text:
+        raise AssistantError("사진에서 글자를 찾지 못했습니다 — 더 밝게 · 반듯하게 찍어 다시 넣어 주세요.")
+    cut = len(text) > PHOTO_MAX
+    return {"text": text[:PHOTO_MAX], "lines": len(got.lines), "pages": got.pages, "cut": cut}
+
+
+def _prompt(conv: Conversation, names: Names, text: str, attach: str = "") -> str:
     lines = []
     past = conv.turns[-HISTORY_KEEP:]
     if past:
@@ -512,6 +531,9 @@ def _prompt(conv: Conversation, names: Names, text: str) -> str:
             lines.append(("담당자: " if t["role"] == "user" else "비서: ") + names.out(t["text"]))
         lines.append("")
     lines.append("지금 질문: " + names.out(text))
+    if attach:
+        lines += ["", "함께 보낸 사진의 글자(담당자 PC 에서 읽은 것 — 이름 · 번호는 가렸고, 글자를 잘못 읽었을 수 있음):",
+                  "<<<", names.out(attach)[:PHOTO_MAX], ">>>"]
     return "\n".join(lines)
 
 
@@ -682,11 +704,14 @@ def _read_proposals(ctx, conv: Conversation, ask_id: str) -> list[Proposal]:
     return out
 
 
-def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runner=None) -> dict:
+def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runner=None, attach: str = "") -> dict:
     """질문 하나 → {"text", "sources", "proposals"}. 이 PC 의 Claude Code CLI(구독 로그인)가 답한다.
     runner: 시험에서 CLI 대신(system, prompt, names, ask_id → CLI 의 json 결과)."""
     from kafa.office import load_name
     text = " ".join(str(text or "").split())[:2000]
+    attach = "\n".join(ln.rstrip() for ln in str(attach or "").splitlines() if ln.strip())[:PHOTO_MAX]
+    if not text and attach:
+        text = "함께 보낸 사진의 내용을 쉽게 알려 주고, 할 일이 있으면 알려 주세요."
     if not text:
         raise AssistantError("물어볼 말을 적어 주세요.")
     cfg = settings(ctx.config_dir)
@@ -701,7 +726,7 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
     system = system_prompt(today, names.out(office), web=cfg["web"], domains=cfg["domains"])
     ask_id = "a" + uuid.uuid4().hex[:10]
     with conv.lock:
-        prompt = _prompt(conv, names, text)
+        prompt = _prompt(conv, names, text, attach)
         runner = runner or getattr(ctx, "assistant_runner", None)
         data = (runner(system, prompt, names, ask_id) if runner
                 else _run_cli(ctx, cfg, system=system, prompt=prompt, names=names, ask_id=ask_id))
@@ -715,7 +740,7 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
             seen.add(s_["url"])
             uniq.append(s_)
     props = [{"id": p.id, "text": p.text} for p in made]
-    conv.turns.append({"role": "user", "text": text})
+    conv.turns.append({"role": "user", "text": text + (f"\n[사진 글자 {len(attach.splitlines())}줄 함께 보냄]" if attach else "")})
     conv.turns.append({"role": "assistant", "text": answer, "sources": uniq, "proposals": props})
     return {"text": answer, "sources": uniq, "proposals": props}
 
