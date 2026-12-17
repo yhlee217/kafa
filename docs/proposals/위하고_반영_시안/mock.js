@@ -376,7 +376,8 @@ window.MOCK = (() => {
         el("div", { class: "grid-h" },
           el("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" },
             el("strong", { text: after ? "위하고 — 고친 뒤" : "위하고 — 고치기 전" }),
-            el("span", { class: "badge b-mute", text: after ? "12-17 14:32 다시 읽음" : "12-17 14:20 받은 그대로" })),
+            el("span", { class: "badge b-mute", title: after ? "고친 뒤 위하고 신용카드 화면을 다시 읽은 때" : "위하고 자동 받기로 전표를 수집한 때 — kafa 가 기억해 둔다",
+              text: after ? "12-17 14:32 다시 읽음" : "수집 11-30(월) 09:12 · 위하고 자동 받기" })),
           after ? el("div", { style: "display:flex;gap:6px" },
             el("span", { class: "badge", style: `background:${GREEN};border-color:#9fcdb0;color:var(--ok)`, text: `kafa 와 같음 ${ok}` }),
             el("span", { class: "badge", style: `background:${YELLOW};border-color:#e6bf80;color:#8a4b06`, text: `다름 ${n - ok}` }))
@@ -387,6 +388,10 @@ window.MOCK = (() => {
           el("tbody", {}, rows))));
     };
     const strip = el("div", { class: "strip" },
+      el("div", { class: "note", style: "flex-basis:100%;margin:-4px 0 -6px;display:flex;gap:14px;flex-wrap:wrap" },
+        el("span", { text: "전표 수집 2026-11-30(월) 09:12 · 위하고 자동 받기 · 14줄" }),
+        el("span", { text: "반영 2026-12-17 14:28 · 9줄 고침" }),
+        el("span", { text: "다시 읽음 2026-12-17 14:32 · 14줄" })),
       el("div", { class: "prog" },
         el("div", {}, el("strong", { class: "num", text: "9 / 14줄 kafa 와 같음" }), el("span", { class: "left", text: "5줄 다름" })),
         el("div", { class: "track" }, el("div", { class: "fill", style: "width:64%" }))),
