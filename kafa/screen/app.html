@@ -311,6 +311,14 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .ld-spin { flex-shrink: 0; animation: ld-spin 1s linear infinite; }
 .ld-card.long .ld-spin { width: 34px; height: 34px; }
 @keyframes ld-spin { to { transform: rotate(360deg); } }
+/* 대조표(위하고 반영 1단계) — 전표 검토와 같은 촘촘한 표, kafa 와 같으면 녹색 · 다르면 노란색 */
+.wgrid.cmp-t tbody tr.cmp-ok td { background: #e3f3e8; } .wgrid.cmp-t tbody tr.cmp-diff td { background: #fff4cc; }
+.wgrid.cmp-t tbody tr.cmp-skip td { background: #f1f3f2; color: var(--fg3); }
+.cmp-t td.cmp-bad { color: #8a4b06; font-weight: 700; }
+.cmp-t td.cmp-chg { text-decoration: underline; text-decoration-color: #7fbf98; text-underline-offset: 3px; }
+.cmp-t .cmp-tag { font-size: 11px; font-weight: 700; }
+.cmp-t td.cmp-memo { text-align: left !important; font-size: 11px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.cmp-ok-b { background: #e3f3e8; border-color: #9fcdb0; color: var(--ok); } .cmp-diff-b { background: #fff4cc; border-color: #e6bf80; color: #8a4b06; }
 /* 화면 안 로딩(2026-12-17 사용자) — 걸러 보기 · 탭 · 다시 읽기처럼 화면 안에서 기다릴 때 그 자리 위에 옅은 막과 '○○ 중…'.
    0.3초 안에 끝나는 것은 보이지 않게(깜박이지 않게) 늦게 나타난다 */
 .area-host { position: relative; }
@@ -585,6 +593,10 @@ body.asst-drag { cursor: ew-resize; user-select: none; }
 .wgrid tbody tr:hover td { background: #eef4f1; }
 .wgrid tbody tr.sel td { background: #dcefeb; }
 .wgrid tbody tr.bad td { background: var(--bad-bg); }
+.wgrid td.item { max-width: 130px; overflow: hidden; text-overflow: ellipsis; text-align: left; color: var(--fg2); }
+.wgrid td.item.none { color: #a7b0ac; text-align: center; }
+:root.big .wgrid td.item { max-width: 120px; }
+:root.big .dapji .wgrid .acct { min-width: 130px; }
 .wgrid .pickc { min-width: 46px; padding-left: 9px !important; }
 .wgrid .pickc .pick { width: 14px; height: 14px; margin: 0 4px 0 0; }
 .wgrid td.lane-warn { box-shadow: inset 3px 0 0 var(--warn); } .wgrid td.lane-ai { box-shadow: inset 3px 0 0 var(--ai); }
@@ -831,17 +843,77 @@ function askOk(title, text, okLabel, permanent) {
   });
 }
 async function putFile(client, f) {
-  // 넣기 전에 서버가 거래가 겹치는지 본다 — 겹치면 '넣지 않기 / 그래도 넣기'를 묻는다. 넣었으면 true
+  // 넣기 전에 서버가 거래가 겹치는지 본다 — 겹치면 '넣지 않기 / 그래도 넣기'를 묻는다.
+  // 넣은 파일 수를 돌려준다(달별로 나누면 여러 개) — 0 은 겹쳐서 · 새 건이 없어 안 넣음, null 은 사용자가 취소
   const data = await readB64(f);
-  let r = await api("/api/upload", { client, filename: f.name, data });
+  const period = S.progPeriod || (S.prog && S.prog.period) || "";
+  let force = false;
+  let r = await api("/api/upload", { client, filename: f.name, data, period });
   if (r.duplicate) {
-    if (!(await askDuplicate(f.name, r.duplicate, client))) return false;
-    r = await api("/api/upload", { client, filename: f.name, data, force: true });
+    if (!(await askDuplicate(f.name, r.duplicate, client))) return 0;
+    force = true;
+    r = await api("/api/upload", { client, filename: f.name, data, period, force: true });
+  }
+  if (r.split) {                                         // 여러 달이 든 파일 — 달별로 나눠 고른 달만(사용자 2026-12-17)
+    const months = await monthSplitDialog(client, r.split);
+    if (!months) return null;
+    r = await api("/api/upload", { client, filename: f.name, data, period, months, force });
+    const got = (r.put || []).map((p) => `${ym(p.month)} ${p.new}건${p.dup ? `(이미 있는 ${p.dup}건 뺌)` : ""}`);
+    S.monthNotes = (S.monthNotes || []).concat([`${client} '${f.name}' — 달별로 나눠 넣음: ${got.join(" · ") || "새 건 없음"}`]);
+    return (r.files || []).length;
   }
   monthNote(client, f.name, r.months, r.current);
-  return true;
+  return 1;
 }
-function takeMonthNotes() { const n = S.monthNotes || []; S.monthNotes = []; return n.length ? ["다른 달 거래가 든 파일:"].concat(n) : []; }
+async function putFiles(client, files, bad) {
+  // 여러 파일 넣기 — 넣은 파일 수 · 안 넣은 파일 수 · 취소한 파일 수(부르는 화면이 알린다)
+  let ok = 0, skip = 0, cancel = 0;
+  for (const f of files) {
+    try { const n = await putFile(client, f); if (n === null) cancel++; else if (n > 0) ok += n; else skip++; }
+    catch (e) { bad.push(`${f.name}: ${e.message}`); }
+  }
+  return { ok, skip, cancel };
+}
+function putBanner(who, got, bad) {
+  // 넣기 결과 알림 — 못 넣은 것 · 넣은 수 · 겹쳐서(새 건 없어) 안 넣은 수 · 취소한 수, 달별로 나눈 안내는 아래 줄에
+  const notes = (got.skip ? [`겹치거나 새 건이 없는 파일 ${got.skip}개는 넣지 않았습니다.`] : [])
+    .concat(got.cancel ? [`취소한 파일 ${got.cancel}개는 넣지 않았습니다.`] : []).concat(takeMonthNotes());
+  const pre = who ? `${who}: ` : "";
+  if (bad.length) banner("bad", `${pre}${bad.length}개를 넣지 못했습니다.`, bad.concat(notes));
+  else if (got.ok) banner("info", `${who ? `${who}에 ` : ""}파일 ${got.ok}개를 넣었습니다. 다 넣었으면 '처리하기'를 누르세요.`, notes);
+  else if (notes.length) banner("info", notes[0], notes.slice(1));
+}
+const SPLIT_STATE = {
+  now: ["b-ok", "처리할 달"], open: ["b-hist", "같은 신고 기간 — 아직 안 끝남"], done: ["b-warn", "이미 위하고에 올림"],
+  filed: ["b-bad", "신고 기간 지남 — 넣지 않음"], later: ["b-mute", "아직 차례 아님"],
+};
+function monthSplitDialog(client, sp) {
+  // 여러 달이 든 파일 — 달마다 건수 · 상태를 보이고 고른 달만 넣는다. 기본은 처리할 달만, 신고 기간이 지난 달은 고를 수 없다
+  return new Promise((done) => {
+    const rows = sp.months.map((m) => {
+      const box = el("input", { type: "checkbox", checked: m.state === "now", disabled: m.state === "filed", "aria-label": `${ym(m.month)} 넣기` });
+      return { m, box };
+    });
+    const v = veil(el("h2", { text: `달별로 나눠 넣기 — ${client}` }),
+      el("p", { text: `'${sp.file}'에 여러 달 거래가 들어 있습니다. 카드 매입은 거래한 날짜의 달로 처리합니다 — 넣을 달만 고르세요.` }),
+      el("div", { class: "scroll", style: "max-height:46vh;overflow:auto;border:1px solid var(--line2);border-radius:8px" },
+        el("table", { class: "wgrid", style: "width:100%" },
+          el("thead", {}, el("tr", {}, ["넣기", "달", "건수", "상태"].map((h) => el("th", { text: h })))),
+          el("tbody", {}, rows.map(({ m, box }) => el("tr", { style: m.state === "filed" ? "color:var(--fg3)" : "" },
+            el("td", { class: "c" }, box), el("td", { text: ym(m.month) }), el("td", { class: "r", text: `${m.rows}건` }),
+            el("td", {}, el("span", { class: "badge " + (SPLIT_STATE[m.state] || SPLIT_STATE.open)[0], text: (SPLIT_STATE[m.state] || SPLIT_STATE.open)[1] }))))))),
+      el("p", { class: "note", text: "이미 업로드본을 만들었거나 넣어 둔 같은 거래는 넣을 때 뺍니다. '이미 위하고에 올림' 달을 다시 넣으면 두 번 들어갈 수 있으니 확인한 뒤에만 고르세요. 신고 기간이 지난 달에 빠진 거래가 있으면 담당자와 따로 확인합니다." }),
+      el("div", { class: "row" },
+        el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => { v.remove(); done(null); } }),
+        el("button", { class: "btn btn-pri", type: "button", text: "고른 달 넣기", onclick: () => {
+          const pick = rows.filter((x) => x.box.checked).map((x) => x.m.month);
+          if (!pick.length) { banner("bad", "넣을 달을 하나 이상 골라 주세요."); return; }
+          v.remove(); done(pick);
+        } })));
+    v._close = () => { v.remove(); done(null); };
+  });
+}
+function takeMonthNotes() { const n = S.monthNotes || []; S.monthNotes = []; return n.length ? ["거래 달 안내:"].concat(n) : []; }
 function monthNote(client, name, months, current) {
   // 넣은 파일의 거래 달이 지금 보는 달과 다르면 알린다 — 그 파일은 거래 달로 세고 처리한다(2026-12-16 사용성 점검)
   const want = S.progPeriod || current || (S.prog && S.prog.current) || "";
@@ -1009,7 +1081,7 @@ const ICON = {
 // 화면 이름(불러오는 동안의 제목 · 지금 위치). 2026-12-14 개편: 홈(수임처 보드) → 수임처 작업 → 전표 검토, 가끔 하는 일은 '관리' 탭으로
 const ROUTES = [
   ["이번 달", [["home", "홈"], ["work", "수임처 작업"]]],
-  ["카드 매입", [["intake", "자료 넣기"], ["dapji", "전표 검토"], ["pg", "대행사 조회"], ["uploads", "업로드본"]]],
+  ["카드 매입", [["intake", "자료 넣기"], ["dapji", "전표 검토"], ["pg", "대행사 조회"], ["uploads", "업로드본"], ["compare", "대조표"]]],
   ["관리", [["clients", "수임처"], ["settings", "설정"], ["trash", "휴지통"]]],
 ];
 // 관리 탭(수임처 상세 client 도 관리에 속한다). 휴지통도 관리 안에(2026-12-16 사용자: "휴지통은 관리로 빼는 게 맞다")
@@ -1032,6 +1104,7 @@ function crumbs() {
   if (r === "client") out.push([null, "상세 정보"]);
   if (r === "dapji") { if (S.client) out.push(["work:" + S.client, S.client]); out.push([null, "전표 검토"]); }
   if (["intake", "pg", "uploads"].includes(r)) out.push([null, routeName(r)]);
+  if (r === "compare") { if (S.cmpClient) out.push(["work:" + S.cmpClient, S.cmpClient]); out.push([null, "대조표"]); }
   if (MANAGE.includes(r)) out.push(["clients", "관리"], [null, routeName(r)]);
   if (r === "client") out.splice(0, 0, ["clients", "관리"]);
   const last = out.length - 1;
@@ -1248,7 +1321,7 @@ async function refreshOverview() {
 const LOAD_WHAT = { home: "오늘 할 일 · 수임처 진행 · 일정을 모으고 있습니다", work: "그 수임처의 이번 달 파일 · 전표 검토 · 업로드본을 모으고 있습니다",
   dapji: "전표 검토 엑셀을 읽고 계정표 · 대행사 조회 결과를 맞추고 있습니다", pg: "대행사 조회 결과와 카드 목록을 모으고 있습니다",
   intake: "받은자료 폴더를 보고 있습니다", uploads: "업로드본 목록을 모으고 있습니다", clients: "수임처 목록 · 기본 정보를 모으고 있습니다",
-  client: "수임처 정보 · 처리 이력을 모으고 있습니다", settings: "설정 · AI 연결 상태를 읽고 있습니다",
+  client: "수임처 정보 · 처리 이력을 모으고 있습니다", compare: "고치기 전 · 고친 뒤 위하고 표를 kafa 값과 맞추고 있습니다", settings: "설정 · AI 연결 상태를 읽고 있습니다",
   trash: "휴지통을 보고 있습니다" };
 const LOAD_HINT = { dapji: "전표 검토 엑셀이 엑셀에서 열려 있으면 닫아 주세요. 건이 아주 많으면 더 걸릴 수 있습니다.",
   _: "그대로면 홈으로 갔다가 다시 눌러 보세요. 계속 멈춰 있으면 화면을 사진으로 찍어 아드님께 보내 주세요." };
@@ -1306,14 +1379,14 @@ async function go(route) {
   banner();
   renderNav();
   const v = $("view");
-  v.className = "view" + (route === "dapji" ? " dapji" : route === "home" ? " home" : route === "clients" ? " listv" : "");
+  v.className = "view" + (route === "dapji" || route === "compare" ? " dapji" : route === "home" ? " home" : route === "clients" ? " listv" : "");
   // 불러오는 동안 위쪽 제목은 가는 화면의 이름으로(앞 화면 제목 · 단추가 남아 있지 않게) — 화면이 다 뜨면 그 화면이 다시 그린다
   const name = ROUTES.flatMap(([, items]) => items).find(([k]) => k === route);
   const title = route === "work" && S.cSel ? S.cSel : route === "dapji" && S.client ? `${S.client} 전표 검토` : name ? name[1] : "";
   if (name) header(route === "work" && S.cSel ? S.cSel : name[1], "불러오는 중…");
   v.replaceChildren(loadingView(route, title));
   try {
-    await Promise.race([moved, ({ home: viewHome, work: viewWork, intake: viewIntake, claude: () => { S.toAI = true; return viewSettings(); }, dapji: viewDapji, pg: viewPg, uploads: viewUploads,
+    await Promise.race([moved, ({ home: viewHome, work: viewWork, intake: viewIntake, claude: () => { S.toAI = true; return viewSettings(); }, dapji: viewDapji, pg: viewPg, uploads: viewUploads, compare: viewCompare,
       clients: viewClients, client: viewClient, settings: viewSettings, trash: viewTrash }[route] || viewHome)()]);
   } catch (e) { if (!(e && e.stale)) await screenError(e); }
   finally { if (S.loadingSeq === seq) S.loadingSeq = 0; }
@@ -2184,14 +2257,12 @@ async function viewWork() {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
     try { if (await putPersonalCard(d.name, f)) { refreshOverview(); refresh(); } } catch (err) { banner("bad", err.message); } } });
   async function upload(files) {
-    let ok = 0; let skip = 0; const bad = [];
+    const bad = []; let got = { ok: 0, skip: 0, cancel: 0 };
     S.monthNotes = [];                                   // 이번에 넣은 파일 것만
     await withArea(drop.closest(".card") || drop, files.length > 1 ? `파일 ${files.length}개 넣는 중…` : "파일 넣는 중…", async () => {
-      for (const f of files) { try { if (await putFile(d.name, f)) ok++; else skip++; } catch (e) { bad.push(`${f.name}: ${e.message}`); } }
+      got = await putFiles(d.name, files, bad);
     });
-    if (bad.length) banner("bad", `${bad.length}개를 넣지 못했습니다.`, bad.concat(takeMonthNotes()));
-    else if (ok) banner("info", `파일 ${ok}개를 넣었습니다. 다 넣었으면 '처리하기'를 누르세요.`, (skip ? [`겹치는 파일 ${skip}개는 넣지 않았습니다.`] : []).concat(takeMonthNotes()));
-    else if (skip) banner("info", `겹치는 파일 ${skip}개는 넣지 않았습니다.`);
+    putBanner("", got, bad);
     refreshOverview(); refresh();
   }
   const drop = el("div", { class: "dropzone", style: "cursor:pointer", onclick: () => pickFile.click(), text: "여기에 위하고 '신용카드' 엑셀을 끌어다 놓으세요" });
@@ -2259,6 +2330,8 @@ async function viewWork() {
   const st4 = step(3, "④ 업로드본 · 위하고 올림", has.marked ? `위하고에 올림(${me.marked.slice(5, 10)})` : has.ups ? "업로드본 있음 — 위하고에 올리세요" : canFinish ? "업로드본을 만들 차례" : "검토를 마치면",
     ...ups.map((u) => el("div", { class: "filerow" }, el("span", { text: `${ym(u.period)} · ${u.name}` }), small("폴더 열기", () => openFolder("uploads")))),
     el("div", { class: "acts" },
+      el("button", { class: "btn btn-sec", type: "button", text: "대조표", title: "위하고 고치기 전 / 고친 뒤를 kafa 값과 맞춰 봅니다",
+        onclick: () => openCompare(d.name, period) }),
       el("button", { class: "btn " + (canFinish ? "btn-pri" : "btn-sec"), type: "button", text: "업로드본 만들기", disabled: !canFinish,
         title: canFinish ? "" : has.rows ? "③ 전표 검토를 먼저 마쳐 주세요" : "자료를 넣고 처리한 뒤에 만듭니다",
         onclick: (e) => has.rows ? finishFrom(d.name, e.currentTarget, "work") : finishDirect(d.name, e.currentTarget) }),
@@ -2421,21 +2494,19 @@ async function viewIntake() {
   }
   async function upload(c, files, status) {
     if (!files.length) return;
-    let ok = 0; let skip = 0; const bad = [];
+    let ok = 0; let skip = 0; let cancel = 0; const bad = [];
     S.monthNotes = [];                                   // 이번에 넣은 파일 것만
-    for (const f of files) {
-      status.textContent = `넣는 중… ${ok + 1}/${files.length}`;
-      try { if (await putFile(c.name, f)) ok++; else skip++; }
-      catch (e) { bad.push(`${f.name}: ${e.message}`); }
+    for (const [i, f] of files.entries()) {
+      status.textContent = `넣는 중… ${i + 1}/${files.length}`;
+      const one = await putFiles(c.name, [f], bad);
+      ok += one.ok; skip += one.skip; cancel += one.cancel;
     }
-    c.waiting += ok;
+    c.waiting += ok;                                     // 달별로 나누면 파일 하나가 여러 개가 된다
     status.className = c.waiting ? "badge b-ok" : "badge b-mute";
     status.textContent = c.waiting ? `${c.waiting}개` : "없음";
     const box = status.parentElement && status.parentElement.querySelector("div");
     if (ok && box && box.childElementCount) { box.replaceChildren(); showFiles(c, box); }   // 열어 둔 목록도 새로
-    if (bad.length) banner("bad", `${c.name}: ${bad.length}개를 넣지 못했습니다.`, bad.concat(takeMonthNotes()));
-    else if (ok) banner("info", `${c.name}에 파일 ${ok}개를 넣었습니다. 다 넣었으면 '처리하기'를 누르세요.`, (skip ? [`겹치는 파일 ${skip}개는 넣지 않았습니다.`] : []).concat(takeMonthNotes()));
-    else if (skip) banner("info", `겹치는 파일 ${skip}개는 넣지 않았습니다.`);
+    putBanner(c.name, { ok, skip, cancel }, bad);
     refreshOverview();
   }
   async function showFiles(c, box) {
@@ -2970,6 +3041,126 @@ async function viewPgOne() {
     result || el("div", { class: "card", style: "padding:16px 18px;flex:1 1 300px" }, el("p", { class: "note", style: "margin:0", text: PG_HOW }))));
   if (st.running) pgPoll();
 }
+// ── 위하고 반영 1단계 — 대조표(계획 docs/proposals/위하고_올림_개선_계획.md 1-0~1-4, 시안 docs/proposals/위하고_반영_시안/11) ──
+// 위하고 고치기 전 표 / 고친 뒤 표 — 전표 검토와 같은 촘촘한 표. 고친 뒤 표는 kafa 와 같으면 녹색, 다르면 노란색(사용자 2026-12-17)
+function openCompare(client, period) {
+  S.cmpClient = client; S.cmpPeriod = period || S.progPeriod || (S.prog && S.prog.period) || "";
+  return go("compare");
+}
+const CMP_STATE = {
+  same: ["같음", "var(--ok)"], diff: ["다름", "#8a4b06"], only_after: ["새 줄", "#8a4b06"],
+  no_kafa: ["계정 없음", "#8a4b06"], skip: ["제외", "var(--fg3)"],
+};
+async function viewCompare() {
+  const client = S.cmpClient || S.cSel || "";
+  if (!client) return go("home");
+  const period = S.cmpPeriod || S.progPeriod || (S.prog && S.prog.period) || lastMonth();
+  const d = await api(`/api/compare?client=${encodeURIComponent(client)}&period=${encodeURIComponent(period)}`);
+  const pick = el("input", { type: "file", accept: ".xlsx", style: "display:none", onchange: async (e) => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    await sameView(async () => {
+      try { await api("/api/compare-after", { client, period, filename: f.name, data: await readB64(f) }); banner("info", `고친 뒤 위하고 파일을 넣었습니다 — ${f.name}`); await viewCompare(); }
+      catch (x) { banner("bad", x.message); }
+    }, "고친 뒤 파일 읽는 중…");
+  } });
+  header(`대조표 — ${client}`, `${ym(period)} · 위하고 신용카드 표를 고치기 전 / 고친 뒤로 — 고친 뒤 표는 kafa 와 같으면 녹색, 다르면 노란색`,
+    pick, el("button", { class: "btn btn-sec", type: "button", text: "수임처 작업", onclick: () => openWork(client) }),
+    el("button", { class: "btn " + (d.after ? "btn-sec" : "btn-pri"), type: "button", text: d.after ? "고친 뒤 파일 다시 넣기" : "고친 뒤 위하고 파일 넣기",
+      title: "위하고에서 고친 뒤 그 달 신용카드를 다시 받은 엑셀(.xlsx)", onclick: () => pick.click() }),
+    d.after ? el("button", { class: "btn btn-pri", type: "button", text: "전송했어요", onclick: () => compareSent(client, period, d) }) : null);
+  // 수집 · 반영 · 다시 받음 — 기억해 둔 때(사용자 2026-12-17)
+  const last = (what) => [...(d.events || [])].reverse().find((e) => e.what === what);
+  const when = (e) => e ? `${e.at.slice(0, 10)}(${WEEK[new Date(e.at.slice(0, 10) + "T00:00:00").getDay()]}) ${e.at.slice(11, 16)}` : "";
+  const col = last("수집"), refl = last("반영"), re = last("다시 받음");
+  const times = el("div", { class: "note", style: "flex-basis:100%;margin:-4px 0 -6px;display:flex;gap:16px;flex-wrap:wrap" },
+    el("span", { text: col ? `전표 수집 ${when(col)} · ${col.how}${col.rows ? ` · ${col.rows}줄` : ""}` : "전표 수집 기록 없음(이 기능 전에 넣은 자료)" }),
+    refl ? el("span", { text: `반영 ${when(refl)} · ${refl.how}` }) : null,
+    re ? el("span", { text: `다시 받음 ${when(re)} · ${re.rows}줄` }) : null);
+  const B = d.before || [], A = d.after;
+  const sum = d.summary || {};
+  const eqN = A ? A.filter((x) => x.state === "same").length : 0;
+  const chips = [["all", "전체", A ? A.length : B.length, "all"], ["diff", "다름(노란색)", A ? A.length - eqN : 0, "warn"], ["same", "같음(녹색)", eqN, "ok"],
+    ["fixed", "고친 줄", sum.fixed || 0, "ai"], ["group", "같은 건 여럿", sum.groups ? `${sum.groups}묶음` : 0, "mute"]];
+  let chip = S.cmpChip && A ? S.cmpChip : "all";
+  const strip = el("div", { class: "strip" }, times,
+    A ? el("div", { class: "prog" },
+      el("div", {}, el("strong", { class: "num", text: `${eqN} / ${A.length}줄 kafa 와 같음` }), el("span", { class: "left", text: A.length - eqN ? `${A.length - eqN}줄 다름` : "" })),
+      el("div", { class: "track" }, el("div", { class: "fill", style: `width:${A.length ? Math.round(eqN / A.length * 100) : 0}%` })))
+      : el("div", { class: "prog" }, el("strong", { text: `고치기 전 ${B.length}줄` })),
+    A ? el("div", { class: "chips", role: "group", "aria-label": "보기" }, chips.map(([id, name, n, tone]) => el("button", { class: "chip", type: "button", "data-tone": tone,
+      "aria-pressed": String(chip === id), onclick: (e) => { S.cmpChip = chip = id; e.currentTarget.parentNode.querySelectorAll("[aria-pressed]").forEach((x) => x.setAttribute("aria-pressed", String(x === e.currentTarget)));
+        withArea(document.querySelector("#view .main") || $("view"), `'${name}' 거르는 중…`, async () => drawTables()); } },
+      tone !== "all" ? el("span", { class: "dot" }) : null, name, el("span", { class: "num", text: String(n) })))) : null);
+  const main = el("div", { class: "main" });
+  const th = (t, st) => el("th", { scope: "col", style: st || null }, t);
+  const acctTxt = (v) => v || "미추천";
+  function visible() {
+    if (!A) return [B.map((_, i) => i), []];
+    const keepA = A.map((x, i) => i).filter((i) => {
+      const x = A[i];
+      return chip === "all" || (chip === "diff" && x.state !== "same") || (chip === "same" && x.state === "same")
+        || (chip === "fixed" && x.before !== null && B[x.before] && B[x.before].fixed) || (chip === "group" && x.same);
+    });
+    const beforeOf = new Set(keepA.map((i) => A[i].before).filter((x) => x !== null));
+    const keepB = B.map((_, i) => i).filter((i) => chip === "all" || beforeOf.has(i) || (chip === "diff" && B[i].state === "only_before")
+      || (chip === "fixed" && B[i].fixed));
+    return [keepB, keepA];
+  }
+  function drawTables() {
+    const [kb, ka] = visible();
+    const beforeGrid = el("section", { class: "grid card", style: "flex:1 1 0", "aria-label": "위하고 고치기 전" },
+      el("div", { class: "grid-h" }, el("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" },
+        el("strong", { text: "위하고 — 고치기 전" }), el("span", { class: "badge b-mute", text: col ? `수집 ${when(col)}` : "처음 받은 그대로" })),
+        el("span", { class: "note", text: `${B.length}줄` })),
+      el("div", { class: "scroll" }, el("table", { class: "wgrid cmp-t" },
+        el("thead", {}, el("tr", {}, el("th", { scope: "col", class: "pickc", style: "width:46px" }, ""), th("날짜"), th("거래처"), th("품명"), th("합계", "text-align:right"),
+          th("확정 계정", "min-width:110px"), th("확정 유형"))),
+        el("tbody", {}, kb.length ? kb.map((i) => { const b = B[i];
+          const tone = b.state === "only_before" ? "warn" : b.fixed ? "ai" : "mute";
+          return el("tr", { "data-i": i, title: b.kafa ? `kafa: ${b.kafa.filter(Boolean).join(" · ") || "계정 없음"}${b.skip ? " · 올리지 않음" : ""}` : "" },
+            el("td", { class: "pickc lane-" + tone }, b.fixed ? el("span", { class: "cmp-tag", style: "color:var(--ai)", text: "고침" })
+              : b.state === "only_before" ? el("span", { class: "cmp-tag", style: "color:#8a4b06", text: "없음" }) : ""),
+            el("td", { text: md(b.date) }), el("td", { class: "vend", style: "text-align:left", text: b.vendor }), itemCell(b.item), el("td", { class: "r", text: won(b.total) }),
+            el("td", { text: acctTxt(b.acct) }), el("td", { text: b.type || "" })); })
+          : [el("tr", {}, el("td", { colspan: 7, class: "note", style: "padding:24px;text-align:center",
+            text: d.has_snapshot ? "이 보기에는 줄이 없습니다." : "이 달은 아직 처리하기를 하지 않았습니다 — 처리하기 뒤에 kafa 값과 함께 보입니다." }))]))));
+    const afterGrid = A ? el("section", { class: "grid card", style: "flex:1.15 1 0", "aria-label": "위하고 고친 뒤" },
+      el("div", { class: "grid-h" }, el("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" },
+        el("strong", { text: "위하고 — 고친 뒤" }), el("span", { class: "badge b-mute", text: re ? `다시 받음 ${when(re)}` : "다시 받은 것" })),
+        el("div", { style: "display:flex;gap:6px" }, el("span", { class: "badge cmp-ok-b", text: `kafa 와 같음 ${eqN}` }), el("span", { class: "badge cmp-diff-b", text: `다름 ${A.length - eqN}` }))),
+      el("div", { class: "scroll" }, el("table", { class: "wgrid cmp-t" },
+        el("thead", {}, el("tr", {}, el("th", { scope: "col", class: "pickc", style: "width:58px" }, "비교"), th("날짜"), th("거래처"), th("품명"), th("합계", "text-align:right"),
+          th("확정 계정", "min-width:110px"), th("확정 유형"), th("메모"))),
+        el("tbody", {}, ka.length ? ka.map((i) => { const x = A[i]; const b = x.before !== null ? B[x.before] : null;
+          const [word, color] = CMP_STATE[x.state] || ["", ""];
+          const cls = x.state === "same" ? "cmp-ok" : x.state === "skip" ? "cmp-skip" : "cmp-diff";
+          const diffs = x.diff || [];
+          const cell = (k, v, prev) => el("td", { class: (diffs.includes(k) ? "cmp-bad " : "") + (b && v !== prev ? "cmp-chg" : ""), text: v });
+          const memo = [x.kafa && x.state !== "same" ? `kafa: ${diffs.includes("type") && !diffs.includes("acct") ? x.kafa[1] : x.kafa[0]}` : "",
+            x.note, x.same ? `같은 건 ${x.same}` : ""].filter(Boolean);
+          return el("tr", { class: cls, "data-i": i },
+            el("td", { class: "pickc lane-" + (x.state === "same" ? "ok" : x.state === "skip" ? "mute" : "warn") }, el("span", { class: "cmp-tag", style: `color:${color}`, text: word })),
+            el("td", { text: md(x.date) }), el("td", { class: "vend", style: "text-align:left", text: x.vendor }), itemCell(x.item), el("td", { class: "r", text: won(x.total) }),
+            cell("acct", acctTxt(x.acct), b ? acctTxt(b.acct) : null), cell("type", x.type || "", b ? b.type || "" : null),
+            el("td", { class: "note cmp-memo", title: memo.join(" · "), text: memo[0] || "" })); })
+          : [el("tr", {}, el("td", { colspan: 8, class: "note", style: "padding:24px;text-align:center", text: "이 보기에는 줄이 없습니다." }))]))))
+      : el("section", { class: "grid card", style: "flex:1.15 1 0;padding:22px 24px;gap:12px" },
+        el("strong", { text: "위하고 — 고친 뒤" }),
+        el("p", { style: "margin:0", text: "위하고 신용카드 화면에서 고친 뒤(또는 업로드본을 올린 뒤) 이 달 신용카드 자료를 다시 받아 '고친 뒤 위하고 파일 넣기'로 넣으세요." }),
+        el("p", { class: "note", style: "margin:0", text: "kafa 가 처리한 값과 줄마다 맞춰, 같으면 녹색 · 다르면 노란색으로 보여 줍니다. 날짜 · 거래처 · 합계가 같으면 같은 건으로 봅니다(같은 건이 여럿이면 사업자번호 · 품명으로 가르고, 그래도 안 되면 값 개수로)." }),
+        el("div", {}, el("button", { class: "btn btn-pri", type: "button", text: "고친 뒤 위하고 파일 넣기", onclick: () => pick.click() })));
+    main.replaceChildren(beforeGrid, afterGrid);
+  }
+  drawTables();
+  $("view").replaceChildren(strip, main);
+}
+async function compareSent(client, period, d) {
+  // 전송했어요 — 대조표에 맞지 않는 줄이 남았으면 한 번 더 묻고, '위하고 올림'으로 표시(진행표)
+  const left = (d.after || []).filter((x) => x.state !== "same" && x.state !== "skip").length;
+  if (left && !await choose("전송했어요", `대조표에 kafa 와 다른 줄이 ${left}줄 남아 있습니다. 그 줄도 위하고에서 확인하고 전송하셨으면 '그래도 끝으로'를 누르세요.`, "그래도 끝으로")) return;
+  try { await api("/api/progress-mark", { client, period, on: true }); banner("info", `${client} ${ym(period)} — 위하고 올림으로 표시했습니다.`); }
+  catch (x) { banner("bad", x.message); }
+}
 // ── 업로드본 ──
 async function viewUploads() {
   const { uploads } = await api("/api/uploads");
@@ -2982,7 +3173,8 @@ async function viewUploads() {
     el("td", { class: "num", text: u.mtime }),
     el("td", {}, u.marked ? el("span", { class: "badge b-ok", title: `${u.marked} 표시`, text: "올렸음" })
       : /^\d{4}-\d{2}$/.test(u.period || "") ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "올렸음 표시", onclick: () => markDialog(u.period, [{ client: u.display || u.client, uploads: 1 }], viewUploads) }) : null),
-    el("td", { style: "text-align:right;white-space:nowrap" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "폴더 열기", title: "이 업로드본이 든 폴더", onclick: () => openFolder("upload_dir", u.client, u.period) }), " ",
+    el("td", { style: "text-align:right;white-space:nowrap" }, /^\d{4}-\d{2}$/.test(u.period || "") ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "대조표",
+      onclick: () => openCompare(u.display || u.client, u.period) }) : null, " ", el("button", { class: "btn btn-sec btn-sm", type: "button", text: "폴더 열기", title: "이 업로드본이 든 폴더", onclick: () => openFolder("upload_dir", u.client, u.period) }), " ",
       el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad)", text: "삭제", onclick: async () => {
         if (!await askOk("업로드본 삭제", `${u.client} ${ym(u.period)} — '${u.name}' (같이 만든 검토 리포트 포함)을 삭제합니다. 위하고에 이미 올렸다면 위하고 쪽은 그대로입니다.`)) return;
         try { await api("/api/remove-upload", { client: u.client, period: u.period, name: u.name }); banner("info", "업로드본을 삭제했습니다."); refreshOverview(); viewUploads(); }
@@ -3353,14 +3545,9 @@ async function viewClient() {
     stat(`${d.files.length}개`, "처리 전 파일"), stat(`${d.sheet.pick}건`, "계정 없음"), stat(`${d.sheet.reco}건`, "추천 검토"), stat(`${d.uploads.length}개`, "업로드본")));
   const pickFile = el("input", { type: "file", accept: ".xlsx", multiple: true, style: "display:none", onchange: (e) => { const fs = [...e.target.files]; e.target.value = ""; upload(fs); } });
   async function upload(files) {
-    let ok = 0; let skip = 0; const bad = [];
+    const bad = [];
     S.monthNotes = [];                                   // 이번에 넣은 파일 것만
-    for (const f of files) {
-      try { if (await putFile(d.name, f)) ok++; else skip++; } catch (e) { bad.push(`${f.name}: ${e.message}`); }
-    }
-    if (bad.length) banner("bad", `${bad.length}개를 넣지 못했습니다.`, bad.concat(takeMonthNotes()));
-    else if (ok) banner("info", `파일 ${ok}개를 넣었습니다. 다 넣었으면 '처리하기'를 누르세요.`, (skip ? [`겹치는 파일 ${skip}개는 넣지 않았습니다.`] : []).concat(takeMonthNotes()));
-    else if (skip) banner("info", `겹치는 파일 ${skip}개는 넣지 않았습니다.`);
+    putBanner("", await putFiles(d.name, files, bad), bad);
     refreshOverview(); refresh();
   }
   const drop = el("div", { class: "dropzone", style: "cursor:pointer", onclick: () => pickFile.click(), text: "여기에 위하고 '신용카드' 엑셀을 끌어다 놓아도 됩니다" });
@@ -4293,6 +4480,7 @@ const SORT_KEYS = {
   vendor: { dir: 1, v: (r) => r.vendor || "" },
   amount: { dir: -1, v: (r) => Number(String(r.total || "0").replace(/,/g, "")) || 0 },
   ind: { dir: 1, v: (r) => [r["업태"], r["종목"]].filter(Boolean).join(" · ") },
+  item: { dir: 1, v: (r) => r["품명"] || "" },
   suggested: { dir: 1, v: (r) => r.suggested || "" },
   conf: { dir: -1, v: (r) => confNum(r.conf) },
   chosen: { dir: 1, v: (r) => (r.exclude ? "" : r.chosen) || "" },
@@ -4533,13 +4721,14 @@ function gridPane() {
   const thead = el("thead", {}, el("tr", {},
     el("th", { scope: "col", class: "pickc", style: "width:70px" }, allBox(rows)),
     sortTh("날짜", "date"), S.client ? null : sortTh("수임처", "client"),
-    sortTh("거래처", "vendor"), sortTh("합계", "amount", { style: "text-align:right" }),
+    sortTh("거래처", "vendor"), sortTh("품명", "item", { title: "카드 자료의 품명 — 대개 비어 있다(—). 길면 줄여 보이고 마우스를 올리면 전체" }),
+    sortTh("합계", "amount", { style: "text-align:right" }),
     sortTh("업종", "ind", { class: "col-ind" }), sortTh("추천", "suggested"),
-    sortTh("확신", "conf"), sortTh("확정 계정", "chosen", { style: "min-width:190px" }),
+    sortTh("확신", "conf"), sortTh("확정 계정", "chosen", { style: "min-width:170px" }),
     S.hasType ? el("th", { scope: "col", style: "width:86px" }, "확정 유형 ", tip(TYPE_HELP)) : null,
     el("th", { scope: "col", style: "text-align:center", text: "업로드 제외" })));
   const tbody = el("tbody", {});
-  if (!rows.length) tbody.append(el("tr", {}, el("td", { colspan: 11, style: "padding:28px;text-align:center;color:var(--fg3)", text: "이 보기에는 건이 없습니다." })));
+  if (!rows.length) tbody.append(el("tr", {}, el("td", { colspan: 12, style: "padding:28px;text-align:center;color:var(--fg3)", text: "이 보기에는 건이 없습니다." })));
   rows.forEach((r, i) => tbody.append(rowEl(r, i)));
   return el("section", { class: "grid card", "aria-label": "전표 검토 표" }, head, bulkBar(rows), el("div", { class: "scroll" }, el("table", { class: "wgrid" }, thead, tbody)));
 }
@@ -4616,12 +4805,18 @@ function rowEl(r, idx) {
     el("td", { class: "num", style: "color:var(--fg2)", text: (r.date || "").slice(5) }),
     S.client ? null : el("td", { class: "cli", style: "font-size:.9em;color:var(--fg2)", text: r.client }),
     el("td", { class: "vend", title: r.vendor, text: r.vendor }),
+    itemCell(r["품명"]),
     el("td", { class: "num r", text: won(r.total) }),
     el("td", { class: "ind col-ind", text: [r["업태"], r["종목"]].filter(Boolean).join(" · ") }),
     el("td", {}, el("div", { class: "reco" }, el("span", { class: SRC[r.source] || "badge b-mute", text: SRC_SHORT[r.source] || r.source, title: (CONF_NA[r.source] || [])[1] || "" }), r.suggested ? el("span", { style: "font-size:.92em", text: r.suggested }) : null)),
     el("td", {}, confCell(r)),
     el("td", {}, acct), typeSel ? el("td", {}, typeSel) : null, el("td", { class: "c" }, ex));
   return tr;
+}
+function itemCell(v) {
+  // 품명 — 짧게(넘치면 …), 마우스를 올리면 전체, 없으면 흐린 '—'(카드 자료는 대개 비어 있다 — 사용자 2026-12-17)
+  const t = String(v || "").trim();
+  return el("td", { class: "item" + (t ? "" : " none"), title: t ? `품명: ${t}` : "품명 없음", text: t || "—" });
 }
 function detailPane() {
   const r = S.rows.find((x) => x.key === S.sel);

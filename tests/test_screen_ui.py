@@ -1938,7 +1938,7 @@ def test_escape_on_duplicate_question_keeps_putting_the_rest(screen, tmp_path):
         p.keyboard.press("Escape")
         asked += 1
         p.wait_for_timeout(300)
-    expect(p.locator("#banner-wrap")).to_contain_text("겹치는 파일 2개는 넣지 않았습니다")   # 멈추지 않고 끝까지
+    expect(p.locator("#banner-wrap")).to_contain_text("겹치거나 새 건이 없는 파일 2개는 넣지 않았습니다")   # 멈추지 않고 끝까지
     expect(p.locator(".veil")).to_have_count(1)                              # 수임처 상세 창만 남는다
     assert not screen.errors, screen.errors
 
@@ -2320,4 +2320,89 @@ def test_in_screen_loading_shows_while_waiting(screen, monkeypatch):
     # 모르는 주소는 홈으로(가운데 안내 카드에 멈추지 않게 — 검토)
     p.evaluate("location.hash = '#없는화면'")
     expect(p.locator("#vh h1")).to_have_text("오늘 할 일", timeout=8000)
+    assert not screen.errors, screen.errors
+
+
+def test_compare_screen_before_after_tables(screen, tmp_path):
+    """위하고 반영 1단계 대조표 — 처리한 달의 고치기 전 표, 고친 뒤 파일을 넣으면 같으면 녹색 · 다르면 노란색(가짜 자료)."""
+    import shutil
+
+    _prepare(screen)
+    src = next(screen.base.joinpath("1_받은자료", "가나상사").glob("*.xlsx"))
+    wb = openpyxl.load_workbook(src)
+    ws = wb.active
+    head = [c.value for c in ws[1]]
+    ai, si = head.index("차변계정"), head.index("전표상태")
+    for row in ws.iter_rows(min_row=2):
+        if row[si].value == "미추천":
+            row[ai].value = "(판)소모품비"                          # 위하고에서 한 줄을 고쳤다
+            row[si].value = "확정가능"
+            break
+    after = tmp_path / "다시받음.xlsx"
+    wb.save(after)
+    p = screen.page
+    _open(screen, "home")
+    period = p.evaluate("(async () => (await api('/api/progress')).period)()")
+    p.evaluate(f"openCompare('가나상사', {period!r})")
+    _settled(screen)
+    expect(p.locator("#vh h1")).to_have_text("대조표 — 가나상사")
+    expect(p.locator("#view")).to_contain_text("위하고 — 고치기 전")
+    expect(p.locator("#view .strip")).to_contain_text("전표 수집")
+    p.locator("#vh input[type=file]").set_input_files(str(after))
+    expect(p.locator("#view")).to_contain_text("위하고 — 고친 뒤", timeout=10000)
+    expect(p.locator(".cmp-t tr.cmp-ok").first).to_be_visible()
+    expect(p.locator(".cmp-t tr.cmp-diff").first).to_be_visible()
+    expect(p.locator(".cmp-t .cmp-tag", has_text="고침")).not_to_have_count(0)
+    p.locator("#view .chip", has_text="같음(녹색)").click()
+    expect(p.locator(".cmp-t tr.cmp-diff")).to_have_count(0)
+    assert not screen.errors, screen.errors
+
+
+def test_review_table_shows_item_name_short_with_hover(screen):
+    """전표 검토 표에 품명 칸(사용자 2026-12-17) — 없으면 흐린 '—', 있으면 짧게 · 마우스를 올리면 전체."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    expect(p.locator(".grid thead")).to_contain_text("품명")
+    cell = p.locator(".grid tbody td.item").first
+    expect(cell).to_be_visible()
+    assert cell.get_attribute("title") in ("품명 없음",) or cell.get_attribute("title").startswith("품명: ")
+    p.evaluate("S.rows[0]['품명'] = '아주 긴 합성 품명 사무용품 묶음 상자 열두 개'; renderDapji()")
+    long = p.locator(".grid tbody td.item:not(.none)").first
+    expect(long).to_have_attribute("title", "품명: 아주 긴 합성 품명 사무용품 묶음 상자 열두 개")
+    assert not screen.errors, screen.errors
+
+
+def test_multi_month_file_dialog_defaults_to_processing_month(screen, tmp_path):
+    """여러 달이 든 파일을 넣으면 달별로 — 처리할 달만 골라진 채, 신고 기간이 지난 달은 고를 수 없다(사용자 2026-12-17)."""
+    from kafa import progress as pg
+    from tests.test_desk import _todo, _xlsx
+    now = pg.default_period()
+    rows = []
+    for i, m in enumerate(["2020-01", now]):
+        r = _todo(vendor=f"합성가게{i}", bizno=f"444-44-4444{i}", 일자=f"{m[5:]}-0{1 + i}", 합계=13200 + i * 1100)
+        r[0] = m[:4]
+        rows.append(r)
+    f = tmp_path / "한해치.xlsx"
+    _xlsx(f, rows)
+    p = screen.page
+    _open(screen, "intake")
+    p.evaluate(f"S.progPeriod = {now!r}")
+    put = p.locator("tbody tr", has_text="가나상사").locator("input[type=file][multiple]")
+    put.set_input_files(str(f))
+    dlg = p.locator(".veil").last
+    expect(dlg.locator("h2")).to_contain_text("달별로 나눠 넣기")
+    dlg.get_by_role("button", name="취소").click()                    # 취소는 '겹침'이 아니라 취소로 알린다(검토 후속)
+    expect(p.locator("#banner-wrap")).to_contain_text("취소한 파일 1개", timeout=8000)
+    expect(p.locator("#banner-wrap")).not_to_contain_text("겹치")
+    put.set_input_files(str(f))
+    dlg = p.locator(".veil").last
+    expect(dlg.locator("h2")).to_contain_text("달별로 나눠 넣기")
+    old = dlg.get_by_label("2020년 1월분 넣기")
+    expect(old).to_be_disabled()
+    expect(dlg.locator("tbody")).to_contain_text("신고 기간 지남")
+    expect(dlg.get_by_label(f"{now[:4]}년 {int(now[5:])}월분 넣기")).to_be_checked()
+    dlg.get_by_role("button", name="고른 달 넣기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("달별로 나눠 넣음", timeout=8000)
+    assert any(x.name.startswith("한해치_") for x in screen.base.joinpath("1_받은자료", "가나상사").glob("*.xlsx"))
     assert not screen.errors, screen.errors
