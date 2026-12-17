@@ -2233,3 +2233,57 @@ def test_payroll_month_on_home_and_work_screen(screen):
     expect(p.locator(".veil").last).to_contain_text("급여 맞추기")
     assert p.evaluate("S.route") == "work"
     assert not screen.errors, screen.errors
+
+
+def test_assistant_photo_shows_masked_text_before_sending(screen, tmp_path):
+    """업무 비서 '사진' — 이 PC 에서 글자로 읽고 가린 글을 먼저 보여 주고, 보내기를 눌러야 질문과 함께 간다(사진은 보내지 않는다)."""
+    from kafa.ocr import Result
+    seen = {}
+    screen.ctx.ocr_reader = lambda path, config_dir=None: Result(lines=["가나상사 귀하", "123-45-67890", "합계 55,000원"], engine="t", pages=1)
+
+    def runner(system, prompt, names, ask_id):
+        seen["prompt"] = prompt
+        return {"result": "수임처1 앞으로 온 영수증입니다.", "is_error": False}
+    screen.ctx.assistant_runner = runner
+    photo = tmp_path / "영수증.jpg"
+    photo.write_bytes(b"\xff\xd8fake")
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator("input[type=file]").set_input_files(str(photo))
+    box = panel.get_by_label("함께 보낼 사진 글자")
+    expect(box).to_be_visible()
+    assert "가나상사" not in box.input_value() and "123-45-67890" not in box.input_value()
+    expect(panel.locator(".asst-att")).to_contain_text("사진 글자 3줄")
+    assert "prompt" not in seen                                                # 보내기 전에는 아무것도 안 간다
+    panel.get_by_label("업무 비서에게 묻기").fill("이거 무슨 영수증이야?")
+    panel.get_by_role("button", name="보내기").click()
+    expect(panel.locator(".asst-log")).to_contain_text("가나상사 앞으로 온 영수증입니다.")
+    expect(panel.locator(".asst-log")).to_contain_text("[사진 글자 3줄 함께 보냄]")
+    assert "<<<" in seen["prompt"] and "가나상사" not in seen["prompt"]
+    expect(panel.locator(".asst-att")).to_be_hidden()
+    assert not screen.errors, screen.errors
+
+
+def test_assistant_photo_text_is_kept_when_sending_fails(screen, tmp_path):
+    """보내기가 실패하면 사진 글을 입력 칸 위에 되돌린다(다시 읽지 않게 — 검토)."""
+    from kafa.assistant import AssistantError
+    from kafa.ocr import Result
+    screen.ctx.ocr_reader = lambda path, config_dir=None: Result(lines=["합계 55,000원"], engine="t", pages=1)
+
+    def runner(system, prompt, names, ask_id):
+        raise AssistantError("잠시 연결이 끊겼습니다")
+    screen.ctx.assistant_runner = runner
+    photo = tmp_path / "a.jpg"
+    photo.write_bytes(b"\xff\xd8fake")
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator("input[type=file]").set_input_files(str(photo))
+    expect(panel.get_by_label("함께 보낼 사진 글자")).to_have_value("합계 55,000원")
+    expect(panel.locator(".asst-att")).to_contain_text("처음 보는 가게 · 사람 이름은 남아 있을 수 있습니다")
+    panel.get_by_label("함께 보낼 사진 글자").fill("합계 55,000원 (고침)")
+    panel.get_by_role("button", name="보내기").click()
+    expect(panel.locator(".asst-log")).to_contain_text("사진 글은 입력 칸 위에 그대로 두었습니다")
+    expect(panel.get_by_label("함께 보낼 사진 글자")).to_have_value("합계 55,000원 (고침)")
+    assert not screen.errors, screen.errors

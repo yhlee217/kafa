@@ -81,12 +81,42 @@ def login(ctx) -> dict:
     return {"ok": True}
 
 
-def ask(ctx, text: str) -> dict:
+def ask(ctx, text: str, attach: str = "") -> dict:
     from kafa import assistant
     conv = _conv(ctx)
     if conv.lock.locked():
         raise assistant.AssistantError("앞 질문에 답하는 중입니다 — 끝난 뒤 물어 주세요.")
-    return assistant.ask(ctx, conv, text)
+    return assistant.ask(ctx, conv, text, attach=attach)
+
+
+PHOTO_EXT = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".pdf"}
+PHOTO_MAX_BYTES = 20 * 1024 * 1024
+
+
+def photo(ctx, filename: str, data_b64: str) -> dict:
+    """업무 비서 '사진 넣기' — 사진 · 스캔을 이 PC 에서 글자로 읽고 가린 글만 돌려준다(사진은 임시 폴더에서 읽고 바로 지운다).
+    보내는 것은 담당자가 화면에서 가린 글을 보고 질문과 함께 '보내기'를 눌렀을 때뿐(ask 의 attach)."""
+    import base64
+    import tempfile
+    from pathlib import Path
+
+    from kafa import assistant
+    name = Path(str(filename or "").replace("\\", "/")).name
+    ext = Path(name).suffix.lower()
+    if ext not in PHOTO_EXT:
+        raise assistant.AssistantError("사진(jpg · png 등)이나 스캔 PDF 를 넣어 주세요.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise assistant.AssistantError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    if not raw:
+        raise assistant.AssistantError("빈 파일입니다.")
+    if len(raw) > PHOTO_MAX_BYTES:
+        raise assistant.AssistantError("파일이 너무 큽니다(20MB 까지) — 사진을 줄이거나 필요한 쪽만 넣어 주세요.")
+    with tempfile.TemporaryDirectory(prefix="kafa-asst-") as d:
+        path = Path(d) / ("photo" + ext)                # 원래 이름(수임처 · 거래처 이름일 수 있다)은 쓰지 않는다
+        path.write_bytes(raw)
+        return assistant.photo_text(ctx, path, reader=getattr(ctx, "ocr_reader", None))
 
 
 def confirm(ctx, pid: str, ok: bool) -> dict:
