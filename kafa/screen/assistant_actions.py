@@ -222,7 +222,7 @@ def file_convert(ctx, filename: str, data_b64: str, mapping: dict, remember: boo
         path = _table_file(filename, data_b64, d)
         try:
             got = file_ai.convert(path, mapping or {}, out_dir, config_dir=ctx.config_dir)
-            sig = file_ai.signature(file_ai.read_table(path, 50)[0])
+            sig = got.pop("sig")                       # 요약과 같은 머리줄 계산(검토 후속)
         except file_ai.FileAIError as e:
             raise assistant.AssistantError(str(e)) from e
     if remember:

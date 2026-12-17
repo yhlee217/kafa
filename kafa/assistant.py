@@ -732,8 +732,9 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
     from kafa.office import load_name
     text = " ".join(str(text or "").split())[:2000]
     attach = "\n".join(ln.rstrip() for ln in str(attach or "").splitlines() if ln.strip())
-    if attach:                                       # 화면에서 고친 글도 보내기 전에 한 번 더 가린다
-        attach = Names(_clients(ctx), _vendors(ctx)).out(mask_photo(attach, ctx.config_dir))[:_photo_max(ctx.config_dir)]
+    if attach:                                       # 화면에서 고친 글도 보내기 전에 한 번 더 가린다(파일 요약은 이미 가린 모양 — 이름 · 번호만 다시)
+        nm = Names(_clients(ctx), _vendors(ctx))
+        attach = (nm.out(attach) if attach_kind == "file" else nm.out(mask_photo(attach, ctx.config_dir)))[:_photo_max(ctx.config_dir)]
     kind = "file" if attach_kind == "file" else "photo"
     if not text and attach:
         text = ("함께 보낸 파일이 무엇인지, 다음에 무엇을 하면 되는지 알려 주세요." if kind == "file"
@@ -793,7 +794,7 @@ def map_columns(ctx, conv: Conversation, summary: str, target: str, request: str
         raise AssistantError("업무 비서가 꺼져 있습니다(설정 assistant.enabled).")
     names = Names(_clients(ctx), _vendors(ctx))
     body = "\n".join(ln.rstrip() for ln in str(summary or "").splitlines() if ln.strip())
-    body = names.out(mask_photo(body, ctx.config_dir))[:_photo_max(ctx.config_dir)]
+    body = names.out(body)[:_photo_max(ctx.config_dir)]   # 요약은 이미 가린 모양 — 이름 · 번호만 다시(칸 설명이 (가림)으로 바뀌지 않게, 검토 후속)
     if not body:
         raise AssistantError("보낼 표 요약이 없습니다.")
     want = "statement" if target != "columns" else "columns"

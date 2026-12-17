@@ -66,10 +66,19 @@ def read_table(path: str | Path, max_rows: int = 50000) -> tuple[list[str], list
             wb.close()
     elif suffix == ".xls":
         import xlrd
-        sh = xlrd.open_workbook(str(path)).sheet_by_index(0)
+        book = xlrd.open_workbook(str(path))
+        sh = book.sheet_by_index(0)
         n = min(sh.nrows, max_rows + 12)
         cut = sh.nrows > n
-        rows = [sh.row_values(i) for i in range(n)]
+
+        def val(c):                                   # 옛 엑셀의 날짜 칸은 일련번호로 온다 — 날짜로(검토 후속)
+            if c.ctype == xlrd.XL_CELL_DATE:
+                try:
+                    return xlrd.xldate.xldate_as_datetime(c.value, book.datemode)
+                except Exception:  # noqa: BLE001
+                    return c.value
+            return c.value
+        rows = [[val(c) for c in sh.row(i)] for i in range(n)]
     elif suffix == ".csv":
         from kafa.lookup.statements import _rows_of
         rows = _rows_of(path)
@@ -80,14 +89,25 @@ def read_table(path: str | Path, max_rows: int = 50000) -> tuple[list[str], list
     table = [[_cell(c) for c in r] for r in rows]
     head_i, _ = find_header(table)
     if head_i < 0:
-        best = max(range(min(12, len(table))), key=lambda i: sum(1 for c in table[i] if c and not re.fullmatch(r"[-\d.,:/ ]+", c)), default=-1)
-        head_i = best
-    if head_i < 0:
-        raise FileAIError("표에서 머리줄을 찾지 못했습니다.")
-    head = table[head_i]
-    width = max([len(head)] + [len(r) for r in table[head_i + 1:head_i + 200]])
-    head = [h or f"(칸{j + 1})" for j, h in enumerate(head + [""] * (width - len(head)))]
-    body = [r + [""] * (width - len(r)) for r in table[head_i + 1:] if any(c for c in r)]
+        # 머리줄 짐작 — 날짜 · 금액 · 번호가 없고 글 칸이 둘 이상인 줄만(데이터 줄의 이름을 칸 이름으로 보내지 않게 — 검토 후속).
+        # 그런 줄 다음에 데이터(날짜 · 금액이 있는 줄)가 와야 한다. 없으면 머리줄 없는 표 — (칸1) · (칸2) …로 부르고 모든 줄을 쓴다
+        def labelish(r):
+            cells = [c for c in r if c]
+            return len(cells) >= 2 and all(_kind(c) == "text" and len(c) <= 30 for c in cells)
+
+        def dataish(r):
+            return any(_kind(c) in ("date", "amount") for c in r if c)
+        cand = [i for i in range(min(12, len(table))) if labelish(table[i])
+                and any(dataish(r) for r in table[i + 1:i + 4])]
+        head_i = cand[0] if cand else -1
+    width = max([len(r) for r in table[max(head_i, 0):max(head_i, 0) + 200]] + [0])
+    if head_i >= 0:
+        head = [h or f"(칸{j + 1})" for j, h in enumerate(table[head_i] + [""] * (width - len(table[head_i])))]
+    else:
+        head = [f"(칸{j + 1})" for j in range(width)]
+    if not head:
+        raise FileAIError("표에서 칸을 찾지 못했습니다.")
+    body = [(r + [""] * (width - len(r)))[:width] for r in table[head_i + 1:] if any(c for c in r)]
     return head, body[:max_rows], cut or len(body) > max_rows
 
 
@@ -97,15 +117,29 @@ def signature(head: list[str]) -> str:
 
 # ── 칸 모양 · 가린 요약 ──
 
-_DATE = re.compile(r"^\d{4}[-./]\d{1,2}[-./]\d{1,2}|^\d{8}$|^\d{1,2}[-./]\d{1,2}$")
+# 값 전체가 날짜(와 시각)일 때만 — '2026-12-01 홍길동 회식' 같은 글은 날짜가 아니다(검토 후속: 그대로 보내지 않게)
+_DATE = re.compile(r"^(\d{4}[-./]\d{1,2}[-./]\d{1,2}\.?|\d{8}|\d{1,2}[-./]\d{1,2})( \d{1,2}:\d{2}(:\d{2})?)?$")
 _TIME = re.compile(r"^\d{1,2}:\d{2}(:\d{2})?$")
 _AMOUNT = re.compile(r"^\(?-?[\d,]+(\.\d+)?\)?원?$")
+
+
+def _real_date(v: str) -> bool:
+    """날짜 모양이어도 실제로 있을 수 있는 날짜일 때만(8자리 승인번호 · 번호를 날짜로 보고 그대로 보내지 않게)."""
+    d = re.findall(r"\d+", v)
+    if len(d) == 1 and len(d[0]) == 8:
+        d = [d[0][:4], d[0][4:6], d[0][6:]]
+    if len(d) >= 3:
+        y, m, dd = int(d[0]), int(d[1]), int(d[2])
+        return 2000 <= y <= 2099 and 1 <= m <= 12 and 1 <= dd <= 31
+    if len(d) == 2:
+        return 1 <= int(d[0]) <= 12 and 1 <= int(d[1]) <= 31
+    return False
 
 
 def _kind(v: str) -> str:
     if not v:
         return "blank"
-    if _DATE.match(v):
+    if _DATE.fullmatch(v.strip()) and _real_date(v):
         return "date"
     if _TIME.match(v):
         return "time"
@@ -253,14 +287,14 @@ def validate(raw: dict, width: int) -> dict:
     negate = None
     if isinstance(neg, dict):
         j = neg.get("from_index") if isinstance(neg.get("from_index"), int) and 0 <= neg["from_index"] < width else _col(neg.get("from"), width)
-        vals = [str(v).strip()[:20] for v in (neg.get("equals") or []) if str(v).strip()][:10]
+        vals = [str(v).strip()[:200] for v in (neg.get("equals") or []) if str(v).strip()][:50]
         if j is not None and vals:
             negate = {"from_index": j, "equals": vals}
     flt = raw.get("filter")
     keep = None
     if isinstance(flt, dict):
         j = flt.get("from_index") if isinstance(flt.get("from_index"), int) and 0 <= flt["from_index"] < width else _col(flt.get("from"), width)
-        vals = [str(v).strip()[:40] for v in (flt.get("equals") or []) if str(v).strip()][:20]
+        vals = [str(v).strip()[:200] for v in (flt.get("equals") or []) if str(v).strip()][:200]
         if j is not None and vals:
             keep = {"from_index": j, "equals": vals}
     if target == "statement" and not all(any(c["to"] == f for c in cols) for f in STATEMENT_NEED):
@@ -321,17 +355,26 @@ def convert(path: str | Path, mapping: dict, out_dir: str | Path, *, config_dir:
         months[day[:7]] = months.get(day[:7], 0) + 1
         out_rows.append([day, got.get("가맹점", ""), int(amt) if amt == amt.to_integral() else float(amt),
                          got.get("승인번호", ""), got.get("카드", ""), got.get("사업자번호", "")])
+    if not out_rows:
+        raise FileAIError("바꾼 줄이 없습니다 — 칸 대응 · 거르기를 확인해 주세요."
+                          + (f"(날짜 · 금액이 없는 줄 {len(bad)}줄)" if bad else ""))
     wb = openpyxl.Workbook()
     ws = wb.active
+
+    def put(row):                                     # '=' 로 시작하는 글이 엑셀 수식이 되지 않게 글로 고정(검토 후속)
+        ws.append(row)
+        for c in ws[ws.max_row]:
+            if isinstance(c.value, str) and c.value.startswith("="):
+                c.data_type = "s"
     if m["target"] == "columns":
         ws.title = "바꾼 표"
-        ws.append([c["to"] for c in m["columns"]])
+        put([c["to"] for c in m["columns"]])
     else:
         ws.title = "이용내역"
         names = cfg["statement_headers"]
-        ws.append([names.get(f, f) for f in ("날짜", "가맹점", "금액", "승인번호", "카드", "사업자번호")])
+        put([names.get(f, f) for f in ("날짜", "가맹점", "금액", "승인번호", "카드", "사업자번호")])
     for r in out_rows:
-        ws.append(r)
+        put(r)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = re.sub(r"[\\/:*?\"<>|]", "_", Path(path).stem)[:60]
@@ -346,7 +389,7 @@ def convert(path: str | Path, mapping: dict, out_dir: str | Path, *, config_dir:
         back = read_statement(dest, config_dir=config_dir)
         if len(back) != len(out_rows):
             raise FileAIError("바꾼 파일을 다시 읽으니 건수가 다릅니다 — 칸 대응을 확인해 주세요.")
-    return {"file": dest, "target": m["target"], "rows": len(out_rows), "total": str(total), "cancels": cancels,
+    return {"file": dest, "target": m["target"], "sig": signature(head), "rows": len(out_rows), "total": str(total), "cancels": cancels,
             "months": dict(sorted(months.items())), "bad": bad[:200], "bad_count": len(bad), "cut": cut, "mapping": m}
 
 

@@ -117,3 +117,72 @@ def test_ask_with_a_file_summary_says_it_is_a_file(tmp_path):
         runner=lambda s, p, n, i: seen.update(prompt=p) or {"result": "카드 이용내역 같습니다.", "is_error": False})
     assert "함께 보낸 파일 요약" in seen["prompt"] and "파일이 무엇인지" in seen["prompt"]
     assert "[파일 요약 1줄 함께 보냄]" in conv.turns[0]["text"]
+
+
+def test_text_starting_with_a_date_and_headerless_rows_are_not_sent(tmp_path):
+    """검토 후속 — '2026-12-01 홍길동 회식' 같은 글은 날짜가 아니라 (글), 머리줄 없는 표의 첫 줄(이름)은 칸 이름으로 보내지 않고 빠뜨리지도 않는다."""
+    p = tmp_path / "memo.csv"
+    p.write_text("일자,메모,금액\n2026-12-01,2026-12-01 홍길동 회식,12000\n2026-12-02,2026/12/02 12:30 김합성 출장,5000\n", encoding="utf-8")
+    t = file_ai.summary(p, names=Names())["text"]
+    assert "홍길동" not in t and "김합성" not in t and "2026-12-01 | (글) | #" in t
+    q = tmp_path / "nohead.csv"
+    q.write_text("2026-12-01,가나식당,홍길동,12000\n2026-12-02,다라마트,김합성,23000\n2026-12-03,바사카페,박,5000\n", encoding="utf-8")
+    s = file_ai.summary(q, names=Names())
+    assert s["head"] == ["(칸1)", "(칸2)", "(칸3)", "(칸4)"] and s["rows"] == 3
+    assert "가나식당" not in s["text"] and "홍길동" not in s["text"]
+    r = file_ai.convert(q, {"target": "statement", "columns": [{"to": "날짜", "from_index": 0}, {"to": "금액", "from_index": 3}]}, tmp_path / "o")
+    assert r["rows"] == 3 and r["total"] == "40000"                                  # 첫 거래도 빠지지 않는다
+
+
+def test_xls_dates_formula_text_long_filter_and_empty_result(tmp_path):
+    import datetime as dt
+
+    import xlwt
+    wb = xlwt.Workbook()
+    ws = wb.add_sheet("s")
+    style = xlwt.easyxf(num_format_str="YYYY-MM-DD")
+    for j, h in enumerate(["이용일", "가맹점명", "이용금액"]):
+        ws.write(0, j, h)
+    long = "합성" * 30
+    for i, (d, v, a) in enumerate([(dt.date(2026, 12, 1), "=1+2", 1000), (dt.date(2026, 12, 2), long, 2000)], start=1):
+        ws.write(i, 0, d, style)
+        ws.write(i, 1, v)
+        ws.write(i, 2, a)
+    wb.save(str(tmp_path / "옛.xls"))
+    s = file_ai.summary(tmp_path / "옛.xls", names=Names())
+    assert "C1 이용일: 날짜" in s["text"] and s["guess"]["complete"]                 # 일련번호가 아니라 날짜로
+    r = file_ai.convert(tmp_path / "옛.xls", s["guess"], tmp_path / "o")
+    assert r["rows"] == 2 and r["months"] == {"2026-12": 2}
+    cell = openpyxl.load_workbook(r["file"]).active["B2"]
+    assert cell.value == "=1+2" and cell.data_type == "s"                             # 수식이 되지 않는다
+    f = file_ai.convert(tmp_path / "옛.xls", {"target": "columns", "columns": [{"to": "가게", "from_index": 1}],
+                                              "filter": {"from_index": 1, "equals": [long]}}, tmp_path / "o")
+    assert f["rows"] == 1                                                             # 긴 값도 자르지 않는다
+    with pytest.raises(file_ai.FileAIError):
+        file_ai.convert(tmp_path / "옛.xls", {"target": "columns", "columns": [{"to": "가게", "from_index": 1}],
+                                              "filter": {"from_index": 1, "equals": ["없는값"]}}, tmp_path / "o")
+
+
+def test_remembered_mapping_is_found_for_a_ragged_csv(tmp_path):
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    rows = ["사용날,가게,얼마"] + [f"2026-12-{1 + i % 28:02d},합성{i},{1000 + i}" for i in range(80)] + ["2026-12-05,끝,500,덤"]
+    p = tmp_path / "ragged.csv"
+    p.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    data = base64.b64encode(p.read_bytes()).decode()
+    asst.file_convert(ctx, p.name, data, {"target": "statement", "columns": [{"to": "날짜", "from_index": 0}, {"to": "금액", "from_index": 2}]})
+    assert asst.file_summary(ctx, p.name, data)["remembered"] is not None
+
+
+def test_file_summary_is_sent_as_shown(tmp_path):
+    """사람이 본 요약과 보낸 글이 같다 — 칸 설명이 사진용 가림으로 (가림)이 되지 않는다(검토 후속)."""
+    from kafa.assistant import Conversation, map_columns
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    seen = {}
+    text = "표 1개 · 칸 2개 · 3줄\nC1 가맹점명: 글, 평균 4.0자, 값 3가지\nC2 승인번호: 금액"
+    map_columns(ctx, Conversation(), text, "statement",
+                runner=lambda s, p, n, i: seen.update(p=p) or {"result": '{"target":"statement","columns":[]}', "is_error": False})
+    assert "C1 가맹점명: 글, 평균 4.0자, 값 3가지" in seen["p"] and "(가림)" not in seen["p"]
