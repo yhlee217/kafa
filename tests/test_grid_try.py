@@ -183,6 +183,7 @@ def _console(page, html):
     logs = []
     page.on("console", lambda m: logs.append(m.text))
     page.evaluate(Path("kafa/fetch/console_try_type.js").read_text(encoding="utf-8"))
+    page.evaluate("() => { window.confirm = () => true; }")            # 편집 · 표 화면 길의 '바로 저장될 수 있음' 물음에 '확인'
     return logs
 
 
@@ -266,3 +267,23 @@ def test_linked_columns_are_named_and_undo_still_works(page, tmp_path, capsys):
     assert collect.main(["try-type", "--how", "api"]) == 0
     assert "함께 바뀐 칸 1개" in capsys.readouterr().out
     assert collect.main(["try-type", "--back"]) == 0 and page.evaluate("vals[0].VT") == "57"
+
+
+def test_console_script_watches_requests_and_calls_edit_hooks(page):
+    """저장 단추 없이 칸을 고치면 바로 저장하는 것으로 보인다 — kafaWatch 로 서버 요청(종류 · 경로만)을 보고,
+    'event' 길은 값을 넣은 뒤 표에 걸린 '칸 고친 뒤 처리'를 사람이 고친 것처럼 불러 준다(그 처리가 저장을 보낸다면 저장된다)."""
+    logs = _console(page, card())
+    page.evaluate("""() => { gv.onCellEdited = (g, i, dr, f) => { window.edited = [i, f];
+      fetch('/api/voucher/save/123456789?co=가상상사', {method: 'POST'}).catch(() => {}); }; }""")
+    page.evaluate("kafaRead()")
+    assert "표에 걸린 처리: grid.onCellEdited" in "\n".join(logs)
+    page.evaluate("kafaWatch()")
+    page.evaluate("kafaTry('event')")
+    page.wait_for_timeout(200)
+    text = "\n".join(logs)
+    assert page.evaluate("vals[0].VT") == "3" and page.evaluate("window.edited") == [0, "VT"]
+    assert "부른 것: onCellEdited" in text and "요청 POST /api/voucher/save/#" in text
+    assert "가상상사" not in text and "123456789" not in text                     # 경로의 긴 숫자 · 물음표 뒤는 안 찍는다
+    page.evaluate("kafaUndo()")
+    assert page.evaluate("vals[0].VT") == "57"
+
