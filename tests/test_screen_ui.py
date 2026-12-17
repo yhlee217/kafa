@@ -777,6 +777,37 @@ def test_client_answers_are_put_back_into_the_review(screen, tmp_path):
     p.locator("tbody tr", has_text="네이버파이낸셜").click()
     expect(p.locator("#pg-box")).to_contain_text("수임처 답(네이버페이): 합성문구 · 복사용지")
     assert "[수임처 답 네이버페이] 합성문구 · 복사용지" in _sheet_cells(screen, "메모")
+    # 수임처가 문자로 고쳐 보냄 — '답 고치기'로 적으면 프로그램이 쓴 메모도 새 답으로, 무엇이 바뀌었는지 알린다
+    p.locator("#pg-box").get_by_role("button", name="답 고치기").click()
+    dlg = p.locator(".veil").last
+    dlg.get_by_placeholder("산 곳").fill("합성마트")
+    dlg.get_by_role("button", name="저장").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("답이 바뀌었습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("합성문구 · 복사용지 → 합성마트 · 복사용지")
+    expect(p.locator("#pg-box")).to_contain_text("수임처 답(네이버페이): 합성마트 · 복사용지")
+    assert "[수임처 답 네이버페이] 합성마트 · 복사용지" in _sheet_cells(screen, "메모")
+    assert not screen.errors, screen.errors
+
+
+def test_reply_by_text_message_fills_the_answer(screen):
+    """문자 · 카톡으로 받은 답 — '받은 답 적기'에 붙여넣으면 날짜 · 금액으로 그 건을 찾아 칸을 채우고, 저장하면 전표 검토에 붙는다."""
+    from kafa.screen import actions as a
+    _prepare(screen)
+    row = a._app_order_rows(screen.ctx, "가나상사")[0]
+    m, d = int(row["date"][5:7]), int(row["date"][8:10])
+    _open(screen, "pg")
+    p = screen.page
+    p.get_by_role("button", name="수임처에 확인 요청").first.click()
+    _settled(screen)
+    p.locator("[data-ask='가나상사']").get_by_role("button", name="받은 답 적기").click()
+    dlg = p.locator(".veil").last
+    dlg.get_by_label("받은 문자 붙여넣기").fill(f"대표입니다\n{m}/{d} {abs(row['amount']):,}원 — 합성문구, 복사용지")
+    dlg.get_by_role("button", name="붙여넣은 글로 칸 채우기").click()
+    expect(dlg).to_contain_text("1건을 채웠습니다")
+    expect(dlg).to_contain_text("찾지 못한 줄 1개: 대표입니다")
+    dlg.get_by_role("button", name="저장").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("수임처 답 1건을 적었습니다 — 전표 검토의 같은 건에 1건을 붙였습니다(메모 1건)")
+    assert any(str(v or "").startswith("[수임처 답 ") and "합성문구 · 복사용지" in str(v) for v in _sheet_cells(screen, "메모"))
     assert not screen.errors, screen.errors
 
 

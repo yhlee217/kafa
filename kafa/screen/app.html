@@ -2580,15 +2580,14 @@ function askMessage(c) {
 async function viewPgAsk() {
   const st = await api("/api/pg-requests" + (S.pgAskAll ? "?all=1" : ""));
   S.office = st.office || "";
-  const pickAns = el("input", { type: "file", accept: ".xlsx", multiple: true, style: "display:none", onchange: async (e) => {
+  const pickAns = el("input", { type: "file", accept: ".xlsx,.xls", multiple: true, style: "display:none", onchange: async (e) => {
     const files = [...e.target.files]; e.target.value = "";
     const items = []; let got = 0, attached = 0, memo = 0;
     for (const f of files) {
       try {
         const r = await api("/api/pg-answers-import", { filename: f.name, data: await readB64(f) });
         got += r.filled; attached += r.attached; memo += r.memo;
-        if (r.memo_kept) items.push(`${r.client}: 메모가 이미 있던 ${r.memo_kept}건은 메모를 그대로 두고 전표 검토 오른쪽에만 보입니다`);
-        if (r.unmatched) items.push(`${r.client}: 같은 건을 찾지 못한 ${r.unmatched}건 — 날짜 · 금액이 다르거나 이번 전표 검토에 없는 건입니다(답은 남겨 두어 다음에 다시 맞춰 봅니다)`);
+        answerSaid(r, items);
       } catch (x) { items.push(`${f.name}: ${x.message}`); }
     }
     banner(got ? "info" : "bad", got ? `수임처 답 ${got}건을 받았습니다 — 전표 검토의 같은 건에 ${attached}건을 붙였습니다(메모 ${memo}건).` : "넣지 못했습니다.", items);
@@ -2600,7 +2599,7 @@ async function viewPgAsk() {
   const all = el("input", { type: "checkbox", checked: !!S.pgAskAll, onchange: (e) => { S.pgAskAll = e.target.checked; viewPg(); } });
   const intro = el("div", { class: "card", style: "padding:14px 18px" },
     el("p", { style: "margin:0", text: "간편결제 · 오픈마켓(네이버페이 · 카카오페이 · 쿠팡 등) 결제는 카드번호로 조회할 수 없습니다. 실제 판매자와 상품이 그 앱의 주문내역 — 수임처 대표 본인 계정 — 에만 남아서, 수임처에 날짜 · 금액을 알려 주고 물어봐야 합니다." }),
-    el("p", { class: "note", text: "보낼 글과 엑셀은 수임처마다 따로 만듭니다(다른 수임처 거래가 보이지 않게). 결제와 그 취소가 같이 있는 건은 묻지 않습니다. 수임처가 엑셀을 채워 보내면 '수임처 답 넣기'로 넣으세요 — 전표 검토의 같은 건 메모와 오른쪽에 붙습니다." }),
+    el("p", { class: "note", text: "보낼 글과 엑셀은 수임처마다 따로 만듭니다(다른 수임처 거래가 보이지 않게). 결제와 그 취소가 같이 있는 건은 묻지 않습니다. 수임처가 엑셀을 채워 보내면 '수임처 답 넣기'로, 문자 · 카톡으로 답하면 '받은 답 적기'로 넣으세요 — 전표 검토의 같은 건 메모와 오른쪽에 붙습니다. 고쳐 보낸 답을 다시 넣으면 프로그램이 쓴 메모도 새 답으로 바뀝니다." }),
     st.answered ? el("p", { class: "note", text: `답을 받은 ${st.answered}건은 목록에서 뺐습니다(전표 검토에서 그 건을 보세요).` }) : null,
     el("label", { class: "note", style: "display:flex;gap:6px;align-items:center;margin:6px 0 0" }, all, "계정을 이미 고른 건도 포함"),
     officeField());
@@ -2621,7 +2620,7 @@ async function viewPgAsk() {
     } });
     const xlsBtn = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "엑셀로 저장", onclick: async () => {
       try { const r = await api("/api/pg-request-export", { client: c.client, all: !!S.pgAskAll });
-        banner("info", `'${r.file}' 을(를) 만들었습니다 — '요청서 폴더 열기'로 찾아 수임처에 보내세요.`); }
+        banner("info", `'${r.file}' 파일을 만들었습니다 — '요청서 폴더 열기'로 찾아 수임처에 보내세요.`); }
       catch (e) { banner("bad", e.message); } } });
     const rows = c.items.map((i) => el("tr", {},
       el("td", { class: "num", text: md(i.date) }),
@@ -2631,7 +2630,9 @@ async function viewPgAsk() {
       el("div", { style: "display:flex;gap:10px;align-items:baseline;flex-wrap:wrap" },
         el("h3", { style: "margin:0", text: c.client }),
         el("span", { class: "note", text: `${c.count}건 · 합계 ${won(c.total)}원${c.period ? " · " + askPeriod(c.period) : ""}` }),
-        el("span", { style: "margin-left:auto;display:flex;gap:6px" }, copyBtn, xlsBtn)),
+        el("span", { style: "margin-left:auto;display:flex;gap:6px" }, copyBtn, xlsBtn,
+          el("button", { class: "btn btn-sec btn-sm", type: "button", text: "받은 답 적기", title: "문자 · 카톡으로 받은 답을 붙여넣거나 칸에 적습니다",
+            onclick: () => answerDialog(c.client, "", () => viewPg()) }))),
       el("div", { class: "scroll", style: "margin-top:10px" }, el("table", {},
         el("thead", {}, el("tr", {}, ["결제일", "구분", "금액", "결제수단", "어디서 찾나"].map((h) => el("th", { text: h })))),
         el("tbody", {}, rows))),
@@ -4518,6 +4519,61 @@ function detailPane() {
     keys()].filter(Boolean));                      // 없는 칸(null)이 'null' 글자로 찍히지 않게
   return box;
 }
+function answerSaid(r, items) {
+  // 수임처 답을 넣은 결과 — 바뀐 답 · 바뀐 것 없음 · 메모를 둔 건 · 잇지 못한 건(엑셀 · 직접 적기 같은 말)
+  const who = r.client ? `${r.client}: ` : "";
+  if (r.changed && r.changed.length) items.push(`${who}답이 바뀌었습니다 — ${r.changed.slice(0, 3).join(" / ")}${r.changed.length > 3 ? ` 외 ${r.changed.length - 3}건` : ""}`);
+  if (r.unchanged) items.push(`${who}전에 받은 답과 같은 ${r.unchanged}건 — 바뀐 것 없음`);
+  if (r.memo_kept) items.push(`${who}직접 쓰신 메모가 있는 ${r.memo_kept}건은 메모를 그대로 두고 전표 검토 오른쪽 '수임처 답'에만 보입니다`);
+  if (r.unmatched) items.push(`${who}같은 건을 찾지 못한 ${r.unmatched}건 — 날짜 · 금액이 다르거나 이번 전표 검토에 없는 건입니다(답은 남겨 두어 다음에 다시 맞춰 봅니다)`);
+  return items;
+}
+async function answerDialog(client, onlyKey, after) {
+  // 받은 답 적기 — 문자 · 카톡으로 받은 답(엑셀이 아닌 것). 붙여넣으면 날짜 · 금액으로 그 건을 찾아 칸을 채우고, 칸에 직접 적어도 된다.
+  // 엑셀로 받은 답과 같은 곳에 쌓인다(전표 검토 메모 · 오른쪽 '수임처 답'). onlyKey: 전표 검토의 그 건만
+  let got;
+  try { got = await api("/api/pg-answer-rows?client=" + encodeURIComponent(client)); } catch (e) { banner("bad", e.message); return; }
+  const rows = (got.rows || []).filter((x) => !onlyKey || x.key === onlyKey);
+  if (!rows.length) { banner("bad", `${client}: 전표 검토에 답을 적을 간편결제 건이 없습니다.`); return; }
+  const ins = new Map(rows.map((x) => [x.key, {
+    m: el("input", { type: "text", value: x.merchant || "", placeholder: "산 곳", "aria-label": `${md(x.date)} ${won(x.amount)}원 산 곳`, style: "width:100%" }),
+    p: el("input", { type: "text", value: x.product || "", placeholder: "산 것", "aria-label": `${md(x.date)} ${won(x.amount)}원 산 것`, style: "width:100%" }) }]));
+  const paste = el("textarea", { rows: 4, style: "width:100%", "aria-label": "받은 문자 붙여넣기",
+    placeholder: "받은 문자 · 카톡을 그대로 붙여넣으세요 — 예: 11/25 55,000원 다이소, 사무용품" });
+  const said = el("p", { class: "note", role: "status", style: "margin:0" });
+  const fill = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "붙여넣은 글로 칸 채우기", onclick: async () => {
+    try {
+      const r = await api("/api/pg-answer-parse", { client, text: paste.value });
+      let n = 0;
+      for (const m of r.matched) { const i = ins.get(m.key); if (!i) continue; i.m.value = m.merchant; i.p.value = m.product; n += 1; }
+      said.textContent = `${n}건을 채웠습니다.` + (r.unmatched.length ? ` 날짜 · 금액으로 찾지 못한 줄 ${r.unmatched.length}개: ${r.unmatched.slice(0, 3).join(" / ")}${r.unmatched.length > 3 ? " …" : ""}` : "");
+    } catch (e) { said.textContent = e.message; } } });
+  const grid = modalGrid({ rows, height: "40vh", placeholder: "찾기 — 날짜 · 금액 · 결제수단", cols: [
+    { h: "결제일", text: (x) => md(x.date), cls: "num", w: "70px" },
+    { h: "결제수단", text: (x) => x.site, w: "96px" },
+    { h: "금액", text: (x) => won(x.amount), cls: "num", w: "96px" },
+    { h: "산 곳", cell: (x) => ins.get(x.key).m },
+    { h: "산 것", cell: (x) => ins.get(x.key).p }] });
+  const v = veil(el("h2", { text: `받은 답 적기 — ${client}` }),
+    el("p", { class: "note", text: "문자 · 카톡으로 받은 답을 적습니다. 엑셀로 받았으면 '수임처 답 넣기'를 쓰세요. 고친 답을 다시 적으면 프로그램이 쓴 메모도 새 답으로 바뀝니다(직접 쓰신 메모는 그대로)." }),
+    onlyKey ? null : el("div", { style: "display:flex;flex-direction:column;gap:6px" }, paste, el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, fill, said)),
+    grid,
+    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
+      el("button", { class: "btn btn-pri", type: "button", text: "저장", onclick: async () => {
+        const items = rows.map((x) => ({ key: x.key, merchant: ins.get(x.key).m.value.trim(), product: ins.get(x.key).p.value.trim(), x }))
+          .filter((i) => (i.merchant || i.product) && (i.merchant !== (i.x.merchant || "") || i.product !== (i.x.product || "")))
+          .map(({ key, merchant, product }) => ({ key, merchant, product }));
+        if (!items.length) { banner("bad", "새로 적거나 고친 답이 없습니다."); return; }
+        if (S.route === "dapji") await saveNow();                // 메모를 붙이기 전에 고친 칸부터 저장
+        try {
+          const r = await api("/api/pg-answer-add", { client, items });
+          v.remove();
+          banner("info", `수임처 답 ${r.filled}건을 적었습니다 — 전표 검토의 같은 건에 ${r.attached}건을 붙였습니다(메모 ${r.memo}건).`, answerSaid({ ...r, client: "" }, []));
+          if (after) after();
+        } catch (e) { banner("bad", e.message); }
+      } })));
+  (onlyKey ? ins.get(onlyKey).m : paste).focus();
+}
 function askInline(r) {
   // 한 건씩 보기 — 간편결제 건을 그 자리에서 수임처에 묻는다: 이 건만의 보낼 글 · 그 수임처 요청서 엑셀 · 받은 답 넣기
   const box = el("div", { class: "ask-in", style: "display:flex;flex-direction:column;gap:8px" }, el("span", { class: "note", text: "보낼 글을 만드는 중…" }));
@@ -4534,11 +4590,12 @@ function askInline(r) {
       return;
     }
     const text = el("textarea", { rows: 6, style: "width:100%", "aria-label": `${r.client}에 보낼 글` }, askMessage({ ...c, count: 1, items: [item] }));
-    const pick = el("input", { type: "file", accept: ".xlsx", style: "display:none", onchange: async (e) => {
+    const pick = el("input", { type: "file", accept: ".xlsx,.xls", style: "display:none", onchange: async (e) => {
       const f = e.target.files[0]; e.target.value = ""; if (!f) return;
       try {
+        await saveNow();
         const res = await api("/api/pg-answers-import", { filename: f.name, data: await readB64(f), client: r.client });
-        banner("info", `수임처 답 ${res.filled}건을 받았습니다 — 전표 검토의 같은 건에 ${res.attached}건을 붙였습니다.`);
+        banner("info", `수임처 답 ${res.filled}건을 받았습니다 — 전표 검토의 같은 건에 ${res.attached}건을 붙였습니다.`, answerSaid({ ...res, client: "" }, []));
         await saveNow(); viewDapji();
       } catch (x) { banner("bad", x.message); } } });
     box.replaceChildren(
@@ -4548,8 +4605,10 @@ function askInline(r) {
           const b = e.currentTarget;                    // await 뒤에는 currentTarget 이 비어 있다
           try { await navigator.clipboard.writeText(text.value); b.textContent = "복사했습니다 ✓"; } catch (x) { text.select(); b.textContent = "글을 선택했습니다 — Ctrl+C"; } } }),
         el("button", { class: "btn btn-sec btn-sm", type: "button", text: "자료요청서 엑셀", title: `${r.client}의 간편결제 건을 모두 담은 요청서`, onclick: async () => {
-          try { const x = await api("/api/pg-request-export", { client: r.client, all: true }); banner("info", `${x.file} 을(를) 만들었습니다.`); } catch (y) { banner("bad", y.message); } } }),
-        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "수임처 답 넣기", onclick: () => pick.click() }), pick));
+          try { const x = await api("/api/pg-request-export", { client: r.client, all: true }); banner("info", `'${x.file}' 파일을 만들었습니다.`); } catch (y) { banner("bad", y.message); } } }),
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "수임처 답 넣기", title: "채워 보낸 자료요청서 엑셀", onclick: () => pick.click() }), pick,
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "받은 답 적기", title: "문자 · 카톡으로 받은 답",
+          onclick: () => answerDialog(r.client, r.key, async () => { await pgRefresh(); viewDapji(); }) })));
   })();
   return box;
 }
@@ -4595,7 +4654,9 @@ function pgBox(r) {
   const ans = (p.answers || {})[r.key];
   if (ans) {
     return box("border-color:var(--ok-line);background:var(--ok-bg)",
-      el("span", {}, el("strong", { text: `수임처 답(${ans.site}): ` }), [ans.merchant, ans.product].filter(Boolean).join(" · ")), hintLine(r));
+      el("span", {}, el("strong", { text: `수임처 답(${ans.site}): ` }), [ans.merchant, ans.product].filter(Boolean).join(" · "), " ",
+        el("button", { class: "link", type: "button", text: "답 고치기", title: "수임처가 고쳐 보낸 답을 적습니다",
+          onclick: () => answerDialog(r.client, r.key, async () => { await pgRefresh(); viewDapji(); }) })), hintLine(r));
   }
   if (S.pgAsk && S.pgAsk.has(r.key)) {
     return box("",
