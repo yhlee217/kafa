@@ -97,3 +97,50 @@ def hash_id(value: str, *, salt: str = "kafa", length: int = 10) -> str:
     """안정적 익명 식별자(해시). 동일 입력 → 동일 토큰(중복키/매칭용)."""
     h = hashlib.sha256((salt + "|" + (value or "")).encode("utf-8")).hexdigest()
     return h[:length]
+
+
+# ── 사진 글자(업무 비서 '사진 넣기') — 이름 목록에 없는 상호 · 사람 · 주소도 가린다(2026-12-17) ──
+
+LABEL_MASK = "(가림)"
+_ADDR_START = re.compile(r"(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|충청북도|충청남도|전북|전남|전라북도|전라남도|"
+                         r"경북|경남|경상북도|경상남도|제주)[가-힣]*\s*[가-힣]+(?:시|군|구)(?![가-힣])")
+_ROAD = re.compile(r"[가-힣0-9]+(?:로|길)\s*\d+(?:-\d+)?(?:번길\s*\d+(?:-\d+)?)?")
+_CORP = re.compile(r"(?:\(주\)|㈜|주식회사|\(유\)|유한회사)\s*[가-힣A-Za-z0-9&·]+|[가-힣A-Za-z0-9&·]+\s*(?:\(주\)|㈜|주식회사|\(유\)|유한회사)")
+
+
+def mask_labeled(text: str, labels) -> str:
+    """'상호 새로운식당 대표자 홍길동' 처럼 칸 이름 뒤의 값을 (가림)으로 — 다음 칸 이름 앞이나 줄 끝까지.
+    labels: 칸 이름(config rules.yaml assistant.photo.mask_after_labels). 긴 이름부터 맞춘다(사업장주소 > 주소)."""
+    words = sorted({str(x).strip() for x in labels or () if str(x or "").strip()}, key=len, reverse=True)
+    if not words:
+        return str(text or "")
+    lab = re.compile(r"(?<![가-힣A-Za-z])(" + "|".join(re.escape(w) for w in words) + r")(?![가-힣A-Za-z])\s*[:：]?\s*")   # '이름이' 같은 낱말 속은 아니다
+    out = []
+    for line in str(text or "").splitlines():
+        ms = list(lab.finditer(line))
+        if not ms:
+            out.append(line)
+            continue
+        parts, pos = [], 0
+        for i, m in enumerate(ms):
+            end = ms[i + 1].start() if i + 1 < len(ms) else len(line)
+            value = line[m.end():end]
+            parts.append(line[pos:m.end()])
+            parts.append(LABEL_MASK + (" " if i + 1 < len(ms) else "") if value.strip() else value)
+            pos = end
+        out.append("".join(parts) + line[pos:])
+    return "\n".join(out)
+
+
+def mask_places(text: str) -> str:
+    """주소(시 · 도로 시작하는 줄은 그 뒤 끝까지, 'OO로 12' 도로명)와 법인 표기가 붙은 상호를 가린다."""
+    out = []
+    for line in str(text or "").splitlines():
+        m = _ADDR_START.search(line)
+        if m:
+            line = line[:m.start()] + "(주소)"
+        line = _ROAD.sub("(주소)", line)
+        line = _CORP.sub("(상호)", line)
+        out.append(line)
+    return "\n".join(out)
+

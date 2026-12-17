@@ -1581,14 +1581,22 @@ function assistantPanel(a) {
     if (msg) { attBox.replaceChildren(el("div", { class: bad ? "warnbox" : "note", style: "font-size:.85em" }, msg, " ", bad ? x : null)); return; }
     attText.value = att.text;
     attBox.replaceChildren(el("div", { class: "note", style: "font-size:.82em;display:flex;gap:6px;align-items:center;flex-wrap:wrap" },
-      el("b", { text: `사진 글자 ${att.lines}줄` }), "— 이 PC 에서 읽고 이름 · 번호는 가렸습니다. 사진은 보내지 않고 아래 글만 질문과 함께 보냅니다(고치거나 지워도 됩니다)."
-        + (att.cut ? " 길어서 앞부분만 넣었습니다." : ""), x), attText);
+      el("b", { text: `사진 글자 ${att.lines}줄` }), "— 이 PC 에서 읽었습니다. 사진은 보내지 않고 아래 글만 질문과 함께 보냅니다."
+        + (att.cut ? " 길어서 앞부분만 넣었습니다." : ""), x),
+      el("div", { class: "warnbox", style: "font-size:.82em;margin:0", text: "수임처 · 아는 거래처 · 번호 · 상호 · 대표자 · 주소 칸은 가렸지만, 처음 보는 가게 · 사람 이름은 남아 있을 수 있습니다 — 보내기 전에 한 번 보고 지워 주세요." }),
+      attText);
   };
+  let attSeq = 0;                                       // 사진을 다시 고르면 앞에 읽던 것은 버린다
   const pickPhoto = el("input", { type: "file", accept: "image/*,.pdf", style: "display:none", onchange: async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    const my = ++attSeq;
+    att = null; attText.value = "";                     // 읽는 동안 앞 사진 글이 보내지지 않게
     drawAtt("사진 글자를 이 PC 에서 읽는 중…");
-    try { att = await api("/api/assistant-photo", { filename: f.name, data: await readB64(f) }); drawAtt(); input.focus(); }
-    catch (x) { att = null; drawAtt(x.message, true); }
+    try {
+      const r = await api("/api/assistant-photo", { filename: f.name, data: await readB64(f) });
+      if (my !== attSeq) return;
+      att = r; drawAtt(); input.focus();
+    } catch (x) { if (my === attSeq) { att = null; drawAtt(x.message, true); } }
   } });
   const photoBtn = el("button", { class: "btn btn-sec", type: "button", text: "사진", disabled: !a.ready || !a.enabled,
     title: "영수증 · 고지서 · 화면 사진 — 이 PC 에서 글자로 읽고 이름 · 번호를 가린 글만 보냅니다", onclick: () => pickPhoto.click() });
@@ -1670,6 +1678,7 @@ function assistantPanel(a) {
     const attach = att && !text ? attText.value.trim() : "";
     if ((!q && !attach) || sendBtn.disabled) return;
     input.value = "";
+    const kept = attach ? { ...att, text: attach } : null;   // 보내기가 실패하면 사진 글을 되돌린다(다시 읽지 않게)
     if (attach) dropAtt();
     a.turns.push({ role: "user", text: (q || "(사진만)") + (attach ? `\n[사진 글자 ${attach.split("\n").length}줄 함께 보냄]` : "") });
     drawLog();
@@ -1679,7 +1688,10 @@ function assistantPanel(a) {
     try {
       const r = await api("/api/assistant-ask", { text: q, attach });
       a.turns.push({ role: "assistant", text: r.text, sources: r.sources, proposals: r.proposals });
-    } catch (e) { a.turns.push({ role: "assistant", text: "⚠ " + e.message }); }
+    } catch (e) {
+      a.turns.push({ role: "assistant", text: "⚠ " + e.message + (kept ? " — 사진 글은 입력 칸 위에 그대로 두었습니다." : "") });
+      if (kept && !att) { att = kept; drawAtt(); attText.value = kept.text; input.value = q; }
+    }
     sendBtn.disabled = false; input.disabled = false; input.focus();
     drawLog();
   }

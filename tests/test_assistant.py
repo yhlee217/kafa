@@ -352,3 +352,24 @@ def test_photo_is_read_on_this_pc_and_only_masked_text_goes_with_the_question(ct
     with pytest.raises(assistant.AssistantError) as e:
         asst.photo(ctx, "a.png", base64.b64encode(b"x").decode())
     assert "글자를 찾지 못했습니다" in str(e.value)
+
+
+def test_photo_text_masks_unknown_shop_person_address_but_keeps_dates(ctx):
+    """목록에 없는 상호 · 대표자 · 주소 · 전화도 가리고(칸 이름 · 주소 · 법인 표기로), 점 · 빗금 날짜와 초까지 있는 시각은 남긴다(검토)."""
+    from kafa.ocr import fix_digits
+    raw = ["상호: 새로운식당  대표자:홍길동", "서울특별시 강남구 테헤란로 123 2층", "주식회사 합성상사 사업자번호 123-45-67890",
+           "거래일시 2026.12.17 14:23:05", "납부기한 2026/12/31 합계 55,000원", "TEL 02-123-4567", "이름이 같은 메뉴 김밥 3,000"]
+    ctx.ocr_reader = lambda path, config_dir=None: __import__("kafa.ocr", fromlist=["Result"]).Result(
+        lines=[fix_digits(x) for x in raw], engine="t", pages=1)
+    got = assistant.photo_text(ctx, "photo.jpg", reader=ctx.ocr_reader)["text"]
+    for leak in ("새로운식당", "홍길동", "테헤란로", "강남구", "합성상사", "67890", "4567"):
+        assert leak not in got, leak
+    assert "2026.12.17 14:23:05" in got and "2026.12.31" in got and "55,000" in got and "이름이 같은 메뉴" in got
+    seen = {}
+
+    def runner(system, prompt, names, ask_id):
+        seen["prompt"] = prompt
+        return {"result": "네", "is_error": False}
+    ctx.assistant_runner = runner
+    assistant.ask(ctx, assistant.Conversation(), "이거 뭐야", runner=runner, attach="상호 다른가게 대표 김철수\n부산시 해운대구 OO")
+    assert "다른가게" not in seen["prompt"] and "김철수" not in seen["prompt"] and "해운대구" not in seen["prompt"]   # 고친 글도 다시 가린다

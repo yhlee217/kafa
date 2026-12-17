@@ -27,7 +27,9 @@ from datetime import date, datetime, timedelta
 
 TOKEN = "수임처"
 _TOKEN_RE = re.compile(TOKEN + r"(\d+)(?!\d)")
-_DATE_RE = re.compile(r"(?<![\d-])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?(?:[ T](?:[01]\d|2[0-3]):[0-5]\d)?(?![\d-])")
+# 날짜 · 시각은 가리지 않는다 — 2026-12-18 · 2026.12.18 · 2026/12/18(영수증 · 글자 읽기는 점) · 시각(14:23 · 14:23:05)
+_DATE_RE = re.compile(r"(?<![\d./-])(?:19|20)\d{2}([-./])(?:0?[1-9]|1[0-2])(?:\1(?:0?[1-9]|[12]\d|3[01]))?\.?"
+                      r"(?:[ T]+(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)?(?![\d/-])")
 HISTORY_KEEP = 20                 # 다음 질문에 함께 보내는 앞 대화(글만) 수
 
 
@@ -503,7 +505,21 @@ def _work_dir(ctx):
     return d
 
 
-PHOTO_MAX = 4000          # 사진 글자(가린 것)는 이만큼까지만 보낸다
+PHOTO_MAX = 4000          # 사진 글자(가린 것)는 이만큼까지만 보낸다(설정 assistant.photo.max_chars)
+
+
+def mask_photo(text: str, config_dir: str | None = None) -> str:
+    """사진 글자 가림 — 칸 이름 뒤 값(상호 · 대표자 · 주소 · 전화 …) · 주소 · 법인 표기 상호. 이름 목록 가림(Names.out)은 이 뒤에."""
+    from kafa.config_loader import load_rules
+    from kafa.security import mask_labeled, mask_places
+    cfg = (load_rules(config_dir).get("assistant") or {}).get("photo") or {}
+    return mask_places(mask_labeled(str(text or ""), cfg.get("mask_after_labels") or []))
+
+
+def _photo_max(config_dir: str | None = None) -> int:
+    from kafa.config_loader import load_rules
+    cfg = (load_rules(config_dir).get("assistant") or {}).get("photo") or {}
+    return int(cfg.get("max_chars") or PHOTO_MAX)
 
 
 def photo_text(ctx, path, *, reader=None) -> dict:
@@ -515,11 +531,11 @@ def photo_text(ctx, path, *, reader=None) -> dict:
     except ocr.OcrError as e:
         raise AssistantError(str(e)) from e
     names = Names(_clients(ctx), _vendors(ctx))
-    text = names.out("\n".join(got.lines)).strip()
+    text = names.out(mask_photo("\n".join(got.lines), ctx.config_dir)).strip()
     if not text:
         raise AssistantError("사진에서 글자를 찾지 못했습니다 — 더 밝게 · 반듯하게 찍어 다시 넣어 주세요.")
-    cut = len(text) > PHOTO_MAX
-    return {"text": text[:PHOTO_MAX], "lines": len(got.lines), "pages": got.pages, "cut": cut}
+    most = _photo_max(ctx.config_dir)
+    return {"text": text[:most], "lines": len(got.lines), "pages": got.pages, "cut": len(text) > most}
 
 
 def _prompt(conv: Conversation, names: Names, text: str, attach: str = "") -> str:
@@ -532,8 +548,8 @@ def _prompt(conv: Conversation, names: Names, text: str, attach: str = "") -> st
         lines.append("")
     lines.append("지금 질문: " + names.out(text))
     if attach:
-        lines += ["", "함께 보낸 사진의 글자(담당자 PC 에서 읽은 것 — 이름 · 번호는 가렸고, 글자를 잘못 읽었을 수 있음):",
-                  "<<<", names.out(attach)[:PHOTO_MAX], ">>>"]
+        lines += ["", "함께 보낸 사진의 글자(담당자 PC 에서 읽은 것 — 수임처 · 상호 · 사람 이름 · 주소 · 번호는 가렸고, 글자를 잘못 읽었을 수 있음):",
+                  "<<<", attach, ">>>"]
     return "\n".join(lines)
 
 
@@ -709,7 +725,9 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
     runner: 시험에서 CLI 대신(system, prompt, names, ask_id → CLI 의 json 결과)."""
     from kafa.office import load_name
     text = " ".join(str(text or "").split())[:2000]
-    attach = "\n".join(ln.rstrip() for ln in str(attach or "").splitlines() if ln.strip())[:PHOTO_MAX]
+    attach = "\n".join(ln.rstrip() for ln in str(attach or "").splitlines() if ln.strip())
+    if attach:                                       # 화면에서 고친 글도 보내기 전에 한 번 더 가린다
+        attach = Names(_clients(ctx), _vendors(ctx)).out(mask_photo(attach, ctx.config_dir))[:_photo_max(ctx.config_dir)]
     if not text and attach:
         text = "함께 보낸 사진의 내용을 쉽게 알려 주고, 할 일이 있으면 알려 주세요."
     if not text:
