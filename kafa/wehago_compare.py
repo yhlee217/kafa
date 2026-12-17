@@ -290,6 +290,35 @@ def log_finish(internal, client: str, classified, file: str) -> None:
         log_event(internal, client, m, "반영", how="업로드본 만들기", rows=n, file=file)
 
 
+def move_rows(internal, client: str, old_name: str, moved: dict) -> None:
+    """이미 넣은 파일을 달별로 나눌 때 — 그 파일의 줄 기록을 새 파일 · 새 행으로 옮긴다(moved: 원래 행 → (새 파일 이름, 새 행)).
+    옮길 곳이 없는 줄(고르지 않은 달)은 버린다."""
+    from kafa.jsonstore import load_json
+    with _LOCK:
+        p = _snap_path(internal, client)
+        data = load_json(p, {})
+        rec = data.pop(str(old_name), None)
+        if not rec:
+            return
+        fresh: set = set()
+        for ri, row in (rec.get("rows") or {}).items():
+            try:
+                to = moved.get(int(ri))
+            except ValueError:
+                to = None
+            if not to:
+                continue
+            nf, ni = to
+            if nf not in fresh:
+                old_rec = data.pop(nf, None)
+                if old_rec:                     # 같은 이름의 앞 기록(업로드본을 만들고 보관함으로 간 파일)은 다른 열쇠로 남긴다(검토 후속)
+                    data[f"{nf}@{old_rec.get('at', '')}"] = old_rec
+                data[nf] = {"stage": rec.get("stage"), "at": rec.get("at"), "rows": {}}
+                fresh.add(nf)
+            data[nf]["rows"][str(ni)] = row
+        _save(p, data)
+
+
 def move_client(internal, old: str, new: str, merge: bool = False) -> None:
     """수임처 이름 바꾸기 · 합치기 — 줄 기록 · 고친 뒤 파일 · 수집 기록을 따라 옮긴다."""
     import shutil

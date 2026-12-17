@@ -2406,3 +2406,33 @@ def test_multi_month_file_dialog_defaults_to_processing_month(screen, tmp_path):
     expect(p.locator("#banner-wrap")).to_contain_text("달별로 나눠 넣음", timeout=8000)
     assert any(x.name.startswith("한해치_") for x in screen.base.joinpath("1_받은자료", "가나상사").glob("*.xlsx"))
     assert not screen.errors, screen.errors
+
+
+def test_split_already_put_multi_month_file_from_client_detail(screen, tmp_path):
+    """이미 넣은 여러 달 파일 — 수임처 상세에 '여러 달' 표시와 '달별로 나누기', 고른 달로 나누면 원본은 휴지통(사용자 2026-12-17)."""
+    from kafa import progress as pg
+    from tests.test_desk import _todo, _xlsx
+    now = pg.default_period()
+    rows = []
+    for i, m in enumerate(["2020-01", now, now]):
+        r = _todo(vendor=f"합성나눔{i}", bizno=f"555-55-5555{i}", 일자=f"{m[5:]}-0{1 + i}", 합계=15400 + i * 1100)
+        r[0] = m[:4]
+        rows.append(r)
+    folder = screen.base / "1_받은자료" / "가나상사"
+    _xlsx(folder / "예전한해치.xlsx", rows)
+    p = screen.page
+    _open(screen, "clients")
+    p.evaluate(f"S.progPeriod = {now!r}")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    row = p.locator(".cl-veil .filerow", has_text="예전한해치.xlsx")
+    expect(row).to_contain_text("여러 달(2)")
+    row.get_by_role("button", name="달별로 나누기").click()
+    dlg = p.locator(".veil", has=p.locator("h2", has_text="달별로 나누기")).last
+    expect(dlg.locator("thead")).to_contain_text("전표 검토")
+    expect(dlg.get_by_label("2020년 1월분 넣기")).to_be_disabled()
+    dlg.get_by_role("button", name="고른 달로 나누기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("달별로 나눴습니다", timeout=8000)
+    names = [x.name for x in folder.glob("예전한해치*.xlsx")]
+    assert names == [f"예전한해치_{now[:4]}년{now[5:]}월.xlsx"], names
+    expect(p.locator(".cl-veil .filerow", has_text="예전한해치_")).to_have_count(1)
+    assert not screen.errors, screen.errors
