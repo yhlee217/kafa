@@ -743,7 +743,7 @@ def main(argv=None) -> int:
     from kafa.screen.server import Ctx
     ap = argparse.ArgumentParser(prog="python -m kafa.collect")
     ap.add_argument("cmd", choices=["record", "run", "show", "list", "console", "js", "inspect", "tabs", "save", "quit",
-                                    "click", "keys", "cell"])
+                                    "click", "keys", "cell", "try-type"])
     ap.add_argument("--data", default=None, help="js · keys — 넣을 값 파일(엑셀 · CSV · JSON). 값은 창에만, 출력에는 건수 · 칸 이름만")
     ap.add_argument("--value", default=None, help="keys — 칠 값 '줄:칸'(예: 3:계정코드, --data 의 3번째 줄)")
     ap.add_argument("--keys", default="", help="keys — 칠 키(쉼표로: Tab,Enter …)")
@@ -763,6 +763,11 @@ def main(argv=None) -> int:
     ap.add_argument("--col", default=None, help="cell — 칸 이름(화면 머리글, 예: 비고)")
     ap.add_argument("--text", default=None, help="keys · cell — 시험용으로 직접 칠 글자(실제 값은 --data · --value 로 이 PC 파일에서)")
     ap.add_argument("--port", type=int, default=None)
+    ap.add_argument("--how", choices=["keys", "api"], default="keys",
+                    help="try-type — keys: 사람처럼(칸 열고 치고 Tab) · api: 표 기능으로 값을 바로 넣기")
+    ap.add_argument("--to", default=None, help="try-type — 바꿔 볼 유형(카과 · 일반 · 카면 …, 기본은 설정 swap)")
+    ap.add_argument("--back", action="store_true", help="try-type — 마지막 시험에서 바꾼 칸을 원래 값으로")
+    ap.add_argument("--json", action="store_true", help="try-type — 결과를 JSON 으로도")
     ap.add_argument("--what", action="append", default=[], choices=["cards", "basics"],
                     help="run — 받을 것(신용카드 매입 · 기초정보, 기본 둘 다)")
     ap.add_argument("--month", default="", help="run — 신용카드 매입의 달(2026-11, 기본 지난달)")
@@ -781,6 +786,8 @@ def main(argv=None) -> int:
             print(f"없는 번호: {bad} (python -m kafa.collect list 로 번호를 보세요)")
             return 2
         args.client = list(args.client) + [targets[n - 1]["name"] for n in args.no]
+    if args.cmd == "try-type":
+        return _try_type(args)
     if args.cmd in ("console", "js", "inspect", "tabs", "save", "quit", "click", "keys", "cell"):
         return _console_cmd(args)
     if args.cmd == "show":
@@ -892,6 +899,50 @@ def _console_cmd(args) -> int:
     else:
         print(json.dumps(res, ensure_ascii=False, indent=1))
     return 0 if res.get("ok") else 1
+
+
+def _try_type(args) -> int:
+    """위하고 반영 0단계 시험 — 신용카드 화면 첫째 줄(--row)의 유형을 읽고 다른 값으로 바꿔 본 뒤 다시 읽어 바뀌었는지 본다
+    (2026-12-17 사용자). 콘솔 통로(python -m kafa.collect console)가 열려 있고, 그 창에 신용카드 화면이 떠 있어야 한다.
+    판단(유형 칸인지 · 바꿀 값 · 되돌려도 되는지)은 통로 안에서 가리기 전 값으로 한다 — 여기는 가린 보고만 찍는다(kafa/fetch/grid_try.py).
+    저장 · 전송은 누르지 않는다(통로가 막는다) — 위하고 화면에서 눈으로 확인하고, 되돌리려면 --back."""
+    import json
+
+    from kafa.fetch import console
+    port = args.port or console.DEFAULT_PORT
+    op = "back" if args.back else "try"
+    req = {"kind": "grid_try", "op": op, "row": int(args.row or 1), "how": args.how, "tab": args.tab, "frame": args.frame}
+    if args.col:
+        req["col"] = args.col
+    if args.to:
+        req["to"] = args.to
+    res = console.send(req, port)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=1))
+    res = {**res, **(res.get("texts") or {})}               # 보일 글은 texts 아래(통로가 화면 글자로 두는 자리)
+    lab = res.get("labels") or {}
+    if res.get("row") is not None:
+        print(f"칸: {res.get('row')}번째 줄 · '{(res.get('headers') or [''])[0]}' (표 줄 {res.get('rows')}개) · "
+              f"고칠 수 있는 칸: {'예' if res.get('editable') else '아니오'}" + (f" · 편집기 {res.get('editor')}" if res.get("editor") else ""))
+    if lab.get("options"):
+        print("고를 수 있는 값: " + " · ".join(lab["options"]))
+    if not res.get("changed") and res.get("error"):
+        print(f"✗ {res['error']}")
+        if res.get("columns") and not res.get("row"):
+            print("이 표의 칸: " + " · ".join(str(c) for c in res["columns"]))
+        return 1
+    print(f"{'되돌리기' if res.get('back') else '바꾸기'} 전: {res.get('before')}")
+    print(f"바꾼 길: {res.get('typed')} → '{res.get('to')}'")
+    print(f"바꾼 뒤: {res.get('after')}" + ("  ✓ 바뀌었습니다" if res.get("changed") else "  ✗ 바뀌지 않았습니다"))
+    print(f"줄 상태: {res.get('state_before')} → {res.get('state')}")
+    other = (res.get("other_changed") or {}).get("columns") or []
+    print("다른 칸: " + (f"함께 바뀐 칸 {len(other)}개 — {' · '.join(map(str, other))}" if other
+                        else f"바뀐 칸 없음(확인한 칸 {res.get('fields_checked', 0)}개)"))
+    if res.get("blocked"):
+        print(f"⚠ 저장 · 전송을 누르려다 막힌 것: {res['blocked']}")
+    print("저장은 누르지 않았습니다. 위하고 화면에서 그 줄의 유형 · 공제 같은 연동 칸이 어떻게 보이는지 눈으로 확인해 주세요."
+          + ("" if res.get("back") else " 되돌리려면: python -m kafa.collect try-type --back"))
+    return 0 if res.get("changed") else 1
 
 
 if __name__ == "__main__":

@@ -446,12 +446,15 @@ def handle(page, req: dict, *, base: Path, names=(), words=None, allow=None, set
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"값 파일을 읽지 못했습니다: {e if isinstance(e, ValueError) else type(e).__name__}"}
     values = _values_of(rows)
-    writing = kind in ("keys", "click", "cell", "js", "save")              # 통로가 일하는 동안은 늘 막아 둔다(읽기 스크립트도 — 실수로 누르지 않게)
+    writing = kind in ("keys", "click", "cell", "js", "save", "grid_try")  # 통로가 일하는 동안은 늘 막아 둔다(읽기 스크립트도 — 실수로 누르지 않게)
     if writing:
         set_busy(page, True)
     try:
         if kind in ("keys", "click"):
             out = _input(pg, req, rows, words, names, vocab)
+        elif kind == "grid_try":                                  # 위하고 반영 0단계 시험 — 그림 표 한 칸 읽기 · 바꾸기(kafa/fetch/grid_try.py)
+            from kafa.fetch import grid_try
+            out = mask_value(grid_try.pack(grid_try.handle(pg, req, base=base, words_human=words, allow=allow, names=names, vocab=vocab)), names, limit=400)
         elif kind == "cell":
             out = _cell(pg, req)
             if out.get("ok") and (req.get("value_ref") or req.get("text") or req.get("keys")):
@@ -478,8 +481,8 @@ def handle(page, req: dict, *, base: Path, names=(), words=None, allow=None, set
             time.sleep(settle)                                    # 눌러 둔 것이 늦게 보내는 저장 요청까지
             set_busy(page, False)
     blocked = take_blocked(page)
-    if blocked:
-        out["blocked"] = [_mask_tokens(b, names, values, vocab) for b in blocked]   # 스크립트 · 입력이 저장 · 전송을 하려다 막힌 것
+    if blocked:                                                   # 스크립트 · 입력이 저장 · 전송을 하려다 막힌 것(앞서 알린 것에 이어 붙인다)
+        out["blocked"] = list(out.get("blocked") or []) + [_mask_tokens(b, names, values, vocab) for b in blocked]
     if failed:
         out["unguarded_frames"] = failed
     return out
