@@ -27,7 +27,7 @@ with sync_playwright() as pw:
     p.wait_for_function("() => !document.querySelector('#view > .loading')")
     p.wait_for_timeout(800)
     p.evaluate(js)
-    for i, name in enumerate(["queue", "before", "running", "after", "work", "stopped", "confirmSend", "areaLoading", "compare"], 1):
+    for i, name in enumerate(["queue", "before", "running", "after", "work", "stopped", "confirmSend", "areaLoading", "compare", "compareSplit"], 1):
         p.evaluate("document.querySelectorAll('.veil').forEach(x => x.remove())")
         p.evaluate(f"MOCK.{name}()")
         p.wait_for_timeout(300)

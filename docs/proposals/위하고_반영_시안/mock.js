@@ -264,5 +264,66 @@ window.MOCK = (() => {
       card("margin-top:12px", el("div", { style: "display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:12px" }, side("k"), side("w"))),
       el("p", { class: "note", style: "margin:10px 4px", text: "다른 칸은 위하고 표에 빨갛게. 회색 세로 줄은 같은 건 묶음 — 줄을 가를 수 없으면 묶음 안의 값 개수로 비교합니다. 두 표는 함께 움직입니다." }));
   }
-  return { queue, before, running, after, work, stopped, confirmSend, areaLoading, compare };
+  // ── 4''. 대조표 — 표를 아예 나눠(사용자 2026-12-17): kafa 표 · 위하고 표가 각자 카드 · 제목 · 건수 · 스크롤, 줄 맞춤 빈칸 없음 ──
+  function compareSplit() {
+    S.route = "uploads";
+    header("대조표 — 가나상사", "2026년 11월분 · 날짜 · 거래처 · 합계가 같으면 같은 건으로 보고 확정계정 · 확정유형을 맞춰 봤습니다",
+      btn("다시 읽기"), btn("원래대로 되돌리기"), btn("전송했어요", "btn-pri"));
+    crumb("위하고 반영", "가나상사", "대조표");
+    const K = (st, d, v, t, a, y, extra) => ({ st, d, v, t, a, y, ...(extra || {}) });
+    const kafa = [
+      K("ok", "11-02", "새벽정육점", "86,000", "(판)복리후생비", "카과"),
+      K("bad", "11-03", "합성카페", "12,500", "(판)접대비", "일반", { bad: "y" }),
+      K("ok", "11-05", "한결인쇄", "4,500", "(판)소모품비", "카과", { same: "1/3" }),
+      K("ok", "11-05", "한결인쇄", "4,500", "(판)소모품비", "카과", { same: "2/3" }),
+      K("ok", "11-05", "한결인쇄", "4,500", "(판)복리후생비", "카과", { same: "3/3" }),
+      K("bad", "11-08", "네이버파이낸셜", "39,000", "(판)소모품비", "카과", { bad: "a", sel: true }),
+      K("ok", "11-12", "한국도로공사", "3,300", "(판)여비교통비", "일반", { same: "1/2" }),
+      K("bad", "11-12", "한국도로공사", "3,300", "(판)여비교통비", "일반", { same: "2/2", bad: "a" }),
+      K("ok", "11-15", "합성편의점", "2,000", "(판)복리후생비", "카과", { same: "1/2" }),
+      K("ok", "11-15", "합성편의점", "2,000", "(판)복리후생비", "카과", { same: "2/2" }),
+      K("only", "11-20", "합성마트", "27,500", "(판)소모품비", "카과", { why: "개인카드 — 업로드로" }),
+    ];
+    const weh = [
+      K("ok", "11-02", "새벽정육점", "86,000", "(판)복리후생비", "카과"),
+      K("bad", "11-03", "합성카페", "12,500", "(판)접대비", "카과", { bad: "y" }),
+      K("ok", "11-05", "한결인쇄", "4,500", "(판)소모품비", "카과", { same: "1/3" }),
+      K("ok", "11-05", "한결인쇄", "4,500", "(판)복리후생비", "카과", { same: "2/3" }),
+      K("ok", "11-05", "한결인쇄", "4,500", "(판)소모품비", "카과", { same: "3/3" }),
+      K("bad", "11-08", "네이버파이낸셜", "39,000", "미추천", "카과", { bad: "a", sel: true }),
+      K("ok", "11-12", "한국도로공사", "3,300", "(판)여비교통비", "일반", { same: "1/2" }),
+      K("bad", "11-12", "한국도로공사", "3,300", "미추천", "일반", { same: "2/2", bad: "a" }),
+      K("ok", "11-15", "합성편의점", "2,000", "(판)복리후생비", "카과", { same: "1/3" }),
+      K("ok", "11-15", "합성편의점", "2,000", "(판)복리후생비", "카과", { same: "2/3" }),
+      K("only", "11-15", "합성편의점", "2,000", "미추천", "카과", { same: "3/3", why: "위하고 중복전표" }),
+      K("only", "11-29", "합성문구", "9,900", "미추천", "카과", { why: "kafa 처리 뒤 들어온 줄" }),
+    ];
+    const tag = { ok: ["b-ok", "맞음"], bad: ["b-bad", "다름"] };
+    const one = (who, rows) => {
+      const only = who === "k" ? "위하고에 없음" : "kafa 에 없음";
+      const trs = rows.map((r) => el("tr", { class: r.sel ? "sel" : "", style: r.same ? "box-shadow:inset 3px 0 0 #9aa5a0" : "" },
+        el("td", { style: "white-space:nowrap" }, r.st === "only" ? b("b-warn", only) : b(tag[r.st][0], tag[r.st][1]),
+          r.why ? el("div", { class: "note", style: "font-size:10.5px", text: r.why }) : null,
+          r.same ? el("div", { class: "note", style: "font-size:10.5px", title: "날짜 · 거래처 · 합계가 같은 줄 묶음", text: "같은 건 " + r.same }) : null),
+        el("td", { text: r.d }), el("td", { class: "vend", style: "text-align:left", text: r.v }), el("td", { class: "r", text: r.t }),
+        el("td", { style: r.bad === "a" ? "background:var(--bad-bg);color:var(--bad);font-weight:700" : "", text: r.a }),
+        el("td", { style: r.bad === "y" ? "background:var(--bad-bg);color:var(--bad);font-weight:700" : "", text: r.y })));
+      const n = (st) => rows.filter((r) => r.st === st).length;
+      return el("section", { class: "card", style: "padding:14px 16px;min-width:0;display:flex;flex-direction:column;gap:10px" },
+        el("div", { style: "display:flex;align-items:baseline;gap:10px;flex-wrap:wrap" },
+          el("h3", { style: "margin:0", text: who === "k" ? "kafa 표" : "위하고 표" }),
+          el("span", { class: "note", text: who === "k" ? "작업 마친 것 · 확정 계정 · 확정 유형" : "신용카드 화면에서 읽음 · 12-17 14:32" }),
+          el("span", { style: "margin-left:auto;display:flex;gap:6px" }, b("b-mute", `${rows.length}줄`), b("b-ok", `맞음 ${n("ok")}`), b("b-bad", `다름 ${n("bad")}`), b("b-warn", `${only} ${n("only")}`))),
+        el("div", { class: "scroll", style: "overflow:auto;max-height:520px;border:1px solid var(--line2);border-radius:8px" },
+          el("table", { class: "wgrid", style: "width:100%" },
+            el("thead", {}, el("tr", {}, ["상태", "날짜", "거래처", "합계", "확정계정", "확정유형"].map((h) => el("th", { text: h })))),
+            el("tbody", {}, trs))));
+    };
+    $("view").replaceChildren(
+      card("", el("div", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" },
+        chips([["전체", "", true], ["다름만", 3], ["한쪽에만", 3], ["같은 건 여럿", "3묶음"]]),
+        el("span", { class: "note", style: "margin-left:auto", text: "줄을 누르면 다른 표의 같은 건이 함께 밝아집니다(지금: 11-08 네이버파이낸셜)" }))),
+      el("div", { style: "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px" }, one("k", kafa), one("w", weh)));
+  }
+  return { queue, before, running, after, work, stopped, confirmSend, areaLoading, compare, compareSplit };
 })();
