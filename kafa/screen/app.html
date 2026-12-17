@@ -1774,18 +1774,18 @@ function assistantPanel(a) {
   }
   // 파일 넣기 1단계(2026-12-17 사용자) — 무엇인지 이 PC 에서 알아보고(AI 없음) 넣을 곳을 카드로 제안한다. 넣기는 기존 기능 그대로.
   // 사진 · 스캔은 예전처럼 글자로 읽어 질문에 붙일 수 있고(AI 가 될 때), 개인카드 넣기도 함께 제안한다
+  // 칸이 다시 만들어져도(홈 다시 그림 · 연결 확인) 늦게 온 결과는 지금 보이는 칸에 그린다(검토 후속)
+  S.asstRedraw = () => { if (box.isConnected) drawLog(); };
+  const redraw = () => (S.asstRedraw || (() => {}))();
   const pickFile = el("input", { type: "file", accept: ".xlsx,.xls,.csv,.pdf,.json,image/*", style: "display:none", onchange: async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
-    const scan = /\.(png|jpe?g|tiff?|bmp|heic|heif)$/i.test(f.name);
-    if (scan && a.ready && a.enabled) readPhoto(f);
     const it = { f, r: null, at: a.turns.length, wait: true };
     S.asstFiles = (S.asstFiles || []).concat([it]);
     drawLog();
     try { it.r = await api("/api/assistant-file", { filename: f.name, data: await readB64(f) }); }
     catch (x) { it.err = x.message; }
     it.wait = false;
-    if (it.r && it.r.kind === "scan" && !scan && a.ready && a.enabled) readPhoto(f);   // 글자 없는 PDF 도 사진처럼
-    if (box.isConnected) drawLog();
+    redraw();
   } });
   const photoBtn = el("button", { class: "btn btn-sec", type: "button", text: "파일",
     title: "엑셀 · CSV · PDF · 사진 — 무엇인지 이 PC 에서 알아보고 넣을 곳을 알려 드립니다(파일은 AI 에게 보내지 않습니다)", onclick: () => pickFile.click() });
@@ -1876,29 +1876,35 @@ function assistantPanel(a) {
     const facts = [...(r.lines || []), ms.length ? (ms.length > 1 ? `${ym(ms[0])} ~ ${ym(ms[ms.length - 1])} (${ms.length}달)` : ym(ms[0])) : ""].filter(Boolean);
     const kids = [el("div", {}, el("b", { text: r.label }), facts.length ? el("span", { class: "note", text: " · " + facts.join(" · ") }) : null)];
     if (r.guide) kids.push(el("div", { class: "note", style: "font-size:.88em", text: r.guide }));
-    if (r.kind === "scan" && !(a.ready && a.enabled)) kids.push(el("div", { class: "note", style: "font-size:.85em", text: "AI 가 꺼져 있어 질문에 붙일 글자 읽기는 하지 않았습니다." }));
+    // 사진 · 스캔을 글자로 읽어 질문에 붙이는 것은 누를 때만(넣기만 하려는 사진이 다음 질문에 붙지 않게 — 검토 후속)
+    const ocr = r.kind === "scan" && r.targets.length && a.ready && a.enabled && !it.done
+      ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "글자로 읽어 질문에 붙이기", disabled: !!it.busy,
+        title: "이 PC 에서 글자로 읽고 이름 · 번호를 가린 글을 입력 칸 위에 보입니다 — 보내기를 눌러야 질문과 함께 갑니다",
+        onclick: () => { it.done = "글자로 읽어 입력 칸 위에 두었습니다 — 보고 고친 뒤 질문과 함께 보내세요."; readPhoto(it.f); redraw(); } }) : null;
     if (r.targets.length && !it.done) {
       const need = r.targets.some((t) => t.client);
       const names = [...new Set([r.client_hint, ...(r.clients || [])].filter(Boolean))];
-      const sel = need ? el("select", { "aria-label": "넣을 수임처", style: "max-width:100%" },
-        el("option", { value: "", text: "수임처 고르기" }), ...names.map((n) => el("option", { value: n, text: n, selected: n === (it.client || r.client_hint) }))) : null;
+      const cur = it.client !== undefined ? it.client : r.client_hint;    // 담당자가 비워 둔 것도 그대로(다시 그려도 후보로 돌아가지 않게)
+      const sel = need ? el("select", { "aria-label": "넣을 수임처", style: "max-width:100%", disabled: !!it.busy },
+        el("option", { value: "", text: "수임처 고르기" }), ...names.map((n) => el("option", { value: n, text: n, selected: n === cur }))) : null;
       if (sel) sel.onchange = () => { it.client = sel.value; };
       const btns = r.targets.map((t) => el("button", { class: "btn btn-sm " + (t.primary || r.targets.length === 1 ? "btn-pri" : "btn-sec"), type: "button", text: t.label,
-        onclick: async () => {
+        disabled: !!it.busy, onclick: async () => {
           const client = sel ? sel.value : "";
           if (t.client && !client) { banner("bad", "넣을 수임처를 골라 주세요."); sel.focus(); return; }
-          btns.forEach((b) => { b.disabled = true; });
+          if (it.busy) return;
+          it.busy = true; redraw();                       // 넣는 동안은 다시 그려도 단추가 막혀 있다(두 번 넣지 않게)
           try { const said = await runFileTarget(t, it.f, client, r); if (said) { it.done = said; } }
           catch (x) { banner("bad", x.message); }
-          btns.forEach((b) => { b.disabled = false; });
-          if (box.isConnected) drawLog();
+          it.busy = false; redraw();
         } }));
-      const no = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "안 함", onclick: () => { it.done = "넣지 않았습니다."; drawLog(); } });
+      const no = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "안 함", disabled: !!it.busy, onclick: () => { it.done = "넣지 않았습니다."; redraw(); } });
       kids.push(el("div", { class: "prop" },
         r.ask ? el("div", { style: "font-size:.88em", text: r.ask }) : el("strong", { text: "넣을 곳" }),
         sel ? el("div", { style: "display:flex;gap:6px;align-items:center" }, el("span", { class: "note", text: "수임처" }), sel,
-          r.client_hint ? el("span", { class: "note", style: "font-size:.8em", text: "(파일에서 찾음)" }) : null) : null,
-        el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, ...btns, no)));
+          r.client_hint && cur === r.client_hint ? el("span", { class: "note", style: "font-size:.8em", text: "(파일 이름에서 찾음 — 맞는지 보세요)" }) : null) : null,
+        el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, ...btns, ocr, no),
+        it.busy ? el("div", { class: "note", style: "font-size:.82em", text: "넣는 중…" }) : null));
     } else if (it.done) kids.push(el("span", { class: "ok", style: "color:var(--ok);font-weight:600;font-size:.9em", text: "✓ " + it.done }));
     kids.push(el("div", { class: "note", style: "font-size:.78em;color:var(--ok)", text: "이 PC 에서만 알아봤습니다 — 파일은 AI 에게 보내지 않았습니다" }));
     return [me, el("div", { class: "ai" }, ...kids)];

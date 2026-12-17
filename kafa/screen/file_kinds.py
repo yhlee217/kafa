@@ -37,14 +37,55 @@ def _months(rows, month_of) -> dict[str, int]:
 
 
 def _client_in(text: str, clients) -> str:
-    """글(파일 이름 · 요청서 제목) 안의 수임처 이름 — 가장 긴 것. 없으면 ''."""
+    """글(파일 이름 · 요청서 제목) 안의 수임처 이름 — 이름 앞뒤에 다른 글자(한글 · 영문)가 붙어 있으면 아니다('대성정밀'은 '대성'이 아님,
+    '가나상사_11월' · '가나상사11월'은 가나상사). 다른 수임처 이름의 일부면 긴 쪽만. 서로 다른 둘이 맞으면 모른다(''). 검토 후속."""
+    import re
     text = str(text or "")
-    hit = [c for c in clients if c and c in text]
-    return max(hit, key=len) if hit else ""
+    hit = []
+    for c in clients:
+        if c and re.search(r"(?<![가-힣A-Za-z])" + re.escape(c) + r"(?![가-힣A-Za-z])", text):
+            hit.append(c)
+    hit = [c for c in hit if not any(c != o and c in o for o in hit)]
+    return hit[0] if len(hit) == 1 else ""
 
 
-def _wehago_card(path: Path, clients) -> dict | None:
-    if path.suffix.lower() != ".xlsx":
+def _peek(path: Path, n: int = 12) -> list[list[str]]:
+    """첫 시트의 앞 줄들만(가볍게) — 머리줄로 종류를 가를 때. 못 읽으면 []."""
+    suffix = path.suffix.lower()
+    try:
+        if suffix == ".xlsx":
+            from openpyxl import load_workbook
+            wb = load_workbook(path, read_only=True, data_only=True)
+            try:
+                ws = wb[wb.sheetnames[0]]
+                rows = [list(r) for r in ws.iter_rows(max_row=n, values_only=True)]
+            finally:
+                wb.close()
+        elif suffix == ".xls":
+            import xlrd
+            sh = xlrd.open_workbook(str(path), on_demand=True).sheet_by_index(0)
+            rows = [sh.row_values(i) for i in range(min(n, sh.nrows))]
+        elif suffix == ".csv":
+            from kafa.lookup.statements import _rows_of
+            rows = _rows_of(path)[:n]
+        else:
+            return []
+    except Exception:  # noqa: BLE001
+        return []
+    return [[str(c).strip() if c is not None else "" for c in r] for r in rows]
+
+
+def _has_head(rows, names, need: int) -> bool:
+    names = set(names)
+    return any(len(names & set(r)) >= need for r in rows)
+
+
+BASICS_MAX_BYTES = 5 * 1024 * 1024        # 위하고 기초정보 내려받기는 작다 — 큰 표는 시트마다 다 읽지 않는다(느려지지 않게, 검토 후속)
+
+
+def _wehago_card(path: Path, clients, head) -> dict | None:
+    from kafa.io_wehago.schema import INPUT_COLUMNS
+    if path.suffix.lower() != ".xlsx" or not _has_head(head[:1], INPUT_COLUMNS, 5):   # 머리줄이 맞을 때만 다 읽는다
         return None
     from kafa.io_wehago.month_split import month_of
     from kafa.io_wehago.reader import read_download_xlsx
@@ -62,8 +103,8 @@ def _wehago_card(path: Path, clients) -> dict | None:
             "lines": [f"{len(rows)}건"], "targets": targets}
 
 
-def _answers(path: Path, clients) -> dict | None:
-    if path.suffix.lower() not in (".xlsx", ".xls"):
+def _answers(path: Path, clients, head) -> dict | None:
+    if path.suffix.lower() not in (".xlsx", ".xls") or not _has_head(head, ("결제일", "실제 구입처"), 2):
         return None
     from kafa.lookup.ask import read_answers
     try:
@@ -78,12 +119,11 @@ def _answers(path: Path, clients) -> dict | None:
 def _survey(path: Path, clients) -> dict | None:
     if path.suffix.lower() not in (".xlsx", ".xls"):
         return None
-    from kafa.clients import COLUMNS, _template_rows, parse_template
+    from kafa.clients import COLUMNS, parse_template
+    head = (_peek(path, 1) or [[]])[0]
+    if head[:3] != COLUMNS[:3]:                           # 조사표는 머리줄로만 — 아무 엑셀이나 조사표로 보지 않게
+        return None
     try:
-        rows = _template_rows(path)
-        head = [str(c or "").strip() for c in (rows[0] if rows else [])]
-        if head[:3] != COLUMNS[:3]:                       # 조사표는 머리줄로만 — 아무 엑셀이나 조사표로 보지 않게
-            return None
         got = parse_template(path)
     except Exception:  # noqa: BLE001
         return None
@@ -91,19 +131,41 @@ def _survey(path: Path, clients) -> dict | None:
             "targets": [_target("survey", True)]}
 
 
-def _statement(path: Path, clients, config_dir) -> dict | None:
+def _statement(path: Path, clients, config_dir, head) -> dict | None:
     suffix = path.suffix.lower()
+    if suffix not in TABLE_EXT:
+        return None
     try:
-        if suffix == ".pdf":
-            from kafa.personal_card import read_pdf
-            rows = read_pdf(path)
-        elif suffix in TABLE_EXT:
-            from kafa.lookup.statements import read_statement
-            rows = read_statement(path, config_dir=config_dir)
-        else:
+        from kafa.lookup.statements import find_header, read_statement
+        if find_header(head, config_dir)[0] < 0:           # 앞 줄에 날짜 · 금액 칸이 없으면 다 읽지 않는다
             return None
+        rows = read_statement(path, config_dir=config_dir)
     except Exception:  # noqa: BLE001
         return None
+    return _statement_of(rows, suffix)
+
+
+def _pdf(path: Path) -> dict | None:
+    """PDF — 글자가 있는 카드 명세서면 이용내역, 글자가 없으면(스캔) 사진처럼, 글자는 있는데 명세서가 아니면 모름(검토 후속)."""
+    from kafa.personal_card import PersonalCardError, read_pdf
+    try:
+        rows = read_pdf(path)
+    except PersonalCardError:
+        return _scan("PDF(스캔)")
+    except Exception:  # noqa: BLE001
+        return None
+    return _statement_of(rows, ".pdf") if rows else None
+
+
+def _scan(label: str, heic: bool = False) -> dict:
+    if heic:
+        return {"kind": "scan", "label": label, "lines": [], "targets": [],
+                "guide": "아이폰 사진(HEIC)은 읽지 못합니다 — 사진 앱에서 JPG 로 보내거나 화면을 캡처해 넣어 주세요."}
+    return {"kind": "scan", "label": label, "lines": [], "targets": [_target("personal_card")],
+            "guide": "카드 이용내역 사진이면 개인카드로 넣을 수 있습니다. 다른 사진은 글자로 읽어 질문에 붙일 수 있습니다(누를 때만)."}
+
+
+def _statement_of(rows, suffix: str) -> dict | None:
     if not rows:
         return None
     months = _months(rows, lambda r: str(r.날짜 or "")[:7])
@@ -117,10 +179,51 @@ def _statement(path: Path, clients, config_dir) -> dict | None:
             "ask": "개인카드(대표자 카드 — 홈택스에 안 뜸)로 넣을지, 대행사 건의 실제 가게를 찾는 데 쓸지 골라 주세요."}
 
 
+def _sheet_heads(path: Path, n: int = 12) -> list[tuple[str, list[list[str]]]]:
+    """시트마다 앞 줄들만(가볍게)."""
+    suffix = path.suffix.lower()
+    out = []
+    try:
+        if suffix == ".xlsx":
+            from openpyxl import load_workbook
+            wb = load_workbook(path, read_only=True, data_only=True)
+            try:
+                for name in wb.sheetnames:
+                    out.append((name, [list(r) for r in wb[name].iter_rows(max_row=n, values_only=True)]))
+            finally:
+                wb.close()
+        elif suffix == ".xls":
+            import xlrd
+            book = xlrd.open_workbook(str(path), on_demand=True)
+            for i in range(book.nsheets):
+                sh = book.sheet_by_index(i)
+                out.append((sh.name, [sh.row_values(j) for j in range(min(n, sh.nrows))]))
+        else:
+            out.append((path.stem, _peek(path, n)))
+    except Exception:  # noqa: BLE001
+        return []
+    return [(name, [[str(c).strip() if c is not None else "" for c in r] for r in rows]) for name, rows in out]
+
+
+def _basics_like(path: Path, config_dir) -> bool:
+    """시트 앞 줄만 보고 기초정보일 수 있는지 — 그때만 시트를 다 읽는다(큰 표가 느려지지 않게, 검토 후속)."""
+    from kafa.client_basics import TABS, classify
+    for name, rows in _sheet_heads(path):
+        try:
+            s = classify(path.name, name, rows, config_dir=config_dir)
+        except Exception:  # noqa: BLE001
+            continue
+        if s.kind in ("회사", "계정과목") or (s.kind in TABS and s.header >= 0
+                                               and any(k in s.cols for k in ("bizno", "card_no", "account_no", "bank"))):
+            return True
+    return False
+
+
 def _basics(path: Path, clients, config_dir) -> dict | None:
-    if path.suffix.lower() not in TABLE_EXT:
+    if path.suffix.lower() not in TABLE_EXT or path.stat().st_size > BASICS_MAX_BYTES or not _basics_like(path, config_dir):
         return None
     from kafa.client_basics import TABS, classify, read_sheets
+    from kafa.lookup.statements import find_header
     try:
         sheets = read_sheets(path)
     except Exception:  # noqa: BLE001
@@ -129,9 +232,13 @@ def _basics(path: Path, clients, config_dir) -> dict | None:
     for name, rows in sheets:
         try:
             s = classify(path.name, name, rows, config_dir=config_dir)
+            dated = find_header(rows, config_dir)[0] >= 0      # 날짜 · 금액 칸이 있는 표는 거래 내역이지 기초정보가 아니다
         except Exception:  # noqa: BLE001
             continue
-        if s.kind in TABS or s.kind in ("회사", "계정과목"):
+        # 값 모양만으로는 기초정보로 보지 않는다 — 칸 이름으로 사업자번호 · 카드번호 · 계좌 칸을 찾았을 때만(회사등록 · 계정과목은 그대로).
+        # 다시 저장한 위하고 신용카드 파일 · 연도 없는 이용내역이 거래처 · 카드로 들어가지 않게(검토 후속)
+        keyed = s.header >= 0 and any(k in s.cols for k in ("bizno", "card_no", "account_no", "bank"))
+        if s.kind in ("회사", "계정과목") or (s.kind in TABS and keyed and not dated):
             kinds.append(s.kind)
     if not kinds:
         return None
@@ -152,20 +259,26 @@ def _wehago_clients(path: Path) -> dict | None:
             "targets": [], "guide": "관리 › 수임처 › '위하고에서 가져오기'에서 넣어 주세요(무엇이 바뀌는지 먼저 보여 줍니다)."}
 
 
-def _upload_xls(path: Path) -> dict | None:
-    if path.suffix.lower() != ".xls":
-        return None
+def _kafa_own(path: Path, head) -> dict | None:
+    """kafa 가 만든 파일(업로드본 · 전표 검토) — 이용내역 읽기가 거래일자 · 합계 칸을 보고 받아들이기 전에 먼저 가른다(검토 후속)."""
+    from kafa.desk import COLUMNS as SHEET_COLUMNS
     from kafa.io_wehago.schema import OUTPUT_HEADERS
-    try:
-        import xlrd
-        sh = xlrd.open_workbook(str(path)).sheet_by_index(0)
-        head = [str(c).strip() for c in sh.row_values(0)] if sh.nrows else []
-    except Exception:  # noqa: BLE001
+    if head and head[0][:len(OUTPUT_HEADERS)] == OUTPUT_HEADERS:
+        return {"kind": "upload_xls", "label": "kafa 가 만든 업로드본", "targets": [],
+                "guide": "위하고 '신용카드 매입 엑셀 업로드'에 올리는 파일입니다 — 올리기는 위하고에서 직접 합니다."}
+    if _has_head(head[:1], ("확정 계정", "파일", "행", "추천 계정"), 4) or _has_head(head[:1], SHEET_COLUMNS, 8):
+        return {"kind": "kafa_sheet", "label": "kafa 전표 검토 엑셀", "targets": [],
+                "guide": "kafa 가 만든 전표 검토 파일입니다 — 고치기는 '전표 검토' 화면에서 합니다(다시 넣지 않습니다)."}
+    return None
+
+
+def _wehago_like(head) -> dict | None:
+    """위하고 신용카드 칸이 보이는데 읽지 못한 파일(다시 저장한 .xls · 칸이 빠짐 · 위에 제목 줄) — 다른 곳에 넣지 않고 다시 받게."""
+    from kafa.io_wehago.schema import INPUT_COLUMNS
+    if not _has_head(head, INPUT_COLUMNS, 5):
         return None
-    if head[:len(OUTPUT_HEADERS)] != OUTPUT_HEADERS:
-        return None
-    return {"kind": "upload_xls", "label": "kafa 가 만든 업로드본", "rows": max(sh.nrows - 1, 0), "lines": [f"{max(sh.nrows - 1, 0)}줄"],
-            "targets": [], "guide": "위하고 '신용카드 매입 엑셀 업로드'에 올리는 파일입니다 — 올리기는 위하고에서 직접 합니다."}
+    return {"kind": "wehago_card_bad", "label": "위하고 '신용카드' 파일로 보이지만 읽지 못함", "targets": [],
+            "guide": "위하고 신용카드 화면에서 엑셀(.xlsx)로 다시 받아, 고치지 않은 그대로 넣어 주세요."}
 
 
 def detect(path: str | Path, *, clients=(), config_dir: str | None = None) -> dict:
@@ -176,16 +289,19 @@ def detect(path: str | Path, *, clients=(), config_dir: str | None = None) -> di
     clients = [str(c) for c in clients or [] if c]
     got = None
     if suffix in IMAGE_EXT:
-        got = {"kind": "scan", "label": "사진 · 스캔", "lines": [], "targets": [_target("personal_card")]}
+        got = _scan("사진 · 스캔", heic=suffix in (".heic", ".heif"))
+    elif suffix == ".pdf":
+        got = _pdf(path)
+    elif suffix == ".json":
+        got = _wehago_clients(path)
     else:
-        for step in (lambda: _wehago_card(path, clients), lambda: _answers(path, clients), lambda: _survey(path, clients),
-                     lambda: _statement(path, clients, config_dir), lambda: _basics(path, clients, config_dir),
-                     lambda: _wehago_clients(path), lambda: _upload_xls(path)):
+        head = _peek(path)
+        for step in (lambda: _wehago_card(path, clients, head), lambda: _kafa_own(path, head), lambda: _wehago_like(head),
+                     lambda: _answers(path, clients, head), lambda: _survey(path, clients),
+                     lambda: _statement(path, clients, config_dir, head), lambda: _basics(path, clients, config_dir)):
             got = step()
             if got:
                 break
-        if got is None and suffix == ".pdf":           # 글자가 없는 PDF(스캔) — 사진처럼
-            got = {"kind": "scan", "label": "PDF(스캔)", "lines": [], "targets": [_target("personal_card")]}
     if got is None:
         got = {"kind": "unknown", "label": "알아보지 못한 파일", "lines": [], "targets": [],
                "guide": "kafa 가 아는 자료(위하고 신용카드 · 카드사 이용내역 · 자료요청서 답 · 조사표 · 위하고 기초정보)가 아닙니다."}

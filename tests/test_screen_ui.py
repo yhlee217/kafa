@@ -2251,6 +2251,8 @@ def test_assistant_photo_shows_masked_text_before_sending(screen, tmp_path):
     _open(screen, "home")
     panel = p.locator("aside.asst")
     panel.locator("input[type=file]").set_input_files(str(photo))
+    assert "prompt" not in seen
+    panel.get_by_role("button", name="글자로 읽어 질문에 붙이기").click()        # 읽기는 누를 때만(넣기만 하려는 사진이 질문에 붙지 않게)
     box = panel.get_by_label("함께 보낼 사진 글자")
     expect(box).to_be_visible()
     assert "가나상사" not in box.input_value() and "123-45-67890" not in box.input_value()
@@ -2280,6 +2282,7 @@ def test_assistant_photo_text_is_kept_when_sending_fails(screen, tmp_path):
     _open(screen, "home")
     panel = p.locator("aside.asst")
     panel.locator("input[type=file]").set_input_files(str(photo))
+    panel.get_by_role("button", name="글자로 읽어 질문에 붙이기").click()
     expect(panel.get_by_label("함께 보낼 사진 글자")).to_have_value("합계 55,000원")
     expect(panel.locator(".asst-att")).to_contain_text("처음 보는 가게 · 사람 이름은 남아 있을 수 있습니다")
     panel.get_by_label("함께 보낼 사진 글자").fill("합계 55,000원 (고침)")

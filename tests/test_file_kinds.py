@@ -96,3 +96,60 @@ def test_assistant_file_api_reads_in_a_temp_folder_and_lists_clients(tmp_path):
     from kafa.assistant import AssistantError
     with pytest.raises(AssistantError):
         asst.file(ctx, "실행.exe", base64.b64encode(b"x").decode())
+
+
+def test_kafa_own_files_and_broken_wehago_files_are_not_put_anywhere(tmp_path):
+    """kafa 가 만든 업로드본(합계 있음) · 전표 검토 · 다시 저장한 위하고 파일은 이용내역 · 기초정보로 보지 않는다(검토 후속)."""
+    import xlwt
+
+    from kafa.desk import COLUMNS
+    from kafa.io_wehago.schema import INPUT_COLUMNS, OUTPUT_HEADERS
+    wb = xlwt.Workbook()
+    ws = wb.add_sheet("s")
+    for j, h in enumerate(OUTPUT_HEADERS):
+        ws.write(0, j, h)
+    ws.write(1, 0, "20261103")
+    ws.write(1, OUTPUT_HEADERS.index("합계"), 11000)
+    wb.save(str(tmp_path / "업로드.xls"))
+    assert fk.detect(tmp_path / "업로드.xls")["kind"] == "upload_xls"
+    sheet = _sheet(tmp_path / "전표검토.xlsx", [COLUMNS, ["가나상사", "2026-11-03", "합성상점", 11000] + [""] * (len(COLUMNS) - 4)])
+    got = fk.detect(sheet)
+    assert got["kind"] == "kafa_sheet" and not got["targets"]
+    wb = xlwt.Workbook()                                                       # 위하고 파일을 엑셀에서 .xls 로 다시 저장
+    ws = wb.add_sheet("s")
+    row = _todo(일자="11-05")
+    for j, h in enumerate(INPUT_COLUMNS):
+        ws.write(0, j, h)
+        ws.write(1, j, row[j] if not isinstance(row[j], (int, float)) else row[j])
+    wb.save(str(tmp_path / "다시저장.xls"))
+    got = fk.detect(tmp_path / "다시저장.xls")
+    assert got["kind"] == "wehago_card_bad" and not got["targets"]
+
+
+def test_basics_needs_key_columns_and_no_date_amount(tmp_path):
+    """연도 없는 날짜의 이용내역(카드번호 칸 있음)은 기초정보 '카드'로 넣지 않는다 · 칸 이름 없이 값 모양만 맞는 표도(검토 후속)."""
+    from tests.test_client_basics import B1, B2, CARD_A
+    p = tmp_path / "이용내역.csv"
+    p.write_text(f"이용일,가맹점명,이용금액,카드번호\n11/03,합성상점,12000,{CARD_A}\n", encoding="utf-8")
+    assert fk.detect(p)["kind"] == "unknown"
+    q = _sheet(tmp_path / "값만.xlsx", [["가", "나"], ["합성상사", B1], ["합성마트", B2]])
+    assert fk.detect(q)["kind"] == "unknown"
+
+
+def test_pdf_with_text_that_is_not_a_statement_is_unknown_and_heic_is_explained(tmp_path):
+    from tests.test_personal_card import simple_pdf
+    (tmp_path / "고지서.pdf").write_bytes(simple_pdf(["Health insurance notice", "total due"]))
+    assert fk.detect(tmp_path / "고지서.pdf")["kind"] == "unknown"
+    (tmp_path / "스캔.pdf").write_bytes(simple_pdf([]))
+    got = fk.detect(tmp_path / "스캔.pdf")
+    assert got["kind"] == "scan" and [t["id"] for t in got["targets"]] == ["personal_card"]
+    (tmp_path / "IMG_0001.HEIC").write_bytes(b"x")
+    got = fk.detect(tmp_path / "IMG_0001.HEIC")
+    assert got["kind"] == "scan" and not got["targets"] and "JPG" in got["guide"]
+
+
+def test_client_hint_needs_word_edges_and_one_answer(tmp_path):
+    f = fk._client_in
+    assert f("대성정밀_2026-11", ["대성", "다온인쇄"]) == ""                   # 다른 회사 이름의 일부
+    assert f("가나상사11월", ["가나상사"]) == "가나상사" and f("가나상사_카드", ["가나", "가나상사"]) == "가나상사"
+    assert f("가나상사_다온인쇄_합본", ["가나상사", "다온인쇄"]) == ""          # 둘이면 모른다
