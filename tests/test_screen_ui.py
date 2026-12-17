@@ -2311,4 +2311,13 @@ def test_in_screen_loading_shows_while_waiting(screen, monkeypatch):
     expect(p.locator("#view > .area-busy")).to_contain_text("거르는 중")
     p.evaluate("window.__w")
     expect(p.locator("#view > .area-busy")).to_have_count(0, timeout=3000)
+    # 내려 본 화면에서도 막은 지금 보이는 부분에(검토) — 막의 위치가 스크롤 자리와 같다
+    p.evaluate("() => { const v = $('view'); v.append(Object.assign(document.createElement('div'), { style: 'height:3000px' })); v.scrollTop = 900;"
+               " window.__w = withArea(v, '보이는 곳', () => new Promise(r => setTimeout(r, 900))); }")
+    top = p.evaluate("() => { const v = $('view'); const o = v.querySelector(':scope > .area-busy'); return [o.offsetTop, v.scrollTop]; }")
+    assert top[0] == top[1], top
+    p.evaluate("window.__w")
+    # 모르는 주소는 홈으로(가운데 안내 카드에 멈추지 않게 — 검토)
+    p.evaluate("location.hash = '#없는화면'")
+    expect(p.locator("#vh h1")).to_have_text("오늘 할 일", timeout=8000)
     assert not screen.errors, screen.errors
