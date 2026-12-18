@@ -97,7 +97,7 @@ def test_broken_setting_file_falls_back_to_off(off):
     assert browser_mode.automation_on() is False
 
 
-def test_scheduled_collect_is_skipped_not_left_waiting(tmp_path, off):
+def test_scheduled_collect_is_skipped_not_left_waiting(tmp_path, monkeypatch, off):
     """예약 '위하고 자동 받기' — 꺼져 있으면 기다림 · 7일 뒤 '프로그램이 꺼져 있어'가 아니라 이번 차례를 넘기고 까닭을 남긴다."""
     from datetime import datetime
 
@@ -106,7 +106,9 @@ def test_scheduled_collect_is_skipped_not_left_waiting(tmp_path, off):
     ctx = _ctx(tmp_path)
     ctx.last_ping = __import__("time").time()                    # 화면이 켜져 있어도
     i = a._paths(ctx).internal
+    monkeypatch.setenv("KAFA_AUTOMATION", "1")                      # 켜 두었을 때 넣은 예약 — 그 뒤에 껐다
     schedule.add_run(i, kind="collect", when={"repeat": "monthly", "day": 16, "time": "09:00"}, now=datetime(2026, 12, 1))
+    monkeypatch.delenv("KAFA_AUTOMATION")
     done = scheduler.tick(ctx, datetime(2026, 12, 16, 9, 1))
     run = schedule.load(i)["runs"][0]
     assert done and "자동화 창 꺼짐" in done[0]
@@ -139,3 +141,48 @@ def test_lookup_try_refuses_before_asking_the_card_number(off):
     with pytest.raises(browser_mode.AutomationOff):
         pg_try.main_try(args, ask_secret=lambda *_a: asked.append(1) or "")
     assert asked == []
+
+
+def test_collect_schedule_is_refused_when_off(tmp_path, off):
+    """업무 비서 제안 · 예약 넣기 — 꺼져 있으면 위하고 자동 받기 예약을 받지 않는다(처리하기 예약은 그대로)."""
+    from datetime import datetime
+
+    from kafa import schedule
+    from kafa.screen import assistant_actions as asst
+    ctx = _ctx(tmp_path)
+    i = a._paths(ctx).internal
+    when = {"repeat": "monthly", "day": 16, "time": "09:00"}
+    with pytest.raises(schedule.ScheduleError, match="자동화 창이 꺼져"):
+        schedule.add_run(i, kind="collect", when=when, now=datetime(2026, 12, 1))
+    assert schedule.add_run(i, kind="prepare", when=when, now=datetime(2026, 12, 1))["kind"] == "prepare"
+    with pytest.raises(a.ActionError, match="자동화 창이 꺼져"):
+        asst.add_run(ctx, {"kind": "collect", "repeat": "monthly", "day": 16, "time": "09:00"})
+
+
+def test_pg_rows_go_to_the_person_when_off(tmp_path, off):
+    """꺼져 있으면 조회기가 있는 대행사(토스 · 스마트로)도 '조회 화면 열기'와 넣을 것으로 — 조회 표의 줄 이름(창구)으로도 연다."""
+    from kafa.desk import prepare
+    from kafa.screen.server import sheet_state
+    from tests.test_desk import _todo, _xlsx
+    ctx = _ctx(tmp_path)
+    _xlsx(ctx.base / "1_받은자료" / "고객A" / "3월.xlsx", [
+        _todo(vendor="토스페이먼츠(주)", bizno="333-33-33331", 일자="03-10", 합계=55000),
+        _todo(vendor="(주)스마트로", bizno="333-33-33338", 일자="03-05", 합계=33000)])
+    prepare(ctx.base)
+    opened = []
+    ctx.opener = opened.append
+    keys = {r["vendor"]: r["key"] for r in sheet_state(ctx)["rows"]}
+    info = a.pg_results(ctx)
+    assert set(info["manual"]) == set(keys.values()) and info["automation"] is False
+    assert info["manual"][keys["토스페이먼츠(주)"]]["site"] == "토스페이먼츠"
+    a.pg_open_site(ctx, "토스페이먼츠")
+    a.pg_open_site(ctx, "toss")                                    # 조회기 이름으로도
+    assert len(opened) == 2 and opened[0] == opened[1] and opened[0].startswith("https://")
+
+
+def test_open_in_edge_uses_a_normal_tab():
+    from kafa import winapp
+    calls = []
+    assert winapp.open_in_edge("https://www.wehago.com/#/main", popen=calls.append, find=lambda: "C:/Edge/msedge.exe")
+    assert calls == [["C:/Edge/msedge.exe", "https://www.wehago.com/#/main"]]      # --app 없이 · 자동화 아님
+    assert winapp.open_in_edge("https://x", popen=calls.append, find=lambda: None) is False

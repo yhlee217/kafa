@@ -149,9 +149,22 @@ def _when(when: dict) -> dict:
     raise ScheduleError("예약은 '매달' 또는 '한 번'만 됩니다.")
 
 
+COLLECT_OFF = ("위하고 자동 받기는 자동화 창이 꺼져 있어 예약할 수 없습니다 — 위하고에서 엑셀을 받아 '자료 넣기'로 넣으세요"
+               "(관리 › 설정 › 자동화 창).")
+
+
+def _need_automation() -> None:
+    """위하고 자동 받기 예약 — 자동화 창이 꺼져 있으면(기본, kafa/browser_mode.py) 받지 않는다(업무 비서 제안 길도)."""
+    from kafa.browser_mode import automation_on
+    if not automation_on():
+        raise ScheduleError(COLLECT_OFF)
+
+
 def add_run(internal, *, kind: str, when: dict, clients=None, parts=None, now: datetime | None = None) -> dict:
     if kind not in KINDS:
         raise ScheduleError("예약할 수 있는 일은 처리하기 · 위하고 자동 받기뿐입니다.")
+    if kind == "collect":
+        _need_automation()
     w = _when(when)
     if w["repeat"] == "once" and _at(w["date"], w["time"]) <= (now or datetime.now()):
         raise ScheduleError("이미 지난 때입니다 — 앞으로의 날짜 · 시간을 골라 주세요.")

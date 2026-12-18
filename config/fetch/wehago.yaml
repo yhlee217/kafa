@@ -271,8 +271,9 @@ browser:
   # 보안이 약해진다(2026-12-15 사용자: "no sandbox인 점이 로딩을 엄청 느리게"). 켤 수 없는 환경이면 끈 채로 다시 연다.
   sandbox: true
   profile: ""                    # 다른 폴더를 쓰려면 여기에(예: '%USERPROFILE%\kafa-edge')
+  # 자동화 창은 기본 끔 — 켜기는 관리 › 설정 › 자동화 창(~/.kafa/browser.yaml) · 명령 창 KAFA_AUTOMATION=1(kafa/browser_mode.py).
+  # 자동화 표시('자동화된 소프트웨어가 제어 중' 띠 · navigator.webdriver)는 숨기지 않는다 — 2026-12-18 사용자 결정(속이지 않음).
   drop_default_args:
-    - "--enable-automation"                  # '자동화된 소프트웨어가 제어 중' 표시 · navigator.webdriver
     - "--disable-extensions"                 # 확장 프로그램(위하고 보안 · 도우미 확장을 깔 수 있게)
     - "--disable-component-extensions-with-background-pages"
     - "--disable-default-apps"
@@ -282,7 +283,6 @@ browser:
     - "--disable-background-networking"
   args:
     - "--start-maximized"
-    - "--disable-blink-features=AutomationControlled"
 
 # 수임처(회계 화면)를 열면 뜨는 안내 · 공지 팝업 닫기(kafa/collect.py dismiss_popups) — 2026-12-15 사용자: "수임처로 이동했을 때 팝업도
 # 못 닫고 있어". 화면 안 팝업(대화상자 · 레이어) 안의 버튼 중 **이름 전체가 아래 글자와 같은 것**만 앞에서부터 누른다(띄어쓰기 무시).

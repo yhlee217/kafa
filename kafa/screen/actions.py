@@ -939,8 +939,9 @@ def links(ctx) -> dict:
                       for k, v in load_links(ctx.config_dir).items()}}
 
 
-def open_link(ctx, what: str) -> dict:
-    """config/links.yaml 의 주소만 그 PC 의 기본 브라우저로 연다(로그인은 사람이)."""
+def open_link(ctx, what: str, prefer_edge: bool = False) -> dict:
+    """config/links.yaml 의 주소만 그 PC 의 기본 브라우저로 연다(로그인은 사람이).
+    prefer_edge: 위하고는 기본 브라우저가 무엇이든 평소 Edge 의 보통 탭으로(kafa/winapp.open_in_edge — 없으면 기본 브라우저)."""
     from kafa.config_loader import load_links
     item = load_links(ctx.config_dir).get(str(what or ""))
     url = str((item or {}).get("주소") or "")
@@ -949,8 +950,10 @@ def open_link(ctx, what: str) -> dict:
     if ctx.opener:
         ctx.opener(url)
     else:
-        import webbrowser
-        webbrowser.open(url)
+        from kafa.winapp import open_in_edge
+        if not ((prefer_edge or what == "wehago") and open_in_edge(url)):
+            import webbrowser
+            webbrowser.open(url)
     return {"ok": True, "name": item.get("이름", what)}
 
 
@@ -1419,7 +1422,9 @@ def pg_open_site(ctx, site: str) -> dict:
     """config/lookup/pg_sites.yaml 에 적힌 대행사 조회 화면만 기본 브라우저로 연다(조회는 사람이)."""
     from kafa.config_loader import load_pg_sites
     sites = ((load_pg_sites(ctx.config_dir) or {}).get("routes", {}).get("pg_page", {}).get("sites") or {})
-    url = str((sites.get(str(site or "")) or {}).get("주소") or "")
+    one = sites.get(str(site or "")) or next((v for v in sites.values()            # 조회기 이름(toss · danal …)으로도 — 대행사 조회 표의 줄
+                                              if isinstance(v, dict) and str(v.get("driver") or "") == str(site or "")), {})
+    url = str((one or {}).get("주소") or "")
     if not url.startswith("https://"):
         raise ActionError("열 수 없는 주소입니다.")
     if ctx.opener:
@@ -1498,14 +1503,16 @@ def pg_results(ctx) -> dict:
     todo = [t for t in targets_from_sheet(st["rows"], config_dir=ctx.config_dir)
             if rows.get(t.key, {}).get("status") != FOUND]
     asks, manual = [], {}
+    auto = _automation()
     for r in st["rows"]:
         if r.get("exclude"):
             continue
         route, site = route_for(r.get("vendor", ""), config_dir=ctx.config_dir)
         if route == APP_ORDER:
             asks.append(r["key"])
-        elif route == PG_PAGE and _is_manual(site):
-            manual[r["key"]] = _manual_site(site)            # 조회기가 없거나 승인번호가 필요한 곳 — 사람이(또는 카드사 이용내역으로)
+        elif route == PG_PAGE and (_is_manual(site) or (not auto and site.get("주소"))):
+            manual[r["key"]] = _manual_site(site)            # 조회기가 없거나 승인번호가 필요한 곳 — 사람이(또는 카드사 이용내역으로).
+            #                                                  자동화 창이 꺼져 있으면(기본) 모든 대행사 건을 사람이 조회 화면에서
     answers = {k: {x: a.get(x, "") for x in ("site", "merchant", "product", "file")}
                for k, a in _answers_linked(ctx, st["rows"]).items()}
     # 찾은 실제 가게 — 이 수임처가 처리해 온 계정을 추천(전표 검토 '이 계정으로')
@@ -1520,7 +1527,7 @@ def pg_results(ctx) -> dict:
             "todo": len(todo),
             "todo_missing_cards": sorted({t.client for t in todo if not counts.get(t.client)}),
             "running": bool(job and job.running), "kind": ctx.pg_kind if job else "",
-            "message": _pg_message(ctx, "sheet"), "ready": _browser_ready(), "automation": _automation()}
+            "message": _pg_message(ctx, "sheet"), "ready": _browser_ready(), "automation": auto}
 
 
 def pg_start(ctx, keys: list | None = None) -> dict:
@@ -4098,7 +4105,7 @@ def wehago_open(ctx, force: bool = False) -> dict:
     """위 띠 'Wehago' — kafa 가 다룰 수 있는 위하고 창을 연다(이미 떠 있으면 앞으로). 로그인은 사람이.
     자동화 창이 꺼져 있으면(기본, 2026-12-17 사용자) 평소 브라우저로 위하고 주소만 연다(config/links.yaml wehago)."""
     if not _automation() and not (ctx.wehago and ctx.wehago.alive):
-        out = open_link(ctx, "wehago")
+        out = open_link(ctx, "wehago", prefer_edge=True)
         return {"ok": True, "browser": True, "name": out.get("name", "위하고")}
     win = _wehago_window(ctx)
     if win.alive:

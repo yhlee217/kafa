@@ -433,7 +433,7 @@ def test_mail_logins_are_blocked_in_the_kafa_window():
 # ── 보통 창 · 수집 중단(2026-12-15 사용자: 시크릿 창처럼 열림 · 중단 버튼) ──
 
 def test_wehago_window_opens_as_a_normal_window_with_a_kept_profile(monkeypatch, tmp_path):
-    """kafa 전용 프로필(로그인 · 확장이 남는다)을 창 크기 그대로, 자동화 표시 · 확장 끄기 없이 연다."""
+    """kafa 전용 프로필(로그인 · 확장이 남는다)을 창 크기 그대로, 확장 끄기 없이 연다 — 자동화 표시는 숨기지 않는다."""
     import contextlib
 
     from kafa.fetch import session as sess
@@ -447,7 +447,9 @@ def test_wehago_window_opens_as_a_normal_window_with_a_kept_profile(monkeypatch,
     with collect.WehagoSession():
         pass
     assert seen["no_viewport"] is True and "--start-maximized" in seen["args"]
-    assert {"--enable-automation", "--disable-extensions"} <= set(seen["ignore_default_args"])
+    assert "--disable-extensions" in seen["ignore_default_args"]
+    assert "--enable-automation" not in seen["ignore_default_args"]            # 자동화 표시는 숨기지 않는다(2026-12-18 사용자 — 속이지 않음)
+    assert not any("AutomationControlled" in a for a in seen["args"])
     assert "profile_dir" not in seen or seen["profile_dir"]               # 비우면 사용자 폴더의 .kafa\browser-profile(영구)
     opts = collect.browser_options({"browser": {"normal_window": False, "profile": str(tmp_path / "p")}})
     assert opts == {"profile_dir": tmp_path / "p", "sandbox": True}        # 보통 창을 끄면 예전처럼(보안 격리는 그대로)
@@ -462,7 +464,7 @@ def test_normal_window_options_really_launch():
     try:
         with browser_page(profile_dir=tempfile.mkdtemp(), headless=True, **opts) as p:
             p.goto("data:text/html,<p>x</p>")
-            assert p.evaluate("navigator.webdriver") is False               # 자동화 표시가 없다
+            assert p.evaluate("navigator.webdriver") is True                # 자동화 창임을 숨기지 않는다(2026-12-18)
     except pw_api.Error as e:
         if "Executable doesn't exist" in str(e):
             pytest.skip("브라우저 없음")

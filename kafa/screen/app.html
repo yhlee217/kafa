@@ -2822,7 +2822,7 @@ async function viewSettings() {
   let bm = null;
   try { bm = await api("/api/browser-mode"); } catch (e) { bm = null; }
   const setAuto = async (on) => {
-    if (on && !await choose("자동화 창 켜기", "위하고 자동 받기 · 대행사 조회가 프로그램이 여는 Edge 창(자동화 창)을 씁니다. 위하고가 그 창에서 값을 제대로 보이지 않을 수 있어 기본으로 꺼 두었습니다. 켤까요?", "켜기")) return;
+    if (on && !await choose("자동화 창 켜기", "위하고 자동 받기 · 대행사 조회가 프로그램이 여는 Edge 창(자동화 창)을 씁니다. 위하고가 그 창에서 값을 제대로 보이지 않을 수 있어 기본으로 꺼 두었습니다. 위하고 반영(고치기)은 자동화 창이 필요 없습니다 — 그 때문이라면 켜지 마세요. 켤까요?", "켜기")) return;
     try { const r = await api("/api/browser-mode", { on }); banner("info", r.automation ? "자동화 창을 켰습니다." : "자동화 창을 껐습니다 — 위하고 · 대행사 조회는 평소 Edge 에서 여세요."); refreshOverview(); viewSettings(); }
     catch (e) { banner("bad", e.message); }
   };
@@ -3307,7 +3307,10 @@ async function viewPgSheet() {
     el("td", {}, t.cards ? `${t.cards}장` : el("button", { class: "link", type: "button", text: "등록", title: `${t.client} 사업용 카드 등록`,
       onclick: () => cardsDialog({ name: t.client }, () => viewPg()) })),
     el("td", {}, pgFound(t), " ", skelBtn(t)),
-    el("td", { style: "text-align:right" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "이 건만", disabled: st.running || !t.cards || !st.ready,
+    el("td", { style: "text-align:right" }, st.automation === false
+      ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "조회 화면 열기 ↗", title: "자동화 창을 꺼 두어 프로그램이 조회하지 않습니다 — 평소 브라우저로 조회 화면을 열어 직접 찾으세요",
+        onclick: async () => { try { await api("/api/pg-open-site", { site: t.site }); } catch (e) { banner("bad", e.message); } } })
+      : el("button", { class: "btn btn-sec btn-sm", type: "button", text: "이 건만", disabled: st.running || !t.cards || !st.ready,
       title: st.running ? "지금 조회하는 중입니다 — 끝나면 누를 수 있습니다" : !st.ready ? (st.automation === false ? "자동화 창을 꺼 두어 누를 수 없습니다(위 안내)" : "조회 기능이 설치되지 않아 누를 수 없습니다(위 안내)") : !t.cards ? `${t.client} 사업용 카드를 먼저 등록하세요 — 같은 줄의 '등록'` : "이 건만 지금 조회합니다",
       onclick: async () => { try { await api("/api/pg-start", { keys: [t.key] }); viewPg(); } catch (e) { banner("bad", e.message); } } }))));
   if (st.asks && st.asks.count) notes.push(el("div", { class: "banner info", style: "margin:0 0 12px" },
@@ -5404,6 +5407,16 @@ function pgBox(r) {
       el("span", {}, el("strong", { text: `대행사 조회(${pgName(hit.site)}${(g && g.linked) || hit.from ? " · 파일로 찾음" : ""}): ` }),
         [hit.merchant, hit.product].filter(Boolean).join(" · ") || "찾음"), hintLine(r));
   }
+  const m = (p.manual || {})[r.key];
+  const manualBox = (site, ...extra) => box("",   // 프로그램이 칸을 채우지 못하는 곳 · 자동화 창 꺼짐 — 조회 화면으로 이어 주기만(사람이 직접)
+    el("span", { style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center" }, el("strong", { text: `결제대행사(${pgName(site)}) 건` }), ...extra,
+      el("button", { class: "btn btn-sec btn-sm", type: "button", text: "조회 화면 열기 ↗",
+        onclick: async () => { try { await api("/api/pg-open-site", { site: m.site }); } catch (e) { banner("bad", e.message); } } })),
+    el("span", { class: "note", text: (m.approval ? "승인번호가 필요합니다. " : "") + (m.inputs.length ? "넣을 것: " + m.inputs.join(" / ") : "") }));
+  if (g && m && p.automation === false) {
+    const st = g.status && g.status !== "대기" ? el("span", { class: PGCLS[g.status] || "badge b-mute", text: g.status }) : null;
+    return manualBox(g.site, st);
+  }
   if (g) {
     const running = !!p.running;
     const st = g.status && g.status !== "대기" ? el("span", { class: PGCLS[g.status] || "badge b-mute", text: g.status }) : null;
@@ -5419,15 +5432,7 @@ function pgBox(r) {
       g.note ? el("span", { class: "note", text: g.note }) : null,
       !p.ready ? el("span", { class: "note", text: p.automation === false ? "자동화 창을 꺼 두어 여기서 조회하지 않습니다 — 대행사 조회 화면을 평소 Edge 에서 여세요." : "이 PC 에는 조회 도구가 없습니다. 아드님께 알려 주세요." }) : null);
   }
-  const m = (p.manual || {})[r.key];
-  if (m) {
-    // 프로그램이 칸을 채우지 못하는 곳 — 조회 화면으로 이어 주기만(사람이 직접)
-    return box("",
-      el("span", { style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center" }, el("strong", { text: `결제대행사(${pgName(m.site)}) 건` }),
-        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "조회 화면 열기 ↗",
-          onclick: async () => { try { await api("/api/pg-open-site", { site: m.site }); } catch (e) { banner("bad", e.message); } } })),
-      el("span", { class: "note", text: (m.approval ? "승인번호가 필요합니다. " : "") + (m.inputs.length ? "넣을 것: " + m.inputs.join(" / ") : "") }));
-  }
+  if (m) return manualBox(m.site);
   const ans = (p.answers || {})[r.key];
   if (ans) {
     return box("border-color:var(--ok-line);background:var(--ok-bg)",
