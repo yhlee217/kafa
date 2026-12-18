@@ -44,7 +44,7 @@ def automation_on() -> bool:
     import yaml
     try:
         data = yaml.safe_load(settings_path().read_text(encoding="utf-8")) or {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, yaml.YAMLError):          # 깨진 파일은 기본(끔)으로 — 화면 전체가 실패하지 않게
         return False
     return isinstance(data, dict) and data.get("automation_window") is True
 

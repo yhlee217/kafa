@@ -88,3 +88,54 @@ def test_command_line_tools_end_with_one_line(mod, monkeypatch, capsys, off):
     monkeypatch.setattr(m, "_main", boom)
     assert m.main([]) == 2
     assert "자동화 창은 꺼 두었습니다" in capsys.readouterr().out
+
+
+def test_broken_setting_file_falls_back_to_off(off):
+    p = browser_mode.settings_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("automation_window: [true", encoding="utf-8")
+    assert browser_mode.automation_on() is False
+
+
+def test_scheduled_collect_is_skipped_not_left_waiting(tmp_path, off):
+    """예약 '위하고 자동 받기' — 꺼져 있으면 기다림 · 7일 뒤 '프로그램이 꺼져 있어'가 아니라 이번 차례를 넘기고 까닭을 남긴다."""
+    from datetime import datetime
+
+    from kafa import schedule
+    from kafa.screen import scheduler
+    ctx = _ctx(tmp_path)
+    ctx.last_ping = __import__("time").time()                    # 화면이 켜져 있어도
+    i = a._paths(ctx).internal
+    schedule.add_run(i, kind="collect", when={"repeat": "monthly", "day": 16, "time": "09:00"}, now=datetime(2026, 12, 1))
+    done = scheduler.tick(ctx, datetime(2026, 12, 16, 9, 1))
+    run = schedule.load(i)["runs"][0]
+    assert done and "자동화 창 꺼짐" in done[0]
+    assert run["pending"] == "" and run["last_due"] == "2026-12-16 09:00" and "자동화 창을 꺼 두어" in run["last_result"]
+    assert scheduler.tick(ctx, datetime(2026, 12, 16, 9, 2)) == []
+
+
+def test_kafa_run_skips_collecting_and_still_processes(tmp_path, monkeypatch, off):
+    from kafa import clients_cli, run_cli
+    from kafa.fetch import cli as fetch_cli
+    from kafa.pipeline import cli as pipeline_cli
+    calls = []
+    monkeypatch.setattr(run_cli, "SETTINGS", tmp_path / "run.json")
+    monkeypatch.setattr(fetch_cli, "main", lambda argv: calls.append("fetch") or 0)
+    monkeypatch.setattr(clients_cli, "main", lambda argv: calls.append("clients") or 0)
+    monkeypatch.setattr(pipeline_cli, "main", lambda argv: calls.append("pipeline") or 0)
+    master = tmp_path / "master.xlsx"
+    master.write_text("x", encoding="utf-8")
+    assert run_cli.main(["--master", str(master), "--inbox", str(tmp_path / "in"), "--out", str(tmp_path / "out"), "--no-ask"]) == 0
+    assert calls == ["clients", "pipeline"]                            # 수집만 건너뛴다
+
+
+def test_lookup_try_refuses_before_asking_the_card_number(off):
+    import argparse
+
+    from kafa.lookup import pg_try
+    asked = []
+    args = argparse.Namespace(site="토스페이먼츠", date="2026-11-01", amount="12000", client="", config_dir=None, base=None,
+                              number=None, approval="")
+    with pytest.raises(browser_mode.AutomationOff):
+        pg_try.main_try(args, ask_secret=lambda *_a: asked.append(1) or "")
+    assert asked == []

@@ -119,6 +119,11 @@ def main(argv: list[str] | None = None) -> int:
     save_settings({"master": str(Path(master).expanduser()), "inbox": str(inbox),
                    "out": str(out), **({"profile": profile} if profile else {})})
 
+    from kafa.browser_mode import ENV, automation_on
+    if not args.skip_fetch and not (args.dry_run or args.probe) and not automation_on():
+        # 자동화 창이 꺼져 있으면(기본 — kafa/browser_mode.py) 수집만 건너뛰고 받은자료에 넣어 둔 파일을 처리한다
+        print(f"\n수집 건너뜀 — 자동화 창이 꺼져 있습니다(받은자료에 넣어 둔 파일만 처리합니다. 켜려면 관리 › 설정 › 자동화 창 또는 {ENV}=1)")
+        args.skip_fetch = True
     total = 3 if args.skip_fetch else 4
     step = 0
 

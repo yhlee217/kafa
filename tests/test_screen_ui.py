@@ -2566,3 +2566,28 @@ def test_assistant_asks_ai_what_an_unknown_table_is_with_the_masked_summary_firs
     expect(panel.locator(".asst-log")).to_contain_text("파일 요약")
     assert "함께 보낸 파일 요약" in seen[0] and "가나상사" not in seen[0]
     assert not screen.errors, screen.errors
+
+
+def test_automation_window_off_by_default(screen, monkeypatch):
+    """자동화 창 기본 끔(2026-12-18 사용자) — 위하고 작은 창 · 수임처 작업 · 대행사 조회 문구, 설정에서 켜기."""
+    monkeypatch.delenv("KAFA_AUTOMATION", raising=False)         # conftest 가 켜 둔 것을 지우면 기본(끔)
+    _prepare(screen)
+    _open(screen, "home")
+    p = screen.page
+    p.locator('.rail-b[data-rail="w"]').click()
+    expect(p.locator(".rail-pop")).to_contain_text("평소 브라우저로 위하고를 엽니다")
+    p.locator(".rail-pop").get_by_role("button", name="위하고 열기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("평소 브라우저로 위하고를 엽니다")
+    assert screen.ctx.wehago is None                                          # 자동화 창은 만들지도 않음
+    _go(screen, "work", "S.ov = null; S.cSel = '가나상사'")                    # 바로 #work 로 연 것처럼(S.ov 없음)
+    expect(p.get_by_role("button", name="위하고에서 자동 받기")).to_have_count(0)
+    _go(screen, "pg")
+    expect(p.locator("#view")).to_contain_text("자동화 창을 꺼 두었습니다")
+    _go(screen, "settings")
+    box = p.locator("section.card", has=p.locator("h3", has_text="자동화 창"))
+    box.get_by_role("button", name="켬").click()
+    p.get_by_role("button", name="켜기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("자동화 창을 켰습니다")
+    from kafa.browser_mode import automation_on, set_automation
+    assert automation_on() is True
+    set_automation(False)
