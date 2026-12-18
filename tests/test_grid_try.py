@@ -1,6 +1,7 @@
 """위하고 반영 0단계 시험 — 신용카드 화면 그림 표의 유형 칸 읽기 · 바꾸기 · 되돌리기(kafa/fetch/grid_try.py · collect try-type).
 판단은 통로 안(가리기 전 값), 밖으로는 가린 보고만. 가짜 그림 표(RealGridJS 모양)와 합성 값만 — 실제 위하고는 사용자 PC 에서."""
 import json
+import re
 
 import pytest
 
@@ -281,3 +282,83 @@ def test_console_undo_after_wehago_saved_and_touched_another_column(page):
     page.evaluate("vals.reverse()")                                    # 다른 거래(칸 대부분이 다름)면 되돌리지 않는다
     page.evaluate("kafaUndo()")
     assert "많이 다릅니다" in "\n".join(logs)
+
+
+# ── 0단계 추가 확인(설계 docs/proposals/위하고_반영_2단계_설계.md 8절) — 값은 찍지 않고 이름 · 모양만 ──
+
+def _no_values(text):
+    for v in ("가상상사", "나상사", "5500", "123-45-67890"):
+        assert v not in text, v
+
+
+def test_console_heads_shows_fields_and_shapes_only(page):
+    logs = _console(page, card())
+    page.evaluate("() => { console.table = (t) => { window.__t = t; }; }")
+    page.evaluate("kafaHeads()")
+    t = {r["field"]: r for r in page.evaluate("window.__t")}
+    assert set(t) == {"DT", "VN", "AMT", "VT"} and t["VT"]["머리글"] == "유형" and t["VT"]["편집기"] == "dropDown"
+    assert t["DT"]["모양"] == "글:5:MM-DD | 글:5:MM-DD" and t["VN"]["모양"].startswith("글:4:한글")
+    assert t["AMT"]["모양"] == "글:3:숫자 | 글:4:숫자"
+    text = "\n".join(logs) + json.dumps(page.evaluate("window.__t"), ensure_ascii=False)
+    assert "줄 수 — 화면 2 · 자료 2 · 묶음 · 합계 줄 0" in text and "getItemIndex 없음" in text
+    _no_values(text)
+    assert "550" not in json.dumps(page.evaluate("window.__t"), ensure_ascii=False)
+
+
+def test_console_mark_and_same_find_steady_columns(page):
+    logs = _console(page, card())
+    page.evaluate("""() => { const m = {}; Object.defineProperty(window, 'localStorage', {value: {
+      getItem: (k) => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: (k) => { delete m[k]; }}}); window.__m = m; }""")
+    page.evaluate("kafaMark()")
+    assert "가상상사" not in page.evaluate("JSON.stringify(window.__m)")              # 지문만 남긴다
+    page.evaluate("vals[0].AMT = '990'")                                           # 다시 불러오니 한 칸이 바뀜
+    page.evaluate("kafaSame()")
+    text = "\n".join(logs)
+    assert "그대로인 칸 3개: DT · VN · VT" in text and "바뀐 칸 1개: AMT" in text
+    assert page.evaluate("JSON.stringify(window.__m)") == "{}"                     # 다 보면 지운다
+    _no_values(text)
+
+
+def test_console_try_picks_hooks_and_watch_shows_status_and_time(page):
+    logs = _console(page, card())
+    page.route("http://kafa.test/**", lambda r: r.fulfill(status=200, body="{}", headers={"Access-Control-Allow-Origin": "*"}))
+    page.evaluate("""() => { window.called = [];
+      gv.onEditRowChanged = () => { window.called.push('row'); };
+      gv.onCellEdited = () => { window.called.push('cell'); fetch('http://kafa.test/smarta/saac0105/6/4802/', {method: 'PUT'}); }; }""")
+    page.evaluate("kafaTry('event', {hooks: ['onTotallyUnknown']})")
+    assert page.evaluate("vals[0].VT") == "57" and "hooks 는 onEditRowChanged · onCellEdited 중에서" in "\n".join(logs)
+    page.evaluate("kafaWatch()")
+    page.evaluate("kafaTry('event', {hooks: ['onCellEdited']})")
+    page.wait_for_timeout(300)
+    text = "\n".join(logs)
+    assert page.evaluate("window.called") == ["cell"] and page.evaluate("vals[0].VT") == "3"
+    assert "요청 PUT /smarta/saac0105/6/4802/" in text and re.search(r"응답 200 ← PUT /smarta/saac0105/6/4802/ · kafaTry 뒤 \d+\.\d\d초", text)
+    page.evaluate("kafaUndo()")                                                    # 되돌리기도 같은 처리만
+    assert page.evaluate("window.called") == ["cell", "cell"] and page.evaluate("vals[0].VT") == "57"
+
+
+def test_console_try_another_column_and_after(page):
+    """B12 — 다른 칸(예: 차변계정) 시험: 넣을 값을 꼭 주고, 4자리 이하 번호만 찍는다. B11 — 그 뒤 위하고가 더 바꾼 칸."""
+    logs = _console(page, card())
+    page.evaluate("kafaTry('event', {col: '거래처'})")
+    assert page.evaluate("vals[0].VN") == "가상상사" and "넣을 값을 주세요" in "\n".join(logs)
+    page.evaluate("kafaTry('event', {col: '거래처', to: '830'})")
+    assert page.evaluate("vals[0].VN") == "830"
+    page.evaluate("vals[0].DT = '11-30'")                                           # 저장 응답 뒤 위하고가 다른 칸을 바꿈
+    page.evaluate("kafaAfter()")
+    page.evaluate("kafaUndo()")
+    text = "\n".join(logs)
+    assert page.evaluate("vals[0].VN") == "가상상사"
+    assert "'거래처' 바꾸기 전: (글:4:한글) → 바꿔 볼 값: 830" in text and "더 바꾼 칸 1개: 일자(DT)" in text and "✓ 원래 값으로" in text
+    _no_values(text)
+
+
+def test_console_csp_and_spots_print_no_values(page):
+    logs = _console(page, card().replace("<body style=\"margin:0\">",
+                                         "<body style=\"margin:0\"><span id=\"biz\" class=\"co num\">123-45-67890</span>"))
+    page.evaluate("kafaSpots()")
+    page.evaluate("kafaCSP()")
+    page.wait_for_timeout(200)
+    text = "\n".join(logs)
+    assert "사업자번호 모양이 보이는 자리 1곳: span#biz.co.num" in text and "출처" in text and "표 기능(Grids) object" in text
+    _no_values(text)

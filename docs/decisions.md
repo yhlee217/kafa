@@ -2582,3 +2582,11 @@ showEditor 로 그 칸으로 커서를 옮기고 편집 칸을 연다(지금 쓰
 - F: 관리 › 설정 '자동화 창' 켜기 확인 글에 "위하고 반영(고치기)은 자동화 창이 필요 없습니다".
 - G: CLAUDE.md · docs/desk.md · docs/cowork_collect_tune.md · docs/위하고_반영_0단계_시험.md 에 기본 끔과 명령 창 KAFA_AUTOMATION=1.
 - E(2단계 코드가 자동화 창 없이 도는지 시험)는 2단계 코드(kafa/wehago_fix.py)를 만들 때 함께.
+
+## 2026-12-18 위하고 반영 W1 — 0단계 추가 확인 도구(설계 8절 B1~B15)
+- 같은 콘솔 스크립트(kafa/fetch/console_try_type.js)에 더함 — 값은 찍지 않고 이름 · 모양만: kafaCSP(B1 · B2 · B4) · kafaHeads(B7 · B13 · B14 —
+  머리글 · fieldName · 고칠 수 있음 · 편집기 · 값 모양 '글:5:MM-DD' 같은 것, 줄 수 · 묶음 줄 · 표 기능 이름) · kafaMark/kafaSame(다시 불러와도
+  안 바뀌는 칸 — 지문만 그 창 localStorage 에, 보면 지움) · kafaTry('event', {hooks}) (B9 — onCellEdited · onEditRowChanged 만) ·
+  kafaWatch 에 응답 코드 · kafaTry 뒤 걸린 시간(B10 · B15) · kafaAfter(B11) · kafaTry(.., {col, to}) 다른 칸 시험(B12 — 넣을 값을 꼭 주고,
+  4자리 이하 번호만 찍음, 되돌리기 같음) · kafaSpots(B8 — 태그 · 클래스만).
+- 아드님 차례표는 docs/위하고_반영_0단계_시험.md '추가 확인'. 결과는 '실화면 다섯째 결과'로 적고 config/fetch/wehago_fix.yaml 을 채운다.
