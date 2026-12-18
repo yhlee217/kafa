@@ -153,11 +153,15 @@ COLLECT_OFF = ("위하고 자동 받기는 자동화 창이 꺼져 있어 예약
                "(관리 › 설정 › 자동화 창).")
 
 
-def _need_automation() -> None:
+COLLECT_OFF_NOW = ("자동화 창을 꺼 두어 위하고 자동 받기를 지금 할 수 없습니다 — 위하고에서 엑셀을 받아 '자료 넣기'로 넣으세요"
+                   "(관리 › 설정 › 자동화 창).")
+
+
+def _need_automation(message: str = COLLECT_OFF) -> None:
     """위하고 자동 받기 예약 — 자동화 창이 꺼져 있으면(기본, kafa/browser_mode.py) 받지 않는다(업무 비서 제안 길도)."""
     from kafa.browser_mode import automation_on
     if not automation_on():
-        raise ScheduleError(COLLECT_OFF)
+        raise ScheduleError(message)
 
 
 def add_run(internal, *, kind: str, when: dict, clients=None, parts=None, now: datetime | None = None) -> dict:

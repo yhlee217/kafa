@@ -1422,16 +1422,19 @@ def pg_open_site(ctx, site: str) -> dict:
     """config/lookup/pg_sites.yaml 에 적힌 대행사 조회 화면만 기본 브라우저로 연다(조회는 사람이)."""
     from kafa.config_loader import load_pg_sites
     sites = ((load_pg_sites(ctx.config_dir) or {}).get("routes", {}).get("pg_page", {}).get("sites") or {})
-    one = sites.get(str(site or "")) or next((v for v in sites.values()            # 조회기 이름(toss · danal …)으로도 — 대행사 조회 표의 줄
-                                              if isinstance(v, dict) and str(v.get("driver") or "") == str(site or "")), {})
+    key = str(site or "").strip()
+    one = (sites.get(key) or next((v for v in sites.values()                          # 조회기 이름(toss · danal …)으로도
+                                   if isinstance(v, dict) and str(v.get("driver") or "") == key), {})) if key else {}
     url = str((one or {}).get("주소") or "")
     if not url.startswith("https://"):
         raise ActionError("열 수 없는 주소입니다.")
     if ctx.opener:
         ctx.opener(url)
     else:
-        import webbrowser
-        webbrowser.open(url)
+        from kafa.winapp import open_in_edge                  # 화면 안내대로 평소 Edge(없으면 기본 브라우저)
+        if not open_in_edge(url):
+            import webbrowser
+            webbrowser.open(url)
     return {"ok": True}
 
 

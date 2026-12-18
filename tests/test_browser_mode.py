@@ -186,3 +186,24 @@ def test_open_in_edge_uses_a_normal_tab():
     assert winapp.open_in_edge("https://www.wehago.com/#/main", popen=calls.append, find=lambda: "C:/Edge/msedge.exe")
     assert calls == [["C:/Edge/msedge.exe", "https://www.wehago.com/#/main"]]      # --app 없이 · 자동화 아님
     assert winapp.open_in_edge("https://x", popen=calls.append, find=lambda: None) is False
+
+
+def test_review_followups(tmp_path, monkeypatch, off):
+    """R0 검토 반영 — 업무 비서가 꺼짐에서 자동 받기 제안을 미리 거절 · '지금 하기'는 지금 할 수 없다는 문구 · 빈 대행사 이름은 열지 않음."""
+    from datetime import datetime
+
+    from kafa import assistant, schedule
+    from kafa.screen import assistant_actions as asst
+    ctx = _ctx(tmp_path)
+    with pytest.raises(schedule.ScheduleError, match="자동화 창"):
+        assistant._check("propose_add_run", {"kind": "collect", "repeat": "monthly", "day": 16, "time": "09:00"}, ctx)
+    monkeypatch.setenv("KAFA_AUTOMATION", "1")
+    run = schedule.add_run(a._paths(ctx).internal, kind="collect", when={"repeat": "monthly", "day": 16, "time": "09:00"},
+                           now=datetime(2026, 12, 1))
+    monkeypatch.delenv("KAFA_AUTOMATION")
+    with pytest.raises(a.ActionError, match="지금 할 수 없습니다"):
+        asst.run_now(ctx, run["id"])
+    ctx.opener = lambda url: pytest.fail("열면 안 됨")
+    for bad in ("", "   ", None):
+        with pytest.raises(a.ActionError, match="열 수 없는 주소"):
+            a.pg_open_site(ctx, bad)

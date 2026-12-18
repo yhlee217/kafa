@@ -1826,7 +1826,7 @@ function assistantPanel(a) {
           title: [r.last_run ? `마지막: ${r.last_run} ${r.last_result}` : "", r.next ? `다음: ${r.next}` : ""].filter(Boolean).join("\n") },
         el("span", { class: "d run", text: r.pending ? "기다림" : "예약" }),
         el("span", { class: "t", text: r.text }),
-        r.pending ? smallBtn("지금 하기", (e) => runNow(r, e.currentTarget), true) : null,
+        r.pending && !(r.kind === "collect" && autoOff()) ? smallBtn("지금 하기", (e) => runNow(r, e.currentTarget), true) : null,
         el("button", { class: "x", type: "button", "aria-label": `${r.text} 예약 지우기`, title: "예약 지우기", text: "✕", onclick: () => removeIt("run", r.id, r.text) })));
     }
     for (const x of a.items.slice(0, 12)) {
@@ -5408,14 +5408,15 @@ function pgBox(r) {
         [hit.merchant, hit.product].filter(Boolean).join(" · ") || "찾음"), hintLine(r));
   }
   const m = (p.manual || {})[r.key];
-  const manualBox = (site, ...extra) => box("",   // 프로그램이 칸을 채우지 못하는 곳 · 자동화 창 꺼짐 — 조회 화면으로 이어 주기만(사람이 직접)
-    el("span", { style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center" }, el("strong", { text: `결제대행사(${pgName(site)}) 건` }), ...extra,
+  const manualBox = (site, badge, why) => box("",   // 프로그램이 칸을 채우지 못하는 곳 · 자동화 창 꺼짐 — 조회 화면으로 이어 주기만(사람이 직접)
+    el("span", { style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center" }, el("strong", { text: `결제대행사(${pgName(site)}) 건` }), badge || null,
       el("button", { class: "btn btn-sec btn-sm", type: "button", text: "조회 화면 열기 ↗",
         onclick: async () => { try { await api("/api/pg-open-site", { site: m.site }); } catch (e) { banner("bad", e.message); } } })),
+    why ? el("span", { class: "note", text: why }) : null,             // 전에 프로그램이 조회했던 까닭(못 찾음 · 카드번호 필요 …)
     el("span", { class: "note", text: (m.approval ? "승인번호가 필요합니다. " : "") + (m.inputs.length ? "넣을 것: " + m.inputs.join(" / ") : "") }));
   if (g && m && p.automation === false) {
     const st = g.status && g.status !== "대기" ? el("span", { class: PGCLS[g.status] || "badge b-mute", text: g.status }) : null;
-    return manualBox(g.site, st);
+    return manualBox(g.site, st, g.note);
   }
   if (g) {
     const running = !!p.running;

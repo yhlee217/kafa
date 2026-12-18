@@ -311,7 +311,7 @@ def run_now(ctx, id_: str) -> dict:
         raise ActionError("그 예약을 찾지 못했습니다.")
     if run.get("kind") == "collect":
         try:
-            schedule._need_automation()                      # 자동화 창 꺼짐(기본) — 예약과 같은 문구
+            schedule._need_automation(schedule.COLLECT_OFF_NOW)   # 자동화 창 꺼짐(기본)
         except schedule.ScheduleError as e:
             raise ActionError(str(e)) from e
     at = None
