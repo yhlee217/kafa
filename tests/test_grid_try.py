@@ -307,7 +307,7 @@ def test_console_heads_shows_fields_and_shapes_only(page):
 
 def test_console_mark_and_same_find_steady_columns(page):
     logs = _console(page, card())
-    page.evaluate("""() => { const m = {}; Object.defineProperty(window, 'localStorage', {value: {
+    page.evaluate("""() => { const m = {}; Object.defineProperty(window, 'sessionStorage', {value: {
       getItem: (k) => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: (k) => { delete m[k]; }}}); window.__m = m; }""")
     page.evaluate("kafaMark()")
     assert "가상상사" not in page.evaluate("JSON.stringify(window.__m)")              # 지문만 남긴다
@@ -337,20 +337,63 @@ def test_console_try_picks_hooks_and_watch_shows_status_and_time(page):
     assert page.evaluate("window.called") == ["cell", "cell"] and page.evaluate("vals[0].VT") == "57"
 
 
+EXTRA = """() => { const cols = gv.getColumns();
+  gv.getColumns = () => cols.concat([{name: 'AC', fieldName: 'AC', header: {text: '차변계정'}}]);
+  vals[0].AC = null; vals[1].AC = '811'; vals[0].SEQ = 'K-1'; vals[1].SEQ = 'K-2';
+  const fs = dp.getFields(); dp.getFields = () => fs.concat([{fieldName: 'AC'}, {fieldName: 'SEQ'}]); }"""
+
+
 def test_console_try_another_column_and_after(page):
-    """B12 — 다른 칸(예: 차변계정) 시험: 넣을 값을 꼭 주고, 4자리 이하 번호만 찍는다. B11 — 그 뒤 위하고가 더 바꾼 칸."""
+    """B12 — 다른 칸 시험은 차변 계정 칸만(넣을 값을 꼭 주고, 4자리 이하 번호만 찍는다). 원래 빈칸이면 같은 길(event)로 빈칸을 넣어
+    위하고가 저장하게. B11 — 그 뒤 위하고가 더 바꾼 칸."""
     logs = _console(page, card())
-    page.evaluate("kafaTry('event', {col: '거래처'})")
-    assert page.evaluate("vals[0].VN") == "가상상사" and "넣을 값을 주세요" in "\n".join(logs)
-    page.evaluate("kafaTry('event', {col: '거래처', to: '830'})")
-    assert page.evaluate("vals[0].VN") == "830"
+    page.evaluate(EXTRA)
+    page.evaluate("""() => { window.edits = []; gv.onCellEdited = (g, i, dr, f) => { window.edits.push([f, vals[dr][f]]); }; }""")
+    for col in ("거래처", "합계", "일자"):                                         # 금액 · 거래처 칸은 막는다(실제로 저장되므로)
+        page.evaluate(f"kafaTry('event', {{col: '{col}', to: '830'}})")
+    page.evaluate("kafaTry('event', {col: '차변계정'})")
+    assert page.evaluate("[vals[0].VN, vals[0].AMT, vals[0].AC]") == ["가상상사", "550", None]
+    assert "칸은 시험하지 않습니다" in "\n".join(logs) and "넣을 값을 주세요" in "\n".join(logs)
+    page.evaluate("kafaTry('event', {col: '차변계정', to: '830'})")
+    assert page.evaluate("vals[0].AC") == "830"
     page.evaluate("vals[0].DT = '11-30'")                                           # 저장 응답 뒤 위하고가 다른 칸을 바꿈
     page.evaluate("kafaAfter()")
     page.evaluate("kafaUndo()")
     text = "\n".join(logs)
-    assert page.evaluate("vals[0].VN") == "가상상사"
-    assert "'거래처' 바꾸기 전: (글:4:한글) → 바꿔 볼 값: 830" in text and "더 바꾼 칸 1개: 일자(DT)" in text and "✓ 원래 값으로" in text
+    assert page.evaluate("vals[0].AC") is None
+    assert page.evaluate("window.edits") == [["AC", "830"], ["AC", None]]          # 빈칸도 event 길로 — 위하고가 저장하게
+    assert "'차변계정' 바꾸기 전: (빈) → 바꿔 볼 값: 830" in text and "더 바꾼 칸 1개: 일자(DT)" in text and "✓ 원래 값으로" in text
     _no_values(text)
+    assert "550" not in text
+
+
+def test_console_try_type_rules(page):
+    """유형 칸을 fieldName 으로 불러도 유형 칸 검사 · 고른 유형이 틀리거나 같으면 멈춤(다른 유형으로 저장하지 않음)."""
+    logs = _console(page, card())
+    for args in ("{to: '면세'}", "{to: '카과'}", "{col: 'VT', to: '999'}"):
+        page.evaluate(f"kafaTry('event', {args})")
+    text = "\n".join(logs)
+    assert page.evaluate("vals[0].VT") == "57"
+    assert "모르는 유형입니다" in text and "지금 값과 같아" in text
+    page.evaluate("kafaTry('event', {col: 'VT', to: '카면'})")
+    assert page.evaluate("vals[0].VT") == "58"
+
+
+def test_console_heads_and_same_see_data_only_fields_and_paths_are_masked(page):
+    logs = _console(page, card())
+    page.evaluate(EXTRA)
+    page.evaluate("() => { console.table = (t) => { window.__t = t; }; }")
+    page.evaluate("kafaHeads()")
+    t = {r["field"]: r for r in page.evaluate("window.__t")}
+    assert t["SEQ"]["머리글"] == "(칸 없음 — 자료만)" and t["SEQ"]["모양"] == "글:3 | 글:3"
+    page.route("http://kafa.test/**", lambda r: r.fulfill(status=200, body="{}", headers={"Access-Control-Allow-Origin": "*"}))
+    page.evaluate("kafaWatch()")
+    page.evaluate("""() => { for (const u of ['http://kafa.test/card/1234-5678-9012-3456/a', 'http://kafa.test/b/123-45-67890',
+      'http://kafa.test/dl/%ED%99%8D%EA%B8%B8.xlsx', 'data:text/plain;base64,SGVsbG8=']) fetch(u).catch(() => {}); }""")
+    page.wait_for_timeout(300)
+    text = "\n".join(logs)
+    assert "요청 GET /card/#/a" in text and "요청 GET /b/#" in text and "(인코딩 " in text and "data:(내용 생략)" in text
+    assert "5678" not in text and "67890" not in text and "%ED" not in text and "SGVsbG8" not in text
 
 
 def test_console_csp_and_spots_print_no_values(page):

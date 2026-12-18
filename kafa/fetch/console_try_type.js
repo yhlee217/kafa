@@ -10,11 +10,11 @@
 // 0단계 추가 확인(2026-12-18 — 설계 docs/proposals/위하고_반영_2단계_설계.md 8절, 값은 찍지 않고 이름 · 모양만):
 //   kafaCSP()           B1 · B2 · B4 — 보안 머리글(CSP 지시어 이름 · COOP) · 출처 · 표가 맨 위 프레임인지
 //   kafaHeads()         B7 · B13 · B14 — 칸마다 머리글 · fieldName · 고칠 수 있음 · 편집기 · 값 모양(첫 줄 3개), 줄 수 · 묶음 줄 · 표 기능 이름
-//   kafaMark() → (조회 · F5 · 다시 붙여 넣기) → kafaSame()   B7 — 다시 불러와도 안 바뀌는 칸(줄마다 고정 번호 후보 — 지문만 이 창에)
+//   kafaMark() → (조회 · F5 · 다시 붙여 넣기) → kafaSame()   B7 — 다시 불러와도 안 바뀌는 칸(줄마다 고정 번호 후보 — 지문만 이 탭에, 보면 지움)
 //   kafaTry('event', {hooks: ['onCellEdited']})   B9 — 부를 처리를 골라서(onCellEdited · onEditRowChanged)
 //   kafaWatch()         B10 · B15 — 요청 종류 · 경로 + 응답 코드 · 마지막 kafaTry 뒤 걸린 시간
 //   kafaAfter()         B11 — 마지막 kafaTry 뒤(저장 응답 뒤) 위하고가 그 줄에서 더 바꾼 칸 이름
-//   kafaTry('event', {col: '차변계정', to: '830'})   B12 — 다른 칸 시험(넣을 값을 꼭 줌, 4자리 이하 번호만 찍음) → kafaUndo()
+//   kafaTry('event', {col: '차변계정', to: '830'})   B12 — 차변 계정 칸만(넣을 값을 꼭 줌, 4자리 이하 번호만 찍음) → kafaUndo()
 //   kafaSpots()         B8 — 사업자번호 모양 글자가 있는 화면 자리(태그 · 클래스만)
 (() => {
   const COL = '유형';                                                   // 화면의 유형 칸 머리글(다르면 여기를 바꾼다)
@@ -52,6 +52,15 @@
   const label = (c) => { const h = c && c.header; return h && typeof h === 'object' ? (h.text || '') : (h || ''); };
   const colsOf = (g) => { const flat = []; const walkc = (cs) => { for (const c of cs || []) { if (c && c.columns) walkc(c.columns); else if (c) flat.push(c); } };
     walkc(g.getColumns()); return flat; };
+  // 자료의 모든 칸 이름 — 표 칸 + 칸 없이 자료에만 있는 것(줄 고정 번호가 흔히 여기에)
+  const fieldsOf = (g, dp, flat) => { let fs = [];
+    try { fs = (dp.getFields ? dp.getFields() : []).map((f) => f.fieldName || f.orgFieldName || f).filter((f) => typeof f === 'string'); } catch (e) {}
+    return [...new Set(fs.concat((flat || colsOf(g)).map((x) => x.fieldName || x.name).filter(Boolean)))]; };
+  const editOpts = (g) => { try { return (g.getEditOptions ? g.getEditOptions() : g.editOptions) || {}; } catch (e) { return {}; } };
+  const canEdit = (eo, c, ed) => !(eo.editable === false || eo.readOnly === true || c.editable === false || c.readOnly === true || (ed && ed.readOnly === true));
+  // 다른 칸 시험(B12)은 차변 계정 칸만 — 금액 · 대변 · 거래처 · 번호 칸은 시험하지 않는다(실제로 저장되므로)
+  const OTHER_DENY = /합계|공급가|세액|봉사료|비과세|대변|거래처|카드|사업자|승인|금액|일자|유형/;
+  const OTHER_OK = /차변|계정/;
 
   // 지금 쓰는 표(그림 표 — 줄을 한 번 누른 표). 이 창과 같은 출처의 프레임까지 본다
   function findGrid() {
@@ -92,21 +101,17 @@
     const values = arr(c.values).length ? arr(c.values) : arr(ed.values);
     const labels = arr(c.labels).length ? arr(c.labels) : arr(ed.labels);
     const opts = labels.length ? labels : values;
-    let eo = {};
-    try { eo = (g.getEditOptions ? g.getEditOptions() : g.editOptions) || {}; } catch (e) {}
-    const editable = !(eo.editable === false || eo.readOnly === true || c.editable === false || c.readOnly === true || ed.readOnly === true);
+    const editable = canEdit(editOpts(g), c, ed);
     const raw = () => { const v = dp.getValue(dr, field); return v == null ? '' : String(v); };
     // 유형 칸인지 — 고를 수 있는 값 목록이 있으면 그것이 모두 유형 낱말일 때. 목록이 없는 칸(번호를 치거나 코드도움 창으로 고르는 칸)은
     // 칸 이름이 COL 이고 지금 값이 유형 낱말(또는 그 번호)일 때(2026-12-17 실화면: 위하고 신용카드 유형 칸은 목록이 없었다)
-    const isType = norm(COLN) === norm(COL);
+    const isType = [label(c), c.fieldName, c.name].some((v) => norm(v) === norm(COL));   // 찾은 칸으로(fieldName 으로 불러도 유형 칸이면 유형 칸)
     const typeCol = isType && (opts.length > 0 ? opts.every((o) => !String(o).trim() || word(o)) : !!word(raw()));
     const isNull = () => dp.getValue(dr, field) == null;
     const shown = (r) => { const k = values.indexOf(r); return k >= 0 && labels[k] ? labels[k] : r; };
     // 그 줄의 다른 칸 지문(값 대신) — 되돌릴 때 같은 줄인지 · 바꾼 뒤 어떤 칸이 함께 바뀌었는지(칸 이름만)
-    const prints = () => { const o = {}; let fs = [];
-      try { fs = (dp.getFields ? dp.getFields() : []).map((f) => f.fieldName || f.orgFieldName || f); } catch (e) {}
-      if (!fs.length) fs = flat.map((x) => x.fieldName).filter(Boolean);
-      for (const f of fs) if (f !== field) { try { o[f] = fp(dp.getValue(dr, f)); } catch (e) {} }
+    const prints = () => { const o = {};
+      for (const f of fieldsOf(g, dp, flat)) if (f !== field) { try { o[f] = fp(dp.getValue(dr, f)); } catch (e) {} }
       return o; };
     const print = () => JSON.stringify(prints());
     const state = () => { try { return dp.getRowState ? String(dp.getRowState(dr)) : '?'; } catch (e) { return '?'; } };
@@ -148,7 +153,6 @@
       const called = [];
       const ARGS = {onEditRowChanged: [x.g, x.i, x.dr, x.field, old, toNull ? null : text], onCellEdited: [x.g, x.i, x.dr, x.field]};
       const call = (o, k, args) => { if (typeof o[k] === 'function') { o[k](...args); called.push(k); } };
-      window.__kafaT0 = (window.performance || Date).now();             // kafaWatch 가 응답까지 걸린 시간을 잰다(B15)
       for (const k of x.hooksSel || ['onEditRowChanged', 'onCellEdited']) call(x.g, k, ARGS[k]);
       x.lastCalled = called;
       return 'event';
@@ -190,12 +194,14 @@
       if (!Array.isArray(opts.hooks) || !opts.hooks.length || bad.length) { say(`✗ hooks 는 ${HOOK_OK.join(' · ')} 중에서 골라 배열로 — 예: {hooks: ['onCellEdited']}`); return; }
       if (how !== 'event') { say("✗ hooks 는 kafaTry('event', {hooks: [...]}) 에서만 씁니다"); return; }
     }
-    const other = !!opts.col && norm(opts.col) !== norm(COL);              // 유형 말고 다른 칸 시험(B12 — 차변계정 등)
     const x = locate(opts.col);
     if (x.error) { say('✗', x.error, x.heads ? '— 이 표의 칸: ' + x.heads.join(' · ') : ''); return; }
+    const other = !x.isType;                                              // 찾은 칸으로 정한다 — 유형 말고 다른 칸 시험(B12)
+    if (other && (OTHER_DENY.test(x.col) || !OTHER_OK.test(x.col))) {
+      say(`✗ '${x.col}' 칸은 시험하지 않습니다 — 다른 칸 시험은 차변 계정 칸만(실제로 저장되므로 금액 · 대변 · 거래처 칸은 막음)`); return; }
     if (!other && !x.typeCol) { say(`✗ '${x.col}' 칸은 유형 칸으로 보이지 않아 바꾸지 않았습니다`); return; }
     if (!x.editable) { say('✗ 그 칸은 고칠 수 없는 칸(읽기 전용)이라 바꾸지 않았습니다'); return; }
-    const before = x.raw(), beforeNull = x.isNull(), bw = other ? safe(before) : word(x.shown(before));
+    const before = x.raw(), beforeNull = x.isNull(), bw = other ? (beforeNull ? '(빈)' : safe(before)) : word(x.shown(before));
     let to = '', toRaw = '', tries;
     if (other) {
       to = String(opts.to == null ? '' : opts.to).trim();
@@ -205,14 +211,20 @@
       tries = how === 'api' || how === 'grid' || how === 'event' ? [[toRaw, how]] : [[toRaw, 'edit']];
     } else {
       const optWords = x.noList ? Object.keys(CODE) : x.opts.map(word);
-      to = opts.to && word(opts.to) && word(opts.to) !== bw ? word(opts.to)
-        : SWAP[bw] && optWords.includes(SWAP[bw]) ? SWAP[bw] : optWords.find((o) => o && o !== bw) || '';
-      if (!to || (!x.noList && !optWords.includes(to))) { say('✗ 바꿔 볼 유형을 정하지 못했습니다'); return; }
+      if (opts.to != null) {                                              // 고른 유형 그대로 — 아니면 멈춤(다른 유형으로 저장하지 않게)
+        to = word(opts.to);
+        if (!to) { say(`✗ 모르는 유형입니다 — ${Object.keys(CODE).join(' · ')} 중에서`); return; }
+        if (to === bw) { say('✗ 지금 값과 같아 바꾸지 않았습니다'); return; }
+      } else {
+        to = SWAP[bw] && optWords.includes(SWAP[bw]) ? SWAP[bw] : optWords.find((o) => o && o !== bw) || '';
+      }
+      if (!to || (!x.noList && !optWords.includes(to))) { say('✗ 바꿔 볼 유형을 정하지 못했습니다(이 칸 목록에 없음)'); return; }
       // 넣을 저장 값 — 목록이 있으면 그 값, 없으면 지금 저장 값 모양대로(번호면 번호, 글자면 글자)
       toRaw = x.values.length ? x.values[optWords.indexOf(to)] : (/^\d+$/.test(before) ? CODE[to] : to);
       tries = how === 'api' || how === 'grid' || how === 'event' ? [[toRaw, how]] : [...new Set([CODE[to], toRaw, to])].filter(Boolean).map((t) => [t, 'edit']);
     }
     x.hooksSel = opts.hooks || null;
+    window.__kafaT0 = (window.performance || Date).now();               // kafaWatch 가 응답까지 걸린 시간을 잰다(B15 — 모든 길)
     const before0 = x.prints();
     let used = '', err = '';
     for (const [text, h] of tries) {
@@ -221,7 +233,7 @@
     }
     const after = x.raw();
     const ok = after === toRaw;
-    const showV = (v) => other ? safe(v) : show(x, v);
+    const showV = (v) => other ? (x.isNull() ? '(빈)' : safe(v)) : show(x, v);
     // 되돌리기용(이 창에만) — 바꾼 *뒤* 그 줄 모습을 남긴다(위하고 연동으로 다른 칸이 같이 바뀌어도 되돌릴 수 있게 — 2026-12-17 실화면)
     if (after !== before || x.isNull() !== beforeNull) {
       window.__kafaTry = {before, beforeNull, rowPrint: x.print(), prints: x.prints(), after, field: x.field, col: x.colArg, row: ROW,
@@ -254,17 +266,20 @@
     const keys = Object.keys(was);
     const diff = keys.filter((k) => now[k] !== was[k]);
     if (x.field !== t.field || !keys.length || diff.length > Math.max(2, Math.floor(keys.length * 0.1))) {
-      say(`✗ 그 줄이 바꾼 뒤 모습과 많이 다릅니다(다른 칸 ${diff.length}/${keys.length} — 다시 조회 · 정렬로 다른 거래일 수 있음) — 되돌리지 않았습니다. 손으로 원래 값(${(t.col ? safe(t.before) : word(x.shown(t.before))) || '원래 값'})으로 고쳐 주세요`);
+      say(`✗ 그 줄이 바꾼 뒤 모습과 많이 다릅니다(다른 칸 ${diff.length}/${keys.length} — 다시 조회 · 정렬로 다른 거래일 수 있음) — 되돌리지 않았습니다. 손으로 원래 값(${(t.beforeNull ? '빈칸' : t.col ? safe(t.before) : word(x.shown(t.before))) || '원래 값'})으로 고쳐 주세요`);
       return;
     }
     if (diff.length) say(`(바꾼 뒤 위하고가 고친 칸 ${diff.length}개 — ${diff.map((k) => x.headOf[k] || k).join(' · ')} — 같은 줄로 봅니다)`);
     if (x.raw() !== t.after) { say('✗ 그 칸 값이 시험 뒤에 또 바뀌어 되돌리지 않았습니다'); return; }
     x.hooksSel = t.hooks || null;                                       // 바꾼 길과 같은 처리를 불러 원래 값도 위하고가 저장하게
-    const showV = (v) => t.col ? safe(v) : show(x, v);
+    const showV = (v) => t.col ? (x.isNull() ? '(빈)' : safe(v)) : show(x, v);
     let err = '';
+    if (t.beforeNull && !['api', 'grid', 'event'].includes(t.how)) {
+      say('✗ 원래 빈칸(null)은 편집 칸 길로 되돌릴 수 없습니다 — 위하고 화면에서 손으로 비우고, 새로 고쳐 빈칸인지 확인하세요'); return; }
+    window.__kafaT0 = (window.performance || Date).now();
     try {
-      if (t.how === 'api' || t.beforeNull) put(x, t.before, 'api', t.beforeNull);
-      else if (t.how === 'grid' || t.how === 'event') put(x, t.before, t.how, false);
+      if (t.how === 'api') put(x, t.before, 'api', t.beforeNull);
+      else if (t.how === 'grid' || t.how === 'event') put(x, t.before, t.how, t.beforeNull);   // 같은 길로 — 빈칸도 위하고가 저장하게
       else {
         // 편집 칸에는 원래 값의 번호 먼저, 안 되면 원래 저장 값 그대로(목록 없는 칸은 번호를 받는 경우가 많다)
         for (const text of [...new Set([t.col ? null : CODE[word(x.shown(t.before))], t.before])].filter((v) => v != null)) {
@@ -286,10 +301,14 @@
     if (on === false) { say('요청 지켜보기를 멈췄습니다(새로 고치면 완전히 꺼짐)'); window.__kafaWatchOff = true; return; }
     window.__kafaReq = window.__kafaReq || [];
     window.__kafaWatchOff = false;
+    // 경로만 — 번호(5자리 이상 · 하이픈 · 점으로 이은 번호)는 #, 인코딩된 글자(한글 이름 등)는 길이만, http(s) 아닌 주소는 종류만
     const pathOf = (u) => {
-      let path = '';
-      try { path = new URL(String(u), location.href).pathname; } catch (e) { path = String(u).split('?')[0]; }
-      return path.replace(/\d{5,}/g, '#');
+      let url = null;
+      try { url = new URL(String(u), location.href); } catch (e) {}
+      if (url && !/^https?:$/.test(url.protocol)) return url.protocol + '(내용 생략)';
+      const path = url ? url.pathname : String(u).split(/[?#]/)[0];
+      return path.split('/').map((seg) => /%[0-9a-f]{2}/i.test(seg) ? `(인코딩 ${seg.length}자)`
+        : seg.replace(/\d+(?:[-.]\d+)+/g, (m) => (m.replace(/\D/g, '').length >= 5 ? '#' : m)).replace(/\d{5,}/g, '#')).join('/');
     };
     const note = (m, u) => {
       if (window.__kafaWatchOff) return '';
@@ -302,7 +321,7 @@
     const done = (m, path, status) => {
       if (window.__kafaWatchOff || !path) return;
       const t0 = window.__kafaT0, now = (window.performance || Date).now();
-      const sec = t0 != null ? ` · kafaTry 뒤 ${((now - t0) / 1000).toFixed(2)}초` : '';
+      const sec = t0 != null && now - t0 < 10000 ? ` · kafaTry 뒤 ${((now - t0) / 1000).toFixed(2)}초` : '';   // 10초 넘은 건 시험과 무관
       (window.__kafaRes = window.__kafaRes || []).push([m, path, status]);
       say(`응답 ${status} ← ${String(m || 'GET').toUpperCase()} ${path}${sec}`);
     };
@@ -322,8 +341,8 @@
       try {
         const op = w.XMLHttpRequest.prototype.open;
         w.XMLHttpRequest.prototype.open = function (m, u) {
-          const path = note(m, u);
-          try { this.addEventListener('loadend', () => done(m, path, this.status || '실패(연결)')); } catch (e) {}
+          this.__kafaM = m; this.__kafaP = note(m, u);                  // 같은 요청 객체를 다시 써도 응답은 한 번만 찍게
+          if (!this.__kafaL) { this.__kafaL = 1; try { this.addEventListener('loadend', () => done(this.__kafaM, this.__kafaP, this.status || '실패(연결)')); } catch (e) {} }
           return op.apply(this, arguments);
         };
       } catch (e) {}
@@ -339,7 +358,8 @@
     const meta = document.querySelector('meta[http-equiv="Content-Security-Policy" i]');
     if (meta) say('화면 안 CSP(meta) 있음 — 지시어: ' + String(meta.content || '').split(';').map((x) => x.trim().split(' ')[0]).filter(Boolean).join(' · '));
     try {
-      const r = await fetch(location.href.split('#')[0], {method: 'HEAD', credentials: 'same-origin'});
+      const r = await fetch(location.origin + location.pathname, {method: 'HEAD', credentials: 'same-origin'});
+      if (!r.ok || r.redirected) say(`머리글 응답 ${r.status}${r.redirected ? ' (옮겨짐)' : ''} — 아래 머리글은 믿을 수 없습니다. F12 › 네트워크 탭의 첫 문서 응답 머리글을 보세요`);
       const c = r.headers.get('content-security-policy') || '';
       say('CSP 지시어: ' + (c ? c.split(';').map((x) => x.trim().split(' ')[0]).filter(Boolean).join(' · ') : '(없음)')
           + ` · script-src 'unsafe-inline' ${/script-src[^;]*'unsafe-inline'/.test(c) ? '있음' : '없음'} · connect-src ${/connect-src/.test(c) ? '있음' : '없음'}`
@@ -365,15 +385,19 @@
     let flat = [];
     try { flat = colsOf(g); } catch (e) { say('✗ 표의 칸을 읽지 못했습니다'); return; }
     const rs = rows3(g, dp);
-    let eo = {};
-    try { eo = (g.getEditOptions ? g.getEditOptions() : g.editOptions) || {}; } catch (e) {}
+    const eo = editOpts(g);
     const table = flat.map((c) => {
       const f = c.fieldName || c.name, ed = c.editor && typeof c.editor === 'object' ? c.editor : {};
       return {머리글: label(c) || '', field: f || '', 보임: c.visible !== false ? '예' : '아니오',
-              고칠수있음: eo.editable === false || c.editable === false || c.readOnly === true || ed.readOnly === true ? '아니오' : '예',
+              고칠수있음: canEdit(eo, c, ed) ? '예' : '아니오',
               편집기: typeof c.editor === 'string' ? c.editor : String(ed.type || ed.editorType || ''),
               모양: rs.map((r) => { try { return shape(dp.getValue(r, f)); } catch (e) { return '?'; } }).join(' | ')};
     });
+    const inCols = new Set(flat.map((c) => c.fieldName || c.name));
+    for (const f of fieldsOf(g, dp, flat).filter((k) => !inCols.has(k))) {   // 칸 없이 자료에만 있는 것(줄 고정 번호 후보)
+      table.push({머리글: '(칸 없음 — 자료만)', field: f, 보임: '-', 고칠수있음: '-', 편집기: '',
+                  모양: rs.map((r) => { try { return shape(dp.getValue(r, f)); } catch (e) { return '?'; } }).join(' | ')});
+    }
     console.table(table);
     const n = g.getItemCount ? g.getItemCount() : '?', data = dp.getRowCount ? dp.getRowCount() : '?';
     let group = 0;
@@ -382,7 +406,7 @@
     const fns = ['getColumns', 'getDataSource', 'getItemCount', 'getDataRow', 'getItemIndex', 'setValue', 'getCheckedRows', 'getCheckedItems', 'setCheckBar', 'checkAll']
       .map((k) => `${k} ${typeof g[k] === 'function' ? '있음' : '없음'}`);
     say('표 기능: ' + fns.join(' · '));
-    say(`칸 ${flat.length}개를 표로 찍었습니다(머리글 · fieldName · 모양만 — 값은 없음). 이 표를 복사해 보내 주세요.`);
+    say(`칸 ${flat.length}개 · 자료만 있는 것 ${table.length - flat.length}개를 표로 찍었습니다(머리글 · fieldName · 모양만 — 값은 없음). 이 표를 복사해 보내 주세요.`);
   };
 
   window.kafaMark = () => {                                              // B7 — 다시 불러와도 안 바뀌는 칸 찾기(1/2)
@@ -390,15 +414,17 @@
     if (!hit) { say('✗ 그림 표를 찾지 못했습니다'); return; }
     const {g} = hit, dp = g.getDataSource(), rs = rows3(g, dp);
     const f = {};
-    for (const c of colsOf(g)) { const k = c.fieldName || c.name; if (k) f[k] = rs.map((r) => { try { return fp(dp.getValue(r, k)); } catch (e) { return 0; } }); }
-    try { localStorage.setItem('kafa_mark', JSON.stringify({n: rs.length, f})); } catch (e) { say('✗ 표시를 남기지 못했습니다'); return; }
-    say(`첫 거래 줄 ${rs.length}개의 칸 지문(값 아님)을 이 창에 남겼습니다. 위하고 [조회]를 다시 누르거나 F5 로 새로 고친 뒤, 표의 줄을 누르고 스크립트를 다시 붙여 넣고 kafaSame() 을 치세요.`);
+    for (const k of fieldsOf(g, dp)) f[k] = rs.map((r) => { try { return fp(dp.getValue(r, k)); } catch (e) { return 0; } });
+    // 이 탭에만(sessionStorage — 탭을 닫으면 지워진다) · kafaSame 이 보자마자 지운다
+    try { sessionStorage.setItem('kafa_mark', JSON.stringify({n: rs.length, f})); } catch (e) { say('✗ 표시를 남기지 못했습니다'); return; }
+    say(`첫 거래 줄 ${rs.length}개의 칸 지문(값 아님)을 이 탭에 남겼습니다. 위하고 [조회]를 다시 누르거나 F5 로 새로 고친 뒤, 표의 줄을 누르고 스크립트를 다시 붙여 넣고 kafaSame() 을 치세요.`);
   };
 
   window.kafaSame = () => {                                              // B7 (2/2)
     let m = null;
-    try { m = JSON.parse(localStorage.getItem('kafa_mark') || 'null'); } catch (e) {}
-    if (!m) { say('✗ 먼저 kafaMark() 를 하세요'); return; }
+    try { m = JSON.parse(sessionStorage.getItem('kafa_mark') || 'null'); } catch (e) {}
+    try { sessionStorage.removeItem('kafa_mark'); } catch (e) {}             // 보자마자 지운다(표를 못 찾아도)
+    if (!m) { say('✗ 먼저 kafaMark() 를 하세요(같은 탭에서)'); return; }
     const hit = findGrid();
     if (!hit) { say('✗ 그림 표를 찾지 못했습니다'); return; }
     const {g} = hit, dp = g.getDataSource(), rs = rows3(g, dp);
@@ -407,7 +433,6 @@
       const now = rs.map((r) => { try { return fp(dp.getValue(r, k)); } catch (e) { return 0; } });
       (now.length === was.length && now.every((h, i) => h === was[i]) ? same : moved).push(k);
     }
-    try { localStorage.removeItem('kafa_mark'); } catch (e) {}
     say(`다시 불러온 뒤 그대로인 칸 ${same.length}개: ${same.join(' · ') || '없음'}`);
     say(`바뀐 칸 ${moved.length}개: ${moved.join(' · ') || '없음'} — 줄 순서가 바뀌었으면 거의 모든 칸이 바뀐 것으로 나옵니다`);
   };
