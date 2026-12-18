@@ -109,3 +109,34 @@ def brand_app_window(*, wait: float = 20.0, title: str = TITLE, finder=None, set
     t = threading.Thread(target=work, daemon=True)
     t.start()
     return t
+
+
+def edge_path():
+    """이 PC 의 msedge.exe(없으면 None) — kafa 창(app.py)과 같은 곳에서 찾는다."""
+    import os
+    from pathlib import Path
+    env = os.environ
+    for root in (env.get("ProgramFiles(x86)"), env.get("ProgramFiles"), env.get("LOCALAPPDATA")):
+        if root:
+            exe = Path(root) / r"Microsoft\Edge\Application\msedge.exe"
+            if exe.exists():
+                return exe
+    return None
+
+
+def open_in_edge(url: str, *, popen=None, find=None) -> bool:
+    """위하고 같은 바깥 화면을 **평소 Edge 의 보통 탭**으로 연다(--app 아님 · 자동화 아님 · 기본 프로필). 기본 브라우저가 크롬이어도
+    kafa 창(Edge)과 같은 프로필에 즐겨찾기 단추 · 도우미 · 사이트 허용이 남게(설계 docs/proposals/위하고_반영_2단계_설계.md 2-4 C).
+    Windows 가 아니거나 Edge 가 없으면 False(부르는 쪽이 기본 브라우저로)."""
+    if not sys.platform.startswith("win") and popen is None:
+        return False
+    exe = (find or edge_path)()
+    if not exe:
+        return False
+    import subprocess
+    try:
+        (popen or subprocess.Popen)([str(exe), url])
+    except OSError:
+        return False
+    return True
+

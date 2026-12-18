@@ -309,6 +309,11 @@ def run_now(ctx, id_: str) -> dict:
     run = next((r for r in schedule.load(_internal(ctx))["runs"] if r.get("id") == id_), None)
     if run is None:
         raise ActionError("그 예약을 찾지 못했습니다.")
+    if run.get("kind") == "collect":
+        try:
+            schedule._need_automation(schedule.COLLECT_OFF_NOW)   # 자동화 창 꺼짐(기본)
+        except schedule.ScheduleError as e:
+            raise ActionError(str(e)) from e
     at = None
     if run.get("pending"):
         try:

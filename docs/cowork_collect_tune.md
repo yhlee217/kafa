@@ -1,5 +1,8 @@
 # 위하고 기초정보 받기 맞추기 — Claude Code 에 붙여넣을 프롬프트
 
+> **자동화 창은 기본 끔(2026-12-18 — kafa/browser_mode.py).** 이 프롬프트의 `python -m kafa.collect …` 는 자동화 창을 열므로
+> 명령 창에서 `set KAFA_AUTOMATION=1`(PowerShell `$env:KAFA_AUTOMATION=1`)을 먼저 하거나 관리 › 설정 › 자동화 창을 켠다. 평소 운영은 엑셀 직접 넣기.
+
 위하고에 로그인할 수 있는 PC(kafa 가 설치된 곳)에서 Claude Code 를 kafa 레포 폴더에서 열고, 아래 `---` 사이를 그대로 붙여넣는다.
 대괄호만 바꾼다. **수임처 이름은 적지 않는다** — `python -m kafa.collect list` 의 번호로만 부른다.
 

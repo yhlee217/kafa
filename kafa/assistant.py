@@ -343,6 +343,8 @@ def _check(tool: str, a: dict, ctx) -> None:
     elif tool == "propose_add_run":
         if a.get("kind") not in schedule.KINDS:
             raise schedule.ScheduleError("kind 는 prepare · collect")
+        if a.get("kind") == "collect":
+            schedule._need_automation()          # 자동화 창 꺼짐(기본)이면 제안 카드가 뜨기 전에 AI 에게 까닭을 돌려준다
         w = schedule._when(_when_of(a))
         if w["repeat"] == "once" and schedule._at(w["date"], w["time"]) <= datetime.now():
             raise schedule.ScheduleError("이미 지난 때입니다")
