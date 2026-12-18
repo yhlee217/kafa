@@ -30,6 +30,8 @@ def browser_page(*, profile_dir=None, attach_port: int | None = None,
     sandbox: 브라우저 보안 격리(샌드박스)를 켠다 — Playwright 는 기본으로 --no-sandbox 를 붙인다(Edge 에 '지원되지 않는 명령줄
     플래그' 경고). 켤 수 없는 환경(리눅스 root 등)이면 끈 채로 다시 연다.
     """
+    from kafa.browser_mode import require
+    require("위하고 창")                       # 자동화 창은 기본 끔(2026-12-17 사용자) — 꺼져 있으면 열지 않는다
     from playwright.sync_api import sync_playwright
 
     dl = str(downloads_dir) if downloads_dir else None

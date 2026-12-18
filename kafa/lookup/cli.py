@@ -37,6 +37,16 @@ def _expand(paths: list[str]) -> list[Path]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """자동화 창이 꺼져 있으면(기본 — kafa/browser_mode.py) 까닭 한 줄로 끝낸다."""
+    from kafa.browser_mode import AutomationOff
+    try:
+        return _main(argv)
+    except AutomationOff as e:
+        print(f"✗ {e}")
+        return 2
+
+
+def _main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="kafa-lookup", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
 

@@ -733,6 +733,16 @@ def _why(e: Exception) -> str:
 # ── 명령줄(다듬을 때 — Claude Code 가 터미널에서 돌려 본다: docs/cowork_collect_tune.md) ──
 
 def main(argv=None) -> int:
+    """자동화 창이 꺼져 있으면(기본 — kafa/browser_mode.py) 까닭 한 줄로 끝낸다."""
+    from kafa.browser_mode import AutomationOff
+    try:
+        return _main(argv)
+    except AutomationOff as e:
+        print(f"✗ {e}")
+        return 2
+
+
+def _main(argv=None) -> int:
     """python -m kafa.collect record --client 이름 | run --client 이름 [...] | show   (--base kafa 폴더)
     로그인은 뜬 창에서 사람이. 화면에 찍는 것은 단계 · 상태 · 건수뿐(수임처는 순번으로)."""
     import argparse

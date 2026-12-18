@@ -488,6 +488,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/pg-one": lambda: a.pg_one_state(ctx),
             "/api/cards": lambda: a.cards_of(ctx, q.get("client", "")),
             "/api/collect": lambda: a.collect_state(ctx),
+            "/api/browser-mode": lambda: a.browser_mode(ctx),
             "/api/assistant": lambda: asst.state(ctx)}
 
 
@@ -580,6 +581,7 @@ def _post_routes(ctx: Ctx, body: dict):
                                                            force=bool(body.get("force"))),
              "/api/collect-record": lambda: a.collect_record(ctx, body.get("client", ""), force=bool(body.get("force"))),
              "/api/wehago-open": lambda: a.wehago_open(ctx, force=bool(body.get("force"))),
+             "/api/browser-mode": lambda: a.browser_mode_set(ctx, bool(body.get("on"))),
              "/api/collect-stop": lambda: a.collect_stop(ctx),
              "/api/card-add": lambda: a.card_add(ctx, body.get("client", ""), body.get("number", ""),
                                                  body.get("label", "")),
