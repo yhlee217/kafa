@@ -216,6 +216,7 @@ def overview(ctx) -> dict:
         "uploads": len(list_uploads(ctx)),
         "claude_auto": claude_auto_ready(ctx),
         "office": _office_name(),                       # 관리 › 설정의 사무실 이름(수임처에 보내는 글의 보내는 사람)
+        "automation": _automation(),                    # 자동화 창(기본 끔) — 끄면 '위하고에서 자동 받기' 단추를 숨긴다
     }
 
 
@@ -1371,8 +1372,6 @@ def _memo_to_row(ctx, file: str, row: int, line: str, replace: str = "") -> None
 
 def pg_state(ctx) -> dict:
     """대행사 조회 화면 — 이번 전표 검토의 결제대행사 건(금액 큰 순)과 조회 결과."""
-    import importlib.util
-
     from kafa.lookup.pg_auto import target_dicts
     targets, st = _pg_targets(ctx)
     counts = _card_counts()
@@ -1385,7 +1384,7 @@ def pg_state(ctx) -> dict:
             "manual": pg_manual_counts(ctx, st["rows"]),
             "missing_cards": sorted({t.client for t in targets if not counts.get(t.client)}),
             "running": bool(job and job.running), "message": _pg_message(ctx, "sheet"),
-            "labels": pg_labels(ctx), "ready": importlib.util.find_spec("playwright") is not None}
+            "labels": pg_labels(ctx), "ready": _browser_ready(), "automation": _automation()}
 
 
 def _manual_site(site: dict) -> dict:
@@ -1488,8 +1487,6 @@ def pg_results(ctx) -> dict:
     asks     카드번호로 조회할 수 없는 간편결제 건(네이버페이 …)의 행 키 — 수임처에 확인 요청으로
     todo     '대행사 조회 시작'이 조회할 건수(대행사 조회 › 이번 달 전표와 같은 기준: 3만원 이상 · 아직 못 찾은 것)
     """
-    import importlib.util
-
     from kafa.lookup.pg_auto import FOUND, target_dicts, targets_from_sheet
     from kafa.lookup.stage2 import APP_ORDER, PG_PAGE, route_for
     every, st = _pg_targets(ctx, every=True)
@@ -1523,11 +1520,12 @@ def pg_results(ctx) -> dict:
             "todo": len(todo),
             "todo_missing_cards": sorted({t.client for t in todo if not counts.get(t.client)}),
             "running": bool(job and job.running), "kind": ctx.pg_kind if job else "",
-            "message": _pg_message(ctx, "sheet"), "ready": importlib.util.find_spec("playwright") is not None}
+            "message": _pg_message(ctx, "sheet"), "ready": _browser_ready(), "automation": _automation()}
 
 
 def pg_start(ctx, keys: list | None = None) -> dict:
     from kafa.lookup.pg_auto import DRIVERS, FOUND, BrowserSession, LookupJob, memo_line
+    _need_automation()
     if ctx.pg_job and ctx.pg_job.running:
         raise ActionError("이미 조회하고 있습니다.")
     targets, st = _pg_targets(ctx, every=bool(keys))    # 골라서 조회하는 건은 금액이 작아도 한다
@@ -1722,13 +1720,11 @@ def _pg_file(ctx):
 
 
 def pg_file_state(ctx) -> dict:
-    import importlib.util
-
     from kafa.lookup.pg_auto import load_results, target_dicts
     from kafa.lookup.pg_file import result_path
     job, f = ctx.pg_job, _pg_file(ctx)
     base = {"running": bool(job and job.running), "message": _pg_message(ctx, "file"),
-            "labels": pg_labels(ctx), "ready": importlib.util.find_spec("playwright") is not None}
+            "labels": pg_labels(ctx), "ready": _browser_ready(), "automation": _automation()}
     if not f:
         return {"file": None, "targets": [], **base}
     rows = target_dicts(f["targets"], load_results(_paths(ctx).base), job, _card_counts())
@@ -1754,6 +1750,7 @@ def pg_file_start(ctx, client: str = "", number: str = "") -> dict:
         load_results,
     )
     from kafa.lookup.pg_file import write_results
+    _need_automation()
     f = _pg_file(ctx)
     if not f:
         raise ActionError("먼저 파일을 넣어 주세요.")
@@ -1847,6 +1844,7 @@ def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index
         _norm_date,
     )
     from kafa.lookup.stage2 import PG_PAGE, route_for
+    _need_automation()
     if ctx.pg_job and ctx.pg_job.running:
         raise ActionError("이미 조회하고 있습니다.")
     route, info = route_for(str(site or ""), config_dir=ctx.config_dir)
@@ -1890,12 +1888,11 @@ def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index
 
 
 def pg_one_state(ctx) -> dict:
-    import importlib.util
     job, key = ctx.pg_job, getattr(ctx, "pg_one_key", "")
-    ready = importlib.util.find_spec("playwright") is not None
+    ready, auto = _browser_ready(), _automation()
     if not key or not job or key not in job.state:
-        return {"key": "", "running": bool(job and job.running), "ready": ready}
-    return {"key": key, "running": job.running, "message": _pg_message(ctx, "one"), "ready": ready,
+        return {"key": "", "running": bool(job and job.running), "ready": ready, "automation": auto}
+    return {"key": key, "running": job.running, "message": _pg_message(ctx, "one"), "ready": ready, "automation": auto,
             **job.snapshot()[key]}
 
 
@@ -4002,13 +3999,41 @@ def _collect_targets(ctx, names=None) -> list[dict]:
     return out
 
 
-def collect_state(ctx) -> dict:
-    import importlib.util
+def _automation() -> bool:
+    from kafa.browser_mode import automation_on
+    return automation_on()
 
+
+def _browser_ready() -> bool:
+    """자동화 창 일(위하고 자동 받기 · 대행사 조회)을 누를 수 있는지 — 도구가 깔렸고 자동화 창을 켜 두었을 때만(기본 끔)."""
+    import importlib.util
+    return importlib.util.find_spec("playwright") is not None and _automation()
+
+
+def _need_automation() -> None:
+    """자동화 창을 여는 일 앞에서 — 꺼져 있으면(기본) 열지 않고 까닭을 화면에."""
+    if not _automation():
+        from kafa.browser_mode import OFF_MESSAGE
+        raise ActionError(OFF_MESSAGE)
+
+
+def browser_mode(ctx) -> dict:
+    from kafa.browser_mode import ENV, _env, automation_on
+    return {"automation": automation_on(), "forced": _env() is not None, "env": ENV}
+
+
+def browser_mode_set(ctx, on: bool) -> dict:
+    """관리 › 설정 › 자동화 창 — 켜고 끄기(이 PC 에만). 끄면 열려 있는 kafa 위하고 창은 그대로 두고 새로 열지만 않는다."""
+    from kafa.browser_mode import set_automation
+    set_automation(bool(on))
+    return browser_mode(ctx)
+
+
+def collect_state(ctx) -> dict:
     from kafa.collect import CollectJob, load_flow
     job = ctx.collect_job
     flow = load_flow()
-    out = {"ready": importlib.util.find_spec("playwright") is not None,
+    out = {"ready": _browser_ready(), "automation": _automation(),
            "flow": {"steps": len(flow["steps"]), "files": flow.get("files", 0), "recorded_at": flow.get("recorded_at", "")}
            if flow else None,
            "wehago": {"open": bool(ctx.wehago and ctx.wehago.alive), "error": getattr(ctx.wehago, "error", "") or ""},
@@ -4070,7 +4095,11 @@ def _need_window(ctx, force: bool) -> dict | None:
 
 
 def wehago_open(ctx, force: bool = False) -> dict:
-    """위 띠 'Wehago' — kafa 가 다룰 수 있는 위하고 창을 연다(이미 떠 있으면 앞으로). 로그인은 사람이."""
+    """위 띠 'Wehago' — kafa 가 다룰 수 있는 위하고 창을 연다(이미 떠 있으면 앞으로). 로그인은 사람이.
+    자동화 창이 꺼져 있으면(기본, 2026-12-17 사용자) 평소 브라우저로 위하고 주소만 연다(config/links.yaml wehago)."""
+    if not _automation() and not (ctx.wehago and ctx.wehago.alive):
+        out = open_link(ctx, "wehago")
+        return {"ok": True, "browser": True, "name": out.get("name", "위하고")}
     win = _wehago_window(ctx)
     if win.alive:
         win.open()
@@ -4135,6 +4164,7 @@ def collect_start(ctx, names=None, parts=None, month: str = "", force: bool = Fa
     from kafa.collect import CollectJob, WehagoSession, _cfg
     from kafa.fetch.basics_script import run_basics
     from kafa.fetch.card_script import run_card
+    _need_automation()
     _collect_busy(ctx)
     want = [p for p in (parts or COLLECT_PARTS) if p in COLLECT_PARTS]
     if not want:
@@ -4179,6 +4209,7 @@ def collect_start(ctx, names=None, parts=None, month: str = "", force: bool = Fa
 def collect_record(ctx, name: str, force: bool = False) -> dict:
     """처음 한 번 — 위하고 창에서 한 수임처의 기초정보 엑셀을 사람이 직접 받는 동안 순서를 기록한다."""
     from kafa.collect import RecordJob, WehagoSession
+    _need_automation()
     _collect_busy(ctx)
     target = _collect_targets(ctx, [str(name or "").strip()])
     if not target:

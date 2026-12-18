@@ -8,7 +8,6 @@ from kafa import collect
 from kafa.fetch import console, grid_try
 from tests.test_console_bridge import _browser, _h
 
-
 def card(labels=("카과", "일반", "카면"), first="57", editable=True):
     return """<body style="margin:0">
 <div id="GRID_TOP" class="realgrid_z" style="position:absolute;top:50px;left:20px;width:700px;height:300px"><canvas width="700" height="300"></canvas></div>
@@ -47,12 +46,10 @@ def card(labels=("카과", "일반", "카면"), first="57", editable=True):
   gv.getCurrent = () => gv.cur ? {itemIndex: gv.cur.itemIndex, fieldName: gv.cur.fieldName} : null;
 </script></body>""" % (json.dumps(list(labels), ensure_ascii=False), json.dumps(first), "true" if editable else "false")
 
-
 def load(pg, html):
     """화면을 새로 띄운다 — 같은 창에 다시 쓰면 앞 스크립트의 변수가 남아 새 스크립트가 돌지 않는다."""
     pg.goto("about:blank")
     pg.set_content(html)
-
 
 @pytest.fixture
 def page(tmp_path, monkeypatch):
@@ -63,7 +60,6 @@ def page(tmp_path, monkeypatch):
     b.close()
     pw.stop()
 
-
 def test_read_gives_only_type_words(page, tmp_path):
     load(page, card())
     r = _h(page, {"kind": "grid_try", "op": "read", "row": 1, "col": "유형"}, tmp_path)
@@ -73,7 +69,6 @@ def test_read_gives_only_type_words(page, tmp_path):
     assert wrong["ok"] and not wrong["type_column"] and "550" not in s and "가상상사" not in s          # 엉뚱한 칸은 값이 하나도 안 나온다
     no = _h(page, {"kind": "grid_try", "op": "read", "row": 1, "col": "없는칸"}, tmp_path)
     assert not no["ok"] and "유형" in no["columns"]
-
 
 def test_try_then_back_like_a_person(page, tmp_path, capsys):
     load(page, card())
@@ -88,7 +83,6 @@ def test_try_then_back_like_a_person(page, tmp_path, capsys):
     assert collect.main(["try-type", "--back"]) == 1                                                   # 한 번 되돌린 것은 다시 안 함
     assert page.evaluate("window.saved") is None and page.evaluate("window.forced") is None
 
-
 def test_coded_labels_api_path_and_back_refuses_another_row(page, tmp_path, capsys):
     load(page, card(labels=("57.카과", "3.일반", "58.카면")))
     assert collect.main(["try-type", "--how", "api", "--to", "카면"]) == 0
@@ -96,7 +90,6 @@ def test_coded_labels_api_path_and_back_refuses_another_row(page, tmp_path, caps
     page.evaluate("vals.reverse()")                                                           # 다시 조회 · 정렬로 줄이 바뀜
     assert collect.main(["try-type", "--back"]) == 1
     assert "다릅니다" in capsys.readouterr().out and page.evaluate("vals[0].VT") == "3"        # 다른 거래에는 쓰지 않는다
-
 
 def test_refuses_read_only_and_non_type_columns(page, tmp_path, capsys):
     load(page, card(editable=False))
@@ -107,7 +100,6 @@ def test_refuses_read_only_and_non_type_columns(page, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "유형 칸으로 보이지 않아" in out and "가상상사" not in out and page.evaluate("vals[0].VN") == "가상상사"
 
-
 def test_blank_cell_goes_back_to_blank_and_blocked_save_is_reported(page, tmp_path, capsys):
     load(page, card(first=""))
     page.evaluate("window.postOnTab = 1")
@@ -116,13 +108,11 @@ def test_blank_cell_goes_back_to_blank_and_blocked_save_is_reported(page, tmp_pa
     assert "바꾸기 전: (빈칸)" in out and page.evaluate("vals[0].VT") == "57" and "막힌 것" in out
     assert collect.main(["try-type", "--back"]) == 0 and page.evaluate("vals[0].VT") == ""
 
-
 def test_word_of_and_pick_target():
     w = grid_try.type_words()
     assert grid_try.word_of("57.카과", w) == "카과" and grid_try.word_of("3", w) == "일반" and grid_try.word_of("가상상사", w) == ""
     assert grid_try.pick_target("카과", ["카과", "일반"], {"카과": "일반"}) == "일반"
     assert grid_try.pick_target("카과", ["카과", "카면"], {"카과": "일반"}) == "카면"                # swap 값이 목록에 없으면 목록에서
-
 
 def test_back_of_a_non_word_value_does_not_show_it_and_restores_it(page, tmp_path, capsys):
     load(page, card(labels=("카과", "일반", "4321")))                     # 목록에 유형 낱말이 아닌 것이 있으면 유형 칸이 아니다
@@ -133,7 +123,6 @@ def test_back_of_a_non_word_value_does_not_show_it_and_restores_it(page, tmp_pat
     assert collect.main(["try-type", "--back"]) == 0
     out = capsys.readouterr().out
     assert page.evaluate("vals[0].VT") == "58" and "'58' 치고" in out              # 원래 코드 그대로(57 이 아니라)
-
 
 def test_keys_stay_in_the_pinned_frame(page, tmp_path):
     page.set_content("<iframe id=f style='width:800px;height:500px'></iframe>" + card().replace("<body", "<div").replace("</body>", "</div>"))
@@ -146,7 +135,6 @@ def test_keys_stay_in_the_pinned_frame(page, tmp_path):
     assert r["ok"] and inner.evaluate("vals[0].VT") == "3" and page.evaluate("vals[0].VT") == "57"   # 바깥 표는 그대로
     assert page.evaluate("gv.cur") is None                                                            # 바깥 표에 커서도 안 감
 
-
 def test_reread_failure_is_logged_and_can_be_undone(page, tmp_path, capsys):
     load(page, card())
     page.evaluate("window.breakOnTab = 1")
@@ -156,7 +144,6 @@ def test_reread_failure_is_logged_and_can_be_undone(page, tmp_path, capsys):
     log = (tmp_path / "_내부" / "collect_debug" / grid_try.TRY_LOG).read_text(encoding="utf-8")
     assert '"touched": true' in log
     assert collect.main(["try-type", "--back"]) == 0 and page.evaluate("vals[0].VT") == "57"
-
 
 def test_grid_level_lock_and_null_cells(page, tmp_path, capsys):
     load(page, card())
@@ -168,3 +155,129 @@ def test_grid_level_lock_and_null_cells(page, tmp_path, capsys):
     assert collect.main(["try-type", "--how", "api"]) == 0 and page.evaluate("vals[0].VT") == "57"
     assert collect.main(["try-type", "--back"]) == 0 and page.evaluate("vals[0].VT") is None          # null 은 null 로
 
+# ── 콘솔 스크립트(평소 Edge 에서 F12 콘솔에 붙여 넣는 것 — kafa/fetch/console_try_type.js) ──
+
+def _console(page, html):
+    from pathlib import Path
+    load(page, html)
+    page.evaluate("activate()")
+    # 진짜 표처럼 — 확정(commit)하면 편집 칸의 값이 그 칸에 들어간다(번호만 받는 목록 칸)
+    page.evaluate("""() => { gv.commit = function (force) { window.forced = force;
+      const v = document.getElementById('GRID_TOP_line').value.trim();
+      if (['57', '3', '58', ''].includes(v) && this.cur) vals[this.cur.itemIndex].VT = v; }; }""")
+    logs = []
+    page.on("console", lambda m: logs.append(m.text))
+    page.evaluate(Path("kafa/fetch/console_try_type.js").read_text(encoding="utf-8"))
+    page.evaluate("() => { window.confirm = () => true; }")            # 편집 · 표 화면 길의 '바로 저장될 수 있음' 물음에 '확인'
+    return logs
+
+def test_console_script_reads_tries_and_undoes(page):
+    logs = _console(page, card())
+    page.evaluate("kafaRead()")
+    page.evaluate("kafaTry()")
+    assert page.evaluate("vals[0].VT") == "3" and page.evaluate("window.forced") is None    # 강제 확정은 쓰지 않는다
+    text = "\n".join(logs)
+    assert "지금 카과" in text and "편집 칸 열고" in text and "✓ 바뀌었습니다" in text and "다른 칸: 그대로" in text
+    assert "가상상사" not in text and "550" not in text and page.evaluate("window.saved") is None
+    page.evaluate("kafaUndo()")
+    assert page.evaluate("vals[0].VT") == "57" and "✓ 원래 값으로" in "\n".join(logs)
+
+def test_console_script_refuses_like_the_tool(page):
+    logs = _console(page, card(editable=False))
+    page.evaluate("kafaTry('api')")
+    assert page.evaluate("vals[0].VT") == "57" and "읽기 전용" in "\n".join(logs)
+    logs = _console(page, card(labels=("카과", "일반", "가상상사")))
+    page.evaluate("kafaTry()")
+    assert "유형 칸으로 보이지 않아" in "\n".join(logs) and page.evaluate("vals[0].VT") == "57"
+    logs = _console(page, card())
+    page.evaluate("kafaTry('api')")
+    assert page.evaluate("vals[0].VT") == "3"
+    page.evaluate("vals.reverse()")                                    # 다시 조회 · 정렬
+    page.evaluate("kafaUndo()")
+    assert "다릅니다" in "\n".join(logs) and page.evaluate("vals[0].VT") == "3"
+
+def test_console_script_handles_a_type_column_without_a_list(page):
+    """위하고 실화면(2026-12-17) — 유형 칸에 고를 수 있는 값 목록이 없다(번호를 치거나 코드도움으로 고르는 칸). 지금 값이 유형 낱말이면 유형 칸."""
+    html = card().replace("values: CODES, labels: LABELS,", "").replace("VT: '57'", "VT: '카과'").replace("VT: \"57\"", "VT: \"카과\"")
+    logs = _console(page, html)
+    page.evaluate("""() => { gv.commit = function () { const v = document.getElementById('GRID_TOP_line').value.trim();
+      const m = {'57': '카과', '3': '일반', '58': '카면'}; if (this.cur && (m[v] || Object.values(m).includes(v))) vals[this.cur.itemIndex].VT = m[v] || v; }; }""")
+    page.evaluate("kafaRead()")
+    text = "\n".join(logs)
+    assert "저장 값 모양: 글자(카과)" in text and "목록 없음" in text and "칸 설정:" in text and "가상상사" not in text
+    page.evaluate("kafaTry()")
+    assert page.evaluate("vals[0].VT") == "일반" and "✓ 바뀌었습니다" in "\n".join(logs)
+    page.evaluate("kafaUndo()")
+    assert page.evaluate("vals[0].VT") == "카과" and "✓ 원래 값으로" in "\n".join(logs)
+    page.evaluate("vals[0].VT = '가상값'")                              # 지금 값이 유형 낱말이 아니면 유형 칸으로 보지 않는다
+    page.evaluate("kafaTry()")
+    assert page.evaluate("vals[0].VT") == "가상값" and "유형 칸으로 보이지 않아" in "\n".join(logs)
+
+def test_console_script_edit_value_and_grid_paths(page):
+    """편집 값 넣기(setEditValue)가 있으면 그 길로, 'grid' 는 표 화면 기능(setValue) — 실화면에서 입력 칸 값 + 확정이 안 받아졌다(2026-12-17)."""
+    html = card().replace("values: CODES, labels: LABELS,", "")
+    logs = _console(page, html)
+    page.evaluate("""() => { gv.setEditValue = (v) => { window.editValue = v; };
+      gv.commit = function () { if (window.editValue != null && this.cur) { vals[this.cur.itemIndex].VT = window.editValue; window.editValue = null; } };
+      gv.setValue = (i, f, v) => { vals[i][f] = v == null ? null : String(v); window.gridSet = 1; }; }""")
+    page.evaluate("kafaTry()")
+    assert page.evaluate("vals[0].VT") == "3" and "setEditValue" in "\n".join(logs)
+    page.evaluate("kafaUndo()")
+    assert page.evaluate("vals[0].VT") == "57"
+    page.evaluate("kafaTry('grid')")
+    assert page.evaluate("vals[0].VT") == "3" and page.evaluate("window.gridSet") == 1 and "표 화면 기능" in "\n".join(logs)
+    page.evaluate("kafaUndo()")
+    assert page.evaluate("vals[0].VT") == "57" and "✓ 원래 값으로" in "\n".join(logs)
+
+LINK = """() => { const d = gv.getDataSource(); const orig = d.setValue.bind(d);
+  d.setValue = (i, f, v) => { orig(i, f, v); if (f === 'VT') vals[i].AMT = (v === '57' ? '550' : '500'); }; }"""
+
+def test_linked_columns_are_named_and_undo_still_works(page, tmp_path, capsys):
+    """실화면(2026-12-17): 유형을 표 기능으로 바꾸자 같은 줄의 다른 칸도 위하고 연동으로 바뀌었고, 되돌리기가 '다른 거래'로 잘못 거절됐다."""
+    logs = _console(page, card())
+    page.evaluate(LINK)
+    page.evaluate("kafaTry('api')")
+    text = "\n".join(logs)
+    assert "함께 바뀐 칸 1개 — 합계" in text and "500" not in text and page.evaluate("vals[0].AMT") == "500"
+    page.evaluate("kafaUndo()")
+    assert page.evaluate("vals[0].VT") == "57" and page.evaluate("vals[0].AMT") == "550" and "✓ 원래 값으로" in "\n".join(logs)
+    load(page, card())                                                  # try-type(자동화 창 쪽)도 같게
+    page.evaluate(LINK)
+    assert collect.main(["try-type", "--how", "api"]) == 0
+    assert "함께 바뀐 칸 1개" in capsys.readouterr().out
+    assert collect.main(["try-type", "--back"]) == 0 and page.evaluate("vals[0].VT") == "57"
+
+def test_console_script_watches_requests_and_calls_edit_hooks(page):
+    """저장 단추 없이 칸을 고치면 바로 저장하는 것으로 보인다 — kafaWatch 로 서버 요청(종류 · 경로만)을 보고,
+    'event' 길은 값을 넣은 뒤 표에 걸린 '칸 고친 뒤 처리'를 사람이 고친 것처럼 불러 준다(그 처리가 저장을 보낸다면 저장된다)."""
+    logs = _console(page, card())
+    page.evaluate("""() => { gv.onCellEdited = (g, i, dr, f) => { window.edited = [i, f];
+      fetch('/api/voucher/save/123456789?co=가상상사', {method: 'POST'}).catch(() => {}); }; }""")
+    page.evaluate("kafaRead()")
+    assert "표에 걸린 처리: grid.onCellEdited" in "\n".join(logs)
+    page.evaluate("kafaWatch()")
+    page.evaluate("kafaTry('event')")
+    page.wait_for_timeout(200)
+    text = "\n".join(logs)
+    assert page.evaluate("vals[0].VT") == "3" and page.evaluate("window.edited") == [0, "VT"]
+    assert "부른 것: onCellEdited" in text and "요청 POST /api/voucher/save/#" in text
+    assert "가상상사" not in text and "123456789" not in text                     # 경로의 긴 숫자 · 물음표 뒤는 안 찍는다
+    page.evaluate("kafaUndo()")
+    assert page.evaluate("vals[0].VT") == "57"
+
+def test_console_undo_after_wehago_saved_and_touched_another_column(page):
+    """실화면(2026-12-17): event 길로 바꾸자 위하고가 저장 요청(PUT)을 보냈고, 응답 뒤 그 줄의 다른 칸(수정 시각 같은 것)을 또 바꿔
+    되돌리기가 거절됐다 — 칸 대부분이 같으면 같은 줄로 보고 event 길로 되돌린다(원래 값도 위하고가 저장하게)."""
+    logs = _console(page, card())
+    page.evaluate("""() => { gv.onCellEdited = (g, i, dr, f) => { window.saves = (window.saves || 0) + 1;
+      setTimeout(() => { vals[i].DT = vals[i].DT + '*'; }, 0); }; }""")       # 저장 응답 뒤 위하고가 다른 칸 하나를 바꿈
+    page.evaluate("kafaTry('event')")
+    page.wait_for_timeout(50)
+    page.evaluate("kafaUndo()")
+    text = "\n".join(logs)
+    assert page.evaluate("vals[0].VT") == "57" and page.evaluate("window.saves") == 2 and "✓ 원래 값으로" in text
+    assert "위하고가 고친 칸 1개 — 일자" in text
+    page.evaluate("kafaTry('event')")
+    page.evaluate("vals.reverse()")                                    # 다른 거래(칸 대부분이 다름)면 되돌리지 않는다
+    page.evaluate("kafaUndo()")
+    assert "많이 다릅니다" in "\n".join(logs)

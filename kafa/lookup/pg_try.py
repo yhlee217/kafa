@@ -31,6 +31,9 @@ def main_try(args, *, ask_secret=getpass.getpass, session_factory=None, drivers=
     if driver is None:
         _say(f"{site['창구']} 는 아직 조회기가 없습니다.")
         return 2
+    if session_factory is None:                # 카드번호를 묻기 전에 — 자동화 창이 꺼져 있으면(기본) 여기서 끝(kafa/browser_mode.py)
+        from kafa.browser_mode import require
+        require("대행사 조회 창")
     date = pg_auto._norm_date(args.date)
     if len(date) != 10 or args.amount <= 0:
         _say("결제일(2026-12-01)과 금액(원)을 확인해 주세요.")

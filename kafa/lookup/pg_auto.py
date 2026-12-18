@@ -464,6 +464,8 @@ class BrowserSession:
     """아버님 PC 의 Edge 창(Windows) — 없으면 Playwright 의 Chromium. 사람이 보는 창으로 연다."""
 
     def __enter__(self):
+        from kafa.browser_mode import require
+        require("대행사 조회 창")                # 자동화 창은 기본 끔(2026-12-17 사용자)
         try:
             from playwright.sync_api import sync_playwright
         except ImportError as e:

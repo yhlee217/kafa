@@ -95,6 +95,16 @@ def _report_probe(res, out_path) -> int:
 
 
 def main(argv: list[str] | None = None, *, input_fn=input) -> int:
+    """자동화 창이 꺼져 있으면(기본 — kafa/browser_mode.py) 까닭 한 줄로 끝낸다."""
+    from kafa.browser_mode import AutomationOff
+    try:
+        return _main(argv, input_fn=input_fn)
+    except AutomationOff as e:
+        print(f"✗ {e}")
+        return 2
+
+
+def _main(argv: list[str] | None = None, *, input_fn=input) -> int:
     ap = argparse.ArgumentParser(
         prog="kafa-fetch",
         description="감독형 수집 — 로그인은 사람이, 반복 다운로드는 자동으로")

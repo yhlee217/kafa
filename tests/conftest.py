@@ -20,6 +20,7 @@ def _isolated_home_files(tmp_path, monkeypatch):
     monkeypatch.setenv("KAFA_DESKTOP", str(home / "Desktop"))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)   # 시험이 진짜 클로드 API 를 부르지 않게
     monkeypatch.setenv("KAFA_NO_UPDATE", "1")                 # 시험이 이 저장소를 업데이트(git merge)하지 않게
+    monkeypatch.setenv("KAFA_AUTOMATION", "1")                # 자동화 창(기본 끔) — 가짜 창을 쓰는 예전 시험은 켠 채로. 끔은 test_browser_mode 가
     monkeypatch.setattr(run_cli, "SETTINGS", home / ".kafa" / "run.json")
     monkeypatch.setattr(run_cli, "DEFAULT_INBOX", home / "kafa-inbox")
     monkeypatch.setattr(run_cli, "DEFAULT_OUT", home / "kafa-out")
