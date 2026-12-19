@@ -115,6 +115,7 @@ kafa/
                       바뀐 패키지만 설치). 고친 파일 · 개발 브랜치 · 오프라인이면 건드리지 않음. 설정 config/update.yaml
   browser_mode.py     자동화 창(Playwright 로 연 Edge) 기본 끔(2026-12-18 사용자 — 모든 작업). 켜기는 관리 › 설정 › 자동화 창(~/.kafa/browser.yaml) ·
                       KAFA_AUTOMATION=1. 문지기 둘: fetch/session.browser_page · lookup/pg_auto.BrowserSession — 꺼져 있으면 AutomationOff
+  tray.py             알림 영역 kafa 아이콘(pystray, Windows) — 창을 닫아도 남고 우클릭 열기 · 다시 시작 · 끝내기(아이콘이 없으면 창을 닫으면 꺼짐)
   quiet.py            명령 프로그램(git · pip · powershell)을 창 없이 — Windows 에서 검은 cmd 창이 깜박이지 않게(subprocess 에 **hidden())
   app.py              kafa 프로그램 실행기(kafa-app — Windows 에선 콘솔 없는 kafa-app.exe, 바탕화면 'kafa 세무').
                       Edge 앱 창으로 열고, 이미 떠 있으면 창만 다시, 창을 닫으면 스스로 끔. 배치 파일 없음.

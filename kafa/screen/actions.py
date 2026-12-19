@@ -3647,7 +3647,7 @@ def app_state(ctx) -> dict:
             # 마지막 확인 결과(uptodate · available · failed …) — 메뉴의 업데이트 단추에만 보인다
             "checked": latest.state if latest is not None else None,
             "check_reason": getattr(latest, "reason", "") if latest is not None else "",
-            "last": up.last_update(_paths(ctx).base), "can_restart": ctx.restart is not None}
+            "last": up.last_update(_paths(ctx).base), "can_restart": ctx.restart is not None, "tray": bool(ctx.tray)}
 
 
 def restart_app(ctx) -> dict:

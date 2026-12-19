@@ -18,6 +18,7 @@ dependencies = [
     "pypdf>=4.0",         # 대표자 개인카드 — 카드사 명세서 PDF 의 글자 읽기(kafa/personal_card.py)
     "pypdfium2>=4.0",     # 대표자 개인카드 — 스캔 PDF 쪽을 그림으로(글자 읽기 전, kafa/ocr.py)
     "Pillow>=10.0",       # 대표자 개인카드 — 사진 · 스캔 그림 다듬기(돌림 · 흑백 · 크기, kafa/ocr.py)
+    "pystray>=0.19; sys_platform == 'win32'",   # 알림 영역 kafa 아이콘(창을 닫아도 남음 — kafa/tray.py). 없으면 예전처럼 창을 닫으면 꺼짐
 ]
 
 [project.optional-dependencies]

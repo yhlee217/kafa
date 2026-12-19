@@ -68,6 +68,7 @@ class Ctx:
     grid_seen: dict = None             # 넣지 못해 둔 파일(이름 → 바뀐 때) — 같은 알림을 되풀이하지 않게
     grid_intent: dict = None           # kafa 에서 누른 '위하고 표 읽기'(수임처 → 쓸 곳 · 달 · 때) — 즐겨찾기 단추 파일을 어디에 넣을지
     port: int = 0                      # 이 프로그램이 연 포트(단추 만들기 쪽 주소)
+    tray: bool = False                 # 알림 영역 아이콘이 떠 있다(창을 닫아도 남는다 — kafa/tray.py)
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()
@@ -679,10 +680,10 @@ def make_handler(ctx: Ctx):
                     return self._json(400 if _known(e) else 500, _fail(ctx, e))
             if url.path == "/api/ping":            # 화면이 살아 있다는 신호 + 이미 떠 있는 프로그램 찾기
                 ctx.last_ping = time.time()
-                return self._json(200, {"app": APP_NAME, "base": str(ctx.base)})
+                return self._json(200, {"app": APP_NAME, "base": str(ctx.base), "commit": (ctx.code_version or {}).get("commit", "")})
             route = _get_routes(ctx, parse_qs(url.query)).get(url.path)
             if route is None:
-                return self._json(404, {"error": "없는 주소입니다."})
+                return self._json(404, _missing(ctx))
             try:
                 return self._json(200, route())
             except Exception as e:  # noqa: BLE001 — 화면에 그대로 보여 준다
@@ -709,7 +710,7 @@ def make_handler(ctx: Ctx):
                     return self._json(400, _fail(ctx, e))
             route = heavy.get(self.path)
             if route is None:
-                return self._json(404, {"error": "없는 주소입니다."})
+                return self._json(404, _missing(ctx))
             if not ctx.lock.acquire(blocking=False):
                 return self._json(409, {"error": "다른 작업이 진행 중입니다. 끝난 뒤 다시 눌러 주세요."})
             try:
@@ -733,6 +734,13 @@ def _stale(ctx: Ctx) -> bool:
         return bool(app_state(ctx)["stale"])
     except Exception:  # noqa: BLE001
         return False
+
+
+def _missing(ctx: Ctx) -> dict:
+    """없는 주소 — 화면(디스크에서 읽는 app.html)은 새것인데 프로그램이 옛 코드라 새 주소를 모르는 것이면 stale(화면이 다시 시작한다)."""
+    if _stale(ctx):
+        return {"ok": False, "stale": True, "error": "kafa 가 새 버전으로 바뀌었는데 켜져 있는 프로그램은 옛 버전입니다 — 다시 시작합니다."}
+    return {"error": "없는 주소입니다."}
 
 
 def _fail(ctx: Ctx, e: Exception) -> dict:

@@ -195,8 +195,15 @@ def _take(ctx, f, raw: bytes, g: dict, read_at: str, want: str = "") -> bool:
     elif len(hits) != 1:
         how = ("kafa 에서 그 수임처 화면(대조표 · 자료 넣기)의 '위하고 표 읽기'를 눌러 읽어 주세요." if pushed
                else "관리 › 수임처 상세에 사업자번호를 넣으면 저절로 다시 보고, 아니면 자료 넣기에서 그 수임처 줄에 끌어다 놓으세요.")
-        _event(ctx, "unknown", (f"'{fname}' — 열린 회사 사업자번호가 등록된 수임처와 맞지 않아 넣지 않았습니다. " + how)
-               if not hits else f"'{fname}' — 같은 사업자번호의 수임처가 둘 이상이라 넣지 않았습니다(관리 › 수임처에서 확인).")
+        if hits:
+            text = f"'{fname}' — 같은 사업자번호의 수임처가 둘 이상이라 넣지 않았습니다(관리 › 수임처에서 확인)."
+        elif not theirs:                                      # 위하고 화면에서 번호를 못 읽었다 — 수임처 번호를 넣어도 소용없다
+            text = (f"'{fname}' — 위하고 화면에서 열린 회사의 사업자번호를 읽지 못해 어느 수임처인지 모릅니다. "
+                    + ("kafa 에서 그 수임처 화면(대조표 · 자료 넣기)의 '위하고 표 읽기'를 눌러 읽어 주세요." if pushed
+                       else "자료 넣기에서 그 수임처 줄에 끌어다 놓아 주세요."))
+        else:
+            text = f"'{fname}' — 열린 회사의 사업자번호와 같은 수임처가 kafa 에 없어 넣지 않았습니다. " + how
+        _event(ctx, "unknown", text)
         return False
     else:
         folder = a._client_dir_name(hits[0])

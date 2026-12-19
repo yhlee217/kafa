@@ -121,12 +121,31 @@ def watch_updates(ctx, updater, *, first: float = 60.0, every: float | None = No
         sleep(max(60.0, every))
 
 
+def restart_running(port: int, want: str, *, wait: float = 30.0, step: float = 0.5) -> bool:
+    """떠 있는 kafa 가 옛 코드면(디스크 커밋과 다름 — 업데이트 · git 으로 바꾼 뒤) 다시 시작시키고, 새 코드(want 커밋)로 뜰 때까지 기다린다."""
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/restart", data=b"{}", method="POST",
+                                     headers={"Content-Type": "application/json", "X-Kafa": "1"})
+        with urllib.request.urlopen(req, timeout=5):
+            pass
+    except (OSError, ValueError):                            # 다시 시작할 수 없게 켠 것(kafa-desk screen 등) — 창만 연다
+        return False
+    end = time.time() + wait
+    while time.time() < end:
+        time.sleep(step)
+        now = find_running(port, timeout=1.0)
+        if now is not None and now.get("commit") == want:     # 내려가는 옛 것이 아니라 새로 뜬 것
+            return True
+    return False
+
+
 def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open_window,
         idle: float = IDLE_SECONDS, first: float = FIRST_SECONDS, ready=None,
-        update: bool = True, updater=None, spawn=spawn_again) -> int:
-    """프로그램을 띄우고 창이 닫혀 끝날 때까지 돈다.
+        update: bool = True, updater=None, spawn=spawn_again, tray=None) -> int:
+    """프로그램을 띄우고 끝날 때까지 돈다 — 알림 영역 아이콘이 있으면 아이콘 › 끝내기까지, 없으면 창이 닫힐 때까지.
 
     update: 켜기 전에 배포본(stable)을 받아 적용(updater 는 시험용으로 바꿔 끼운다 — 기본 kafa.update).
+    tray: 알림 영역 아이콘을 띄우는 함수(open, restart, quit) → 아이콘 또는 None. 기본 kafa.tray.start(Windows 만).
     """
     from kafa.desk import base_dir
 
@@ -134,7 +153,13 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
     _setup_log(base)
     running = find_running(port)
     if running is not None:
-        log.info("이미 떠 있음 — 창만 다시 연다")
+        from kafa.update import version
+        disk = (version() or {}).get("commit")
+        if running.get("commit") and disk and running["commit"] != disk:   # 옛 코드로 떠 있다(창만 다시 열면 '없는 주소입니다')
+            log.info("이미 떠 있지만 옛 코드 — 다시 시작시킨다")
+            restart_running(port, disk)
+        else:
+            log.info("이미 떠 있음 — 창만 다시 연다")
         if window:
             opener(f"http://127.0.0.1:{port}/")
         return 0
@@ -158,9 +183,17 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
     def want_restart():
         restart["wanted"] = True
         threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    def want_quit():
+        log.info("알림 영역 아이콘 › 끝내기")
+        threading.Thread(target=srv.shutdown, daemon=True).start()
     ctx.restart = want_restart
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     log.info("시작 %s", url)
+    if tray is None:
+        from kafa.tray import start as tray
+    icon = tray(lambda: opener(url), want_restart, want_quit)   # 창을 닫아도 남는다 — 끄기는 아이콘 › 끝내기
+    ctx.tray = icon is not None
 
     def watchdog():
         step = min(5.0, idle / 3)
@@ -173,7 +206,7 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
                 log.info("절전에서 깨어남 — 기다린다")
                 ctx.last_ping = now
             last_tick = now
-            if should_stop(now, ctx.started, ctx.last_ping, idle=idle, first=first):
+            if not ctx.tray and should_stop(now, ctx.started, ctx.last_ping, idle=idle, first=first):
                 log.info("창이 닫혀 끝냄")
                 srv.shutdown()
                 return
@@ -195,6 +228,8 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
         pass
     finally:
         srv.server_close()
+        if icon is not None:
+            icon.stop()                                  # 다시 시작하면 새 프로그램이 새 아이콘을 띄운다(둘이 남지 않게)
     if restart["wanted"]:
         log.info("업데이트 — 다시 시작")
         spawn(base, srv.server_address[1])
