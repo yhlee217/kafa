@@ -232,5 +232,9 @@ def test_grid_lines_use_the_hidden_account_code():
     rows = [{"date": "20261003", "vendor": "가게", "total": 1100, "type": "3", "debit_name": "(제)여비교통 비", "debit_code": "51200", "status": "1"},
             {"date": "20261004", "vendor": "가게", "total": 1100, "type": "3", "debit_name": "(제)촬영비", "debit_code": "52800", "status": "1"},
             {"date": "20261005", "vendor": "가게", "total": 1100, "type": "3", "debit_name": "미추천", "debit_code": "", "status": "5"}]
-    a, b, c = _grid_lines(rows, "2026-10", {3: "일반"}, {"5": "미추천"}, {512: "(제)여비교통비"}, 100)
-    assert a.acct == "(제)여비교통비" and b.acct == "(제)촬영비" and (c.acct, c.status) == ("", "미추천")
+    from kafa.desk import _names
+    from kafa.rules.accounts import map_account_name_to_code
+    resolve = lambda n: getattr(map_account_name_to_code(str(n)), "value", None)   # noqa: E731
+    a, b, c = _grid_lines(rows, "2026-10", {3: "일반"}, {"5": "미추천"}, _names(None), 100, resolve)
+    assert a.acct == _names(None)[512] and (c.acct, c.status) == ("", "미추천")
+    assert b.acct == "(제)촬영비"                       # 기본표의 528(포장비)로 바꾸지 않는다 — 수임처 전용 계정(검토)

@@ -661,9 +661,11 @@ class LookupJob:
                     pool = self.cards if self.cards is not None else candidates(t.client)
                     cards = [c for c in pool if driver and driver.can_use(c["number"])]
                     cards = order_cards(cards, t)      # 이용내역의 카드 뒤 4자리 · 결제 쪽(신용 · 체크)이 맞는 카드부터
+                    code_hits = [c for c in cards if card_code_hit(c, t)]
                     if driver is not None and driver.assist and cards and (
-                            card_code_hit(cards[0], t) or (t.card_hint and cards[0]["number"].endswith(t.card_hint))):
-                        cards = cards[:1]              # 사람이 넣는 곳은 맞는 카드 한 장만 — 모르면 카드마다 창을 새로 열어 차례로
+                            len(code_hits) == 1 or (t.card_hint and cards[0]["number"].endswith(t.card_hint))):
+                        cards = cards[:1]              # 사람이 넣는 곳은 맞는 카드 한 장만(Code 가 맞는 카드가 딱 한 장일 때 — 재발급 등으로
+                        #                                같은 Code 카드가 여럿이면 차례로) — 모르면 카드마다 창을 새로 열어 차례로
                     if not cards:
                         self._set(t.key, status=NEED_CARD, note="이 수임처의 카드번호가 없습니다('수임처'에서 넣기)")
                         continue

@@ -964,3 +964,15 @@ def test_grid_read_file_gives_each_pg_row_its_card(tmp_path, fast, monkeypatch):
             break
         time.sleep(0.05)
     assert [n for _, n in drv.filled] == [CARD_B]
+
+
+def test_same_code_on_two_cards_does_not_narrow_the_human_site(tmp_path, fast):
+    """재발급 등으로 같은 Code 카드가 둘이면 보안문자 곳에서도 한 장으로 줄이지 않는다(검토)."""
+    cards.upsert_many("가나상사", [{"number": CARD_A, "label": "", "kind": "", "code": "99601"},
+                                   {"number": CARD_B, "label": "", "kind": "", "code": "99601"}])
+    t = _t(driver="inicis")
+    t.card_code = "0000099601"
+    drv = FakeDriver({CARD_B: HIT}, name="inicis")
+    drv.assist = True
+    LookupJob(base=tmp_path, targets=[t], drivers={"inicis": drv}, session_factory=FakeSession).run()
+    assert [n for _, n in drv.filled] == [CARD_A, CARD_B]
