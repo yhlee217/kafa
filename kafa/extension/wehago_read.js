@@ -34,14 +34,15 @@
     return out;
   }
 
-  // 열린 회사의 사업자번호 — 화면 글자 중 사업자번호 모양이 하나뿐일 때만(표는 그림이라 글자에 없다). kafa 가 수임처와 맞춰 본다
-  function companyBizno(doc) {
+  // 열린 회사의 사업자번호 — 화면 글자 중 사업자번호 모양이 하나뿐일 때만(표는 그림이라 글자에 없다). kafa 가 수임처와 맞춰 본다.
+  // 표의 거래처 번호는 뺀다 — 줄을 누르면 그 거래처 번호가 화면에 보여 회사 번호로 잘못 집었다(2026-12-19 실화면)
+  function companyBizno(doc, vendors) {
     const seen = new Set();
     try {
       for (const e of doc.querySelectorAll('body *')) {
         if (e.childElementCount) continue;
         const m = String(e.textContent || '').match(/\b(\d{3})-(\d{2})-(\d{5})\b/);
-        if (m) seen.add(m[1] + m[2] + m[3]);
+        if (m && !(vendors && vendors.has(m[1] + m[2] + m[3]))) seen.add(m[1] + m[2] + m[3]);
       }
     } catch (e) {}
     return seen.size === 1 ? [...seen][0] : '';
@@ -73,9 +74,6 @@
       return fail('origin', `위하고 신용카드 화면이 아닙니다(${location.origin}) — 위하고 회계 › 신용카드 화면에서 ${HERE}`);
     }
     const {g, w} = hit;
-    const company = companyBizno(w.document) || companyBizno(document);
-    const expect = String(CFG.expect_bizno || '').replace(/\D/g, '');
-    if (expect && company && company !== expect) return fail('company', '위하고에 열린 회사가 kafa 에서 고른 수임처가 아닙니다(사업자번호가 다름) — 위하고에서 그 수임처를 연 뒤 다시');
     const dp = g.getDataSource();
     const names = fieldNames(g, dp);
     const pick = {};
@@ -108,6 +106,10 @@
       }
       rows.push(r);
     }
+    const vendors = new Set(rows.map((r) => String(r.bizno || '').replace(/\D/g, '')).filter(Boolean));
+    const company = companyBizno(w.document, vendors) || companyBizno(document, vendors);
+    const expect = String(CFG.expect_bizno || '').replace(/\D/g, '');
+    if (expect && company && company !== expect) return fail('company', '위하고에 열린 회사가 kafa 에서 고른 수임처가 아닙니다(사업자번호가 다름) — 위하고에서 그 수임처를 연 뒤 다시');
     // 필터 · 접힘으로 일부 줄만 보이면(보이는 줄 < 자료 줄) 대조표가 빠진 줄을 '위하고에 없음'으로 본다 — 멈춘다
     if (dataN && rows.length < dataN) return fail('filtered', `표에 보이는 줄(${rows.length})이 자료 줄(${dataN})보다 적습니다 — 위하고 표의 필터 · 접힌 묶음을 풀고 ${AGAIN}`);
     const ym = String(CFG.period || '').replace('-', '');
