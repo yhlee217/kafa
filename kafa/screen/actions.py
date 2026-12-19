@@ -1339,6 +1339,79 @@ def _fill_pay(ctx, targets) -> None:
 
 
 _PAY_CACHE: dict = {}
+_CARD_CACHE: dict = {}
+GRID_LATEST = "위하고표_최근.json"
+
+
+def _grid_card_index(ctx, folder: str) -> dict:
+    """그 수임처의 위하고 표 읽기 파일들(대조표 고친 뒤 · 대행사 조회에서 넣은 것) → {(날짜, 거래처 알맹이, 합계): 카드 Code}.
+    같은 열쇠에 카드가 둘 이상이면 넣지 않는다(어느 카드인지 모름)."""
+    from kafa.wehago_compare import SNAP_DIR, vendor_core
+    d = _paths(ctx).internal / SNAP_DIR / folder
+    files = sorted(d.glob("*_고친뒤.json")) + ([d / GRID_LATEST] if (d / GRID_LATEST).exists() else []) if d.is_dir() else []
+    key = tuple((str(f), f.stat().st_mtime) for f in files)
+    hit = _CARD_CACHE.get(folder)
+    if hit and hit[0] == key:
+        return hit[1]
+    seen: dict = {}
+    for f in files:
+        try:
+            rows = _read_grid_json(f.read_bytes())["rows"]
+        except (OSError, ActionError):
+            continue
+        for r in rows:
+            code = str(r.get("card_code") or "").strip()
+            if not code:
+                continue
+            k = (_grid_date(r.get("date")), vendor_core(r.get("vendor")), abs(_num(r.get("total"))))
+            seen.setdefault(k, set()).add(code)
+    idx = {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
+    _CARD_CACHE[folder] = (key, idx)
+    return idx
+
+
+def _fill_card_code(ctx, targets) -> None:
+    """대행사 조회 건마다 결제 카드(위하고 카드사_Code) — 위하고 표 읽기 파일이 있는 수임처만. 없으면 비워 둔다(예전처럼 카드를 차례로)."""
+    from kafa.wehago_compare import vendor_core
+    for t in targets:
+        try:
+            idx = _grid_card_index(ctx, _client_dir_name(t.client))
+        except Exception:  # noqa: BLE001 — 읽기 파일이 깨졌어도 조회는 그대로
+            idx = {}
+        t.card_code = idx.get((t.date, vendor_core(t.vendor), abs(int(t.amount))), "")
+
+
+def wehago_grid_put(ctx, filename: str, data_b64: str) -> dict:
+    """대행사 조회 › 위하고 표 읽기 파일 넣기 — 열린 회사 사업자번호로 수임처를 찾아(사업자번호가 등록된 수임처만) 그 수임처의 최근 표로 둔다.
+    거래마다 결제 카드(카드사_Code)를 알아 그 카드로 먼저 조회한다. 등록된 카드 중 Code 가 맞는 장 수를 알린다(번호는 가림)."""
+    from kafa.lookup.cards import candidates
+    from kafa.lookup.pg_auto import code_key
+    from kafa.wehago_compare import SNAP_DIR
+    name = Path(str(filename or "").replace("\\", "/")).name
+    if Path(name).suffix.lower() != ".json":
+        raise ActionError("위하고 표 읽기 파일(kafa_위하고표_….json)을 넣어 주세요.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    d = _read_grid_json(raw)
+    theirs = re.sub(r"\D", "", str(d.get("company_bizno") or ""))
+    if not theirs:
+        raise ActionError("이 파일에는 열린 회사의 사업자번호가 없어 어느 수임처인지 모릅니다 — 대조표 화면에서 수임처를 골라 넣어 주세요.")
+    hits = [c["name"] for c in clients_overview(ctx) if re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
+    if len(hits) != 1:
+        raise ActionError("이 사업자번호의 수임처를 찾지 못했습니다 — 관리 › 수임처의 상세 정보에 사업자번호를 넣은 뒤 다시."
+                          if not hits else "같은 사업자번호의 수임처가 둘 이상입니다 — 관리 › 수임처에서 확인해 주세요.")
+    folder = _client_dir_name(hits[0])
+    dest = _paths(ctx).internal / SNAP_DIR / folder / GRID_LATEST
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.stem + "_새.json")
+    tmp.write_bytes(raw)
+    tmp.replace(dest)
+    codes = {code_key(r.get("card_code")) for r in d["rows"] if str(r.get("card_code") or "").strip()}
+    mine = {code_key(c.get("code")) for c in candidates(folder) if c.get("code")}
+    return {"ok": True, "client": folder, "rows": len(d["rows"]), "cards_in_file": len(codes), "cards_matched": len(codes & mine),
+            "cards_registered": len(candidates(folder))}
 
 
 def _results_linked(ctx, sheet_rows) -> tuple[dict, dict]:
@@ -1379,7 +1452,14 @@ def pg_state(ctx) -> dict:
     targets, st = _pg_targets(ctx)
     counts = _card_counts()
     results, _ = _results_linked(ctx, st["rows"])              # 파일로 찾은 건도 '찾음'으로
+    _fill_card_code(ctx, targets)                       # 결제 카드를 아는 건 — 표에 '결제 카드 앎'
+    from kafa.lookup.cards import candidates
+    from kafa.lookup.pg_auto import card_code_hit
+    known = {t.key for t in targets if t.card_code and any(card_code_hit(c, t) for c in candidates(t.client))}
     rows = target_dicts(targets, results, ctx.pg_job, counts)
+    for r in rows:
+        r["card_known"] = r["key"] in known
+        r.pop("card_code", None)
     job = ctx.pg_job
     asks = _asks_from_rows(ctx, st["rows"])
     return {"sheet": st["sheet"] is not None, "targets": rows,
@@ -1540,6 +1620,7 @@ def pg_start(ctx, keys: list | None = None) -> dict:
         raise ActionError("이미 조회하고 있습니다.")
     targets, st = _pg_targets(ctx, every=bool(keys))    # 골라서 조회하는 건은 금액이 작아도 한다
     _fill_pay(ctx, targets)                             # 조회를 시작할 때만 원본을 읽는다(화면 새로 고침마다 읽지 않게)
+    _fill_card_code(ctx, targets)                       # 위하고 표 읽기의 카드 Code — 그 카드부터
     done, _ = _results_linked(ctx, st["rows"])          # 파일로 한꺼번에 찾은 건도 찾은 것으로
     if keys:
         targets = [t for t in targets if t.key in set(keys)]

@@ -3294,7 +3294,19 @@ async function viewPgSheet() {
     title: st.running ? "지금 조회하는 중입니다" : !st.ready ? (st.automation === false ? "자동화 창을 꺼 두어 누를 수 없습니다(아래 안내)" : "조회 기능이 설치되지 않아 누를 수 없습니다(아래 안내)") : !st.targets.length ? "이번 달 전표에 조회할 결제대행사 건이 없습니다" : "금액 큰 건부터 차례로 조회합니다",
     onclick: async () => { try { const r = await api("/api/pg-start", {}); banner("info", `${r.count}건을 금액 큰 순으로 조회합니다. 새로 뜬 창에서 보안문자가 나오면 풀어 주세요.${pgSkipped(r)}`); viewPg(); } catch (e) { banner("bad", e.message); } } });
   const stopBtn = el("button", { class: "btn btn-sec", type: "button", text: "멈춤", disabled: !st.running, onclick: async () => { await api("/api/pg-stop", {}); viewPg(); } });
+  // 위하고 표 읽기 파일(대조표의 '위하고 표 읽기 스크립트 복사'로 받은 것) — 거래마다 결제 카드(카드사_Code)를 알아 그 카드로 먼저 조회
+  const gridPick = el("input", { type: "file", accept: ".json", style: "display:none", onchange: async (e) => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    try {
+      const r = await api("/api/wehago-grid-put", { filename: f.name, data: await readB64(f) });
+      banner(r.cards_matched ? "info" : "bad", `${r.client} — 위하고 표 ${r.rows}줄을 넣었습니다. 결제 카드 ${r.cards_in_file}장 중 등록된 카드와 맞는 것 ${r.cards_matched}장.`,
+        [r.cards_matched < r.cards_in_file ? "맞지 않는 카드는 위하고 기초정보(거래처등록 › 카드)를 다시 가져오면 맞춰집니다." : "",
+         "그 파일에는 거래처 이름이 들어 있습니다 — 내려받기 폴더에서 지워도 됩니다(kafa 가 따로 보관)."].filter(Boolean));
+      viewPg();
+    } catch (x) { banner("bad", x.message); }
+  } });
   header("대행사 조회", "카드 내역에 결제대행사 이름만 찍힌 건을 그 대행사 조회 화면에서 찾아 실제 가게 · 상품을 붙입니다",
+    gridPick, el("button", { class: "btn btn-sec", type: "button", text: "위하고 표 넣기(결제 카드)", title: "위하고 표 읽기 파일(kafa_위하고표_….json) — 거래마다 결제한 카드를 알아 그 카드로 먼저 조회합니다", onclick: () => gridPick.click() }),
     el("button", { class: "btn btn-sec", type: "button", text: "카드 등록", onclick: () => pickCardsDialog(st.missing_cards[0] || "", () => viewPg()) }), stopBtn, startBtn);
   const notes = pgNotes(st);
   if (st.missing_cards.length) notes.push(el("div", { class: "banner", style: "margin:0 0 12px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center" },
@@ -3304,7 +3316,8 @@ async function viewPgSheet() {
     el("td", {}, el("span", { class: PGCLS[t.status] || "badge b-mute", text: t.status })),
     el("td", { class: "cli", text: t.client }), el("td", { class: "num", text: (t.date || "").slice(5) }),
     el("td", { text: pgName(t.site, st) + (t.auto ? "" : " · 보안문자") }), el("td", { class: "num r", text: won(t.amount) }),
-    el("td", {}, t.cards ? `${t.cards}장` : el("button", { class: "link", type: "button", text: "등록", title: `${t.client} 사업용 카드 등록`,
+    el("td", {}, t.cards ? (t.card_known ? el("span", { title: "위하고 표 읽기의 카드 Code 로 결제한 카드를 압니다 — 그 카드로 먼저 조회", text: `${t.cards}장 · 결제 카드 앎` }) : `${t.cards}장`)
+      : el("button", { class: "link", type: "button", text: "등록", title: `${t.client} 사업용 카드 등록`,
       onclick: () => cardsDialog({ name: t.client }, () => viewPg()) })),
     el("td", {}, pgFound(t), " ", skelBtn(t)),
     el("td", { style: "text-align:right" }, st.automation === false

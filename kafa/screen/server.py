@@ -544,6 +544,7 @@ def _post_routes(ctx: Ctx, body: dict):
                                                                       body.get("end", ""), body.get("values") or {}),
              "/api/pg-open-site": lambda: a.pg_open_site(ctx, body.get("site", "")),
              "/api/office": lambda: a.office_save(ctx, body.get("name", "")),
+             "/api/wehago-grid-put": lambda: a.wehago_grid_put(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/compare-after": lambda: a.compare_after(ctx, body.get("client", ""), body.get("period", ""), body.get("filename", ""), body.get("data", "")),
              "/api/pg-answer-parse": lambda: a.pg_answer_parse(ctx, body.get("client", ""), body.get("text", "")),
              "/api/pg-answer-add": lambda: a.pg_answer_add(ctx, body.get("client", ""), body.get("items") or []),

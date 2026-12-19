@@ -908,3 +908,59 @@ def test_file_lookup_result_lands_on_the_review_row(tmp_path, fast):
     assert a.pg_file_state(ctx)["linked"] == 2
     with pytest.raises(a.ActionError):
         a.pg_start(ctx)
+
+
+# ── 위하고 카드 Code 로 결제 카드부터(2026-12-19 아드님: 카드사_Code 는 카드마다 고유 — 거래처등록 › 카드의 코드) ──
+
+def test_card_code_puts_the_paying_card_first(tmp_path, fast):
+    cards.upsert_many("가나상사", [{"number": CARD_A, "label": "", "kind": "", "code": "00101"},
+                                   {"number": CARD_B, "label": "", "kind": "", "code": "00102"}])
+    t = _t()
+    t.card_code = "0000000102"                                        # 앞 0 은 같게
+    drv = FakeDriver({CARD_A: HIT, CARD_B: HIT})
+    LookupJob(base=tmp_path, targets=[t], drivers={"toss": drv}, session_factory=FakeSession).run()
+    assert [n for _, n in drv.filled] == [CARD_B]                     # 결제한 카드로 바로 찾음
+    t2 = _t(driver="inicis")
+    t2.card_code = "101"
+    assert [c["number"] for c in pg_auto.order_cards(cards.candidates("가나상사"), t2)] == [CARD_A, CARD_B]
+
+
+def test_grid_read_file_gives_each_pg_row_its_card(tmp_path, fast, monkeypatch):
+    """대행사 조회 › 위하고 표 넣기(결제 카드) — 열린 회사 사업자번호로 수임처를 찾아 두고, 조회 표에 '결제 카드 앎', 조회는 그 카드부터."""
+    import base64
+    import json
+
+    from kafa.desk import Paths, prepare
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx, sheet_state
+    from tests.test_desk import _todo, _xlsx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [_todo(vendor="토스페이먼츠(주)", bizno="333-33-33331", 일자="03-10", 합계=55000),
+                                                  _todo(vendor="토스페이먼츠(주)", bizno="333-33-33331", 일자="03-11", 합계=44000)])
+    prepare(b)
+    ctx = Ctx(base=b)
+    cards.upsert_many("고객A", [{"number": CARD_A, "label": "", "kind": "", "code": "101"}, {"number": CARD_B, "label": "", "kind": "", "code": "102"}])
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": "123-45-67891"}])
+    rows = [{"date": "20260310", "vendor": "토스페이먼츠(주)", "total": 55000, "card_code": "0000000102"},
+            {"date": "20260311", "vendor": "토스페이먼츠", "total": 44000, "card_code": ""}]
+    body = {"kind": "kafa-wehago-grid", "version": 1, "company_bizno": "1234567891", "rows": rows}
+    data = base64.b64encode(json.dumps(body, ensure_ascii=False).encode()).decode()
+    with pytest.raises(a.ActionError, match="수임처를 찾지 못했습니다"):
+        a.wehago_grid_put(ctx, "kafa_위하고표_t.json",
+                          base64.b64encode(json.dumps({**body, "company_bizno": "2222222227"}).encode()).decode())
+    r = a.wehago_grid_put(ctx, "kafa_위하고표_t.json", data)
+    assert (r["client"], r["rows"], r["cards_in_file"], r["cards_matched"], r["cards_registered"]) == ("고객A", 2, 1, 1, 2)
+    keys = {r["date"][-5:]: r["key"] for r in sheet_state(ctx)["rows"]}
+    st = {x["key"]: x for x in a.pg_state(ctx)["targets"]}
+    assert st[keys["03-10"]]["card_known"] is True and st[keys["03-11"]]["card_known"] is False
+    assert "card_code" not in st[keys["03-10"]]
+    ctx.pg_session = FakeSession
+    drv = FakeDriver({CARD_A: HIT, CARD_B: HIT})
+    ctx.pg_drivers = {"toss": drv}
+    a.pg_start(ctx, [keys["03-10"]])
+    for _ in range(100):
+        if not ctx.pg_job.running:
+            break
+        time.sleep(0.05)
+    assert [n for _, n in drv.filled] == [CARD_B]

@@ -64,6 +64,7 @@ class Target:
     card_hint: str = ""   # 이용내역의 카드 뒤 4자리 — 맞는 카드부터 넣어 본다
     approval: str = ""    # 카드사 이용내역의 승인번호 — 승인번호가 꼭 필요한 곳(KCP · 웰컴)에 넣는다
     pay: str = ""         # 신용 · 체크 — 위하고 다운로드본의 대변(미지급 · 보통예금)으로 안 것. 그 종류로 등록한 카드부터 넣어 본다
+    card_code: str = ""   # 위하고 표 읽기의 카드사_Code(카드마다 고유 — 2026-12-19 아드님) = 거래처등록 › 카드의 코드 → 그 카드를 맨 먼저
 
 
 def pay_kind(credit_text: str) -> str:
@@ -72,13 +73,24 @@ def pay_kind(credit_text: str) -> str:
     return "체크" if "보통예금" in t else "신용" if "미지급" in t else ""
 
 
+def code_key(code) -> str:
+    """카드 · 거래처 코드 맞추기 — 앞 0 을 뗀다(client_basics._code 와 같게: '0000012345' = '12345')."""
+    t = str(code or "").strip()
+    return (t.lstrip("0") or "0") if t.isdigit() else t
+
+
+def card_code_hit(c: dict, t) -> bool:
+    return bool(getattr(t, "card_code", "")) and bool(c.get("code")) and code_key(c.get("code")) == code_key(t.card_code)
+
+
 def order_cards(cards: list[dict], t) -> list[dict]:
-    """넣어 볼 카드 순서 — 이용내역의 뒤 4자리가 맞는 카드, 그다음 결제 쪽(신용 · 체크)이 맞는 카드, 종류를 모르는 카드, 다른 종류."""
+    """넣어 볼 카드 순서 — 위하고 카드 Code 가 맞는 카드, 이용내역의 뒤 4자리가 맞는 카드, 그다음 결제 쪽(신용 · 체크)이 맞는 카드,
+    종류를 모르는 카드, 다른 종류."""
     def rank(c):
         hint = bool(t.card_hint) and c["number"].endswith(t.card_hint)
         kind = c.get("kind") or ""
         side = 0 if (t.pay and kind == t.pay) else 1 if not (t.pay and kind) else 2
-        return (not hint, side)
+        return (not card_code_hit(c, t), not hint, side)
     return sorted(cards, key=rank)
 
 
@@ -649,8 +661,8 @@ class LookupJob:
                     pool = self.cards if self.cards is not None else candidates(t.client)
                     cards = [c for c in pool if driver and driver.can_use(c["number"])]
                     cards = order_cards(cards, t)      # 이용내역의 카드 뒤 4자리 · 결제 쪽(신용 · 체크)이 맞는 카드부터
-                    if driver is not None and driver.assist and t.card_hint and cards \
-                            and cards[0]["number"].endswith(t.card_hint):
+                    if driver is not None and driver.assist and cards and (
+                            card_code_hit(cards[0], t) or (t.card_hint and cards[0]["number"].endswith(t.card_hint))):
                         cards = cards[:1]              # 사람이 넣는 곳은 맞는 카드 한 장만 — 모르면 카드마다 창을 새로 열어 차례로
                     if not cards:
                         self._set(t.key, status=NEED_CARD, note="이 수임처의 카드번호가 없습니다('수임처'에서 넣기)")
