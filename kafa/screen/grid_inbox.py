@@ -233,6 +233,9 @@ def _take(ctx, f, raw: bytes, g: dict, read_at: str, want: str = "") -> bool:
             text = (f"'{fname}' — 위하고에 열린 회사" + (f"('{g.get('company_name')}')" if g.get("company_name") else "")
                     + "와 같은 수임처(이름 · 사업자번호)가 kafa 에 없어 넣지 않았습니다. " + how)
         pid = "" if by == "bizno" else _hold(ctx, f, raw, g)  # 어느 수임처인지 모름 — 화면 알림에서 골라 넣을 수 있게 기억(같은 번호 둘은 관리에서)
+        if g.get("via") == "button" and g.get("engine") and g.get("engine") != _engine_now(ctx):   # 옛 단추라 탭 제목을 못 읽었을 수 있다
+            text += (" 즐겨찾기 단추 'kafa 표 읽기'가 옛 판이라 위하고 탭 제목(회사 이름)을 읽지 못합니다 — 관리 › 설정 › '위하고 표 읽기'에서"
+                     " 단추를 새로 만들어 끌어다 놓고 옛 단추는 지워 주세요.")
         _event(ctx, "unknown", text + (" — 아래 '수임처 골라 넣기'로 넣을 수 있습니다." if pid else ""), pending=pid)
         return False
     else:
