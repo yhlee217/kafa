@@ -587,3 +587,20 @@ def test_console_warns_on_late_delete_after_a_try(page):
     text = "\n".join(logs)
     assert "⚠ 바꾸기: 3초 동안 저장 요청이 아직 없습니다" in text and "(참고 — 저장으로 세지 않은 요청 1개: POST)" in text
     assert re.search(r"⚠ 시험 뒤 \d+\.\d초 위하고 삭제 요청 DELETE /smarta/saac0105/6/4802/1/ — 무엇이 지워졌는지", text)
+
+
+HEAD = """<div id="smartASpace"><span id="headecompany">(주) 합성상사</span><div class="spacewrap_top"><dl><dt class="label">접속회사</dt>
+<dd class="name ellipsis" title="(주) 합성상사">(주) 합성상사</dd><dt class="blind">등록번호</dt><dd>{regno}</dd></dl></div>
+<input type="hidden" id="h_selected_SmartA_Text" value="15기 2026.01.01 ~ 2026.12.31"></div>"""
+
+
+def test_read_script_takes_the_company_from_the_header_box(page, tmp_path):
+    """위하고 윗줄 '접속회사' 칸(2026-12-19 실화면) — 회사 이름 · 등록번호(번호 모양일 때만, 거래처 번호보다 먼저) · 기수."""
+    body = LIST.replace("<title>신용카드(14기) - (주)합성회사</title>", "").replace('<p class="co">(주)합성회사 987-65-43210</p>', "")
+    for regno, want in (("111-22-33333", "1112233333"), ("개인 ", "")):
+        load(page, body.replace("<body>", "<body>" + HEAD.format(regno=regno)))
+        page.evaluate("() => { window.saved = null; window.__kafaSave = (name, text) => { window.saved = {name, text}; }; }")
+        page.evaluate(_read_script(tmp_path))
+        d = json.loads(page.evaluate("window.saved")["text"])
+        assert d["company_name"] == "(주) 합성상사" and d["fiscal"] == "15기 2026.01.01 ~ 2026.12.31"
+        assert d["company_bizno"] == want                                     # '개인'이면 번호 없음(거래처 번호를 집지 않음)

@@ -3608,9 +3608,17 @@ async function pushGrid(text, client) {
   const warn = ev.some((e) => e.kind === "warn");                 // 넣었지만 확인할 것(화면 번호가 다름 · 확인 못 함 · 옛 단추)
   banner(bad ? "bad" : "info", bad ? "위하고 표를 넣지 못했습니다" : warn ? "kafa 도우미가 위하고 표를 읽어 넣었습니다 — 확인할 것이 있습니다"
     : "kafa 도우미가 위하고 표를 읽어 넣었습니다", ev.map((e) => e.text));
-  gridPickButtons(ev);
+  gridPickButtons(ev); gridReviewButtons(ev);
   gridRedraw(ev);
   return r;
+}
+function gridReviewButtons(ev) {
+  // 표 읽기가 받은자료 → 처리하기까지 갔다(review) — 알림 안에 '전표 검토 열기'(2026-12-19 사용자: 전표 검토로 이어지게)
+  const cs = [...new Set(ev.filter((e) => e.kind === "review" && e.client).map((e) => e.client))];
+  const b = document.querySelector("#banner-wrap .banner");
+  if (!cs.length || !b) return;
+  b.append(el("div", { class: "acts", style: "margin-top:8px" }, cs.map((c) =>
+    el("button", { class: "btn btn-pri btn-sm", type: "button", text: cs.length > 1 ? `전표 검토 열기 — ${c}` : "전표 검토 열기", onclick: () => openReview(c) }))));
 }
 function gridPickButtons(ev) {
   // 어느 수임처인지 몰라 기다리는 표(알림의 pending) — 알림 안에 '수임처 골라 넣기' 단추(2026-12-19 사용자: 알림에서 골라 넣기)
@@ -3654,6 +3662,7 @@ async function pickGridClient(id, name) {
       const bad = !r.ok || ev.some((e) => e.kind === "bad" || e.kind === "unknown");
       const warn = ev.some((e) => e.kind === "warn");
       banner(bad ? "bad" : "info", bad ? "위하고 표를 넣지 못했습니다" : `${c.name}에 위하고 표를 넣었습니다` + (warn ? " — 확인할 것이 있습니다" : ""), ev.map((e) => e.text));
+      gridReviewButtons(ev);
       gridRedraw(ev);
       fillGridWait(document.getElementById("grid-wait"));
       if (r.left) {                                        // 남은 표의 단추를 다시(알림을 바꿔 앞 단추가 사라졌다 — 검토)
@@ -4281,7 +4290,7 @@ function basicsReport(name, r) {
     if (x.error) return `${where}: ${x.error}${x.unknown && x.unknown.length ? ` — 칸 이름: ${x.unknown.join(", ")}` : ""}`;
     const what = BASICS_KIND[x.kind] || x.kind;
     let t;
-    if (x.kind === "카드") t = `카드 ${x.read}장 — 새로 ${x.added.length}장 · 채운 것 ${x.updated}장 · 이미 있음 ${x.duplicates}장${x.unusable ? ` · 번호가 가려져 못 쓴 ${x.unusable}장` : ""}`;
+    if (x.kind === "카드") t = `카드 ${x.read}장 — 새로 ${x.added.length}장 · 채운 것 ${x.updated}장 · 이미 있음 ${x.duplicates}장${x.unusable ? ` · 번호가 가려져 못 쓴 ${x.unusable}장` + (x.shape ? `(번호 칸 모양 ${x.shape} — 앞 6자리 · 뒤 4자리가 보여야 씁니다)` : "") : ""}`;
     else if (x.kind === "일반" || x.kind === "금융") t = `${x.read}건 — 새로 ${x.added} · 바뀐 것 ${x.updated}`;
     else if (x.kind === "회사") t = `기본 정보 ${x.filled.length ? `채운 칸: ${x.filled.join(", ")}` : "채울 빈 칸 없음"}${x.differ.length ? ` · 지금 값과 다른 칸(그대로 둠): ${x.differ.join(", ")}` : ""}`;
     else if (x.kind === "계정과목") t = `계정 ${x.read}개`;
@@ -6404,7 +6413,7 @@ async function gridNews() {
   const lines = ev.map((e) => `${e.at} ${e.text}`);
   if (document.querySelector("#banner-wrap .banner:not(.info)") && !bad) lines.forEach(bannerAdd);   // 읽던 오류 알림은 덮지 않는다
   else banner(bad ? "bad" : "info", "위하고 표 읽기 — kafa 가 내려받기 폴더에서 가져갔습니다" + (warn && !bad ? " (확인할 것이 있습니다)" : ""), lines);
-  gridPickButtons(ev);
+  gridPickButtons(ev); gridReviewButtons(ev);
   if (ev.some((e) => e.pending)) fillGridWait(document.getElementById("grid-wait"));   // 자료 넣기의 '기다리는 표' 칸만(화면 전체는 그대로)
   gridRedraw(ev);
 }
@@ -6415,6 +6424,7 @@ function gridRedraw(ev) {
   if (typing || document.querySelector(".veil")) return;
   if (S.route === "compare" && ev.some((e) => e.kind === "compare" && e.client === S.cmpClient)) viewCompare();
   if (S.route === "pg" && ev.some((e) => e.kind === "cards") && !S.pgTimer) viewPg();
+  if (ev.some((e) => e.kind === "review")) { refreshOverview(); if (S.route === "home") refreshHomeQuiet(); }   // 새 자료 · 전표 검토 건수
 }
 gridNews(); setInterval(gridNews, 4000);
 // kafa 도우미(Edge 확장, kafa/extension) — 이 창의 kafa_page.js 와 같은 창 postMessage(같은 출처만)로 주고받는다.

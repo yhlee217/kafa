@@ -159,7 +159,7 @@ def test_old_button_is_told_once_but_still_taken(tmp_path, monkeypatch):
     for _ in range(2):
         assert gi.take_push(ctx, _grid(engine="old"))["ok"]
     texts = [e["text"] for e in gi.events(ctx)["events"]]
-    assert sum("옛 판" in t for t in texts) == 1 and sum(e["kind"] == "cards" for e in gi.events(ctx)["events"]) == 2
+    assert sum("옛 판" in t for t in texts) == 1 and sum(e["kind"] == "cards" and "대행사 조회에 씁니다" in e["text"] for e in gi.events(ctx)["events"]) == 2
 
 
 def test_push_checks_the_chosen_client_and_waits_for_the_lock(tmp_path, monkeypatch):

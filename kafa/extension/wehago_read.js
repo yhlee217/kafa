@@ -59,6 +59,33 @@
     return '';
   }
 
+  // 위하고 윗줄 '접속회사' 칸(실화면) — 회사 이름 · 등록번호(번호 모양일 때만) · 기수. 칸 위치는 kafa 설정 bridge.header_company
+  function headerInfo(docs, h) {
+    const out = {name: '', bizno: '', fiscal: ''};
+    if (!h) return out;
+    const q = (d, sel) => { try { return sel ? d.querySelector(sel) : null; } catch (e) { return null; } };
+    for (const d of docs) {
+      if (!d) continue;
+      for (const sel of (Array.isArray(h.name) ? h.name : [h.name])) {
+        const e = q(d, sel);
+        const t = e ? String(e.getAttribute('title') || e.textContent || '').trim() : '';
+        if (t && !out.name) out.name = t.slice(0, 60);
+      }
+      const box = q(d, h.regno_box);
+      if (box && !out.bizno) {
+        for (const dt of box.querySelectorAll('dt')) {
+          if (String(dt.textContent || '').trim() !== (h.regno_label || '등록번호')) continue;
+          const dd = dt.nextElementSibling;
+          const m = String((dd && dd.textContent) || '').match(/(\d{3})-?(\d{2})-?(\d{5})/);
+          if (m) out.bizno = m[1] + m[2] + m[3];
+        }
+      }
+      const f = q(d, h.fiscal);
+      if (f && !out.fiscal) out.fiscal = String(f.value || f.textContent || '').trim().slice(0, 60);
+    }
+    return out;
+  }
+
   // 즐겨찾기 단추는 콘솔이 닫혀 있다 — 결과를 화면 위에 잠깐 보인다(값은 넣지 않는다)
   function toast(msg, isBad) {
     try {
@@ -118,14 +145,15 @@
       rows.push(r);
     }
     const vendors = new Set(rows.map((r) => String(r.bizno || '').replace(/\D/g, '')).filter(Boolean));
-    const company = companyBizno(w.document, vendors) || companyBizno(document, vendors);
-    const companyName = titleCompany([w.document, document], CFG.title_company);   // 탭 제목 '신용카드(xx기) - {수임처명}'(실화면)
+    const head = headerInfo([document, w.document], CFG.header);                    // 윗줄 '접속회사' 칸(실화면)
+    const company = head.bizno || companyBizno(w.document, vendors) || companyBizno(document, vendors);   // 등록번호가 번호면 그것이 먼저
+    const companyName = titleCompany([w.document, document], CFG.title_company) || head.name;   // 탭 제목 '신용카드(xx기) - {수임처명}' · 접속회사
     // 필터 · 접힘으로 일부 줄만 보이면(보이는 줄 < 자료 줄) 대조표가 빠진 줄을 '위하고에 없음'으로 본다 — 멈춘다
     if (dataN && rows.length < dataN) return fail('filtered', `표에 보이는 줄(${rows.length})이 자료 줄(${dataN})보다 적습니다 — 위하고 표의 필터 · 접힌 묶음을 풀고 ${AGAIN}`);
     const ym = String(CFG.period || '').replace('-', '');
     const inMonth = ym ? rows.filter((r) => String(r.date || '').replace(/\D/g, '').startsWith(ym)).length : rows.length;
     const out = {kind: 'kafa-wehago-grid', version: 1, run: CFG.run || '', period: CFG.period || '', purpose: CFG.purpose || 'compare', engine: CFG.engine || '', via: CFG.via || '', read_at: new Date().toISOString(),
-                 origin: location.origin, company_bizno: company, company_name: companyName, count: rows.length, data_count: dataN, unsaved,
+                 origin: location.origin, company_bizno: company, company_name: companyName, fiscal: head.fiscal, count: rows.length, data_count: dataN, unsaved,
                  fields: Object.keys(pick), rows};
     // 파일 이름: [수임처 사업자번호_] + 대상 일자 범위 + 일회 번호(사람이 내려받기 폴더에서 알아보게)
     const days = rows.map((r) => String(r.date || '').replace(/\D/g, '').slice(0, 8)).filter((d) => d.length === 8).sort();

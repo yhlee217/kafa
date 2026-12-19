@@ -4435,9 +4435,11 @@ def wehago_read_cfg(ctx, period: str = "", purpose: str = "compare", via: str = 
         raise ActionError("달은 2026-11 처럼 골라 주세요.")
     origins = [str(o) for o in ((cfg.get("bridge") or {}).get("origins") or [])]
     engine = hashlib.sha1((_engine_code(READ_ENGINE.read_text(encoding="utf-8"))
-                           + json.dumps([fields, origins, str((cfg.get("bridge") or {}).get("title_company") or "")], sort_keys=True)).encode("utf-8")).hexdigest()[:10]   # 주석만 바뀐 판은 같은 판
+                           + json.dumps([fields, origins, str((cfg.get("bridge") or {}).get("title_company") or ""),
+                                         (cfg.get("bridge") or {}).get("header_company") or {}], sort_keys=True, ensure_ascii=False)).encode("utf-8")).hexdigest()[:10]   # 주석만 바뀐 판은 같은 판
     conf = {"mode": "run", "fields": fields, "origins": origins, "period": period, "engine": engine, "via": via,
             "title_company": str((cfg.get("bridge") or {}).get("title_company") or ""),
+            "header": (cfg.get("bridge") or {}).get("header_company") or {},
             "purpose": purpose if purpose in READ_PURPOSES else "compare"}   # 어디에 넣을지(즐겨찾기 단추는 button — kafa 의 읽기 요청을 따른다)
     if via != "button":                                                    # 단추는 여러 번 누른다 — 이름은 누를 때마다(엔진이 시각으로)
         conf["run"] = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)

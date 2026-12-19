@@ -15,9 +15,17 @@ bridge:
   # 위하고 표 읽기 파일(kafa_위하고표_….json)을 kafa 가 저절로 가져갈 내려받기 폴더 — 비우면 이 PC 사용자 폴더의 Downloads(kafa/screen/grid_inbox.py)
   downloads: ""
   auto_import: true                        # false 면 사람이 자료 넣기 · 대조표 · 대행사 조회에 넣는다
+  auto_prepare: true                       # 자료 넣기로 읽은 표 — 그 달 새 건을 받은자료에 넣은 뒤 그 수임처를 처리하기까지(전표 검토로). false 면 넣기만
   # 열린 회사 이름 — 위하고 신용카드 화면의 브라우저 탭 제목이 '신용카드(xx기) - {수임처명}'(2026-12-19 실화면, 사용자).
   # 화면에 회사 사업자번호는 글자로 보이지 않아 이것으로 수임처를 알아본다(괄호 하나가 회사 이름). 파일 이름에도 쓴다
   title_company: '^\s*신용카드\s*\([^)]*\)\s*-\s*(.+?)\s*$'
+  # 위하고 윗줄 '접속회사' 칸(2026-12-19 실화면, 사용자가 보낸 화면 조각): 회사 이름 · 등록번호 · 기수. 등록번호는 수임처에 따라 '개인'만
+  # 나오기도 한다 — 번호 모양(000-00-00000)일 때만 사업자번호로 쓴다(이름보다 먼저). 사무실 이름 칸(h_selected_T_company_name_kr)은 쓰지 않는다
+  header_company:
+    name: ["#headecompany", "#smartASpace .spacewrap_top dd.name"]   # 회사 이름(탭 제목 다음)
+    regno_box: "#smartASpace .spacewrap_top dl"                       # 이 안에서 '등록번호' 칸(dt) 다음 dd
+    regno_label: 등록번호
+    fiscal: "#h_selected_SmartA_Text"                                # 기수 · 기간(예: '15기 2026.01.01 ~ 2026.12.31' — value)
 grid:
   list:                                    # 위쪽 신용카드 목록 표(209줄 기수 — 묶음 · 합계 줄 없음)
     date: da_sbook                         # 일자 YYYYMMDD(연도 포함, 고칠 수 없음)
@@ -48,6 +56,10 @@ grid:
     "1": 확정가능                          # 2026-12-19 사용자(위하고 화면): 1 확정가능 · 3 확정제외 · 5 미추천
     "3": 확정제외
     "5": 미추천                            # 2026-12-19 실화면: 상태 5 인 48줄 모두 차변 코드 빈칸 · 이름 '미추천'(사용자도 같음)
+  nts_labels:                              # 국세청(ty_gongjea) 번호 — 2026-12-19 사용자: 첫 줄이 불공제 · 그 줄 번호 2(콘솔 확인, 1 이 30줄 · 2 가 179줄)
+    "1": 공제
+    "2": 불공제
+  # 유형(ty_mth2) 번호는 config/rules.yaml vat_type_codes 그대로(3 일반 · 57 카과 — 2026-12-19 실화면 181 · 28줄, 국세청 불공제 179줄과 맞음)
   journal:                                 # 아래쪽 분개 표(고른 전표의 차변 · 대변 줄)
     side: ty_gubn                          # 구분(차변 · 대변 줄 번호)
     account_code: cd_acctit                # 계정 코드 5자리(고칠 수 있음, 머리글 'Code') · 이름 nm_acctit(고칠 수 없음)
