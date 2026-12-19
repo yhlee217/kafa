@@ -3,7 +3,7 @@
 // 받고, 콘솔에는 줄 수만 찍는다(거래처 · 금액 · 번호는 찍지 않는다). 그 파일을 kafa 대조표의 '고친 뒤 위하고 파일 넣기'로 넣는다.
 // 칸 이름은 kafa 가 config/fetch/wehago_fix.yaml grid.list 에서 넣어 준다(2026-12-19 실화면). 설계 docs/proposals/위하고_반영_2단계_설계.md 3-5 · 9(S1).
 (() => {
-  const CFG = /*KAFA_CFG*/{"fields": {}, "origins": [], "run": "", "period": ""}/*KAFA_CFG_END*/;
+  const CFG = /*KAFA_CFG*/{"fields": {}, "origins": [], "run": "", "period": "", "purpose": "compare"}/*KAFA_CFG_END*/;
   const say = (...a) => console.log('%c[kafa]', 'color:#0a7', ...a);
   const bad = (...a) => console.warn('%c[kafa]', 'color:#c00', '✗', ...a);
   const NEED = ['date', 'vendor', 'total', 'type'];
@@ -97,7 +97,10 @@
     a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
-  say(`위하고 표 ${rows.length}줄(그중 ${CFG.period || '이 달'} ${inMonth}줄)을 읽어 '${name}' 파일로 받았습니다 — 위하고 자료는 바꾸지 않았습니다.`);
-  say("kafa 대조표 화면의 '고친 뒤 위하고 파일 넣기'로 그 파일(내려받기 폴더)을 넣으세요. 다 넣으면 그 파일은 지워도 됩니다(거래처 이름이 들어 있습니다).");
+  say(`위하고 표 ${rows.length}줄${CFG.period ? `(그중 ${CFG.period} ${inMonth}줄)` : ''}을 읽어 '${name}' 파일로 받았습니다 — 위하고 자료는 바꾸지 않았습니다.`);
+  const WHERE = {intake: "kafa 자료 넣기에서 그 수임처 줄에 엑셀과 함께 끌어다 놓으세요(결제 카드 Code).",
+                 pg: "kafa 대행사 조회의 '위하고 표 넣기(결제 카드)'로 넣으세요.",
+                 compare: "kafa 대조표 화면의 '고친 뒤 위하고 파일 넣기'로 넣으세요(위하고에서 고친 뒤 읽은 것일 때)."};
+  say(`그 파일(내려받기 폴더)은 ${WHERE[CFG.purpose] || WHERE.compare} 다 넣으면 지워도 됩니다(거래처 이름이 들어 있습니다).`);
   if (ym && !inMonth) bad(`이 표에는 ${CFG.period} 거래가 없습니다 — 위하고에서 그 달이 든 기수 · 기간으로 조회한 뒤 다시`);
 })();

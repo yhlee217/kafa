@@ -549,7 +549,7 @@ def test_read_script_saves_the_list_grid_to_a_file_and_prints_counts_only(page, 
     assert d["rows"][0] == {"seq": "0001", "date": "20261103", "vendor": "가상상사", "bizno": "1234567890", "total": 55000,
                             "type": "57", "debit_name": "소모품비"}
     text = "\n".join(logs)
-    assert "위하고 표 3줄(그중 2026-11 2줄)" in text
+    assert "위하고 표 3줄(그중 2026-11 2줄)" in text and "대조표 화면의 '고친 뒤 위하고 파일 넣기'" in text
     for v in ("가상상사", "55000", "1234567890", "소모품비"):
         assert v not in text
 

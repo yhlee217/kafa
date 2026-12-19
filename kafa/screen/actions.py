@@ -247,8 +247,9 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
     paths = _paths(ctx)
     folder = paths.inbox / _client_dir_name(client)
     name = Path(str(filename or "").replace("\\", "/")).name
-    if not name or Path(name).suffix.lower() not in DATA_EXT:
-        raise ActionError("위하고 '신용카드' 화면에서 받은 엑셀 파일(.xlsx)만 넣을 수 있습니다.")
+    is_grid = Path(name).suffix.lower() == ".json"         # 위하고 표 읽기(카드 Code — 2026-12-19 사용자: 수집할 때 그 정보도)
+    if not name or (Path(name).suffix.lower() not in DATA_EXT and not is_grid):
+        raise ActionError("위하고 '신용카드' 화면에서 받은 엑셀 파일(.xlsx)이나 위하고 표 읽기 파일(kafa_위하고표_….json)만 넣을 수 있습니다.")
     try:
         raw = base64.b64decode(data_b64 or "", validate=True)
     except (ValueError, TypeError) as e:
@@ -257,6 +258,8 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
         raise ActionError("빈 파일입니다.")
     if len(raw) > MAX_FILE:
         raise ActionError("파일이 너무 큽니다(40MB 넘음).")
+    if is_grid:
+        return _upload_grid_read(ctx, client, raw)
     keys = _inspect_upload(ctx, raw, Path(name).suffix.lower())   # 위하고 자료가 아니면 넣지 않는다(그래도 넣기로도)
     # 달별로 나눠 넣기(사용자 2026-12-17) — 여러 달이 든 파일(한 해 치 등)은 달마다 건수 · 상태를 보이고 고른 달만 넣는다.
     # 카드 매입은 거래한 날짜의 달로 처리한다 — 신고 기간이 지난 달 · 이미 위하고에 올린 달을 다시 넣으면 두 번 들어간다
@@ -1339,6 +1342,111 @@ def _fill_pay(ctx, targets) -> None:
 
 
 _PAY_CACHE: dict = {}
+_CARD_CACHE: dict = {}
+GRID_READS = "위하고표_*.json"                     # 대행사 조회에서 넣은 위하고 표 읽기 — 넣을 때마다 따로(앞 기간 카드 Code 를 잃지 않게)
+
+
+def _grid_card_index(ctx, folder: str) -> dict:
+    """그 수임처의 위하고 표 읽기 파일들(대조표 고친 뒤 · 대행사 조회에서 넣은 것) → {(날짜, 거래처 알맹이, 합계): 카드 Code}.
+    같은 열쇠에 카드가 둘 이상이면 넣지 않는다(어느 카드인지 모름)."""
+    from kafa.wehago_compare import SNAP_DIR, vendor_core
+    d = _paths(ctx).internal / SNAP_DIR / folder
+    files = sorted(d.glob("*_고친뒤.json")) + sorted(d.glob(GRID_READS)) if d.is_dir() else []
+    key = tuple((str(f), f.stat().st_mtime) for f in files)
+    hit = _CARD_CACHE.get(folder)
+    if hit and hit[0] == key:
+        return hit[1]
+    seen: dict = {}
+    for f in files:
+        try:
+            rows = _read_grid_json(f.read_bytes())["rows"]
+        except (OSError, ActionError):
+            continue
+        for r in rows:
+            code = str(r.get("card_code") or "").strip()
+            if not code:
+                continue
+            k = (_grid_date(r.get("date")), vendor_core(r.get("vendor")), abs(_num(r.get("total"))))
+            seen.setdefault(k, set()).add(code)
+    idx = {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
+    _CARD_CACHE[folder] = (key, idx)
+    return idx
+
+
+def _fill_card_code(ctx, targets) -> None:
+    """대행사 조회 건마다 결제 카드(위하고 카드사_Code) — 위하고 표 읽기 파일이 있는 수임처만. 없으면 비워 둔다(예전처럼 카드를 차례로)."""
+    from kafa.wehago_compare import vendor_core
+    per: dict = {}                                      # 한 번 부를 때 수임처마다 한 번만
+    for t in targets:
+        folder = _client_dir_name(t.client)
+        if folder not in per:
+            try:
+                per[folder] = _grid_card_index(ctx, folder)
+            except Exception:  # noqa: BLE001 — 읽기 파일이 깨졌어도 조회는 그대로
+                per[folder] = {}
+        idx = per[folder]
+        t.card_code = idx.get((t.date, vendor_core(t.vendor), abs(int(t.amount))), "")
+
+
+def wehago_grid_put(ctx, filename: str, data_b64: str) -> dict:
+    """대행사 조회 › 위하고 표 읽기 파일 넣기 — 열린 회사 사업자번호로 수임처를 찾아(사업자번호가 등록된 수임처만) 그 수임처의 최근 표로 둔다.
+    거래마다 결제 카드(카드사_Code)를 알아 그 카드로 먼저 조회한다. 등록된 카드 중 Code 가 맞는 장 수를 알린다(번호는 가림)."""
+    from kafa.lookup.cards import candidates
+    from kafa.lookup.pg_auto import code_key
+    from kafa.wehago_compare import SNAP_DIR
+    name = Path(str(filename or "").replace("\\", "/")).name
+    if Path(name).suffix.lower() != ".json":
+        raise ActionError("위하고 표 읽기 파일(kafa_위하고표_….json)을 넣어 주세요.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    d = _read_grid_json(raw)
+    theirs = re.sub(r"\D", "", str(d.get("company_bizno") or ""))
+    if not theirs:
+        raise ActionError("이 파일에는 열린 회사의 사업자번호가 없어 어느 수임처인지 모릅니다 — 대조표 화면에서 수임처를 골라 넣어 주세요.")
+    hits = [c["name"] for c in clients_overview(ctx) if re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
+    if len(hits) != 1:
+        raise ActionError("이 사업자번호의 수임처를 찾지 못했습니다 — 관리 › 수임처의 상세 정보에 사업자번호를 넣은 뒤 다시."
+                          if not hits else "같은 사업자번호의 수임처가 둘 이상입니다 — 관리 › 수임처에서 확인해 주세요.")
+    return _save_grid_read(ctx, _client_dir_name(hits[0]), raw, d)
+
+
+def _save_grid_read(ctx, folder: str, raw: bytes, d: dict) -> dict:
+    """위하고 표 읽기 파일을 그 수임처 몫으로(넣을 때마다 따로 — 위하고표_<읽은 때>.json) → 카드 수 · 등록 카드와 맞는 수."""
+    from kafa.lookup.cards import candidates
+    from kafa.lookup.pg_auto import code_key
+    from kafa.wehago_compare import SNAP_DIR
+    stamp = re.sub(r"\D", "", str(d.get("read_at") or ""))[:14] or datetime.now().strftime("%Y%m%d%H%M%S")
+    dest = _paths(ctx).internal / SNAP_DIR / folder / GRID_READS.replace("*", stamp)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.stem + "_새.json")
+    tmp.write_bytes(raw)
+    tmp.replace(dest)
+    codes = {code_key(r.get("card_code")) for r in d["rows"] if str(r.get("card_code") or "").strip()}
+    mine = {code_key(c.get("code")) for c in candidates(folder) if c.get("code")}
+    return {"ok": True, "client": folder, "rows": len(d["rows"]), "cards_in_file": len(codes), "cards_matched": len(codes & mine),
+            "cards_registered": len(candidates(folder))}
+
+
+def _upload_grid_read(ctx, client: str, raw: bytes) -> dict:
+    """자료 넣기에 위하고 표 읽기 파일 — 처리할 자료가 아니라 그 수임처의 결제 카드(카드사_Code)로 둔다. 열린 회사 사업자번호가 그 수임처와
+    다르면 넣지 않는다(다른 회사 표). 수임처 사업자번호를 모르면 넣되 알린다."""
+    d = _read_grid_json(raw)
+    folder = _client_dir_name(client)
+    mine = re.sub(r"\D", "", next((c.get("bizno", "") for c in clients_overview(ctx) if c["name"] == folder), "") or "")
+    theirs = re.sub(r"\D", "", str(d.get("company_bizno") or ""))
+    if mine and theirs and mine != theirs:
+        raise ActionError(f"이 위하고 표는 '{folder}' 의 것이 아닙니다(열린 회사 사업자번호가 다름) — 위하고에서 그 수임처를 연 뒤 다시 읽어 주세요.")
+    if theirs and not mine:                                  # 이 수임처 번호는 몰라도 다른 수임처 번호면 그 수임처 표다
+        other = [c["name"] for c in clients_overview(ctx) if c["name"] != folder and re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
+        if other:
+            raise ActionError(f"이 위하고 표는 '{other[0]}' 의 것입니다(열린 회사 사업자번호) — 그 수임처 줄에 넣어 주세요.")
+    out = _save_grid_read(ctx, folder, raw, d)
+    out["grid"] = True
+    out["checked"] = bool(mine and theirs)
+    out["why"] = "" if out["checked"] else ("no_client_bizno" if not mine else "no_screen_bizno")
+    return out
 
 
 def _results_linked(ctx, sheet_rows) -> tuple[dict, dict]:
@@ -1379,7 +1487,15 @@ def pg_state(ctx) -> dict:
     targets, st = _pg_targets(ctx)
     counts = _card_counts()
     results, _ = _results_linked(ctx, st["rows"])              # 파일로 찾은 건도 '찾음'으로
+    _fill_card_code(ctx, targets)                       # 결제 카드를 아는 건 — 표에 '결제 카드 앎'
+    from kafa.lookup.cards import load_cards
+    from kafa.lookup.pg_auto import card_code_hit
+    allc = load_cards()                                 # 한 번만 읽는다(조회 중에는 2초마다 다시 그린다)
+    known = {t.key for t in targets if t.card_code and sum(card_code_hit(c, t) for c in allc.get(t.client) or []) == 1}
     rows = target_dicts(targets, results, ctx.pg_job, counts)
+    for r in rows:
+        r["card_known"] = r["key"] in known
+        r.pop("card_code", None)
     job = ctx.pg_job
     asks = _asks_from_rows(ctx, st["rows"])
     return {"sheet": st["sheet"] is not None, "targets": rows,
@@ -1540,6 +1656,7 @@ def pg_start(ctx, keys: list | None = None) -> dict:
         raise ActionError("이미 조회하고 있습니다.")
     targets, st = _pg_targets(ctx, every=bool(keys))    # 골라서 조회하는 건은 금액이 작아도 한다
     _fill_pay(ctx, targets)                             # 조회를 시작할 때만 원본을 읽는다(화면 새로 고침마다 읽지 않게)
+    _fill_card_code(ctx, targets)                       # 위하고 표 읽기의 카드 Code — 그 카드부터
     done, _ = _results_linked(ctx, st["rows"])          # 파일로 한꺼번에 찾은 건도 찾은 것으로
     if keys:
         targets = [t for t in targets if t.key in set(keys)]
@@ -2061,6 +2178,12 @@ def _remove_client_traces(ctx, name: str, dirname: str, group: "_ClientTrash") -
     if mid.is_dir() and not dirname.startswith("_") and dirname != TRASH:
         group.move(mid, "처리중간")                      # 업로드본 재료 · 리포트 · 중복 기록(_state) — 다시 만들면 새로 쌓인다
         done.append("처리 중간 파일")
+    from kafa.wehago_compare import SNAP_DIR
+    snap = paths.internal / SNAP_DIR / dirname              # 대조표 · 위하고 표 읽기(결제 카드 Code) — 같은 이름을 다시 만들어도 섞이지 않게
+    if snap.is_dir():
+        group.move(snap, "대조")
+        done.append("대조표 · 위하고 표 읽기")
+    _CARD_CACHE.pop(dirname, None)
     marks = load_marks(paths.internal)
     if any(name in m for m in marks.values()):
         group.record["marks"] = {k: m[name] for k, m in marks.items() if name in m}
@@ -3589,7 +3712,7 @@ def client_info_save(ctx, name: str, client_type: str | None, fields: dict) -> d
 _STAMP = re.compile(r"^(\d{8}-\d{6})(?:-\d+)?_(.+)$")      # 겹침 번호는 시각 쪽(-2)에 — 원래 이름의 '_숫자' 는 그대로 둔다
 TRASH_KIND = {"받은자료": "넣은 파일", "업로드본": "업로드본", "전표검토": "전표 검토", "수임처": "수임처", CLIENT_GROUP: "수임처",
               "계정과목": "수임처 계정과목", "대행사조회": "대행사 조회 파일", "가져오기_되돌리기": "가져오기 되돌리기"}
-_GROUP_PARTS = ("폴더", "업로드본", "처리중간", "자료요청")
+_GROUP_PARTS = ("폴더", "업로드본", "처리중간", "자료요청", "대조")
 
 
 def _split_stamp(name: str) -> tuple[str, str]:
@@ -3883,7 +4006,8 @@ def _restore_group(ctx, g: Path) -> dict:
             done.append("급여")
     ask_dir = paths.base / FOLDER / PG_ASK_FOLDER
     for part, dest, label in (("폴더", paths.inbox / dirname, "받은자료 폴더"), ("업로드본", paths.uploads / dirname, "업로드본"),
-                              ("처리중간", paths.internal / dirname, "처리 중간 파일"), ("자료요청", ask_dir, "자료요청서 · 받은 답")):
+                              ("처리중간", paths.internal / dirname, "처리 중간 파일"), ("자료요청", ask_dir, "자료요청서 · 받은 답"),
+                              ("대조", paths.internal / "대조" / dirname, "대조표 · 위하고 표 읽기")):
         if (g / part).exists():
             _merge_back(g / part, dest)
             done.append(label)
@@ -4258,7 +4382,7 @@ def _after_path(ctx, folder: str, period: str, kind: str = "xlsx") -> Path:
     return _paths(ctx).internal / SNAP_DIR / folder / f"{period}_고친뒤.{kind}"
 
 
-GRID_READ_FIELDS = ("seq", "date", "vendor", "vendor_code", "card_code", "bizno", "item", "supply", "vat", "service", "total", "type",
+GRID_READ_FIELDS = ("seq", "date", "vendor", "vendor_code", "card_code", "bizno", "credit_name", "credit_code", "nts", "bizcond", "bizcate", "item", "supply", "vat", "service", "total", "type",
                     "debit_name", "debit_code", "status")
 
 
@@ -4271,7 +4395,7 @@ def _wehago_fix_cfg(ctx) -> dict:
         return {}
 
 
-def wehago_read_script(ctx, client: str = "", period: str = "") -> dict:
+def wehago_read_script(ctx, client: str = "", period: str = "", purpose: str = "compare") -> dict:
     """S1 — 위하고 신용카드 표 읽기 스크립트(읽기만). 칸 이름 · 출처는 config/fetch/wehago_fix.yaml(실화면에서 확인한 것)에서 넣는다.
     거래처 · 수임처 이름은 넣지 않는다(달 · 일회 번호만)."""
     import json
@@ -4284,7 +4408,8 @@ def wehago_read_script(ctx, client: str = "", period: str = "") -> dict:
     if period and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
         raise ActionError("달은 2026-11 처럼 골라 주세요.")
     run = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
-    conf = {"fields": fields, "origins": [str(o) for o in ((cfg.get("bridge") or {}).get("origins") or [])], "run": run, "period": period}
+    conf = {"fields": fields, "origins": [str(o) for o in ((cfg.get("bridge") or {}).get("origins") or [])], "run": run, "period": period,
+            "purpose": purpose if purpose in ("compare", "intake", "pg") else "compare"}   # 콘솔 끝 안내 — 어디에 넣을지
     src = (Path(__file__).resolve().parents[1] / "fetch" / "wehago_read.js").read_text(encoding="utf-8")
     a, b = "/*KAFA_CFG*/", "/*KAFA_CFG_END*/"
     i, j = src.index(a), src.index(b)
@@ -4319,12 +4444,14 @@ def _num(v) -> int:
         return 0
 
 
-def _grid_lines(rows: list, period: str, types: dict, status_labels: dict | None = None) -> list:
+def _grid_lines(rows: list, period: str, types: dict, status_labels: dict | None = None,
+                names: dict | None = None, code_scale: int = 0, resolve=None) -> list:
     """위하고 표 읽기 줄 → 대조표 줄(고친 뒤). 유형은 코드(57 …)를 이름(카과 …)으로, 차변계정은 이름 그대로(대조는 코드로 맞춰 본다) —
     '미추천'이거나 숨은 코드(debit_code)가 비면 빈칸. 전표상태는 번호라 config grid.status_labels(실화면으로 확인한 것)로 이름, 모르면 '#번호'."""
     from kafa.io_wehago.schema import PENDING_ACCOUNT_TOKENS
     from kafa.wehago_compare import Line
     labels = {str(k): str(v) for k, v in (status_labels or {}).items()}
+    names = names or {}
     out = []
     for r in rows:
         d = _grid_date(r.get("date"))
@@ -4335,6 +4462,13 @@ def _grid_lines(rows: list, period: str, types: dict, status_labels: dict | None
         acct = str(r.get("debit_name") or "").strip()
         if acct in PENDING_ACCOUNT_TOKENS or ("debit_code" in r and not str(r.get("debit_code") or "").strip()):
             acct = ""                                      # 미추천(위하고가 아직 계정을 정하지 않음) — 엑셀 읽기와 같게
+        else:
+            # 위하고 숨은 코드 ÷ code_scale = kafa 계정 코드(2026-12-19 실화면 — 12가지 모두 ×100) → 그 수임처 계정표의 이름으로(대조는 코드로)
+            # 위하고 이름이 같은 코드로 풀릴 때만(띄어쓰기 · 표기 차이) — 수임처 전용 계정(촬영비 528)이 기본표의 다른 계정(포장비 528)으로 바뀌지 않게
+            cd = re.sub(r"\D", "", str(r.get("debit_code") or ""))
+            code = int(cd) // code_scale if code_scale and cd and int(cd) % code_scale == 0 else None
+            if code is not None and names.get(code) and resolve is not None and resolve(acct) == code:
+                acct = names[code]
         st = str(r.get("status") if r.get("status") is not None else "").strip()
         st = labels.get(st, ("#" + st) if st.isdigit() else st)
         out.append(Line(idx=len(out), date=d, vendor=str(r.get("vendor") or ""), total=_num(r.get("total")),
@@ -4417,8 +4551,10 @@ def compare_state(ctx, client: str, period: str) -> dict:
         aj = _after_path(ctx, folder, period, "json")
         if aj.exists():                                    # 위하고 표 읽기(S1)
             try:
-                after = _grid_lines(_read_grid_json(aj.read_bytes())["rows"], period, types,
-                                    (_wehago_fix_cfg(ctx).get("grid") or {}).get("status_labels"))
+                gcfg = _wehago_fix_cfg(ctx).get("grid") or {}
+                after = _grid_lines(_read_grid_json(aj.read_bytes())["rows"], period, types, gcfg.get("status_labels"),
+                                    names, int((gcfg.get("list") or {}).get("account_code_scale") or 0),
+                                    lambda n: getattr(map_account_name_to_code(str(n), config_dir=ctx.config_dir), "value", None))
             except ActionError:
                 after = None
         elif ap.exists():

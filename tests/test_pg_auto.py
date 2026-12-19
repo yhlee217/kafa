@@ -908,3 +908,128 @@ def test_file_lookup_result_lands_on_the_review_row(tmp_path, fast):
     assert a.pg_file_state(ctx)["linked"] == 2
     with pytest.raises(a.ActionError):
         a.pg_start(ctx)
+
+
+# ── 위하고 카드 Code 로 결제 카드부터(2026-12-19 아드님: 카드사_Code 는 카드마다 고유 — 거래처등록 › 카드의 코드) ──
+
+def test_card_code_puts_the_paying_card_first(tmp_path, fast):
+    cards.upsert_many("가나상사", [{"number": CARD_A, "label": "", "kind": "", "code": "00101"},
+                                   {"number": CARD_B, "label": "", "kind": "", "code": "00102"}])
+    t = _t()
+    t.card_code = "0000000102"                                        # 앞 0 은 같게
+    drv = FakeDriver({CARD_A: HIT, CARD_B: HIT})
+    LookupJob(base=tmp_path, targets=[t], drivers={"toss": drv}, session_factory=FakeSession).run()
+    assert [n for _, n in drv.filled] == [CARD_B]                     # 결제한 카드로 바로 찾음
+    t2 = _t(driver="inicis")
+    t2.card_code = "101"
+    assert [c["number"] for c in pg_auto.order_cards(cards.candidates("가나상사"), t2)] == [CARD_A, CARD_B]
+
+
+def test_grid_read_file_gives_each_pg_row_its_card(tmp_path, fast, monkeypatch):
+    """대행사 조회 › 위하고 표 넣기(결제 카드) — 열린 회사 사업자번호로 수임처를 찾아 두고, 조회 표에 '결제 카드 앎', 조회는 그 카드부터."""
+    import base64
+    import json
+
+    from kafa.desk import Paths, prepare
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx, sheet_state
+    from tests.test_desk import _todo, _xlsx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [_todo(vendor="토스페이먼츠(주)", bizno="333-33-33331", 일자="03-10", 합계=55000),
+                                                  _todo(vendor="토스페이먼츠(주)", bizno="333-33-33331", 일자="03-11", 합계=44000)])
+    prepare(b)
+    ctx = Ctx(base=b)
+    cards.upsert_many("고객A", [{"number": CARD_A, "label": "", "kind": "", "code": "101"}, {"number": CARD_B, "label": "", "kind": "", "code": "102"}])
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": "123-45-67891"}])
+    rows = [{"date": "20260310", "vendor": "토스페이먼츠(주)", "total": 55000, "card_code": "0000000102"},
+            {"date": "20260311", "vendor": "토스페이먼츠", "total": 44000, "card_code": ""}]
+    body = {"kind": "kafa-wehago-grid", "version": 1, "company_bizno": "1234567891", "rows": rows}
+    data = base64.b64encode(json.dumps(body, ensure_ascii=False).encode()).decode()
+    with pytest.raises(a.ActionError, match="수임처를 찾지 못했습니다"):
+        a.wehago_grid_put(ctx, "kafa_위하고표_t.json",
+                          base64.b64encode(json.dumps({**body, "company_bizno": "2222222227"}).encode()).decode())
+    r = a.wehago_grid_put(ctx, "kafa_위하고표_t.json", data)
+    assert (r["client"], r["rows"], r["cards_in_file"], r["cards_matched"], r["cards_registered"]) == ("고객A", 2, 1, 1, 2)
+    keys = {r["date"][-5:]: r["key"] for r in sheet_state(ctx)["rows"]}
+    st = {x["key"]: x for x in a.pg_state(ctx)["targets"]}
+    assert st[keys["03-10"]]["card_known"] is True and st[keys["03-11"]]["card_known"] is False
+    assert "card_code" not in st[keys["03-10"]]
+    ctx.pg_session = FakeSession
+    drv = FakeDriver({CARD_A: HIT, CARD_B: HIT})
+    ctx.pg_drivers = {"toss": drv}
+    a.pg_start(ctx, [keys["03-10"]])
+    for _ in range(100):
+        if not ctx.pg_job.running:
+            break
+        time.sleep(0.05)
+    assert [n for _, n in drv.filled] == [CARD_B]
+
+
+def test_same_code_on_two_cards_does_not_narrow_the_human_site(tmp_path, fast):
+    """재발급 등으로 같은 Code 카드가 둘이면 보안문자 곳에서도 한 장으로 줄이지 않는다(검토)."""
+    cards.upsert_many("가나상사", [{"number": CARD_A, "label": "", "kind": "", "code": "99601"},
+                                   {"number": CARD_B, "label": "", "kind": "", "code": "99601"}])
+    t = _t(driver="inicis")
+    t.card_code = "0000099601"
+    drv = FakeDriver({CARD_B: HIT}, name="inicis")
+    drv.assist = True
+    LookupJob(base=tmp_path, targets=[t], drivers={"inicis": drv}, session_factory=FakeSession).run()
+    assert [n for _, n in drv.filled] == [CARD_A, CARD_B]
+
+
+def test_intake_takes_the_grid_read_file_as_card_codes(tmp_path, monkeypatch):
+    """자료 넣기에 위하고 표 읽기 파일(json)도 — 처리할 자료가 아니라 그 수임처의 결제 카드로(2026-12-19 사용자: 수집할 때 그 정보도).
+    열린 회사 사업자번호가 그 수임처와 다르면 넣지 않는다."""
+    import base64
+    import json
+
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    cards.upsert_many("고객A", [{"number": CARD_A, "label": "", "kind": "", "code": "101"}])
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": "123-45-67891"}])
+    body = {"kind": "kafa-wehago-grid", "version": 1, "company_bizno": "1234567891", "read_at": "2026-12-19T02:04:00Z",
+            "rows": [{"date": "20260310", "vendor": "토스페이먼츠", "total": 55000, "card_code": "0000000101"},
+                     {"date": "20260311", "vendor": "가게", "total": 1100, "card_code": "0000000102"}]}
+    enc = lambda d: base64.b64encode(json.dumps(d, ensure_ascii=False).encode()).decode()   # noqa: E731
+    with pytest.raises(a.ActionError, match="의 것이 아닙니다"):
+        a.save_upload(ctx, "고객A", "kafa_위하고표_t.json", enc({**body, "company_bizno": "2222222227"}))
+    r = a.save_upload(ctx, "고객A", "kafa_위하고표_t.json", enc(body))
+    assert r["grid"] and r["checked"] and (r["rows"], r["cards_in_file"], r["cards_matched"]) == (2, 2, 1)
+    assert not list((b / "1_받은자료").rglob("*.json"))                       # 받은자료(처리할 자료)에는 넣지 않는다
+    assert a._grid_card_index(ctx, "고객A")[("2026-03-10", "토스페이먼츠", 55000)] == "0000000101"
+
+
+def test_intake_grid_read_refuses_another_clients_table_and_trash_takes_it(tmp_path, monkeypatch):
+    """이 수임처 사업자번호를 몰라도 파일의 번호가 다른 수임처 것이면 거절(검토) · 수임처를 지우면 대조 · 표 읽기도 휴지통으로(검토)."""
+    import base64
+    import json
+
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    a.client_save(ctx, "고객B", {"client_type": "corporate"}, new=True)
+    real = a.clients_overview
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": "123-45-67891"}, {"name": "고객B", "bizno": ""}])
+    body = {"kind": "kafa-wehago-grid", "version": 1, "company_bizno": "1234567891",
+            "rows": [{"date": "20260310", "vendor": "가게", "total": 1100, "card_code": "101"}]}
+    enc = lambda d: base64.b64encode(json.dumps(d, ensure_ascii=False).encode()).decode()   # noqa: E731
+    with pytest.raises(a.ActionError, match="'고객A' 의 것입니다"):
+        a.save_upload(ctx, "고객B", "kafa_위하고표_t.json", enc(body))
+    r = a.save_upload(ctx, "고객B", "kafa_위하고표_t.json", enc({**body, "company_bizno": ""}))
+    assert r["why"] == "no_client_bizno"
+    monkeypatch.setattr(a, "clients_overview", real)
+    assert (b / "_내부" / "대조" / "고객B").is_dir()
+    a.remove_client(ctx, "고객B")
+    assert not (b / "_내부" / "대조" / "고객B").exists()
+    assert a._grid_card_index(ctx, "고객B") == {}
+    it = next(x for x in a.trash_list(ctx)["items"] if "고객B" in x.get("name", ""))
+    a.trash_restore(ctx, it["id"])                                         # 되살리면 대조 · 표 읽기도 돌아온다
+    assert list((b / "_내부" / "대조" / "고객B").glob("위하고표_*.json"))

@@ -28,6 +28,8 @@ def test_prints_counts_and_distributions_only(tmp_path, capsys):
     assert "합계 음수(취소) 1" in out and "카과 세액≈(합계-비과세)/11 맞음 2 / 안 맞음 0" in out
     assert "같은 건(날짜 · 거래처 · 합계)이 여럿인 묶음 1개(2줄) — 사업자번호로 갈리는 묶음 1개" in out
     assert "카드 Code: 빈칸 1 · 서로 다른 것 2개" in out and "줄 번호(seq): 빈칸 0 · 겹친 줄 0" in out
+    assert "상태 1: 1줄 — 차변 코드 빈칸 1 · 차변 이름 '미추천' 0" in out and "상태 3: 2줄 — 차변 코드 빈칸 1" in out
+    assert "차변 이름 → 위하고 코드: (제)촬영비 51100" in out
     for v in ("가상상사", "나상사", "1234567891", "2222222227", "55000", "50000", "9900000001", "0000012345", "0001"):
         assert v not in out, v
 

@@ -2595,3 +2595,21 @@ def test_automation_window_off_by_default(screen, monkeypatch):
     from kafa.browser_mode import automation_on, set_automation
     assert automation_on() is True
     set_automation(False)
+
+
+def test_intake_takes_a_grid_read_file(screen, tmp_path):
+    """자료 넣기 수임처 줄에 위하고 표 읽기 파일(json) — 넣은 파일로 세지 않고 결제 카드로 둔다는 안내(2026-12-19 사용자)."""
+    import json
+    f = tmp_path / "kafa_위하고표_t.json"
+    f.write_text(json.dumps({"kind": "kafa-wehago-grid", "version": 1, "company_bizno": "",
+                             "rows": [{"date": "20261103", "vendor": "합성가게", "total": 1100, "card_code": "0000000101"}]}, ensure_ascii=False),
+                 encoding="utf-8")
+    p = screen.page
+    _open(screen, "intake")
+    expect(p.locator("#vh").get_by_role("button", name="위하고 표 읽기 스크립트 복사")).to_be_visible()
+    p.locator("tbody tr", has_text="가나상사").locator("input[type=file][multiple]").set_input_files(str(f))
+    expect(p.locator("#banner-wrap")).to_contain_text("위하고 표 읽기 1개 — 결제 카드 Code 를 넣었습니다", timeout=8000)
+    expect(p.locator("#banner-wrap")).to_contain_text("결제 카드 1장")
+    expect(p.locator("#banner-wrap")).not_to_contain_text("넣지 않았습니다")
+    expect(p.locator("#banner-wrap")).not_to_contain_text("거래 달 안내")
+    assert not screen.errors, screen.errors
