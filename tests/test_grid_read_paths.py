@@ -165,7 +165,7 @@ def test_old_button_is_told_once_but_still_taken(tmp_path, monkeypatch):
 def test_push_checks_the_chosen_client_and_waits_for_the_lock(tmp_path, monkeypatch):
     ctx = _ctx(tmp_path, monkeypatch)
     r = gi.take_push(ctx, _grid(purpose="intake", via="ext"), client="고객B")       # 화면 번호는 고객A — 그래도 kafa 에서 고른 고객B 로, 알림과 함께
-    assert r["ok"] and any("다르지만" in e["text"] and e["kind"] == "warn" for e in r["events"]) and list((ctx.base / "_내부" / "대조" / "고객B").glob("위하고표_*.json"))
+    assert r["ok"] and any("'고객A' 로 보이지만" in e["text"] and e["kind"] == "warn" for e in r["events"]) and list((ctx.base / "_내부" / "대조" / "고객B").glob("위하고표_*.json"))
     r = gi.take_push(ctx, _grid(purpose="intake", via="ext", company_bizno=""), client="고객A")   # 화면 번호를 못 읽음 — 고른 수임처로, 알림과 함께
     assert r["ok"] and any("확인하지 못했지만" in e["text"] for e in r["events"])
     assert list((ctx.base / "_내부" / "대조" / "고객A").glob("위하고표_*.json"))
@@ -288,7 +288,7 @@ def test_helper_toolbar_reads_this_tab_and_trusts_the_chosen_client(helper):
     w.wait_for_function("() => /kafa: .*고객A/.test(document.body.innerText)", timeout=10000)
     k.evaluate("() => readGrid('고객B', '', 'intake', '')")                          # 위하고에는 고객A 가 열려 있다
     k.wait_for_function("() => /확인할 것이 있습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=15000)
-    assert "다르지만(그 번호는 '고객A' 의 것)" in _banner(k)
+    assert "'고객A' 로 보이지만" in _banner(k)
 
 
 def test_without_helper_the_read_request_is_kept_for_the_button(tmp_path, monkeypatch):
@@ -399,3 +399,23 @@ def test_picking_twice_or_after_it_went_in_does_not_put_it_in_two_clients(tmp_pa
     with pytest.raises(a.ActionError, match="바뀌었습니다"):
         gi.assign(ctx, f.name, "고객B")
     assert f.exists() and f.name not in ctx.grid_seen                                    # 저절로 넣기가 다시 본다
+
+
+def test_client_found_by_the_tab_title_name_and_file_named_by_the_mapped_bizno(tmp_path, monkeypatch):
+    """화면에 회사 사업자번호는 안 보이고 탭 제목이 '신용카드(xx기) - {수임처명}'(2026-12-19 실화면) — 이름으로 수임처를 찾는다
+    ((주) · 띄어쓰기 차이는 같게). 콘솔 스크립트는 kafa 에 등록된 그 수임처 사업자번호로 파일 이름(이름은 파일 이름 오류 걱정 — 사용자)."""
+    ctx = _ctx(tmp_path, monkeypatch)
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "(주) 고객A", "bizno": "987-65-43210"}, {"name": "고객B", "bizno": ""}])
+    assert a._name_key("(주) 고객A") == a._name_key("고객A") == a._name_key("주식회사 고객 A")
+    r = gi.take_push(ctx, _grid(company_bizno="", company_name="고객B", purpose="button"))
+    assert r["ok"] and not [e for e in r["events"] if e["kind"] == "warn"]          # 이름으로 확인 — '확인 못 함' 알림 없음
+    assert list((ctx.base / "_내부" / "대조" / "고객B").glob("위하고표_*.json"))
+    r = gi.take_push(ctx, _grid(company_bizno="", company_name="(주)고객A", purpose="button"))
+    assert r["ok"] and list((ctx.base / "_내부" / "대조").glob("*고객A/위하고표_*.json"))
+    r = gi.take_push(ctx, _grid(company_bizno="", company_name="고객B", purpose="intake", via="ext"), client="(주) 고객A")
+    assert r["ok"] and any("'고객B' 로 보이지만" in e["text"] for e in r["events"])   # 고른 수임처대로, 다른 회사로 보인다고 알림
+    s1 = a.wehago_read_script(ctx, "(주) 고객A", "", "intake")["script"]
+    assert '"file_tag": "9876543210"' in s1
+    assert '"file_tag"' not in a.wehago_read_script(ctx, "고객B", "", "intake")["script"]   # 번호가 없으면 그대로
+    up = a._upload_grid_read(ctx, "고객B", _grid(company_bizno="", company_name="고객B").encode("utf-8"))
+    assert up["checked"] and up["why"] == ""

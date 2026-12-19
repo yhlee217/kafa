@@ -48,6 +48,17 @@
     return seen.size === 1 ? [...seen][0] : '';
   }
 
+  // 열린 회사 이름 — 브라우저 탭 제목에서(규칙은 kafa 설정 bridge.title_company — 괄호 하나가 회사 이름). 못 읽으면 ''
+  function titleCompany(docs, pattern) {
+    if (!pattern) return '';
+    let re;
+    try { re = new RegExp(pattern); } catch (e) { return ''; }
+    for (const d of docs) {
+      try { const m = String((d && d.title) || '').match(re); if (m && m[1]) return m[1].trim().slice(0, 60); } catch (e) {}
+    }
+    return '';
+  }
+
   // 즐겨찾기 단추는 콘솔이 닫혀 있다 — 결과를 화면 위에 잠깐 보인다(값은 넣지 않는다)
   function toast(msg, isBad) {
     try {
@@ -108,17 +119,21 @@
     }
     const vendors = new Set(rows.map((r) => String(r.bizno || '').replace(/\D/g, '')).filter(Boolean));
     const company = companyBizno(w.document, vendors) || companyBizno(document, vendors);
+    const companyName = titleCompany([w.document, document], CFG.title_company);   // 탭 제목 '신용카드(xx기) - {수임처명}'(실화면)
     // 필터 · 접힘으로 일부 줄만 보이면(보이는 줄 < 자료 줄) 대조표가 빠진 줄을 '위하고에 없음'으로 본다 — 멈춘다
     if (dataN && rows.length < dataN) return fail('filtered', `표에 보이는 줄(${rows.length})이 자료 줄(${dataN})보다 적습니다 — 위하고 표의 필터 · 접힌 묶음을 풀고 ${AGAIN}`);
     const ym = String(CFG.period || '').replace('-', '');
     const inMonth = ym ? rows.filter((r) => String(r.date || '').replace(/\D/g, '').startsWith(ym)).length : rows.length;
     const out = {kind: 'kafa-wehago-grid', version: 1, run: CFG.run || '', period: CFG.period || '', purpose: CFG.purpose || 'compare', engine: CFG.engine || '', via: CFG.via || '', read_at: new Date().toISOString(),
-                 origin: location.origin, company_bizno: company, count: rows.length, data_count: dataN, unsaved,
+                 origin: location.origin, company_bizno: company, company_name: companyName, count: rows.length, data_count: dataN, unsaved,
                  fields: Object.keys(pick), rows};
-    // 파일 이름: 대상 일자 범위 + 일회 번호(사람이 내려받기 폴더에서 알아보게 — 수임처는 kafa 가 번호로 안다. 이름 · 번호는 넣지 않는다)
+    // 파일 이름: [수임처 사업자번호_] + 대상 일자 범위 + 일회 번호(사람이 내려받기 폴더에서 알아보게)
     const days = rows.map((r) => String(r.date || '').replace(/\D/g, '').slice(0, 8)).filter((d) => d.length === 8).sort();
     const span = days.length ? `${days[0]}-${days[days.length - 1]}_` : '';
-    const name = `kafa_위하고표_${span}${(CFG.run || new Date().toISOString().replace(/\D/g, '').slice(0, 14)).replace(/[^\w-]/g, '')}.json`;
+    // 수임처 — kafa 에 등록된 그 수임처의 사업자번호(숫자 10자리)를 kafa 가 알 때만(2026-12-19 사용자: 이름은 파일 이름 오류 걱정 — 번호로, 없으면 그대로)
+    const tag = String(CFG.file_tag || '').replace(/\D/g, '');
+    const who = tag.length === 10 ? tag + '_' : '';
+    const name = `kafa_위하고표_${who}${span}${(CFG.run || new Date().toISOString().replace(/\D/g, '').slice(0, 14)).replace(/[^\w-]/g, '')}.json`;
     const text = JSON.stringify(out);
     const res = {ok: true, name, count: rows.length, in_month: inMonth, period: CFG.period || ''};
     if (CFG.deliver === 'return') { res.text = text; return res; }     // 도우미(확장) — 파일 없이 kafa 창으로

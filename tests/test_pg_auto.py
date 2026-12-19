@@ -1022,7 +1022,7 @@ def test_intake_grid_read_follows_the_chosen_row_and_trash_takes_it(tmp_path, mo
             "rows": [{"date": "20260310", "vendor": "가게", "total": 1100, "card_code": "101"}]}
     enc = lambda d: base64.b64encode(json.dumps(d, ensure_ascii=False).encode()).decode()   # noqa: E731
     r = a.save_upload(ctx, "고객B", "kafa_위하고표_t.json", enc(body))        # 다른 수임처 번호여도 고른 줄대로(2026-12-19 사용자)
-    assert r["grid"] and not r["checked"] and r["why"] == "no_client_bizno"
+    assert r["grid"] and not r["checked"] and r["why"] == "differs"          # 화면 번호는 고객A 것 — 고른 줄대로 넣고 다르다고
     r = a.save_upload(ctx, "고객B", "kafa_위하고표_t.json", enc({**body, "company_bizno": ""}))
     assert r["why"] == "no_client_bizno"
     monkeypatch.setattr(a, "clients_overview", real)

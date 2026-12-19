@@ -1403,14 +1403,13 @@ def wehago_grid_put(ctx, filename: str, data_b64: str) -> dict:
     except (ValueError, TypeError) as e:
         raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
     d = _read_grid_json(raw)
-    theirs = re.sub(r"\D", "", str(d.get("company_bizno") or ""))
-    if not theirs:
-        raise ActionError("이 파일에는 열린 회사의 사업자번호가 없어 어느 수임처인지 모릅니다 — 대조표 화면에서 수임처를 골라 넣어 주세요.")
-    hits = [c["name"] for c in clients_overview(ctx) if re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
+    if not (d.get("company_bizno") or d.get("company_name")):
+        raise ActionError("이 파일에는 열린 회사(사업자번호 · 회사 이름)가 없어 어느 수임처인지 모릅니다 — 자료 넣기에서 그 수임처 줄에 넣어 주세요.")
+    hits, _by = grid_owners(ctx, d)
     if len(hits) != 1:
-        raise ActionError("이 사업자번호의 수임처를 찾지 못했습니다 — 관리 › 수임처의 상세 정보에 사업자번호를 넣은 뒤 다시."
-                          if not hits else "같은 사업자번호의 수임처가 둘 이상입니다 — 관리 › 수임처에서 확인해 주세요.")
-    return _save_grid_read(ctx, _client_dir_name(hits[0]), raw, d)
+        raise ActionError("이 회사의 수임처를 찾지 못했습니다 — 관리 › 수임처의 이름 · 사업자번호를 확인한 뒤 다시(또는 그 수임처 줄에 넣기)."
+                          if not hits else "같은 회사로 보이는 수임처가 둘 이상입니다 — 관리 › 수임처에서 확인해 주세요.")
+    return _save_grid_read(ctx, hits[0], raw, d)
 
 
 def _save_grid_read(ctx, folder: str, raw: bytes, d: dict) -> dict:
@@ -1439,9 +1438,11 @@ def _upload_grid_read(ctx, client: str, raw: bytes) -> dict:
     mine = re.sub(r"\D", "", next((c.get("bizno", "") for c in clients_overview(ctx) if c["name"] == folder), "") or "")
     theirs = re.sub(r"\D", "", str(d.get("company_bizno") or ""))
     out = _save_grid_read(ctx, folder, raw, d)
+    owners, _by = grid_owners(ctx, d)
     out["grid"] = True
-    out["checked"] = bool(mine and theirs and mine == theirs)
-    out["why"] = "" if out["checked"] else ("no_client_bizno" if not mine else "no_screen_bizno" if not theirs else "differs")
+    out["checked"] = folder in owners and len(owners) == 1                 # 사업자번호나 탭 제목의 회사 이름이 이 수임처
+    out["why"] = ("" if out["checked"] else "differs" if owners or (mine and theirs and mine != theirs)
+                  else "no_client_bizno" if not mine and not d.get("company_name") else "no_screen_bizno")
     return out
 
 
@@ -4434,8 +4435,9 @@ def wehago_read_cfg(ctx, period: str = "", purpose: str = "compare", via: str = 
         raise ActionError("달은 2026-11 처럼 골라 주세요.")
     origins = [str(o) for o in ((cfg.get("bridge") or {}).get("origins") or [])]
     engine = hashlib.sha1((_engine_code(READ_ENGINE.read_text(encoding="utf-8"))
-                           + json.dumps([fields, origins], sort_keys=True)).encode("utf-8")).hexdigest()[:10]   # 주석만 바뀐 판은 같은 판
+                           + json.dumps([fields, origins, str((cfg.get("bridge") or {}).get("title_company") or "")], sort_keys=True)).encode("utf-8")).hexdigest()[:10]   # 주석만 바뀐 판은 같은 판
     conf = {"mode": "run", "fields": fields, "origins": origins, "period": period, "engine": engine, "via": via,
+            "title_company": str((cfg.get("bridge") or {}).get("title_company") or ""),
             "purpose": purpose if purpose in READ_PURPOSES else "compare"}   # 어디에 넣을지(즐겨찾기 단추는 button — kafa 의 읽기 요청을 따른다)
     if via != "button":                                                    # 단추는 여러 번 누른다 — 이름은 누를 때마다(엔진이 시각으로)
         conf["run"] = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
@@ -4462,8 +4464,12 @@ def _read_engine_with(conf: dict) -> str:
 
 def wehago_read_script(ctx, client: str = "", period: str = "", purpose: str = "compare") -> dict:
     """S1 — 위하고 신용카드 표 읽기 스크립트(읽기만, 콘솔). 칸 이름 · 출처는 config/fetch/wehago_fix.yaml(실화면에서 확인한 것)에서 넣는다.
-    거래처 · 수임처 이름은 넣지 않는다(달 · 일회 번호만)."""
+    거래처 · 수임처 이름은 넣지 않는다(달 · 일회 번호 · 파일 이름에 쓸 그 수임처 사업자번호만)."""
     conf = wehago_read_cfg(ctx, period, purpose, "console")
+    if client:                                              # 파일 이름에 그 수임처 사업자번호(등록돼 있을 때만 — 2026-12-19 사용자)
+        biz = re.sub(r"\D", "", next((str(c.get("bizno") or "") for c in clients_overview(ctx) if c["name"] == _client_dir_name(client)), ""))
+        if len(biz) == 10:
+            conf["file_tag"] = biz
     remember_run(ctx, conf["run"], client, conf["purpose"], conf["period"])
     return {"script": _read_engine_with(conf), "run": conf["run"]}
 
@@ -4607,6 +4613,31 @@ def open_extensions_page(ctx) -> dict:
     elif not open_in_edge("edge://extensions"):
         raise ActionError("Edge 를 찾지 못했습니다 — Edge 주소창에 edge://extensions 를 쳐서 여세요.")
     return {"ok": True}
+
+
+def _name_key(name) -> str:
+    """수임처 이름 맞추기 — (주) · 주식회사 · ㈜ · (유) · 유한회사 · 띄어쓰기 · 문장부호를 뺀 것(완전히 같을 때만 같은 회사)."""
+    t = str(name or "")
+    for w in ("주식회사", "유한회사", "(주)", "（주）", "㈜", "(유)", "（유）", "(합)", "(사)", "(재)"):
+        t = t.replace(w, "")
+    return re.sub(r"[\s\W_]+", "", t).lower()
+
+
+def grid_owners(ctx, d: dict, rows: list | None = None) -> tuple[list, str]:
+    """표 읽기 파일이 말하는 회사 → (그 회사로 보이는 등록 수임처들, 무엇으로 — 'bizno' · 'name' · '').
+    화면 사업자번호가 맞으면 그것, 없으면 탭 제목의 회사 이름(2026-12-19 실화면: 화면에 번호는 안 보이고 제목에 이름)."""
+    rows = rows if rows is not None else clients_overview(ctx)
+    theirs = re.sub(r"\D", "", str(d.get("company_bizno") or ""))
+    if theirs:
+        hits = [_client_dir_name(c["name"]) for c in rows if re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
+        if hits:
+            return hits, "bizno"
+    key = _name_key(d.get("company_name"))
+    if len(key) >= 2:
+        hits = [_client_dir_name(c["name"]) for c in rows if _name_key(c["name"]) == key]
+        if hits:
+            return hits, "name"
+    return [], ""
 
 
 def _read_grid_json(raw: bytes) -> dict:
@@ -4931,8 +4962,11 @@ def _compare_after_grid(ctx, folder: str, period: str, name: str, raw: bytes) ->
     _after_path(ctx, folder, period).unlink(missing_ok=True)              # 한 달에 하나 — 나중에 넣은 것
     log_event(_paths(ctx).internal, folder, period, "다시 받음", how="위하고 표 읽기" + ("" if theirs else "(회사 확인 못 함)"), rows=n, file=name)
     out = compare_state(ctx, folder, period)
-    if mine and theirs and mine != theirs:
+    owners, _by = grid_owners(ctx, d)
+    if owners and folder not in owners:
+        out["warn"] = f"위하고에 열린 회사가 '{owners[0]}' 로 보입니다 — 고른 '{folder}' 로 넣었습니다. 위하고에서 이 수임처를 연 상태였는지 확인하세요."
+    elif not owners and mine and theirs and mine != theirs:
         out["warn"] = f"위하고 화면에서 읽은 회사 사업자번호가 '{folder}' 와 다릅니다 — 이 수임처로 넣었습니다. 위하고에서 이 수임처를 연 상태였는지 확인하세요."
-    elif not (mine and theirs):
-        out["warn"] = "열린 회사를 사업자번호로 확인하지 못했습니다 — 위하고에서 이 수임처를 연 상태였는지 확인하세요."
+    elif not owners:
+        out["warn"] = "열린 회사를 사업자번호 · 회사 이름으로 확인하지 못했습니다 — 위하고에서 이 수임처를 연 상태였는지 확인하세요."
     return out
