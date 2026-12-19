@@ -2300,7 +2300,7 @@ function scheduleDialog(done) {
   const evBox = el("div", { style: "display:flex;flex-direction:column;gap:10px" }, el("div", { style: "display:flex;gap:10px" }, f("날짜", date), f("시간(없어도 됨)", time)), f("일정", title), f("수임처", client));
   const runBox = el("div", { style: "display:none;flex-direction:column;gap:10px" }, f("무엇을", kind),
     el("div", { style: "display:flex;gap:10px" }, f("언제", repeat), f("며칠", day), f("날짜", rdate), f("시간", rtime)),
-    el("p", { class: "note", style: "margin:0", text: "kafa 프로그램이 켜져 있을 때 돌아갑니다. 꺼져 있던 동안의 예약은 켜질 때 따라잡습니다(7일 안). 위하고 자동 받기는 위하고 창을 열고, 로그인은 직접 하셔야 합니다." }));
+    el("p", { class: "note", style: "margin:0", text: "kafa 프로그램이 켜져 있을 때 돌아갑니다. 꺼져 있던 동안의 예약은 켜질 때 따라잡습니다(7일 안)." + (autoOff() ? "" : " 위하고 자동 받기는 위하고 창을 열고, 로그인은 직접 하셔야 합니다.") }));
   const sync = () => { day.parentNode.style.display = repeat.value === "monthly" ? "" : "none"; rdate.parentNode.style.display = repeat.value === "once" ? "" : "none"; };
   repeat.onchange = sync;
   const setMode = (m) => { mode = m; evBox.style.display = m === "event" ? "flex" : "none"; runBox.style.display = m === "run" ? "flex" : "none";
@@ -3337,10 +3337,13 @@ function pgEnded(st) {
   const was = S.pgWasRunning; S.pgWasRunning = sheetRun;
   if (was && !st.running && st.message) banner("info", `대행사 조회가 끝났습니다 — ${st.message}.`);
 }
-function pgNotes(st) {
+function pgNotes(st, tab) {
   const notes = [];
   if (!st.ready) notes.push(st.automation === false
-    ? el("div", { class: "banner info", style: "margin:0 0 12px" }, el("strong", { text: "대행사 조회는 평소 Edge 에서 직접 찾습니다." }), " 건마다 '조회 화면 열기 ↗'를 눌러 카드번호 · 날짜 · 금액으로 찾고, 찾은 가게를 그 건에 적어 넣어 주세요.")
+    ? el("div", { class: "banner info", style: "margin:0 0 12px" }, el("strong", { text: "대행사 조회는 평소 Edge 에서 직접 찾습니다." }),
+      tab === "sheet" ? " 건마다 '조회 화면 열기 ↗'를 눌러 카드번호 · 날짜 · 금액으로 찾고, 찾은 가게를 그 건에 적어 넣어 주세요."
+        : tab === "file" ? " 파일을 넣으면 대행사 건을 모아 보입니다 — 건마다 '조회 화면 열기 ↗'로 평소 Edge 에서 카드번호 · 날짜 · 금액으로 찾아 주세요."
+        : " 대행사를 고르고 '조회 화면 열기 ↗'를 눌러 평소 Edge 에서 카드번호 · 날짜 · 금액으로 찾아 주세요(프로그램이 대신 조회하지 않습니다).")
     : el("div", { class: "banner", style: "margin:0 0 12px" }, el("strong", { text: "조회 기능이 설치되지 않았습니다." }), " 아드님께 'pip install -e .' 를 다시 해 달라고 하세요."));
   if (st.message) notes.push(el("p", { class: "note", text: st.message }));
   return notes;
@@ -3359,6 +3362,9 @@ function skelBtn(t) {
       pre, el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() }), copy));
   } });
 }
+// 자동화 창을 쓰지 않을 때(기본) — 프로그램이 조회하지 않는다. 사람이 평소 Edge 의 조회 화면에서 찾는 순서만(2026-12-19 사용자)
+const PG_HOW_MANUAL = "대행사마다 소비자 결제내역 조회 화면이 있습니다 — '조회 화면 열기 ↗'로 평소 Edge 에 열고 카드번호 · 결제일 · 금액으로 찾습니다. KCP · 웰컴페이먼츠는 승인번호도 넣어야 합니다(카드사 이용내역에 있음). 찾은 가게 이름을 그 건의 메모에 적어 두면 전표 검토에서 계정을 고르기 쉽습니다.";
+const pgHow = (st) => (st && st.automation === false ? PG_HOW_MANUAL : PG_HOW);
 const PG_HOW = "토스페이먼츠 · 다날 · 스마트로 · 한국신용카드결제는 프로그램이 끝까지 조회합니다. KG이니시스 · 나이스페이먼츠 · 페이레터 · 빌게이트(갤럭시아머니트리)는 프로그램이 칸을 채운 뒤 기다립니다 — 새로 뜬 창에서 '로봇이 아닙니다'를 누르거나 보안문자를 입력하고 조회를 눌러 주세요. KCP · 웰컴페이먼츠는 승인번호가 꼭 필요해 카드사 이용내역(파일로 한꺼번에)이나 한 건 조회에 승인번호를 넣은 건만 합니다 — KCP 는 칸을 채우고 보안문자는 사람이, 웰컴은 창만 열고 넣을 값을 이 화면에 보입니다.";
 const PG_SITES_TXT = "토스페이먼츠 · 다날 · KG이니시스 · 나이스페이먼츠 · 스마트로 · 한국신용카드결제 · 페이레터 · 빌게이트";
 
@@ -3383,7 +3389,7 @@ async function viewPgSheet() {
   header("대행사 조회", "카드 내역에 결제대행사 이름만 찍힌 건을 그 대행사 조회 화면에서 찾아 실제 가게 · 상품을 붙입니다",
     gridPick, el("button", { class: "btn btn-sec", type: "button", text: "위하고 표 넣기(결제 카드)", title: "위하고 표 읽기 파일(kafa_위하고표_….json) — 거래마다 결제한 카드를 알아 그 카드로 먼저 조회합니다", onclick: () => gridPick.click() }),
     el("button", { class: "btn btn-sec", type: "button", text: "카드 등록", onclick: () => pickCardsDialog(st.missing_cards[0] || "", () => viewPg()) }), stopBtn, startBtn);
-  const notes = pgNotes(st);
+  const notes = pgNotes(st, "sheet");
   if (st.missing_cards.length) notes.push(el("div", { class: "banner", style: "margin:0 0 12px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center" },
     el("strong", { text: `카드번호가 없는 수임처 ${st.missing_cards.length}곳` }), el("span", { text: "— 사업용 카드를 등록하면 조회됩니다:" }),
     ...st.missing_cards.map((c) => el("button", { class: "btn btn-sec btn-sm", type: "button", text: `${c} 카드 등록`, onclick: () => cardsDialog({ name: c }, () => viewPg()) }))));
@@ -3409,7 +3415,7 @@ async function viewPgSheet() {
     el("strong", { text: `프로그램이 조회하지 못하는 대행사 건 ${st.manual.reduce((n, x) => n + x.count, 0)}건` }),
     " — " + st.manual.map((x) => `${pgName(x.site, st)} ${x.count}건(${won(x.amount)}원)`).join(" · ") + ". 전표 검토에서 그 건을 고르면 '조회 화면 열기'로 직접 찾을 수 있습니다."));
   $("view").replaceChildren(pgTabs(), ...notes,
-    el("div", { class: "card", style: "padding:14px 18px" }, el("p", { style: "margin:0", text: PG_HOW }),
+    el("div", { class: "card", style: "padding:14px 18px" }, el("p", { style: "margin:0", text: pgHow(st) }),
       el("p", { class: "note", text: "찾은 가게 · 상품은 전표 검토의 그 건 메모와 근거에 붙습니다. 카드번호와 결과는 이 PC 밖으로 나가지 않습니다." })),
     el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, ["상태", "수임처", "날짜", "대행사", "금액", "카드", "찾은 것", ""].map((h) => el("th", { text: h })))),
@@ -3454,7 +3460,8 @@ async function viewPgFile() {
         banner("info", `${r.count}건을 금액 큰 순으로 조회합니다. 끝나면 결과 엑셀이 '5_대행사조회' 폴더에 생깁니다.`); viewPg(); }
       catch (e) { banner("bad", e.message); } } });
   const stopBtn = el("button", { class: "btn btn-sec", type: "button", text: "멈춤", disabled: !st.running, onclick: async () => { await api("/api/pg-stop", {}); viewPg(); } });
-  header("대행사 조회", "파일을 넣으면 그 안의 결제대행사 건을 한꺼번에 조회하고 결과를 엑셀로 남깁니다", stopBtn, startBtn);
+  header("대행사 조회", st.automation === false ? "파일을 넣으면 그 안의 결제대행사 건을 모아 보입니다 — 건마다 '조회 화면 열기 ↗'로 찾습니다"
+    : "파일을 넣으면 그 안의 결제대행사 건을 한꺼번에 조회하고 결과를 엑셀로 남깁니다", ...(st.automation === false ? [] : [stopBtn, startBtn]));
   const pickFile = el("input", { type: "file", accept: ".xlsx,.xls,.csv", style: "display:none", onchange: (e) => load(e.target.files[0]) });
   async function load(file) {
     if (!file) return;
@@ -3485,14 +3492,16 @@ async function viewPgFile() {
     el("td", { class: "num", text: md(t.date) }), el("td", { class: "vend", text: t.vendor }),
     el("td", {}, pgName(t.site, st) + (t.auto ? "" : " · 보안문자"), t.approval ? el("div", { class: "note num", text: `승인번호 ${t.approval}` }) : null),
     el("td", { class: "num r", text: won(t.amount) }),
-    el("td", {}, pgFound(t), " ", skelBtn(t))));
+    el("td", {}, pgFound(t), " ", skelBtn(t), st.automation === false ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "조회 화면 열기 ↗",
+      title: "평소 Edge 로 조회 화면을 열어 직접 찾으세요(카드번호 · 날짜 · 금액)",
+      onclick: async () => { try { await api("/api/pg-open-site", { site: t.site }); } catch (e) { banner("bad", e.message); } } }) : null)));
   const noAppr = (st.no_approval || []).length ? el("div", { class: "banner info", style: "margin:0 0 12px" },
     el("strong", { text: `승인번호가 없어 뺀 건 ${st.no_approval.reduce((n, x) => n + x.count, 0)}건` }),
     ` — ${st.no_approval.map((x) => `${pgName(x.site, st)} ${x.count}건`).join(" · ")}. 이 대행사는 승인번호가 꼭 필요합니다 — 승인번호 칸이 있는 카드사 이용내역 파일로 넣으면 조회합니다.`) : null;
   const linkedNote = st.linked ? el("div", { class: "banner info", style: "margin:0 0 12px" },
     el("strong", { text: `찾은 것 중 ${st.linked}건을 전표 검토의 같은 건에 붙였습니다` }),
     " — 날짜 · 금액 · 대행사(와 고른 수임처)가 같은 건이 하나뿐일 때만 붙입니다. 메모가 비어 있던 건은 메모에도 적었습니다.") : null;
-  $("view").replaceChildren(pgTabs(), ...pgNotes(st), linkedNote, noAppr, drop, info || el("p", { class: "note", text: PG_HOW }),
+  $("view").replaceChildren(pgTabs(), ...pgNotes(st, "file"), linkedNote, noAppr, drop, info || el("p", { class: "note", text: pgHow(st) }),
     st.file ? el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, ["상태", "결제일", "카드 내역의 이름", "대행사", "금액", "찾은 것"].map((h) => el("th", { text: h })))),
       el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 6, class: "note", style: "padding:24px;text-align:center",
@@ -3527,14 +3536,17 @@ async function viewPgOne() {
       try { const r = await api("/api/pg-one-start", { site: f.site, date: f.date, amount: f.amount, client: c.client || "", card_index: c.card_index, number: c.number || "", approval: needAppr() ? (f.approval || "") : "" });
         src.num.value = ""; banner("info", r.auto ? "조회 창을 엽니다." : "조회 창을 엽니다 — 창에서 보안문자를 풀고 조회를 눌러 주세요(5분 기다립니다)."); viewPg(); }
       catch (e) { banner("bad", e.message); } } });
-  header("대행사 조회", "한 건만 바로 찾습니다 — 대행사 · 결제일 · 금액 · 카드", go1);
+  const open1 = st.automation === false ? el("button", { class: "btn btn-pri", type: "button", text: "조회 화면 열기 ↗",
+    title: "고른 대행사의 소비자 조회 화면을 평소 Edge 로 엽니다 — 카드번호 · 결제일 · 금액으로 직접 찾습니다",
+    onclick: async () => { try { await api("/api/pg-open-site", { site: f.site }); } catch (e) { banner("bad", e.message); } } }) : null;
+  header("대행사 조회", "한 건만 바로 찾습니다 — 대행사 · 결제일 · 금액 · 카드", open1 || go1);
   const result = st.key ? el("div", { class: "card", style: "padding:16px 18px;display:grid;gap:8px;flex:1 1 300px" },
     el("div", {}, el("span", { class: PGCLS[st.status] || "badge b-mute", text: st.status || "대기" }), " ", st.card ? el("span", { class: "note num", text: st.card }) : null),
     st.merchant || st.product ? el("p", { style: "margin:0;font-size:1.15em" }, el("strong", { text: st.merchant || "" }), st.product ? ` · ${st.product}` : "") : null,
     st.bizno ? el("p", { class: "note", style: "margin:0", text: `사업자번호 ${st.bizno}` }) : null,
     st.note ? el("p", { class: "note", style: "margin:0", text: st.note }) : null,
     el("div", {}, skelBtn(st))) : null;
-  $("view").replaceChildren(pgTabs(), ...pgNotes(st),
+  $("view").replaceChildren(pgTabs(), ...pgNotes(st, "one"),
     el("div", { style: "display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start" },
     el("div", { class: "card", style: "padding:16px 18px;display:grid;gap:12px;flex:1 1 420px;max-width:600px" },
       el("div", { class: "field" }, el("span", { text: "대행사" }), site),
@@ -3543,7 +3555,7 @@ async function viewPgOne() {
       apprField,
       el("div", { class: "field" }, el("span", { text: "카드" }), src.sel, src.num, cardAddLink()),
       el("p", { class: "note", style: "margin:0", text: "결과는 이 화면에만 보입니다(전표 검토 · 기록에 남기지 않음). 직접 입력한 카드번호는 저장하지 않습니다." })),
-    result || el("div", { class: "card", style: "padding:16px 18px;flex:1 1 300px" }, el("p", { class: "note", style: "margin:0", text: PG_HOW }))));
+    result || el("div", { class: "card", style: "padding:16px 18px;flex:1 1 300px" }, el("p", { class: "note", style: "margin:0", text: pgHow(st) }))));
   if (st.running) pgPoll();
 }
 // ── 위하고 반영 1단계 — 대조표(계획 docs/proposals/위하고_올림_개선_계획.md 1-0~1-4, 시안 docs/proposals/위하고_반영_시안/11) ──
@@ -5761,7 +5773,7 @@ function pgStartDialog() {
     onclick: () => { v.remove(); pgReviewStart(); } });
   const v = veil(el("h2", { text: `대행사 조회 ${p.todo}건` }),
     el("p", { text: `카드 내역에 결제대행사 이름(${PG_SITES_TXT})만 찍힌 건을 금액 큰 순으로 그 대행사 조회 화면에서 찾습니다(3만원 이상). 찾은 가게 · 상품은 그 건의 메모와 근거에 붙습니다.` }),
-    el("p", { class: "note", text: PG_HOW }),
+    el("p", { class: "note", text: pgHow(p) }),
     missing.length ? el("div", { class: "warnbox", style: "display:flex;flex-direction:column;gap:8px" },
       el("span", { text: `카드번호가 없는 수임처 ${missing.length}곳 — 그 수임처 건은 '카드번호 필요'로 남습니다. 지금 등록해도 됩니다.` }),
       el("span", { style: "display:flex;flex-wrap:wrap;gap:6px" }, ...missing.map((c) => el("button", { class: "btn btn-sec btn-sm", type: "button", text: `${c} 카드 등록`,

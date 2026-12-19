@@ -2601,6 +2601,13 @@ def test_automation_window_off_by_default(screen, monkeypatch):
     expect(p.locator("#view")).to_contain_text("기초정보")
     _go(screen, "pg")
     expect(p.locator("#view")).to_contain_text("대행사 조회는 평소 Edge 에서 직접 찾습니다")
+    assert "끝까지 조회합니다" not in p.locator("#view").inner_text()            # 프로그램이 조회한다는 옛 설명 없음
+    p.get_by_role("button", name="한 건 조회").click()
+    expect(p.locator("#vh").get_by_role("button", name="조회 화면 열기 ↗")).to_be_visible()
+    p.get_by_role("button", name="파일로 한꺼번에").click()
+    expect(p.locator("#view")).to_contain_text("건마다 '조회 화면 열기 ↗'로")
+    expect(p.locator("#vh").get_by_role("button", name="조회 시작")).to_have_count(0)
+    p.evaluate("S.pgTab = 'sheet'")
     _go(screen, "settings")
     expect(p.locator("section.card", has=p.locator("h3", has_text="자동화 창"))).to_have_count(0)   # 켜는 칸 없음
     expect(p.locator("#view")).to_contain_text("① kafa 도우미(Edge 확장) — 권장")
