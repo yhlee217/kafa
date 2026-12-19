@@ -17,6 +17,7 @@
 //   kafaTry('event', {col: '차변계정', to: '830'})   B12 — 차변 계정 칸만(넣을 값을 꼭 줌, 4자리 이하 번호만 찍음) → kafaUndo()
 //     분개 표(아래 표)는 계정 코드 칸 머리글이 'Code' 라 field 로: kafaTry('event', {col: 'cd_acctit', row: 1, to: '<코드>'}) — 그 줄 '구분' 번호도 찍음
 //   kafaSpots()         B8 — 사업자번호 모양 글자가 있는 화면 자리(태그 · 클래스만)
+//   kafaUnique('sq_sbook')   줄 고정 번호 후보가 줄마다 다른지(줄 수 · 다른 값 수 · 빈칸 · 겹친 줄 수만)
 (() => {
   const COL = '유형';                                                   // 화면의 유형 칸 머리글(다르면 여기를 바꾼다)
   const CODE = {'일반': '3', '카과': '57', '카면': '58', '카영': '59', '화물': '63'};   // config/rules.yaml vat_type_codes 와 같게
@@ -453,6 +454,30 @@
     say(`바뀐 칸 ${moved.length}개: ${moved.join(' · ') || '없음'} — 줄 순서가 바뀌었으면 거의 모든 칸이 바뀐 것으로 나옵니다`);
   };
 
+  // 줄 고정 번호 후보가 줄마다 다른지(겹치지 않는지) — 값은 안 찍고 줄 수 · 다른 값 수 · 빈칸 수 · 겹친 줄 수만
+  window.kafaUnique = (...names) => {
+    const hit = findGrid();
+    if (!hit) { say('✗ 그림 표를 찾지 못했습니다'); return; }
+    const {g} = hit, dp = g.getDataSource();
+    const n = g.getItemCount ? g.getItemCount() : dp.getRowCount();
+    const drs = [];
+    for (let i = 0; i < n; i++) { let dr = i; if (g.getDataRow) { try { dr = g.getDataRow(i); } catch (e) { dr = -1; } } if (dr >= 0) drs.push(dr); }
+    const want = names.length ? names : ['sq_sbook', 'key_acctit_cha', 'sq_group'];
+    const fields = fieldsOf(g, dp);
+    for (const w of want) {
+      const f = fields.find((k) => String(k).toLowerCase() === String(w).toLowerCase());
+      if (!f) { say(`${w}: 그런 칸이 없습니다`); continue; }
+      const seen = new Map(); let empty = 0;
+      for (const dr of drs) {
+        let v; try { v = dp.getValue(dr, f); } catch (e) { v = null; }
+        if (v == null || String(v) === '') { empty++; continue; }
+        const k = String(v); seen.set(k, (seen.get(k) || 0) + 1);
+      }
+      const dupRows = [...seen.values()].filter((c) => c > 1).reduce((a, c) => a + c, 0);
+      say(`${f}: 거래 줄 ${drs.length} · 다른 값 ${seen.size} · 빈칸 ${empty} · 겹친 줄 ${dupRows}` + (dupRows === 0 && empty === 0 ? ' → 줄마다 다름(고정 번호로 쓸 수 있음)' : ''));
+    }
+  };
+
   window.kafaAfter = () => {                                             // B11 — 마지막 kafaTry 뒤 위하고가 그 줄에서 더 바꾼 칸
     const t = window.__kafaLast;
     if (!t) { say('✗ 먼저 kafaTry(...) 를 하세요'); return; }
@@ -471,5 +496,5 @@
   };
 
   say("준비됐습니다. 표의 줄을 한 번 누른 뒤 kafaRead() → kafaTry() → (화면 확인) → kafaUndo() 순서로 치세요.");
-  say('0단계 추가 확인: kafaCSP() · kafaHeads() · kafaMark()/kafaSame() · kafaWatch() + kafaTry(\'event\', {hooks: [...]}) · kafaAfter() · kafaSpots()');
+  say('0단계 추가 확인: kafaCSP() · kafaHeads() · kafaMark()/kafaSame() · kafaUnique() · kafaWatch() + kafaTry(\'event\', {hooks: [...]}) · kafaAfter() · kafaSpots()');
 })();

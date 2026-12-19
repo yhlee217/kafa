@@ -465,3 +465,17 @@ def test_console_list_grid_debit_name_and_case_aliases(page):
     assert page.evaluate("vals[0].nm_acctit_cha") == "소모품비"
     assert "'차변계정' 바꾸기 전: 소모품비 → 바꿔 볼 값: 복리후생비" in text and text.count("✓ 원래 값으로") == 2
     _no_values(text)
+
+
+def test_console_unique_counts_without_values(page):
+    logs = _console(page, card())
+    page.evaluate("""() => { vals[0].SQ = '0001'; vals[1].SQ = '0002';
+      const fs = dp.getFields(); dp.getFields = () => fs.concat([{fieldName: 'SQ'}]); }""")
+    page.evaluate("kafaUnique('sq', 'VN', 'AMT', '없는칸')")
+    page.evaluate("vals[1].SQ = '0001'")
+    page.evaluate("kafaUnique('SQ')")
+    text = "\n".join(logs)
+    assert "SQ: 거래 줄 2 · 다른 값 2 · 빈칸 0 · 겹친 줄 0 → 줄마다 다름" in text and "SQ: 거래 줄 2 · 다른 값 1 · 빈칸 0 · 겹친 줄 2" in text
+    assert "없는칸: 그런 칸이 없습니다" in text
+    _no_values(text)
+    assert "0001" not in text
