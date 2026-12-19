@@ -3506,46 +3506,60 @@ async function copyReadScript(client, period, where, purpose) {
   } catch (x) { banner("bad", "복사하지 못했습니다 — " + x.message); }
 }
 async function openFixList(client, period) {
-  // 고칠 목록(위하고 반영 S2) — kafa 와 다른 위하고 줄만, 위하고 화면 줄 차례대로. 새 창에 열어 인쇄(사람이 위하고에서 손으로 고칠 때)
+  // 고칠 목록(위하고 반영 S2) — kafa 와 다른 위하고 줄만, 위하고 화면 줄 차례대로. 새 창에 열어 인쇄(사람이 위하고에서 손으로 고칠 때).
+  // 창은 누르는 순간 먼저 연다(서버 응답을 기다린 뒤 열면 팝업이 막힐 수 있다 — 검토)
+  const w = window.open("", "_blank", "width=1100,height=800");
+  if (!w) { banner("bad", "새 창을 열지 못했습니다 — '고칠 목록'을 한 번 더 눌러 주세요."); return; }
+  const doc = w.document;
+  doc.open(); doc.write("<!doctype html><meta charset='utf-8'><title>고칠 목록</title><body>불러오는 중…</body>"); doc.close();
   let d;
   try { d = await api(`/api/fix-list?client=${encodeURIComponent(client)}&period=${encodeURIComponent(period)}`); }
-  catch (e) { banner("bad", e.message); return; }
-  const w = window.open("", "_blank", "width=1100,height=800");
-  if (!w) { banner("bad", "새 창을 열지 못했습니다 — 팝업을 허용해 주세요."); return; }
-  const doc = w.document;
-  doc.open(); doc.write("<!doctype html><meta charset='utf-8'><title>고칠 목록</title><body></body>"); doc.close();
+  catch (e) { w.close(); banner("bad", e.message); return; }
   const E = (tag, text, attrs) => { const x = doc.createElement(tag); if (text != null) x.textContent = String(text); Object.assign(x, attrs || {}); return x; };
+  doc.body.replaceChildren();
   const st = E("style");
   st.textContent = "body{font:14px/1.5 'Pretendard','Malgun Gothic',sans-serif;margin:24px;color:#111}h1{font-size:20px;margin:0 0 4px}"
-    + "p{margin:4px 0 12px;color:#444}table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:4px 8px;text-align:left;vertical-align:top}"
-    + "th{background:#f2f2f2}td.n{text-align:right;white-space:nowrap}td.c{text-align:center}.to{font-weight:700}.box{width:18px}"
-    + "@media print{button{display:none}body{margin:8mm}}";
+    + "p{margin:4px 0 8px;color:#444}.warn{color:#a40}table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:4px 8px;text-align:left;vertical-align:top}"
+    + "th{background:#f2f2f2}td.n{text-align:right;white-space:nowrap}td.c{text-align:center}.to{font-weight:700}"
+    + "thead{display:table-header-group}tr{break-inside:avoid}@media print{button{display:none}body{margin:8mm}}";
   doc.head.append(st);
   const c = d.counts;
-  doc.body.append(E("h1", `고칠 목록 — ${d.client} ${ym(d.period)}`),
-    E("p", (d.source === "grid" ? `지금 위하고: ${d.read_at} 에 읽은 위하고 표` : "지금 위하고: 처음 받은 자료(위하고 표를 읽어 넣으면 지금 값으로 다시 맞춥니다)")
-      + ` · 고칠 줄 ${c.fix}(차변 ${c.acct} · 유형 ${c.type}) · 이미 맞음 ${c.same}` + (c.missing ? ` · 위하고에서 못 찾음 ${c.missing}` : "")
-      + (c.skip ? ` · 올리지 않음 ${c.skip}` : "")),
-    E("button", "인쇄", { onclick: () => w.print() }));
-  const tbl = E("table");
-  const head = E("tr");
-  for (const h of ["✓", "화면 줄", "일자", "거래처", "품명", "합계", "지금 위하고", "→ 바꿀 값(kafa)", ""]) head.append(E("th", h));
-  tbl.append(head);
+  doc.body.append(E("h1", `고칠 목록 — ${d.client} ${ym(d.period)}`));
+  if (!d.has_snapshot) { doc.body.append(E("p", "이 달 처리 기록이 없습니다 — kafa 에서 이 달 자료를 처리하기부터 하세요.", { className: "warn" })); return; }
+  const src = d.source === "grid" ? `지금 위하고: ${d.read_at} 에 읽은 위하고 표(${d.range[0]} ~ ${d.range[1]}, ${d.read_rows}줄)`
+    : d.source === "xlsx" ? `지금 위하고: ${d.read_at} 에 넣은 '고친 뒤' 엑셀` : "지금 위하고: 처음 받은 자료(위하고 표를 읽어 넣으면 지금 값으로 다시 맞춥니다)";
+  doc.body.append(E("p", src),
+    E("p", `고칠 줄 ${c.fix}(차변 ${c.acct} · 유형 ${c.type}) · 이미 맞음 ${c.same}` + (c.missing ? ` · 위하고 표에서 못 찾음 ${c.missing}` : "")
+      + (c.no_kafa ? ` · kafa 계정 아직 없음 ${c.no_kafa}(전표 검토부터)` : "") + (c.only_after ? ` · kafa 가 모르는 위하고 줄 ${c.only_after}` : "")
+      + (c.skip ? ` · 올리지 않음 ${c.skip}` : "")));
+  if (d.partial) doc.body.append(E("p", `이 달을 다 담은 위하고 표가 없어 가장 최근 것으로 봤습니다(kafa ${d.need}줄) — 그 달 전체가 든 기간으로 다시 읽어 넣으면 정확합니다.`, { className: "warn" }));
+  if (d.source === "grid") doc.body.append(E("p", "줄 찾기: 위하고에서 그 달만 조회했으면 '이 달 차례', 위 기간 그대로 조회했으면 '표 차례' — 정렬을 바꾸지 않았을 때. '위하고 번호'는 다시 조회해도 그대로입니다."));
+  const pb = E("button", "인쇄");
+  pb.setAttribute("onclick", "print()");                // 새 창 자신의 인쇄(kafa 창이 다시 그려져도 됨)
+  doc.body.append(pb);
+  const tbl = E("table"), th = E("thead"), tb = E("tbody"), head = E("tr");
+  for (const h of ["✓", "이 달 차례", "표 차례", "위하고 번호", "일자", "거래처", "품명", "합계", "지금 위하고", "→ 바꿀 값(kafa)", ""]) head.append(E("th", h));
+  th.append(head); tbl.append(th, tb);
   const pair = (v, what) => [what.includes("acct") ? v[0] : "", what.includes("type") ? v[1] : ""].filter(Boolean).join(" · ") || "—";
   for (const x of d.items) {
     const tr = E("tr");
-    tr.append(E("td", "☐", { className: "c box" }), E("td", x.pos || "", { className: "n" }), E("td", (x.date || "").slice(5)),
-      E("td", x.vendor), E("td", x.item || ""), E("td", won(x.total), { className: "n" }),
+    tr.append(E("td", "☐", { className: "c" }), E("td", x.mpos || "", { className: "n" }), E("td", x.pos || "", { className: "n" }), E("td", x.seq || ""),
+      E("td", (x.date || "").slice(5)), E("td", x.vendor), E("td", x.item || ""), E("td", won(x.total), { className: "n" }),
       E("td", pair(x.now, x.what)), E("td", pair(x.kafa, x.what), { className: "to" }), E("td", x.same ? `같은 건 ${x.same}` : ""));
-    tbl.append(tr);
+    tb.append(tr);
   }
-  if (!d.items.length) { const tr = E("tr"); tr.append(E("td", "고칠 줄이 없습니다 — 위하고가 kafa 값과 같습니다.", { colSpan: 9 })); tbl.append(tr); }
+  if (!d.items.length) {
+    const all = !c.missing && !c.no_kafa && !c.only_after;
+    const tr = E("tr"); tr.append(E("td", all ? "고칠 줄이 없습니다 — 위하고가 kafa 값과 같습니다." : "고칠 줄 0 — 위 요약의 남은 줄(못 찾음 · 계정 없음 · kafa 가 모르는 줄)은 따로 보세요.", { colSpan: 11 }));
+    tb.append(tr);
+  }
   doc.body.append(tbl);
   if (d.missing.length) {
     doc.body.append(E("h1", "위하고 표에서 못 찾은 kafa 줄", { style: "font-size:16px;margin-top:20px" }));
-    const t2 = E("table");
-    const h2 = E("tr"); for (const h of ["일자", "거래처", "품명", "합계", "kafa"]) h2.append(E("th", h)); t2.append(h2);
-    for (const x of d.missing) { const tr = E("tr"); tr.append(E("td", (x.date || "").slice(5)), E("td", x.vendor), E("td", x.item || ""), E("td", won(x.total), { className: "n" }), E("td", x.kafa.filter(Boolean).join(" · "))); t2.append(tr); }
+    const t2 = E("table"), h2 = E("thead"), b2 = E("tbody"), r2 = E("tr");
+    for (const h of ["일자", "거래처", "품명", "합계", "kafa"]) r2.append(E("th", h));
+    h2.append(r2); t2.append(h2, b2);
+    for (const x of d.missing) { const tr = E("tr"); tr.append(E("td", (x.date || "").slice(5)), E("td", x.vendor), E("td", x.item || ""), E("td", won(x.total), { className: "n" }), E("td", x.kafa.filter(Boolean).join(" · "))); b2.append(tr); }
     doc.body.append(t2);
   }
 }
