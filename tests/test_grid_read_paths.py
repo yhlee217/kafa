@@ -1,0 +1,296 @@
+"""위하고 표 읽기의 세 길 — 콘솔 · 즐겨찾기 단추 'kafa 표 읽기' · kafa 도우미(Edge 확장, kafa/extension).
+엔진은 하나(kafa/fetch/wehago_read.js = kafa/extension/wehago_read.js). 합성 값과 가짜 표만 — 실제 위하고는 사용자 PC 에서."""
+import json
+import re
+import tempfile
+import threading
+import time
+from pathlib import Path
+from urllib.parse import unquote
+
+import pytest
+
+from kafa.desk import Paths
+from kafa.screen import actions as a
+from kafa.screen import grid_inbox as gi
+from kafa.screen.server import Ctx
+from tests.test_grid_try import LIST
+
+ROOT = Path(__file__).resolve().parents[1]
+EXT = ROOT / "kafa" / "extension"
+NO_NET = ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"]   # 가짜 위하고 주소가 진짜 위하고로 나가지 않게(아이콘 요청 등)
+
+
+def _ctx(tmp_path, monkeypatch, bizno="1234567890"):
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    dl = tmp_path / "Downloads"
+    dl.mkdir(exist_ok=True)
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": bizno}, {"name": "고객B", "bizno": "2222222227"}])
+    return Ctx(base=b, downloads=dl)
+
+
+def _grid(**kw):
+    body = {"kind": "kafa-wehago-grid", "version": 1, "company_bizno": "1234567890", "read_at": "2026-12-19T03:00:00Z", "purpose": "button",
+            "via": "button", "period": "", "rows": [{"date": "20260310", "vendor": "가게", "total": 1100, "card_code": "0000000101"}], **kw}
+    return json.dumps(body, ensure_ascii=False)
+
+
+# ── 엔진 · 확장 모양 ──
+
+def test_extension_carries_the_same_engine_and_no_remote_code():
+    """확장의 엔진은 kafa 의 것과 글자까지 같다. 확장은 저장소 권한만 · 네트워크 · eval 없음(설계 3-1 · 3-4, MV3 원격 코드 금지)."""
+    assert (EXT / "wehago_read.js").read_bytes() == (ROOT / "kafa" / "fetch" / "wehago_read.js").read_bytes()
+    m = json.loads((EXT / "manifest.json").read_text(encoding="utf-8"))
+    assert m["manifest_version"] == 3 and m["permissions"] == ["storage"]
+    assert "host_permissions" not in m and "optional_permissions" not in m
+    hosts = {h for c in m["content_scripts"] for h in c["matches"]}
+    assert hosts == {"https://smarta.wehago.com/*", "http://127.0.0.1:8765/*", "http://localhost:8765/*"}   # kafa 주소에서만(다른 로컬 화면 X)
+    for f in EXT.glob("*.js"):
+        src = f.read_text(encoding="utf-8")
+        for bad in ("fetch(", "XMLHttpRequest", "eval(", "new Function", "WebSocket", "sendBeacon", "importScripts", "localStorage"):
+            assert bad not in src, (f.name, bad)
+
+
+def test_read_cfg_is_data_only_and_engine_changes_with_fields(tmp_path, monkeypatch):
+    ctx = _ctx(tmp_path, monkeypatch)
+    c = a.wehago_read_cfg(ctx, "2026-11", "compare", "ext", "고객A")
+    assert c["mode"] == "run" and c["expect_bizno"] == "1234567890" and c["purpose"] == "compare" and c["run"]
+    assert set(c["fields"]) >= {"date", "vendor", "total", "type"} and "고객A" not in json.dumps(c, ensure_ascii=False)
+    b = a.wehago_read_cfg(ctx, "", "button", "button")
+    assert "run" not in b and b["engine"] == c["engine"]                          # 단추는 누를 때마다 이름 — 판은 같은 엔진 · 같은 칸이면 같다
+    monkeypatch.setattr(a, "_wehago_fix_cfg", lambda ctx: {"grid": {"list": {**c["fields"], "item": "nm_other"}}, "bridge": {"origins": c["origins"]}})
+    assert a.wehago_read_cfg(ctx, "", "button", "button")["engine"] != b["engine"]
+    monkeypatch.undo()
+    _ctx(tmp_path, monkeypatch)
+    src = a.READ_ENGINE.read_text(encoding="utf-8")
+    monkeypatch.setattr(a, "READ_ENGINE", tmp_path / "e.js")
+    (tmp_path / "e.js").write_text("// 바뀐 주석만\n" + src, encoding="utf-8")
+    assert a.wehago_read_cfg(ctx, "", "button", "button")["engine"] == b["engine"]   # 주석만 바뀌면 단추를 다시 만들 일 없다
+
+
+# ── 즐겨찾기 단추 ──
+
+def _page():
+    pw_api = pytest.importorskip("playwright.sync_api")
+    pw = pw_api.sync_playwright().start()
+    try:
+        return pw, pw.chromium.launch(args=NO_NET)
+    except Exception:  # noqa: BLE001
+        pw.stop()
+        pytest.skip("Chromium 없음")
+
+
+def test_bookmarklet_reads_into_a_file_and_leaves_the_page_alone(tmp_path, monkeypatch):
+    """javascript: 단추 — 한 줄 주석 없이 모두 인코딩, 끝 결과가 undefined(위하고 화면이 바뀌지 않게). 파일에 purpose button · 판."""
+    ctx = _ctx(tmp_path, monkeypatch)
+    bm = a.wehago_bookmarklet(ctx)
+    assert bm["href"].startswith("javascript:") and "\n" not in bm["href"] and " " not in bm["href"] and "고객A" not in bm["href"]
+    code = unquote(bm["href"][len("javascript:"):])
+    assert not [ln for ln in code.split("\n") if ln.lstrip().startswith("//")]
+    pw, b = _page()
+    try:
+        pg = b.new_page()
+        pg.route("https://smarta.wehago.com/**", lambda r: r.fulfill(status=200, body=LIST, content_type="text/html; charset=utf-8"))
+        pg.goto("https://smarta.wehago.com/acc/card")                                # 출처를 보는 단추 — 위하고 주소에서
+        pg.evaluate("() => { window.saved = null; window.__kafaSave = (name, text) => { window.saved = {name, text}; }; }")
+        assert pg.evaluate(f"() => eval({json.dumps(code)})") is None               # 주소 결과가 없다 — 화면을 갈아 치우지 않는다
+        got = pg.evaluate("window.saved")
+        d = json.loads(got["text"])
+        assert d["purpose"] == "button" and d["via"] == "button" and d["engine"] == bm["engine"] and d["count"] == 3
+        assert re.fullmatch(r"kafa_위하고표_\d{14}\.json", got["name"])
+        assert "3줄을 읽었습니다" in pg.inner_text("body")                           # 콘솔이 없으니 화면에 잠깐
+        pg.evaluate("() => { window.Grids = {getActiveGrid: () => null}; window.saved = null; }")
+        pg.evaluate(f"() => eval({json.dumps(code)})")
+        assert pg.evaluate("window.saved") is None and "단추를 다시 누르세요" in pg.inner_text("body")
+    finally:
+        b.close()
+        pw.stop()
+
+
+def test_bookmarklet_page_is_served_without_names(tmp_path, monkeypatch):
+    import urllib.request
+
+    from kafa.screen.server import make_server
+    _ctx(tmp_path, monkeypatch)
+    opened = []
+    srv = make_server(tmp_path / "kafa", port=0, opener=opened.append)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        html = urllib.request.urlopen(f"http://127.0.0.1:{port}/bookmarklet").read().decode("utf-8")
+        assert 'class="bm" href="javascript:' in html and "고객A" not in html and "1234567890" not in html
+        assert a.open_bookmarklet_page(srv.kafa_ctx)["url"] == f"http://127.0.0.1:{port}/bookmarklet" and opened == [f"http://127.0.0.1:{port}/bookmarklet"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_button_file_follows_the_read_request_from_kafa(tmp_path, monkeypatch):
+    """단추 파일은 어디서 눌렀는지 모른다 — kafa 에서 그 수임처 '위하고 표 읽기'를 누른 요청(몇 시간 안)을 따르고, 없으면 결제 카드로."""
+    ctx = _ctx(tmp_path, monkeypatch)
+    seen = []
+    monkeypatch.setattr(a, "compare_state", lambda ctx, f, p, **k: {"has_snapshot": True})
+    monkeypatch.setattr(a, "_compare_after_grid", lambda ctx, f, p, n, raw: seen.append((f, p)))
+    monkeypatch.setattr(gi, "_engine_now", lambda ctx: "e1")
+    assert gi.take_push(ctx, _grid(engine="e1"))["ok"]
+    assert gi.events(ctx)["events"][-1]["kind"] == "cards" and not seen
+    a.grid_intent(ctx, "고객A", "2026-03", "compare")
+    gi.take_push(ctx, _grid(engine="e1"))
+    assert seen == [("고객A", "2026-03")] and gi.events(ctx)["events"][-1]["kind"] == "compare"
+    a.grid_intent(ctx, "", "", "intake")                                          # 그다음 자료 넣기(수임처 없이)에서 눌렀다 — 나중 것을 따른다
+    gi.take_push(ctx, _grid(engine="e1"))
+    assert len(seen) == 1 and gi.events(ctx)["events"][-1]["kind"] == "cards"
+    a.grid_intent(ctx, "고객A", "2026-03", "compare")
+    for it in ctx.grid_intent.values():
+        it["at"] = time.time() - a.INTENT_TTL - 1                                  # 오래된 요청은 따르지 않는다
+    gi.take_push(ctx, _grid(engine="e1"))
+    assert len(seen) == 1 and gi.events(ctx)["events"][-1]["kind"] == "cards"
+
+
+def test_old_button_is_told_once_but_still_taken(tmp_path, monkeypatch):
+    ctx = _ctx(tmp_path, monkeypatch)
+    monkeypatch.setattr(gi, "_engine_now", lambda ctx: "new")
+    for _ in range(2):
+        assert gi.take_push(ctx, _grid(engine="old"))["ok"]
+    texts = [e["text"] for e in gi.events(ctx)["events"]]
+    assert sum("옛 판" in t for t in texts) == 1 and sum(e["kind"] == "cards" for e in gi.events(ctx)["events"]) == 2
+
+
+def test_push_checks_the_chosen_client_and_waits_for_the_lock(tmp_path, monkeypatch):
+    ctx = _ctx(tmp_path, monkeypatch)
+    r = gi.take_push(ctx, _grid(purpose="intake", via="ext"), client="고객B")       # 위하고에 열린 회사가 kafa 에서 고른 수임처가 아님
+    assert not r["ok"] and "고객B" in r["events"][-1]["text"]
+    assert not list((ctx.base / "_내부" / "대조").glob("고객*/위하고표_*.json"))
+    r = gi.take_push(ctx, _grid(purpose="intake", via="ext", company_bizno=""), client="고객A")   # 화면 번호를 못 읽음 — 고른 수임처로, 알림과 함께
+    assert r["ok"] and any("확인하지 못했습니다" in e["text"] for e in r["events"])
+    assert list((ctx.base / "_내부" / "대조" / "고객A").glob("위하고표_*.json"))
+    r = gi.take_push(ctx, _grid(purpose="intake", via="ext", company_bizno="9999999999"))           # 도구 막대(수임처 모름) · 모르는 회사
+    assert not r["ok"] and "'위하고 표 읽기'를 눌러" in r["events"][-1]["text"] and "끌어다" not in r["events"][-1]["text"]
+    with pytest.raises(a.ActionError):
+        gi.take_push(ctx, "{not json")
+    ctx.lock.acquire()
+    monkeypatch.setattr(ctx, "lock", _NoWait(ctx.lock))
+    try:
+        with pytest.raises(a.ActionError, match="다른 작업 중"):
+            gi.take_push(ctx, _grid(purpose="intake", via="ext"))
+    finally:
+        ctx.lock.release()
+
+
+class _NoWait:
+    def __init__(self, lock):
+        self.lock = lock
+
+    def acquire(self, blocking=True, timeout=-1):
+        return self.lock.acquire(blocking=False)
+
+    def release(self):
+        self.lock.release()
+
+
+# ── kafa 도우미(확장) — 진짜 Chromium 에 넣고, 가짜 위하고 화면 · 진짜 kafa 화면으로 ──
+
+@pytest.fixture
+def helper(tmp_path, monkeypatch):
+    pw_api = pytest.importorskip("playwright.sync_api")
+    from kafa.screen.server import make_server
+    _ctx(tmp_path, monkeypatch)
+    try:
+        srv = make_server(tmp_path / "kafa", port=8765, opener=lambda u: None)    # 도우미는 kafa 주소(8765)에서만 붙는다
+    except OSError:
+        pytest.skip("8765 포트가 쓰이는 중")
+    srv.kafa_ctx.downloads = tmp_path / "Downloads"
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    pw = pw_api.sync_playwright().start()
+    try:
+        bc = pw.chromium.launch_persistent_context(tempfile.mkdtemp(), headless=True, channel="chromium",
+                                                   args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}", *NO_NET])
+    except Exception as e:  # noqa: BLE001
+        pw.stop()
+        srv.shutdown()
+        srv.server_close()
+        pytest.skip(f"확장을 넣은 Chromium 을 띄우지 못함: {e}")
+    sw = bc.service_workers[0] if bc.service_workers else bc.wait_for_event("serviceworker", timeout=10000)
+    pages = {}
+
+    def wehago(html=LIST):
+        bc.route("https://smarta.wehago.com/**", lambda r: r.fulfill(status=200, body=html, content_type="text/html; charset=utf-8"))
+        p = bc.new_page()
+        p.goto("https://smarta.wehago.com/acc/card")
+        pages["wehago"] = p
+        return p
+
+    def kafa():
+        p = bc.new_page()
+        p.goto(f"http://127.0.0.1:{srv.server_address[1]}/")
+        p.wait_for_function("() => EXT.ready", timeout=10000)
+        pages["kafa"] = p
+        return p
+
+    yield type("H", (), {"ctx": srv.kafa_ctx, "sw": sw, "wehago": staticmethod(wehago), "kafa": staticmethod(kafa), "bc": bc})
+    bc.close()
+    pw.stop()
+    srv.shutdown()
+    srv.server_close()
+
+
+def _banner(p):
+    return p.locator("#banner-wrap").inner_text()
+
+
+def test_helper_reads_the_open_wehago_screen_when_kafa_asks(helper):
+    """kafa 의 '위하고 표 읽기' → 도우미가 열린 위하고 신용카드 화면에서 읽어 kafa 로(파일 없음, 위하고에 쓰지 않음)."""
+    w = helper.wehago()
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => readGrid('', '', 'intake', '')")
+    k.wait_for_function("() => /읽어 넣었습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=15000)
+    assert "고객A" in _banner(k) and "결제 카드" in _banner(k)
+    assert list((helper.ctx.base / "_내부" / "대조" / "고객A").glob("위하고표_*.json"))
+    assert w.evaluate("window.wrote") is None                                      # 위하고에 쓰지 않음
+    assert not list(Path(helper.ctx.downloads).glob("*.json"))                      # 내려받기 파일도 없음
+    stored = helper.sw.evaluate("chrome.storage.session.get(null)")
+    assert set(stored) <= {"wehagoTabs", "kafaTabs"}                                # 도우미는 탭 번호만 기억(읽은 값은 없음)
+
+
+def test_helper_waits_for_a_click_on_the_list_and_then_pushes(helper):
+    """표를 아직 안 눌렀으면(지금 표 없음) 위하고 화면에 안내 → 목록 줄을 누르면 바로 읽어 kafa 로."""
+    lazy = LIST.replace('<div id="g"></div>', '<button id="q">조회</button><div id="g" style="width:300px;height:100px"></div>').replace(
+        "window.Grids = {getActiveGrid: () => g};",
+        "let act = null; window.Grids = {getActiveGrid: () => act}; document.getElementById('g').addEventListener('mousedown', () => { act = g; });")
+    w = helper.wehago(lazy)
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => readGrid('고객A', '', 'intake', '')")
+    k.wait_for_function("() => /한 번 눌러 주세요/.test(document.querySelector('#banner-wrap').innerText)", timeout=15000)
+    assert "누르면 바로 읽어" in w.inner_text("body")
+    w.click("#q")                                                                   # 먼저 조회 단추를 눌러도 기다림은 그대로
+    w.wait_for_timeout(600)
+    assert not list((helper.ctx.base / "_내부" / "대조").glob("고객A/위하고표_*.json"))
+    w.click("#g")
+    k.wait_for_function("() => /읽어 넣었습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=15000)
+    w.wait_for_function("() => /kafa: .*고객A/.test(document.body.innerText)", timeout=10000)
+
+
+def test_helper_toolbar_reads_this_tab_and_refuses_another_company(helper):
+    """도구 막대 단추(readTab) — 이 탭을 읽어 kafa 로. kafa 에서 고른 수임처가 아닌 회사가 열려 있으면 읽지 않는다."""
+    w = helper.wehago()
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    tab = helper.sw.evaluate("chrome.storage.session.get('wehagoTabs').then((v) => v.wehagoTabs[0])")
+    r = helper.sw.evaluate(f"readTab({tab})")
+    assert r["ok"] and any(e["kind"] == "cards" for e in r["events"])
+    w.wait_for_function("() => /kafa: .*고객A/.test(document.body.innerText)", timeout=10000)
+    k.evaluate("() => readGrid('고객B', '', 'intake', '')")                          # 위하고에는 고객A 가 열려 있다
+    k.wait_for_function("() => /고른 수임처가 아닙니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=15000)
+
+
+def test_without_helper_the_read_request_is_kept_for_the_button(tmp_path, monkeypatch):
+    """도우미가 없으면 '위하고 표 읽기'가 읽기 요청을 남기고 단추 안내(콘솔 스크립트도 복사)."""
+    ctx = _ctx(tmp_path, monkeypatch)
+    r = a.grid_intent(ctx, "고객A", "2026-03", "compare")
+    assert r["client"] == "고객A" and a.grid_intent_for(ctx, "고객A")["purpose"] == "compare"
+    assert a.grid_intent(ctx, "고객A", "", "nonsense")["purpose"] == "intake"
+    with pytest.raises(a.ActionError):
+        a.grid_intent(ctx, "고객A", "2026-13", "compare")

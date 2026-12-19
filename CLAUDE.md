@@ -80,6 +80,8 @@ kafa/
                       신용카드 매입도(fetch/card_script.py — 예전 수집기로 한 해 치 → io_wehago/month_split.py 로 고른 달의 새 건만 1_받은자료/<수임처>/)
                       위하고 반영 S1(읽기만): fetch/wehago_read.js — 신용카드 목록 표를 읽어 이 PC 에 json(칸 이름은 wehago_fix.yaml grid.list) → 대조표 고친 뒤
                       kafa 가 켜져 있으면 내려받기 폴더의 그 json 을 저절로 가져감(screen/grid_inbox.py — 사업자번호로 수임처, 복사한 곳에 따라 대조표 · 결제 카드)
+                      읽는 길 셋(엔진 하나): 콘솔 · 즐겨찾기 단추 'kafa 표 읽기'(설정에서 만듦, 어디에 넣을지는 kafa 에서 누른 '위하고 표 읽기' 요청) ·
+                      kafa 도우미(Edge 확장 kafa/extension — storage 권한만, 네트워크 없음, kafa 창을 거쳐 /api/grid-push, 엔진 파일은 fetch 와 같게)
                       위하고 반영 0단계 시험: fetch/grid_try.py — `collect try-type` 신용카드 화면 첫째 줄 유형을 읽고 바꿔 보고 되돌림
                       (사람처럼 번호+Tab / 표 기능, 다른 칸은 지문으로만 비교, 설정 config/fetch/wehago_fix.yaml, 안내 docs/위하고_반영_0단계_시험.md)
   client_info.py      수임처 기본 정보(사업자번호 · 대표자 · 주민번호 · 주소 · 연락처 · 세무서 · 수임 여부) — ~/.kafa/client_info.yaml(0600).
@@ -113,6 +115,7 @@ kafa/
                       바뀐 패키지만 설치). 고친 파일 · 개발 브랜치 · 오프라인이면 건드리지 않음. 설정 config/update.yaml
   browser_mode.py     자동화 창(Playwright 로 연 Edge) 기본 끔(2026-12-18 사용자 — 모든 작업). 켜기는 관리 › 설정 › 자동화 창(~/.kafa/browser.yaml) ·
                       KAFA_AUTOMATION=1. 문지기 둘: fetch/session.browser_page · lookup/pg_auto.BrowserSession — 꺼져 있으면 AutomationOff
+  tray.py             알림 영역 kafa 아이콘(pystray, Windows) — 창을 닫아도 남고 우클릭 열기 · 다시 시작 · 끝내기(아이콘이 없으면 창을 닫으면 꺼짐)
   quiet.py            명령 프로그램(git · pip · powershell)을 창 없이 — Windows 에서 검은 cmd 창이 깜박이지 않게(subprocess 에 **hidden())
   app.py              kafa 프로그램 실행기(kafa-app — Windows 에선 콘솔 없는 kafa-app.exe, 바탕화면 'kafa 세무').
                       Edge 앱 창으로 열고, 이미 떠 있으면 창만 다시, 창을 닫으면 스스로 끔. 배치 파일 없음.

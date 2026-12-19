@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import threading
 import time
 from collections import Counter
@@ -66,12 +67,16 @@ class Ctx:
     downloads: object = None           # 위하고 표 읽기 파일을 찾을 내려받기 폴더(시험에서 바꿔 끼운다 — 없으면 설정 · ~/Downloads)
     grid_events: list = None           # 내려받기 폴더에서 저절로 넣은 위하고 표 읽기 소식(화면 알림 — kafa/screen/grid_inbox.py)
     grid_seen: dict = None             # 넣지 못해 둔 파일(이름 → 바뀐 때) — 같은 알림을 되풀이하지 않게
+    grid_intent: dict = None           # kafa 에서 누른 '위하고 표 읽기'(수임처 → 쓸 곳 · 달 · 때) — 즐겨찾기 단추 파일을 어디에 넣을지
+    port: int = 0                      # 이 프로그램이 연 포트(단추 만들기 쪽 주소)
+    tray: bool = False                 # 알림 영역 아이콘이 떠 있다(창을 닫아도 남는다 — kafa/tray.py)
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()
         self.started = self.started or time.time()
         self.grid_events = [] if self.grid_events is None else self.grid_events
         self.grid_seen = {} if self.grid_seen is None else self.grid_seen
+        self.grid_intent = {} if self.grid_intent is None else self.grid_intent
 
 
 # ── 전표 검토 읽기·쓰기 ──
@@ -493,6 +498,9 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/fix-list": lambda: a.fix_list(ctx, q.get("client", ""), q.get("period", "")),
             "/api/grid-events": lambda: __import__("kafa.screen.grid_inbox", fromlist=["events"]).events(ctx, int(q.get("after", "0") or 0)),
             "/api/wehago-read-script": lambda: a.wehago_read_script(ctx, q.get("client", ""), q.get("period", ""), q.get("purpose", "compare")),
+            "/api/wehago-read-cfg": lambda: a.wehago_read_cfg(ctx, q.get("period", ""), q.get("purpose", "compare"), "ext", q.get("client", "")),
+            "/api/bookmarklet": lambda: a.wehago_bookmarklet(ctx),
+            "/api/helper-info": lambda: a.helper_info(ctx),
             "/api/pg-one": lambda: a.pg_one_state(ctx),
             "/api/cards": lambda: a.cards_of(ctx, q.get("client", "")),
             "/api/collect": lambda: a.collect_state(ctx),
@@ -522,7 +530,10 @@ def _post_routes(ctx: Ctx, body: dict):
              # 이미 넣은 여러 달 파일 나누기 — 전표 검토 · 파일을 함께 바꾸니 처리하기 · 업로드본 만들기와 겹치지 않게(잠금)
              "/api/split-file": lambda: a.split_waiting(ctx, body.get("client", ""), body.get("filename", ""),
                                                         months=body.get("months"), period=body.get("period", ""))}
-    light = {"/api/folder": lambda: a.add_client_folder(ctx, body.get("client", "")),
+    light = {"/api/grid-intent": lambda: a.grid_intent(ctx, body.get("client", ""), body.get("period", ""), body.get("purpose", "")),
+             "/api/bookmarklet-open": lambda: a.open_bookmarklet_page(ctx),
+             "/api/extensions-open": lambda: a.open_extensions_page(ctx),
+             "/api/folder": lambda: a.add_client_folder(ctx, body.get("client", "")),
              "/api/upload": lambda: a.save_upload(ctx, body.get("client", ""), body.get("filename", ""),
                                                   body.get("data", ""), force=bool(body.get("force")),
                                                   months=body.get("months"), period=body.get("period", "")),
@@ -553,6 +564,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/office": lambda: a.office_save(ctx, body.get("name", "")),
              "/api/wehago-grid-put": lambda: a.wehago_grid_put(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/compare-after": lambda: a.compare_after(ctx, body.get("client", ""), body.get("period", ""), body.get("filename", ""), body.get("data", "")),
+             "/api/grid-push": lambda: __import__("kafa.screen.grid_inbox", fromlist=["take_push"]).take_push(ctx, body.get("text", ""), body.get("client", "")),
              "/api/pg-answer-parse": lambda: a.pg_answer_parse(ctx, body.get("client", ""), body.get("text", "")),
              "/api/pg-answer-add": lambda: a.pg_answer_add(ctx, body.get("client", ""), body.get("items") or []),
              "/api/pg-answers-import": lambda: a.pg_answers_import(ctx, body.get("filename", ""), body.get("data", ""),
@@ -661,12 +673,18 @@ def make_handler(ctx: Ctx):
             if url.path == "/favicon.ico":         # 창 · 작업 표시줄 아이콘(바탕화면 아이콘과 같은 모양)
                 return self._send(200, resources.files("kafa.screen").joinpath("kafa.ico").read_bytes(),
                                   "image/x-icon")
+            if url.path == "/bookmarklet":        # 즐겨찾기 단추 만들기 쪽(평소 Edge 에서 — 엔진과 칸 이름뿐, 실명 없음)
+                try:
+                    from kafa.screen.actions import bookmarklet_page
+                    return self._send(200, bookmarklet_page(ctx).encode("utf-8"), "text/html; charset=utf-8")
+                except Exception as e:  # noqa: BLE001
+                    return self._json(400 if _known(e) else 500, _fail(ctx, e))
             if url.path == "/api/ping":            # 화면이 살아 있다는 신호 + 이미 떠 있는 프로그램 찾기
                 ctx.last_ping = time.time()
-                return self._json(200, {"app": APP_NAME, "base": str(ctx.base)})
+                return self._json(200, {"app": APP_NAME, "base": str(ctx.base), "commit": (ctx.code_version or {}).get("commit", "")})
             route = _get_routes(ctx, parse_qs(url.query)).get(url.path)
             if route is None:
-                return self._json(404, {"error": "없는 주소입니다."})
+                return self._json(404, _missing(ctx))
             try:
                 return self._json(200, route())
             except Exception as e:  # noqa: BLE001 — 화면에 그대로 보여 준다
@@ -693,7 +711,7 @@ def make_handler(ctx: Ctx):
                     return self._json(400, _fail(ctx, e))
             route = heavy.get(self.path)
             if route is None:
-                return self._json(404, {"error": "없는 주소입니다."})
+                return self._json(404, _missing(ctx))
             if not ctx.lock.acquire(blocking=False):
                 return self._json(409, {"error": "다른 작업이 진행 중입니다. 끝난 뒤 다시 눌러 주세요."})
             try:
@@ -717,6 +735,13 @@ def _stale(ctx: Ctx) -> bool:
         return bool(app_state(ctx)["stale"])
     except Exception:  # noqa: BLE001
         return False
+
+
+def _missing(ctx: Ctx) -> dict:
+    """없는 주소 — 화면(디스크에서 읽는 app.html)은 새것인데 프로그램이 옛 코드라 새 주소를 모르는 것이면 stale(화면이 다시 시작한다)."""
+    if _stale(ctx):
+        return {"ok": False, "stale": True, "error": "kafa 가 새 버전으로 바뀌었는데 켜져 있는 프로그램은 옛 버전입니다 — 다시 시작합니다."}
+    return {"error": "없는 주소입니다."}
 
 
 def _fail(ctx: Ctx, e: Exception) -> dict:
@@ -751,13 +776,19 @@ def _say(e: Exception) -> str:
     return "처리 중 문제가 생겼습니다. 화면을 사진으로 찍어 아드님께 보내 주세요(자세한 내용은 이 PC 의 기록에 남았습니다)."
 
 
+class _Server(ThreadingHTTPServer):
+    # Windows 의 SO_REUSEADDR 는 이미 쓰는 포트에 또 붙게 한다 — kafa 가 둘 뜨면 둘 다 8765 를 잡는다. 그곳에서는 끈다(둘째는 붙지 못하고 첫째의 창을 연다)
+    allow_reuse_address = not sys.platform.startswith("win")
+
+
 def make_server(base, *, port: int = 0, config_dir: str | None = None,
                 opener=None) -> ThreadingHTTPServer:
     from kafa.desk import base_dir
     ctx = Ctx(base=base_dir(base), config_dir=config_dir, opener=opener)
     from kafa.update import version
     ctx.code_version = version()
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(ctx))
+    srv = _Server(("127.0.0.1", port), make_handler(ctx))
+    ctx.port = srv.server_address[1]
     srv.daemon_threads = True
     srv.kafa_ctx = ctx
     return srv

@@ -1,0 +1,54 @@
+{
+  "manifest_version": 3,
+  "name": "kafa 도우미",
+  "version": "0.1.0",
+  "description": "위하고 신용카드 표를 읽기만 해서 이 PC 의 kafa 프로그램으로 넘깁니다. 위하고 자료를 바꾸지 않고, 이 PC 밖으로 보내지 않습니다.",
+  "minimum_chrome_version": "111",
+  "permissions": [
+    "storage"
+  ],
+  "background": {
+    "service_worker": "sw.js"
+  },
+  "action": {
+    "default_title": "kafa 표 읽기 — 위하고 신용카드 화면의 표를 kafa 로(읽기만)"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+K"
+      }
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://smarta.wehago.com/*"
+      ],
+      "js": [
+        "wehago_read.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://smarta.wehago.com/*"
+      ],
+      "js": [
+        "wehago_relay.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://127.0.0.1:8765/*",
+        "http://localhost:8765/*"
+      ],
+      "js": [
+        "kafa_page.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

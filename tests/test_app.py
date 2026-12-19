@@ -350,3 +350,161 @@ def test_pg_file_survives_a_restart_and_can_still_be_removed(tmp_path):
     assert st["file"] == "11월.xlsx" and st["client"] == "가나상사"
     assert "파일:11월.xlsx#2" in json.loads(sp.read_text(encoding="utf-8"))
     assert not list((base / "_내부" / "휴지통" / "대행사조회").glob("*.json"))
+
+
+# ── 알림 영역 아이콘 · 옛 코드로 떠 있을 때(2026-12-19 사용자) ──
+
+class _FakeIcon:
+    made = []
+
+    def __init__(self, name, image, title, menu):
+        self.name, self.title, self.menu, self.stopped, self.detached = name, title, menu, False, False
+        _FakeIcon.made.append(self)
+
+    def run_detached(self):
+        self.detached = True
+
+    def stop(self):
+        self.stopped = True
+
+
+def _loader():
+    return (_FakeIcon, lambda *items: list(items),
+            lambda text, fn, default=False: (text, fn, default), lambda path: object())
+
+
+def test_tray_menu_open_restart_quit_and_falls_back_quietly():
+    from kafa import tray
+    calls = []
+    t = tray.start(lambda: calls.append("open"), lambda: calls.append("restart"), lambda: calls.append("quit"), loader=_loader)
+    icon = _FakeIcon.made[-1]
+    assert icon.detached and "창을 닫아도" in icon.title
+    assert [(text, default) for text, _, default in icon.menu] == [("kafa 열기", True), ("다시 시작", False), ("끝내기", False)]
+    for _, fn, _ in icon.menu:
+        fn()
+    assert calls == ["open", "restart", "quit"]
+    t.stop()
+    assert icon.stopped
+    assert tray.start(lambda: None, lambda: None, lambda: None, platform="linux") is None      # Windows 가 아니면 예전처럼
+    def broken():
+        raise ImportError("pystray")
+    assert tray.start(lambda: None, lambda: None, lambda: None, loader=broken) is None        # 못 띄우면 예전처럼
+
+
+def test_with_a_tray_icon_closing_the_window_keeps_running_until_quit(tmp_path):
+    """아이콘이 있으면 창 신호가 없어도 꺼지지 않고, 아이콘 › 끝내기로 끈다(아이콘도 내린다). 하던 일이 있으면 끄지 않고 알리기만."""
+    held = {}
+
+    def tray(open_window, restart, quit_app):
+        held["quit"], held["restart"] = quit_app, restart
+        held["icon"] = _FakeIcon("kafa", None, "", [])
+        held["icon"].notes = []
+        held["icon"].notify = lambda m, t: held["icon"].notes.append(t)
+        return held["icon"]
+    got = {}
+    out = {}
+    th = threading.Thread(target=lambda: out.setdefault("rc", run(tmp_path / "kafa", port=0, window=False, idle=0.2, first=0.3,
+                                                                    update=False, tray=tray, ready=lambda u: got.setdefault("url", u))))
+    th.start()
+    time.sleep(2.0)                                                          # 창 신호 기다림(0.3초)을 한참 넘겨도
+    port = int(got["url"].rsplit(":", 1)[1].strip("/"))
+    assert th.is_alive() and find_running(port)["app"] == "kafa"
+    code, r = _call(f"http://127.0.0.1:{port}/api/app")
+    assert r["tray"] is True
+    from kafa.screen import actions as a                                       # 하던 일이 있는 것처럼
+    real = a.busy_reason
+    a.busy_reason = lambda ctx: "처리하기 · 업로드본 만들기 같은 작업이 진행 중입니다"
+    try:
+        held["quit"]()
+        held["restart"]()
+        time.sleep(0.5)
+        assert th.is_alive() and held["icon"].notes == ["kafa 끝내기", "kafa 다시 시작"]   # 작업 중 — 끊지 않고 알리기만
+    finally:
+        a.busy_reason = real
+    held["quit"]()
+    th.join(10)
+    assert not th.is_alive() and out["rc"] == 0 and held["icon"].stopped
+
+
+def test_missing_address_on_stale_code_asks_the_screen_to_restart(app):
+    """화면(app.html)은 디스크에서 읽어 새것인데 프로그램이 옛 코드면 새 주소를 모른다 — '없는 주소' 대신 다시 시작하라고(stale)."""
+    _, url, _, srv = app
+    assert _call(url + "/api/nope") == (404, {"error": "없는 주소입니다."})
+    srv.kafa_ctx.code_version = {"commit": "0000000"}                      # 켜질 때의 커밋이 디스크와 다르다
+    from kafa.update import version
+    if not version().get("commit"):
+        pytest.skip("git 설치가 아님")
+    code, r = _call(url + "/api/nope")
+    assert code == 404 and r["stale"] and "다시 시작합니다" in r["error"]
+    code, r = _call(url + "/api/nope", {})
+    assert code == 404 and r["stale"]
+
+
+def test_relaunch_restarts_a_program_running_old_code(app, monkeypatch):
+    """바탕화면 아이콘을 다시 눌렀는데 떠 있는 것이 옛 코드면(업데이트 · git 으로 바꾼 뒤) 창만 열지 않고 다시 시작시킨다."""
+    import kafa.app as kapp
+    _, _, _, srv = app
+    port = srv.server_address[1]
+    from kafa.update import version
+    disk = version().get("commit")
+    if not disk:
+        pytest.skip("git 설치가 아님")
+    asked = []
+    monkeypatch.setattr(kapp, "restart_running", lambda p, want: asked.append((p, want)) or True)
+    srv.kafa_ctx.code_version = {"commit": disk}
+    assert find_running(port)["commit"] == disk
+    run(port=port, opener=lambda u: None)
+    assert asked == []                                                       # 같은 코드면 창만
+    srv.kafa_ctx.code_version = {"commit": "0000000"}
+    run(port=port, opener=lambda u: None)
+    assert asked == [(port, disk)]
+
+
+def test_restart_is_refused_while_work_runs(app):
+    _, url, _, srv = app
+    srv.kafa_ctx.restart = lambda: (_ for _ in ()).throw(AssertionError("다시 시작하면 안 됨"))
+    srv.kafa_ctx.lock.acquire()
+    try:
+        code, r = _call(url + "/api/restart", {})
+        assert code == 400 and "끝난 뒤" in r["error"]
+    finally:
+        srv.kafa_ctx.lock.release()
+
+
+def test_second_launch_on_a_taken_port_opens_the_first_instead_of_another(app, monkeypatch):
+    """업데이트를 받는 사이 다른 kafa 가 먼저 그 포트를 잡았으면 둘째는 뜨지 않고 그 창만 연다(아이콘이 둘 남지 않게)."""
+    import kafa.app as kapp
+    _, _, _, srv = app
+    port = srv.server_address[1]
+    seen = iter([None, None])                                                # 처음 두 번은 '없음'(경쟁) — 그 뒤엔 진짜로 묻는다
+    real = kapp.find_running
+    monkeypatch.setattr(kapp, "find_running", lambda p, timeout=1.0: next(seen, "real") and real(p, timeout))
+    opened, made = [], []
+
+    class Up:
+        @staticmethod
+        def apply():
+            from kafa.update import UpdateInfo
+            return UpdateInfo()
+
+        @staticmethod
+        def record(base, info):
+            pass
+    assert run(port=port, opener=opened.append, updater=Up, tray=lambda *a: made.append(1)) == 0
+    assert opened == [f"http://127.0.0.1:{port}/"] and made == []
+
+
+def test_failed_dependency_install_is_retried_next_time(tmp_path):
+    from kafa import update
+    root = tmp_path / "r"
+    (root / ".git").mkdir(parents=True)
+    update._pending_file(root).write_text('["pystray>=0.19"]', encoding="utf-8")
+    calls = []
+
+    def bad(pk):
+        calls.append(pk)
+        raise OSError("오프라인")
+    update._retry_pending(root, bad)
+    assert update._pending_file(root).exists()                               # 또 실패 — 남겨 둔다
+    update._retry_pending(root, lambda pk: calls.append(pk))
+    assert not update._pending_file(root).exists() and calls == [["pystray>=0.19"], ["pystray>=0.19"]]

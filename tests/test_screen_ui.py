@@ -2352,9 +2352,11 @@ def test_compare_screen_before_after_tables(screen, tmp_path):
     expect(p.locator("#view")).to_contain_text("위하고 — 고치기 전")
     expect(p.locator("#view .strip")).to_contain_text("전표 수집")
     p.evaluate("() => { Object.defineProperty(navigator, 'clipboard', {value: {writeText: async (t) => { window.copied = t; }}}); }")
-    p.locator("#vh").get_by_role("button", name="위하고 표 읽기 스크립트 복사").click()   # S1 — 읽기만 하는 콘솔 스크립트
-    expect(p.locator("#banner-wrap")).to_contain_text("위하고 표 읽기 스크립트를 복사했습니다")
+    p.locator("#vh").get_by_role("button", name="위하고 표 읽기", exact=True).click()   # S1 — 읽기만(도우미가 없으면 단추 안내 + 콘솔 스크립트 복사)
+    expect(p.locator("#banner-wrap")).to_contain_text("위하고에서 표를 읽어 주세요")
+    expect(p.locator("#banner-wrap")).to_contain_text("대조표의 '고친 뒤'로")
     assert "kafa-wehago-grid" in p.evaluate("window.copied") and "가나상사" not in p.evaluate("window.copied")
+    assert screen.ctx.grid_intent["가나상사"]["purpose"] == "compare"            # 즐겨찾기 단추로 읽은 파일을 이 대조표로
     with p.expect_popup() as pop:                                                # S2 — 고칠 목록(새 창, 인쇄)
         p.locator("#vh").get_by_role("button", name="고칠 목록").click()
     fix = pop.value
@@ -2613,7 +2615,7 @@ def test_intake_takes_a_grid_read_file(screen, tmp_path):
                  encoding="utf-8")
     p = screen.page
     _open(screen, "intake")
-    expect(p.locator("#vh").get_by_role("button", name="위하고 표 읽기 스크립트 복사")).to_be_visible()
+    expect(p.locator("#vh").get_by_role("button", name="위하고 표 읽기", exact=True)).to_be_visible()
     p.locator("tbody tr", has_text="가나상사").locator("input[type=file][multiple]").set_input_files(str(f))
     expect(p.locator("#banner-wrap")).to_contain_text("위하고 표 읽기 1개 — 결제 카드 Code 를 넣었습니다", timeout=8000)
     expect(p.locator("#banner-wrap")).to_contain_text("결제 카드 1장")
@@ -2640,4 +2642,22 @@ def test_auto_imported_grid_read_shows_a_banner(screen, tmp_path):
                                              encoding="utf-8")
     gi.scan_once(screen.ctx, now=time.time() + 5)
     expect(p.locator("#banner-wrap")).to_contain_text("위하고 표 읽기 —", timeout=10000)
+    assert not screen.errors, screen.errors
+
+
+def test_read_grid_without_helper_shows_the_button_way(screen):
+    """도우미가 없으면 '위하고 표 읽기'는 즐겨찾기 단추 안내 — 설정에 단추 · 도우미 설치 칸(2026-12-19 사용자: 붙여 넣지 않게)."""
+    p = screen.page
+    _open(screen, "intake")
+    p.locator("#vh").get_by_role("button", name="위하고 표 읽기", exact=True).click()
+    expect(p.locator("#banner-wrap")).to_contain_text("위하고에서 표를 읽어 주세요")
+    expect(p.locator("#banner-wrap")).to_contain_text("즐겨찾기 막대의 'kafa 표 읽기'")
+    _open(screen, "settings")
+    card = p.locator("section.card", has_text="위하고 표 읽기")
+    expect(card.locator("a", has_text="kafa 표 읽기")).to_have_attribute("href", re.compile(r"^javascript:"))
+    expect(card).to_contain_text("도우미")
+    expect(card).to_contain_text("없어도 ① 단추로 됩니다")
+    expect(card).to_contain_text("압축을 푼 항목 로드")
+    card.get_by_role("button", name="단추 만들기(Edge 에서 열기)").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("'단추 만들기' 쪽을 열었습니다")
     assert not screen.errors, screen.errors

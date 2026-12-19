@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="kafa-app" content="1">
 <title>kafa 세무</title>
 <link rel="icon" href="/favicon.ico">
 <style>
@@ -2797,7 +2798,7 @@ async function viewTrash() {
 async function viewSettings() {
   const toAI = S.toAI, toAcct = S.toAcct;               // 먼저 읽고 끈다 — 다 그리기 전에 떠나도 다음 '설정'이 엉뚱한 칸으로 가지 않게
   S.toAI = S.toAcct = false;
-  header("설정", "업데이트 · 사무실 이름 · 폴더 · 글자 크기 · 자동화 창 · 기본 계정과목 · AI(처음 보는 가맹점 묻기)");
+  header("설정", "업데이트 · 사무실 이름 · 폴더 · 글자 크기 · 자동화 창 · 위하고 표 읽기 · 기본 계정과목 · AI(처음 보는 가맹점 묻기)");
   if (!S.app) { try { S.app = await api("/api/app"); } catch (e) { /* 버전 칸만 못 그린다 */ } }
   let office = S.office;
   if (office === undefined) { try { office = S.office = (await api("/api/overview")).office || ""; } catch (e) { office = ""; } }
@@ -2806,7 +2807,8 @@ async function viewSettings() {
   const ver = card("프로그램 버전",
     el("p", { class: "note", style: "margin:0", text: a.version ? `지금 버전 ${a.version.date || a.version.commit}` : "버전을 알 수 없습니다" }),
     el("div", {}, el("button", { class: "btn btn-pri", type: "button", text: "업데이트 확인", onclick: checkUpdate })),
-    el("p", { class: "note", style: "margin:0", text: "새 버전은 프로그램이 켜질 때 · 하던 일이 없을 때 저절로 받습니다. 새 버전이 있으면 왼쪽 막대 맨 아래 '업데이트'에 파란 점이 뜹니다." }));
+    el("p", { class: "note", style: "margin:0", text: "새 버전은 프로그램이 켜질 때 · 하던 일이 없을 때 저절로 받습니다. 새 버전이 있으면 왼쪽 막대 맨 아래 '업데이트'에 파란 점이 뜹니다." }),
+    a.tray ? el("p", { class: "note", style: "margin:0", text: "창을 닫아도 kafa 는 작업 표시줄 오른쪽 아래(알림 영역, 안 보이면 ^ 안)의 kafa 아이콘으로 남습니다 — 아이콘을 우클릭하면 열기 · 다시 시작 · 끝내기." }) : null);
   const inp = el("input", { id: "set-office", type: "text", value: office, placeholder: "예: 〇〇 세무회계", style: "min-width:260px" });
   const saveOffice = async () => {
     try { const r = await api("/api/office", { name: inp.value }); S.office = r.office; banner("info", r.office ? `사무실 이름을 '${r.office}'${josa(r.office, "으로/로")} 저장했습니다.` : "사무실 이름을 지웠습니다."); }
@@ -2842,6 +2844,36 @@ async function viewSettings() {
       : el("p", { class: "warnbox", style: "margin:0", text: "설정을 읽지 못했습니다." }),
     el("p", { class: "note", style: "margin:0", text: "끄면 위하고 자동 받기 · 대행사 조회가 프로그램이 여는 Edge 창을 열지 않습니다. 위하고는 평소 Edge 에서 직접 열고, 신용카드 엑셀은 '자료 넣기'로 넣습니다." }),
     bm && bm.forced ? el("p", { class: "note", style: "margin:0", text: `이 PC 는 환경변수 ${bm.env} 로 정해져 있어 여기서 바꿀 수 없습니다.` }) : null);
+  // 위하고 표 읽기(읽기만) — 즐겨찾기 단추 'kafa 표 읽기' · kafa 도우미(Edge 확장). 둘 다 평소 Edge 에서, 자동화 창과 상관없이
+  let bmk = null, helper = null;
+  try { [bmk, helper] = await Promise.all([api("/api/bookmarklet"), api("/api/helper-info")]); } catch (e) { /* 아래에 못 읽었다고 */ }
+  const copyText = async (t, what) => { try { await navigator.clipboard.writeText(t); banner("info", `${what}를 복사했습니다.`); } catch (x) { banner("bad", "복사하지 못했습니다."); } };
+  const grid = card("위하고 표 읽기",
+    el("p", { class: "note", style: "margin:0", text: "위하고 신용카드 화면의 표를 읽기만 해서 kafa 로 넘깁니다(결제 카드 · 고칠 목록 · 대조표). 위하고 자료는 바꾸지 않습니다. 둘 중 하나만 있으면 됩니다." }),
+    el("h4", { style: "margin:4px 0 0", text: "① 즐겨찾기 단추 'kafa 표 읽기'" }),
+    bmk ? el("div", { class: "acts" },
+      el("button", { class: "btn btn-pri", type: "button", text: "단추 만들기(Edge 에서 열기)", onclick: async () => {
+        try { await api("/api/bookmarklet-open", {}); banner("info", "평소 Edge 에 '단추 만들기' 쪽을 열었습니다 — 초록 단추를 즐겨찾기 막대로 끌어다 놓으세요(Ctrl+Shift+B 로 막대 보이기)."); }
+        catch (x) { banner("bad", x.message); } } }),
+      el("a", { class: "btn btn-sec", href: bmk.href, draggable: "true", title: "누르지 말고 Edge 의 즐겨찾기 막대로 끌어다 놓으세요", text: "kafa 표 읽기",
+        onclick: (e) => { e.preventDefault(); banner("info", "이 단추는 누르지 말고 평소 Edge 의 즐겨찾기 막대로 끌어다 놓으세요."); } }),
+      el("button", { class: "btn btn-sec", type: "button", text: "단추 주소 복사", onclick: () => copyText(bmk.href, "단추 주소") }))
+      : el("p", { class: "warnbox", style: "margin:0", text: "단추를 만들지 못했습니다(위하고 표 칸 설정)." }),
+    el("p", { class: "note", style: "margin:0", text: "위하고 신용카드 화면에서 위쪽 목록 표의 줄을 한 번 누른 뒤 즐겨찾기 막대의 'kafa 표 읽기'를 누르면, 표가 파일로 내려받아지고 kafa 가 몇 초 안에 가져갑니다. kafa 가 새 버전으로 바뀌어 '옛 판' 알림이 뜨면 다시 만듭니다." }),
+    el("h4", { style: "margin:8px 0 0", text: "② kafa 도우미(Edge 확장)" }),
+    el("p", { class: EXT.ready ? "note" : "warnbox", style: "margin:0", text: EXT.ready ? `이 창에 연결되어 있습니다(판 ${EXT.version}). kafa 의 '위하고 표 읽기'를 누르면 열린 위하고 신용카드 화면에서 바로 읽어 옵니다 — 내려받기 파일도 남지 않습니다.`
+      : location.port !== "8765" ? `도우미는 kafa 의 평소 주소(127.0.0.1:8765)에서만 붙습니다 — 지금 kafa 는 다른 주소(${location.port})로 켜졌습니다. kafa 를 껐다 다시 켜 보세요. 없어도 ① 단추로 됩니다.`
+      : "이 창에서 도우미를 찾지 못했습니다(설치하지 않았거나, 설치한 뒤 kafa 창을 다시 열지 않음). 없어도 ① 단추로 됩니다." }),
+    helper && helper.exists ? el("ol", { style: "margin:0;padding-left:1.4em" },
+      el("li", {}, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "Edge 확장 화면 열기", onclick: async () => { try { await api("/api/extensions-open", {}); } catch (x) { banner("bad", x.message); } } }),
+        " (안 열리면 Edge 주소창에 edge://extensions)"),
+      el("li", { text: "왼쪽 아래(또는 위) '개발자 모드'를 켭니다." }),
+      el("li", {}, "'압축을 푼 항목 로드'(압축 풀린 확장 로드)를 누르고 이 폴더를 고릅니다: ",
+        el("code", { style: "word-break:break-all", text: helper.folder }), " ",
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "폴더 주소 복사", onclick: () => copyText(helper.folder, "폴더 주소") })),
+      el("li", { text: "kafa 창을 닫았다가 바탕화면 'kafa 세무'로 다시 엽니다 — 이 칸에 '연결되어 있습니다'가 보이면 됩니다." }))
+      : el("p", { class: "warnbox", style: "margin:0", text: "도우미 폴더를 찾지 못했습니다 — 업데이트를 받은 뒤 다시 보세요." }),
+    el("p", { class: "note", style: "margin:0", text: "개발자 모드로 넣은 확장은 Edge 를 켤 때 '개발자 모드 확장' 알림이 뜰 수 있습니다 — 끄지 말고 닫기(×)를 누르세요. 도우미는 위하고 화면과 이 kafa 창에서만 돌고, 읽은 표를 이 PC 밖으로 보내지 않습니다." }));
   let ai = [];
   try { ai = await aiSettingsParts(); } catch (e) { ai = [el("p", { class: "warnbox", text: "AI 설정을 불러오지 못했습니다: " + e.message })]; }
   const aiBox = el("section", { id: "set-ai", style: "display:flex;flex-direction:column;gap:12px" },
@@ -2855,7 +2887,7 @@ async function viewSettings() {
     el("h2", { style: "margin:0;font-size:1.15em", text: "기본 계정과목" }),
     el("p", { class: "note", style: "margin:0", text: "모든 수임처가 같이 쓰는 계정표입니다. 수임처마다 이름이 다르거나 따로 만든 계정은 관리 › 수임처 › 상세 정보의 '계정과목'에서 가져오거나 추가합니다." }),
     chart);
-  $("view").replaceChildren(el("div", { class: "cl-grid" }, el("div", { class: "cl-col" }, ver, font, auto), el("div", { class: "cl-col" }, off, folders)), acctBox, aiBox);
+  $("view").replaceChildren(el("div", { class: "cl-grid" }, el("div", { class: "cl-col" }, ver, font, auto), el("div", { class: "cl-col" }, off, folders, grid)), acctBox, aiBox);
   if (toAI) aiBox.scrollIntoView({ block: "start" });
   if (toAcct) { acctBox.scrollIntoView({ block: "start" }); if (chart.focusSearch) chart.focusSearch(); }
 }
@@ -2864,9 +2896,9 @@ async function viewSettings() {
 async function viewIntake() {
   const { clients } = await api("/api/clients");
   header("자료 넣기", "위하고에서 받은 '신용카드' 엑셀을 수임처 줄에 끌어다 놓거나 '파일 넣기'를 누르세요 — 위하고 표 읽기 파일(json)도 함께 넣으면 결제 카드를 압니다",
-    el("button", { class: "btn btn-sec", type: "button", text: "위하고 표 읽기 스크립트 복사",
+    el("button", { class: "btn btn-sec", type: "button", text: "위하고 표 읽기",
       title: "엑셀을 받을 때 같은 신용카드 화면에서 표 읽기도 — 거래마다 결제한 카드(카드사_Code)를 알아 대행사 조회가 그 카드부터 합니다(위하고 자료는 바꾸지 않음)",
-      onclick: () => copyReadScript("", S.progPeriod || (S.prog && S.prog.period) || "", "같은 수임처 줄에 엑셀과 함께 끌어다 놓습니다(결제 카드 Code — 대행사 조회가 그 카드부터).", "intake") }),
+      onclick: () => readGrid("", S.progPeriod || (S.prog && S.prog.period) || "", "intake", "같은 수임처 줄에 엑셀과 함께 끌어다 놓습니다(결제 카드 Code — 대행사 조회가 그 카드부터).") }),
     el("button", { class: "btn btn-sec", type: "button", text: "받은자료 폴더 열기", onclick: () => openFolder("inbox") }), prepBtn());
   const q = el("input", { type: "search", placeholder: "수임처 이름 · 사업자번호로 찾기", value: S.iq, "aria-label": "수임처 찾기",
     oninput: (e) => { S.iq = e.target.value; draw(); } });
@@ -3494,6 +3526,47 @@ const CMP_STATE = {
   same: ["같음", "var(--ok)"], diff: ["다름", "#8a4b06"], only_after: ["새 줄", "#8a4b06"],
   no_kafa: ["계정 없음", "#8a4b06"], skip: ["제외", "var(--fg3)"],
 };
+async function readGrid(client, period, purpose, where) {
+  // 위하고 표 읽기(읽기만) — kafa 도우미(Edge 확장)가 있으면 열린 위하고 신용카드 화면에서 바로 읽어 온다.
+  // 없으면 이 요청을 남기고(즐겨찾기 단추 'kafa 표 읽기'로 읽은 파일을 이 수임처 · 이 일에 넣는다) 단추 · 콘솔 안내
+  const word = purpose === "compare" ? `${client} ${ym(period)} 대조표의 '고친 뒤'로` : `${client || "그 수임처"} 결제 카드(대행사 조회)로`;
+  if (EXT.ready) {
+    let out;
+    try {
+      const cfg = await api(`/api/wehago-read-cfg?client=${encodeURIComponent(client || "")}&period=${encodeURIComponent(period || "")}&purpose=${encodeURIComponent(purpose)}`);
+      banner("info", "kafa 도우미로 위하고 표를 읽는 중…");
+      out = await extAsk("read", { cfg, client: client || "" }, 45000);
+    } catch (x) { banner("bad", x.message); return; }
+    if (out.ok) return pushGrid(out.text, client);
+    if (out.reason === "nogrid") {
+      banner("info", "위하고 신용카드 화면에서 위쪽 목록 표의 줄을 한 번 눌러 주세요 — 누르면 바로 읽어 옵니다(2분 안).",
+        [`읽은 표는 ${word} 넣습니다. 위하고 자료는 바꾸지 않습니다.`]);
+      return;
+    }
+    if (out.reason !== "notab") { banner("bad", out.error || "위하고 표를 읽지 못했습니다."); return; }
+  }
+  try { await api("/api/grid-intent", { client: client || "", period: period || "", purpose }); } catch (x) { banner("bad", x.message); return; }
+  let copied = false;
+  try { const r = await api(`/api/wehago-read-script?client=${encodeURIComponent(client || "")}&period=${encodeURIComponent(period || "")}&purpose=${encodeURIComponent(purpose || "compare")}`); await navigator.clipboard.writeText(r.script); copied = true; }
+  catch (x) { /* 콘솔 길만 못 쓴다 */ }
+  banner("info", "위하고에서 표를 읽어 주세요 — 읽은 것은 kafa 가 저절로 가져갑니다.", [
+    `평소 Edge 에서 위하고 › ${client || "그 수임처"} › 회계 › 신용카드 화면을 ${period ? ym(period) + "이 든 기간으로" : "받을 엑셀과 같은 기간으로"} 조회하고, 위쪽 목록 표의 줄을 한 번 누릅니다.`,
+    "즐겨찾기 막대의 'kafa 표 읽기'를 누릅니다(단추가 없으면 관리 › 설정 › '위하고 표 읽기'에서 만듭니다).",
+    copied ? "단추 대신 콘솔로 하려면: F12 › 콘솔에 붙여 넣고 Enter(스크립트를 복사해 두었습니다)." : "",
+    client ? `읽은 표는 ${word} 넣습니다(앞으로 몇 시간 동안 이 수임처를 읽으면). 안 가져가면 ${where}` : `안 가져가면 ${where}`].filter(Boolean));
+}
+async function pushGrid(text, client) {
+  // 도우미가 읽어 온 표 → kafa(내려받기 파일과 같은 길 — 파일은 남지 않는다). 알림은 여기서 보이고 gridNews 가 다시 보이지 않게
+  let r;
+  try { r = await api("/api/grid-push", { text, client: client || "" }); }
+  catch (x) { banner("bad", x.message); return { ok: false, error: x.message }; }
+  const ev = r.events || [];
+  ev.forEach((e) => S.gridShown.add(e.id));               // 이미 보인 소식 — 소식 묻기(gridNews)가 다시 보이지 않게(그보다 앞의 소식은 그대로 보인다)
+  const bad = !r.ok || ev.some((e) => e.kind === "bad" || e.kind === "unknown");
+  banner(bad ? "bad" : "info", bad ? "위하고 표를 넣지 못했습니다" : "kafa 도우미가 위하고 표를 읽어 넣었습니다", ev.map((e) => e.text));
+  gridRedraw(ev);
+  return r;
+}
 async function copyReadScript(client, period, where, purpose) {
   // 위하고 표 읽기 스크립트(읽기만) — 대조표 '고친 뒤' · 자료 넣기(결제 카드 Code) · 대행사 조회에 같은 것
   try {
@@ -3581,9 +3654,9 @@ async function viewCompare() {
     }, "고친 뒤 파일 읽는 중…");
   } });
   // S1 — 위하고 표 읽기(읽기만): 스크립트를 복사해 위하고 신용카드 화면 F12 콘솔에 붙여 넣으면 표를 파일로 받는다(위하고 자료는 바꾸지 않음)
-  const readBtn = el("button", { class: "btn btn-sec", type: "button", text: "위하고 표 읽기 스크립트 복사",
-    title: "위하고 신용카드 화면의 표를 읽기만 해서 파일로 받는 스크립트 — 위하고 자료는 바꾸지 않습니다",
-    onclick: () => copyReadScript(client, period, "'고친 뒤 위하고 파일 넣기'로 넣습니다.", "compare") });
+  const readBtn = el("button", { class: "btn btn-sec", type: "button", text: "위하고 표 읽기",
+    title: "위하고 신용카드 화면의 표를 읽기만 해서 '고친 뒤'로 — kafa 도우미가 있으면 바로, 없으면 즐겨찾기 단추 'kafa 표 읽기'로(위하고 자료는 바꾸지 않습니다)",
+    onclick: () => readGrid(client, period, "compare", "'고친 뒤 위하고 파일 넣기'로 넣습니다.") });
   header(`대조표 — ${client}`, `${ym(period)} · 위하고 신용카드 표를 고치기 전 / 고친 뒤로 — 고친 뒤 표는 kafa 와 같으면 녹색, 다르면 노란색`,
     pick, el("button", { class: "btn btn-sec", type: "button", text: "수임처 작업", onclick: () => openWork(client) }), readBtn,
     el("button", { class: "btn btn-sec", type: "button", text: "고칠 목록", title: "kafa 와 다른 위하고 줄만 위하고 화면 줄 차례대로 — 새 창에서 인쇄해 보며 위하고에서 손으로 고칩니다",
@@ -6211,7 +6284,7 @@ function ping() { fetch("/api/ping").catch(() => {}); }
 ping(); setInterval(ping, 15000);
 // 내려받기 폴더의 위하고 표 읽기 파일을 kafa 가 저절로 넣었다는 소식(kafa/screen/grid_inbox.py). 이번에 켠 프로그램(started)의 소식은
 // 이 창에서 아직 안 본 것을 모두 보인다 — 켜자마자 넣은 파일 알림도(검토). 프로그램이 다시 켜지면 번호가 1부터라 처음부터 다시 본다
-S.gridAfter = 0; S.gridStarted = null;
+S.gridAfter = 0; S.gridStarted = null; S.gridShown = new Set();
 async function gridNews() {
   let r; try { r = await api(`/api/grid-events?after=${S.gridAfter}`, undefined, { bg: true }); } catch (e) { return; }
   if (S.gridStarted !== r.started) {
@@ -6220,14 +6293,19 @@ async function gridNews() {
     S.gridAfter = seen.started === r.started ? Number(seen.after || 0) : 0;     // 같은 프로그램이면 이 PC 에서 본 데까지(창을 다시 열어도 되풀이하지 않게)
     try { r = await api(`/api/grid-events?after=${S.gridAfter}`, undefined, { bg: true }); } catch (e) { return; }
   }
-  const ev = (r.events || []).filter((e) => e.id > S.gridAfter);
-  if (!ev.length) return;
-  S.gridAfter = ev[ev.length - 1].id;
+  const all = (r.events || []).filter((e) => e.id > S.gridAfter);
+  if (!all.length) return;
+  S.gridAfter = all[all.length - 1].id;
   store.set("kafa-grid-seen", { started: S.gridStarted, after: S.gridAfter });
+  const ev = all.filter((e) => !S.gridShown.has(e.id));   // 도우미 넣기(pushGrid)가 이미 보인 것은 빼고
+  if (!ev.length) return;
   const bad = ev.some((e) => e.kind === "bad" || e.kind === "unknown");
   const lines = ev.map((e) => `${e.at} ${e.text}`);
   if (document.querySelector("#banner-wrap .banner:not(.info)") && !bad) lines.forEach(bannerAdd);   // 읽던 오류 알림은 덮지 않는다
   else banner(bad ? "bad" : "info", "위하고 표 읽기 — kafa 가 내려받기 폴더에서 가져갔습니다", lines);
+  gridRedraw(ev);
+}
+function gridRedraw(ev) {
   // 화면 다시 그리기 — 입력 중 · 가운데 창이 열려 있으면 미룬다(쓰던 칸을 지우지 않게)
   const a = document.activeElement;
   const typing = a && a.closest && a.closest("#view") && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName);
@@ -6236,6 +6314,33 @@ async function gridNews() {
   if (S.route === "pg" && ev.some((e) => e.kind === "cards") && !S.pgTimer) viewPg();
 }
 gridNews(); setInterval(gridNews, 4000);
+// kafa 도우미(Edge 확장, kafa/extension) — 이 창의 kafa_page.js 와 같은 창 postMessage(같은 출처만)로 주고받는다.
+// 도우미는 네트워크를 쓰지 않는다: 칸 이름(cfg)은 이 화면이 /api 로 받아 넘기고, 읽어 온 표도 이 화면이 /api/grid-push 로 넣는다
+const EXT = { ready: false, version: "", wait: new Map() };
+function extPost(m) { window.postMessage(Object.assign({ kafaTo: "ext" }, m), location.origin); }
+function extAsk(op, data, ms) {
+  return new Promise((done) => {
+    const id = "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const t = setTimeout(() => { EXT.wait.delete(id); done({ ok: false, reason: "error", error: "kafa 도우미가 답하지 않습니다 — Edge 를 다시 켜 보세요." }); }, ms || 30000);
+    EXT.wait.set(id, (v) => { clearTimeout(t); done(v || {}); });
+    extPost(Object.assign({ op, id }, data));
+  });
+}
+window.addEventListener("message", async (e) => {
+  if (e.source !== window || e.origin !== location.origin) return;
+  const m = e.data;
+  if (!m || m.kafaFrom !== "ext" || typeof m.op !== "string") return;
+  if (m.op === "hello") { const was = EXT.ready; EXT.ready = true; EXT.version = String(m.version || ""); if (!was && S.route === "settings") viewSettings(); return; }
+  if (m.op === "reply") { const f = EXT.wait.get(m.id); if (f) { EXT.wait.delete(m.id); f(m.out); } return; }
+  const answer = (out) => extPost({ op: "answer", id: m.id, out });
+  if (m.op === "cfg") {                                   // 위하고 화면의 도우미 단추 — 어디에 넣을지는 kafa 의 읽기 요청(없으면 결제 카드)
+    try { answer({ ok: true, cfg: await api("/api/wehago-read-cfg?purpose=button", undefined, { bg: true }) }); }
+    catch (x) { answer({ ok: false, error: x.message }); }
+    return;
+  }
+  if (m.op === "push") { answer(await pushGrid(String(m.text || ""), String(m.client || ""))); }
+});
+extPost({ op: "hello" });
 // 창을 다시 보거나(최소화 · 절전에서 돌아옴) 키보드 · 마우스를 쓰면 바로 신호 — 프로그램이 창이 닫혔다고 오해하지 않게
 document.addEventListener("visibilitychange", () => { if (!document.hidden) ping(); });
 window.addEventListener("focus", ping);

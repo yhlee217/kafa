@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -3646,13 +3647,26 @@ def app_state(ctx) -> dict:
             # 마지막 확인 결과(uptodate · available · failed …) — 메뉴의 업데이트 단추에만 보인다
             "checked": latest.state if latest is not None else None,
             "check_reason": getattr(latest, "reason", "") if latest is not None else "",
-            "last": up.last_update(_paths(ctx).base), "can_restart": ctx.restart is not None}
+            "last": up.last_update(_paths(ctx).base), "can_restart": ctx.restart is not None, "tray": bool(ctx.tray)}
+
+
+def busy_reason(ctx) -> str:
+    """지금 끄거나 다시 시작하면 끊기는 일 — 처리하기 · 업로드본 만들기 · 예약 실행(ctx.lock), 대행사 조회 · 위하고 자동 받기. 없으면 ''."""
+    if any(j is not None and getattr(j, "running", False) for j in (ctx.pg_job, ctx.collect_job)):
+        return "대행사 조회나 위하고 자동 받기가 진행 중입니다"
+    if ctx.lock.locked():
+        return "처리하기 · 업로드본 만들기 같은 작업이 진행 중입니다"
+    return ""
 
 
 def restart_app(ctx) -> dict:
-    """프로그램만 다시 시작(새로 받은 코드로) — kafa-app 으로 켰을 때만. 창은 그대로 두고 화면이 다시 붙는다."""
+    """프로그램만 다시 시작(새로 받은 코드로) — kafa-app 으로 켰을 때만. 창은 그대로 두고 화면이 다시 붙는다.
+    하던 일이 있으면 하지 않는다(끊기면 전표 검토 엑셀이 덜 써질 수 있다 — 다시 누른 바탕화면 아이콘이 부를 때도)."""
     if ctx.restart is None:
         raise ActionError("창을 닫았다가 바탕화면 아이콘으로 다시 열어 주세요.")
+    why = busy_reason(ctx)
+    if why:
+        raise ActionError(f"{why} — 끝난 뒤 다시 시작합니다.")
     ctx.restart()
     return {"ok": True, "restart": True}
 
@@ -4395,9 +4409,15 @@ def _wehago_fix_cfg(ctx) -> dict:
         return {}
 
 
-def wehago_read_script(ctx, client: str = "", period: str = "", purpose: str = "compare") -> dict:
-    """S1 — 위하고 신용카드 표 읽기 스크립트(읽기만). 칸 이름 · 출처는 config/fetch/wehago_fix.yaml(실화면에서 확인한 것)에서 넣는다.
-    거래처 · 수임처 이름은 넣지 않는다(달 · 일회 번호만)."""
+READ_ENGINE = Path(__file__).resolve().parents[1] / "fetch" / "wehago_read.js"
+READ_PURPOSES = ("compare", "intake", "pg", "button")
+INTENT_TTL = 3 * 3600                     # kafa 의 '위하고 표 읽기' 요청을 즐겨찾기 단추 파일에 쓰는 시간
+
+
+def wehago_read_cfg(ctx, period: str = "", purpose: str = "compare", via: str = "console", client: str = "") -> dict:
+    """위하고 표 읽기 엔진(kafa/fetch/wehago_read.js)에 넘길 데이터 — 칸 이름 · 출처 · 달 · 일회 번호 · 엔진 판(코드 없음, 실명 없음).
+    콘솔 · 즐겨찾기 단추는 스크립트 안에, 도우미(확장)는 kafa 창이 넘긴다."""
+    import hashlib
     import json
     import secrets
     cfg = _wehago_fix_cfg(ctx)
@@ -4407,19 +4427,126 @@ def wehago_read_script(ctx, client: str = "", period: str = "", purpose: str = "
     period = str(period or "").strip()
     if period and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
         raise ActionError("달은 2026-11 처럼 골라 주세요.")
-    run = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
-    conf = {"fields": fields, "origins": [str(o) for o in ((cfg.get("bridge") or {}).get("origins") or [])], "run": run, "period": period,
-            "purpose": purpose if purpose in ("compare", "intake", "pg") else "compare"}   # 콘솔 끝 안내 — 어디에 넣을지
+    origins = [str(o) for o in ((cfg.get("bridge") or {}).get("origins") or [])]
+    engine = hashlib.sha1((_engine_code(READ_ENGINE.read_text(encoding="utf-8"))
+                           + json.dumps([fields, origins], sort_keys=True)).encode("utf-8")).hexdigest()[:10]   # 주석만 바뀐 판은 같은 판
+    conf = {"mode": "run", "fields": fields, "origins": origins, "period": period, "engine": engine, "via": via,
+            "purpose": purpose if purpose in READ_PURPOSES else "compare"}   # 어디에 넣을지(즐겨찾기 단추는 button — kafa 의 읽기 요청을 따른다)
+    if client:                                                             # 도우미 — kafa 에서 고른 수임처가 아닌 회사가 열려 있으면 엔진이 멈춘다
+        conf["expect_bizno"] = re.sub(r"\D", "", next((c.get("bizno", "") for c in clients_overview(ctx) if c["name"] == _client_dir_name(client)), "") or "")
+    if via != "button":                                                    # 단추는 여러 번 누른다 — 이름은 누를 때마다(엔진이 시각으로)
+        conf["run"] = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
     try:
         from kafa.screen.grid_inbox import auto_on, downloads_dir
         conf["auto"] = bool(auto_on(ctx) and downloads_dir(ctx).is_dir())      # 저절로 가져감을 약속해도 되는지
     except Exception:  # noqa: BLE001
         conf["auto"] = False
-    src = (Path(__file__).resolve().parents[1] / "fetch" / "wehago_read.js").read_text(encoding="utf-8")
+    return conf
+
+
+def _engine_code(src: str) -> str:
+    """엔진에서 실제로 도는 글 — 한 줄 주석을 뺀다(즐겨찾기 단추에 넣는 것과 같게). 판(engine)은 이것으로 센다."""
+    return "\n".join(ln for ln in src.split("\n") if not ln.lstrip().startswith("//")).strip()
+
+
+def _read_engine_with(conf: dict) -> str:
+    import json
+    src = READ_ENGINE.read_text(encoding="utf-8")
     a, b = "/*KAFA_CFG*/", "/*KAFA_CFG_END*/"
     i, j = src.index(a), src.index(b)
-    script = src[:i + len(a)] + json.dumps(conf, ensure_ascii=False) + src[j:]
-    return {"script": script, "run": run}
+    return src[:i + len(a)] + json.dumps(conf, ensure_ascii=False) + src[j:]
+
+
+def wehago_read_script(ctx, client: str = "", period: str = "", purpose: str = "compare") -> dict:
+    """S1 — 위하고 신용카드 표 읽기 스크립트(읽기만, 콘솔). 칸 이름 · 출처는 config/fetch/wehago_fix.yaml(실화면에서 확인한 것)에서 넣는다.
+    거래처 · 수임처 이름은 넣지 않는다(달 · 일회 번호만)."""
+    conf = wehago_read_cfg(ctx, period, purpose, "console")
+    return {"script": _read_engine_with(conf), "run": conf["run"]}
+
+
+def wehago_bookmarklet(ctx) -> dict:
+    """즐겨찾기 단추 'kafa 표 읽기'(javascript: 주소) — 엔진 + 칸 이름만(수임처 · 달 없음 — 어디에 넣을지는 kafa 의 읽기 요청).
+    한 줄 주석은 빼고 모두 %-인코딩한다(주소에서 줄바꿈이 사라지면 // 주석이 뒤를 먹는다). 끝의 void 0 — 주소 결과로 위하고 화면이 바뀌지 않게."""
+    from urllib.parse import quote
+    conf = wehago_read_cfg(ctx, "", "button", "button")
+    code = _engine_code(_read_engine_with(conf)) + "\nvoid 0;"
+    return {"href": "javascript:" + quote(code, safe="!$&'()*+,;=:@/?-._~[]{}|^`"), "engine": conf["engine"]}
+
+
+def bookmarklet_page(ctx) -> str:
+    """평소 Edge 에서 여는 단추 만들기 쪽(127.0.0.1/bookmarklet) — 끌어다 놓을 링크와 순서만(실명 없음)."""
+    import html
+    href = html.escape(wehago_bookmarklet(ctx)["href"], quote=True)
+    return f"""<!doctype html><html lang="ko"><meta charset="utf-8"><title>kafa 표 읽기 단추 만들기</title>
+<style>body{{font:16px/1.6 'Malgun Gothic',sans-serif;margin:32px auto;max-width:720px;padding:0 16px;color:#111}}
+a.bm{{display:inline-block;padding:10px 18px;border-radius:8px;background:#0a7d4f;color:#fff;font-weight:700;text-decoration:none;cursor:grab}}
+ol li{{margin:6px 0}}.note{{color:#555;font-size:14px}}button{{font:inherit;padding:6px 12px}}</style>
+<h1>kafa 표 읽기 단추 만들기</h1>
+<p>위하고 신용카드 화면의 표를 <b>읽기만</b> 해서 kafa 로 넘기는 즐겨찾기 단추입니다. 위하고 자료는 바꾸지 않습니다.</p>
+<ol>
+<li><b>Ctrl + Shift + B</b> 를 눌러 즐겨찾기 막대를 보이게 합니다(이미 보이면 그대로).</li>
+<li>아래 초록 단추를 마우스로 <b>끌어다 즐겨찾기 막대에 놓습니다</b>(누르지 마세요).</li>
+<li>위하고 › 그 수임처 › 회계 › 신용카드 화면에서 조회하고 위쪽 목록 표의 줄을 한 번 누른 뒤, 즐겨찾기 막대의 <b>kafa 표 읽기</b>를 누릅니다.</li>
+</ol>
+<p><a class="bm" href="{href}" onclick="event.preventDefault();alert('누르지 말고 즐겨찾기 막대로 끌어다 놓아 주세요.')">kafa 표 읽기</a></p>
+<p class="note">끌어다 놓기가 안 되면: <button type="button" id="cp">단추 주소 복사</button> → 즐겨찾기 막대에서 오른쪽 클릭 › 즐겨찾기 추가 › 이름 'kafa 표 읽기', URL 칸에 붙여 넣기.</p>
+<p class="note">kafa 가 새 버전으로 바뀌어 단추를 다시 만들라는 알림이 뜨면, 이 쪽을 다시 열어 새 단추를 놓고 옛 단추는 지웁니다.</p>
+<script>document.getElementById('cp').onclick=()=>navigator.clipboard.writeText(document.querySelector('a.bm').href).then(()=>alert('복사했습니다.'));</script>
+</html>"""
+
+
+def open_bookmarklet_page(ctx) -> dict:
+    """단추 만들기 쪽을 평소 Edge 의 보통 탭으로(kafa 창은 즐겨찾기 막대가 없는 앱 창)."""
+    url = f"http://127.0.0.1:{ctx.port}/bookmarklet"
+    if not ctx.port:
+        raise ActionError("kafa 주소를 모릅니다 — kafa 를 다시 켜 주세요.")
+    if ctx.opener:
+        ctx.opener(url)
+    else:
+        from kafa.winapp import open_in_edge
+        if not open_in_edge(url):
+            import webbrowser
+            webbrowser.open(url)
+    return {"ok": True, "url": url}
+
+
+def grid_intent(ctx, client: str, period: str = "", purpose: str = "compare") -> dict:
+    """kafa 화면에서 '위하고 표 읽기'를 눌렀다 — 즐겨찾기 단추로 읽은 파일(어디에 넣을지 모름)을 이 요청대로 넣는다(같은 수임처 · 몇 시간 안)."""
+    folder = _client_dir_name(client) if client else ""
+    period = str(period or "").strip()
+    if period and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
+        raise ActionError("달은 2026-11 처럼 골라 주세요.")
+    purpose = purpose if purpose in ("compare", "intake", "pg") else "intake"
+    seq = max((int(it.get("seq") or 0) for it in ctx.grid_intent.values()), default=0) + 1   # 남긴 차례(Windows 시계는 거칠어 같은 시각이 찍힌다)
+    ctx.grid_intent[folder] = {"purpose": purpose, "period": period, "at": time.time(), "seq": seq}   # 수임처 없이(자료 넣기) 누르면 모든 수임처 몫('')
+    return {"ok": True, "client": folder, "purpose": purpose, "period": period}
+
+
+def grid_intent_for(ctx, folder: str) -> dict | None:
+    """그 수임처에 맞는 가장 최근 요청 — 그 수임처 것과 수임처 없이 누른 것('') 중 나중 것(대조표 다음에 자료 넣기에서 누르면 자료 넣기)."""
+    now = time.time()
+    its = [it for it in ((ctx.grid_intent or {}).get(folder), (ctx.grid_intent or {}).get("")) if it and now - float(it.get("at") or 0) <= INTENT_TTL]
+    return max(its, key=lambda it: int(it.get("seq") or 0)) if its else None
+
+
+def helper_info(ctx) -> dict:
+    """kafa 도우미(Edge 확장) — 이 PC 의 폴더(압축을 푼 항목 로드)와 판."""
+    import json
+    folder = Path(__file__).resolve().parents[1] / "extension"
+    try:
+        ver = json.loads((folder / "manifest.json").read_text(encoding="utf-8")).get("version", "")
+    except (OSError, ValueError):
+        ver = ""
+    return {"folder": str(folder), "version": ver, "exists": folder.is_dir()}
+
+
+def open_extensions_page(ctx) -> dict:
+    from kafa.winapp import open_in_edge
+    if ctx.opener:
+        ctx.opener("edge://extensions")
+    elif not open_in_edge("edge://extensions"):
+        raise ActionError("Edge 를 찾지 못했습니다 — Edge 주소창에 edge://extensions 를 쳐서 여세요.")
+    return {"ok": True}
 
 
 def _read_grid_json(raw: bytes) -> dict:
