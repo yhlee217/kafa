@@ -108,8 +108,6 @@
     }
     const vendors = new Set(rows.map((r) => String(r.bizno || '').replace(/\D/g, '')).filter(Boolean));
     const company = companyBizno(w.document, vendors) || companyBizno(document, vendors);
-    const expect = String(CFG.expect_bizno || '').replace(/\D/g, '');
-    if (expect && company && company !== expect) return fail('company', '위하고에 열린 회사가 kafa 에서 고른 수임처가 아닙니다(사업자번호가 다름) — 위하고에서 그 수임처를 연 뒤 다시');
     // 필터 · 접힘으로 일부 줄만 보이면(보이는 줄 < 자료 줄) 대조표가 빠진 줄을 '위하고에 없음'으로 본다 — 멈춘다
     if (dataN && rows.length < dataN) return fail('filtered', `표에 보이는 줄(${rows.length})이 자료 줄(${dataN})보다 적습니다 — 위하고 표의 필터 · 접힌 묶음을 풀고 ${AGAIN}`);
     const ym = String(CFG.period || '').replace('-', '');

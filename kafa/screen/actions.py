@@ -4437,8 +4437,6 @@ def wehago_read_cfg(ctx, period: str = "", purpose: str = "compare", via: str = 
                            + json.dumps([fields, origins], sort_keys=True)).encode("utf-8")).hexdigest()[:10]   # 주석만 바뀐 판은 같은 판
     conf = {"mode": "run", "fields": fields, "origins": origins, "period": period, "engine": engine, "via": via,
             "purpose": purpose if purpose in READ_PURPOSES else "compare"}   # 어디에 넣을지(즐겨찾기 단추는 button — kafa 의 읽기 요청을 따른다)
-    if client:                                                             # 도우미 — kafa 에서 고른 수임처가 아닌 회사가 열려 있으면 엔진이 멈춘다
-        conf["expect_bizno"] = re.sub(r"\D", "", next((c.get("bizno", "") for c in clients_overview(ctx) if c["name"] == _client_dir_name(client)), "") or "")
     if via != "button":                                                    # 단추는 여러 번 누른다 — 이름은 누를 때마다(엔진이 시각으로)
         conf["run"] = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
     try:
@@ -4573,14 +4571,22 @@ def grid_intent_for(ctx, folder: str) -> dict | None:
 INTENT_GUESS = 30 * 60                   # 회사 번호를 못 읽은 단추 파일 — 이만큼 안에 kafa 에서 '위하고 표 읽기'를 누른 수임처로
 
 
-def recent_intent_client(ctx) -> str:
-    """가장 최근에(30분 안) 수임처를 골라 누른 '위하고 표 읽기'의 수임처 — 수임처 없이(자료 넣기) 누른 것이 더 최근이면 ''(모름)."""
+def recent_intent_client(ctx, read_at: str = "") -> str:
+    """가장 최근에(30분 안) 수임처를 골라 누른 '위하고 표 읽기'의 수임처 — 수임처 없이(자료 넣기) 누른 것이 더 최근이면 ''(모름).
+    read_at(파일을 읽은 때, UTC ISO)이 누른 때보다 앞이면 ''(누르기 전에 읽은 표 — 다른 회사 것일 수 있다)."""
     now = time.time()
     its = [(k, v) for k, v in (ctx.grid_intent or {}).items() if now - float(v.get("at") or 0) <= INTENT_GUESS]
     if not its:
         return ""
-    k, _ = max(its, key=lambda kv: int(kv[1].get("seq") or 0))
-    return k
+    k, v = max(its, key=lambda kv: int(kv[1].get("seq") or 0))
+    if not k:
+        return ""
+    try:
+        read = datetime.fromisoformat(str(read_at).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return ""
+    at = float(v.get("at") or 0)
+    return k if at - 5 <= read <= at + INTENT_GUESS else ""                  # 시계 차이 몇 초는 봐준다
 
 
 def helper_info(ctx) -> dict:

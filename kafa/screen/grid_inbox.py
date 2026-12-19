@@ -158,7 +158,8 @@ def _scan(ctx, todo: list) -> int:
             ok = _take(ctx, f, raw, g, read_at)
         except Exception as e:  # noqa: BLE001 — 한 파일이 깨져도 다른 파일은 넣는다(값은 남기지 않는다)
             log.info("위하고 표 읽기 파일 넣기 실패: %s", type(e).__name__)
-            _event(ctx, "bad", f"'{f.name}' 을 넣지 못했습니다({type(e).__name__}) — 자료 넣기에서 그 수임처 줄에 끌어다 놓아 주세요.")
+            why = str(e) if isinstance(e, a.ActionError) else type(e).__name__      # ActionError 글은 kafa 가 만든 안내(값 없음)
+            _event(ctx, "bad", f"'{f.name}' 을 넣지 못했습니다({why}) — 자료 넣기에서 그 수임처 줄에 끌어다 놓아 주세요.")
             ok = None
         if not ok:
             ctx.grid_seen[f.name] = mark
@@ -178,31 +179,41 @@ def _scan(ctx, todo: list) -> int:
 def _take(ctx, f, raw: bytes, g: dict, read_at: str, want: str = "") -> bool:
     """한 파일 넣기 → 넣었으면 True(지워도 됨), 넣지 않고 둘 것이면 False.
     어느 수임처인지(2026-12-19 사용자: 표 읽기 파일은 사람이 만드는 게 아니니 kafa 가 아는 대로 넣는다):
-      1. kafa 가 아는 것 — 도우미가 kafa 에서 고른 수임처(want), 또는 kafa 가 그 수임처로 만든 콘솔 스크립트의 일회 번호(run)
-      2. 화면에서 읽은 열린 회사 사업자번호가 등록된 수임처 하나와 같음
-      3. 번호를 못 읽었으면 30분 안에 kafa 에서 '위하고 표 읽기'를 누른 수임처
-    1 · 3 은 화면 번호가 달라 보여도 넣고 알린다(화면 번호는 거래처 번호를 잘못 집을 수 있었다)."""
+      1. 도우미가 kafa 에서 고른 수임처(want) — 사람이 고른 것이라 화면 번호가 달라도 넣고 알린다
+      2. 화면에서 읽은 열린 회사 사업자번호가 등록된 수임처 하나와 정확히 같음
+      3. kafa 가 그 수임처로 만든 콘솔 스크립트의 일회 번호(run, 하루) — 화면 번호가 다른 등록 수임처와 정확히 맞으면 2 가 이긴다
+         (같은 스크립트를 다른 회사 화면에서 다시 쓰면 앞 수임처의 '고친 뒤'를 덮지 않게 — 검토)
+      4. 번호를 못 읽었으면, 30분 안에 kafa 에서 '위하고 표 읽기'를 누른 수임처 — 누른 **뒤에** 읽은 파일만
+    1 · 3 · 4 는 등록된 수임처일 때만(이름을 바꾸거나 지운 수임처를 기억하고 있으면 쓰지 않음). 알림은 넣은 뒤에."""
     from kafa.screen import actions as a
     pushed = isinstance(f, str)                               # 도우미가 보낸 것(파일 없음)
     fname = "도우미로 읽은 위하고 표" if pushed else f.name
     theirs = re.sub(r"\D", "", str(g.get("company_bizno") or ""))
     rows = a.clients_overview(ctx)
-    hits = [c["name"] for c in rows if theirs and re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
-    owner = a.run_owner(ctx, str(g.get("run") or "")) if not want else None
-    known = a._client_dir_name(want) if want else (owner or {}).get("client", "")
-    how_known = "kafa 에서 고른 수임처" if want else "kafa 에서 그 수임처로 복사한 스크립트"
-    if not known and not hits and not theirs:                 # 번호를 못 읽음 — 방금 kafa 에서 누른 수임처
-        known = a.recent_intent_client(ctx)
-        how_known = "방금 kafa 에서 '위하고 표 읽기'를 누른 수임처"
+    names = {a._client_dir_name(c["name"]) for c in rows}
+    hits = [a._client_dir_name(c["name"]) for c in rows if theirs and re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
+    known, how_known = "", ""
+    if want:
+        known, how_known = a._client_dir_name(want), "kafa 에서 고른 수임처"
+    elif len(hits) != 1:
+        owner = a.run_owner(ctx, str(g.get("run") or ""))
+        if owner and owner.get("client") in names and not hits:
+            known, how_known = owner["client"], "kafa 에서 그 수임처로 복사한 스크립트"
+        elif not hits and not theirs:                         # 번호를 못 읽음 — 읽기 바로 앞에 kafa 에서 누른 수임처
+            guess = a.recent_intent_client(ctx, read_at)
+            if guess in names:
+                known, how_known = guess, "방금 kafa 에서 '위하고 표 읽기'를 누른 수임처"
+    notes = []
     if known:
         folder = known
-        mine = re.sub(r"\D", "", next((str(c.get("bizno") or "") for c in rows if c["name"] == folder), ""))
+        mine = re.sub(r"\D", "", next((str(c.get("bizno") or "") for c in rows if a._client_dir_name(c["name"]) == folder), ""))
         if theirs and mine and theirs != mine:
-            _event(ctx, "bad", f"{folder} — 위하고 화면에서 읽은 회사 사업자번호가 이 수임처와 다르지만 {how_known}라 넣었습니다. "
-                               "위하고에서 이 수임처를 연 상태였는지 확인하세요.", folder)
+            other = f"(그 번호는 '{hits[0]}' 의 것)" if hits else ""
+            notes.append(f"{folder} — 위하고 화면에서 읽은 회사 사업자번호가 이 수임처와 다르지만{other} {how_known}라 넣었습니다. "
+                         "위하고에서 이 수임처를 연 상태였는지 확인하세요.")
         elif not (theirs and mine):
-            _event(ctx, "bad", f"{folder} — 위하고에 열린 회사를 사업자번호로 확인하지 못했지만 {how_known}라 넣었습니다"
-                               f"({'수임처 사업자번호가 없음' if not mine else '위하고 화면에서 번호를 못 읽음'}).", folder)
+            notes.append(f"{folder} — 위하고에 열린 회사를 사업자번호로 확인하지 못했지만 {how_known}라 넣었습니다"
+                         f"({'수임처 사업자번호가 없음' if not mine else '위하고 화면에서 번호를 못 읽음'}).")
     elif len(hits) != 1:
         how = ("kafa 에서 그 수임처 화면(대조표 · 자료 넣기)의 '위하고 표 읽기'를 눌러 읽어 주세요." if pushed
                else "관리 › 수임처 상세에 사업자번호를 넣으면 저절로 다시 보고, 아니면 자료 넣기에서 그 수임처 줄에 끌어다 놓으세요.")
@@ -217,15 +228,21 @@ def _take(ctx, f, raw: bytes, g: dict, read_at: str, want: str = "") -> bool:
         _event(ctx, "unknown", text)
         return False
     else:
-        folder = a._client_dir_name(hits[0])
+        folder = hits[0]
     period = str(g.get("period") or "")
     purpose = str(g.get("purpose") or "")
     if g.get("via") == "button" and g.get("engine") and g.get("engine") != _engine_now(ctx) and not getattr(ctx, "grid_old_button", False):
         ctx.grid_old_button = True                                   # 켜져 있는 동안 한 번만
-        _event(ctx, "bad", "즐겨찾기 단추 'kafa 표 읽기'가 옛 판입니다 — 이번 것은 넣었지만, 관리 › 설정 › '위하고 표 읽기 단추'에서 새로 만들어 주세요.")
+        notes.append("즐겨찾기 단추 'kafa 표 읽기'가 옛 판입니다 — 이번 것은 넣었지만, 관리 › 설정 › '위하고 표 읽기'에서 새로 만들어 주세요.")
     if purpose == "button":                                  # 즐겨찾기 단추 — kafa 에서 누른 '위하고 표 읽기' 요청을 따른다
         it = a.grid_intent_for(ctx, folder)
         purpose, period = (it["purpose"], it["period"]) if it else ("intake", "")
+
+    def done(kind, text):                                    # 넣은 뒤에 — 확인할 것(notes)은 '넣었지만 확인'(warn)으로
+        _event(ctx, kind, text, folder, period)
+        for n in notes:
+            _event(ctx, "warn", n, folder, period)
+        return True
     if purpose == "compare" and re.fullmatch(r"\d{4}-\d{2}", period):
         if a.compare_state(ctx, folder, period, self_compare=True).get("has_snapshot"):
             cur = _after_when(ctx, folder, period)
@@ -233,16 +250,13 @@ def _take(ctx, f, raw: bytes, g: dict, read_at: str, want: str = "") -> bool:
                 _event(ctx, "old", f"'{fname}' — {folder} {period} 대조표에 이미 더 나중에 읽은 '고친 뒤'가 있어 넣지 않고 지웠습니다.", folder, period)
                 return True
             a._compare_after_grid(ctx, folder, period, fname, raw)
-            _event(ctx, "compare", f"{folder} {period[:4]}년 {int(period[5:])}월 대조표의 '고친 뒤'로 위하고 표를 넣었습니다.", folder, period)
-            return True
+            return done("compare", f"{folder} {period[:4]}년 {int(period[5:])}월 대조표의 '고친 뒤'로 위하고 표를 넣었습니다.")
         r = a._save_grid_read(ctx, folder, raw, g)
-        _event(ctx, "cards", f"{folder} — {period} 처리 기록이 없어 대조표에는 넣지 않았습니다(처리한 뒤 대조표에서 다시 읽어 주세요). "
-                             f"결제 카드 {r['cards_in_file']}장은 대행사 조회에 씁니다.", folder, period)
-        return True
+        return done("cards", f"{folder} — {period} 처리 기록이 없어 대조표에는 넣지 않았습니다(처리한 뒤 대조표에서 다시 읽어 주세요). "
+                             f"결제 카드 {r['cards_in_file']}장은 대행사 조회에 씁니다.")
     r = a._save_grid_read(ctx, folder, raw, g)
-    _event(ctx, "cards", f"{folder} — 위하고 표 {r['rows']}줄 · 결제 카드 {r['cards_in_file']}장(등록 카드와 맞는 것 "
-                         f"{r['cards_matched']}장)을 대행사 조회에 씁니다.", folder, period)
-    return True
+    return done("cards", f"{folder} — 위하고 표 {r['rows']}줄 · 결제 카드 {r['cards_in_file']}장(등록 카드와 맞는 것 "
+                         f"{r['cards_matched']}장)을 대행사 조회에 씁니다.")
 
 
 def _engine_now(ctx) -> str:
