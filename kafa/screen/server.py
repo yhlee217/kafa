@@ -67,6 +67,7 @@ class Ctx:
     downloads: object = None           # 위하고 표 읽기 파일을 찾을 내려받기 폴더(시험에서 바꿔 끼운다 — 없으면 설정 · ~/Downloads)
     grid_events: list = None           # 내려받기 폴더에서 저절로 넣은 위하고 표 읽기 소식(화면 알림 — kafa/screen/grid_inbox.py)
     grid_seen: dict = None             # 넣지 못해 둔 파일(이름 → 바뀐 때) — 같은 알림을 되풀이하지 않게
+    grid_pending: dict = None          # 어느 수임처인지 몰라 기다리는 표 읽기(화면에서 골라 넣기 — kafa/screen/grid_inbox.py)
     grid_intent: dict = None           # kafa 에서 누른 '위하고 표 읽기'(수임처 → 쓸 곳 · 달 · 때) — 즐겨찾기 단추 파일을 어디에 넣을지
     port: int = 0                      # 이 프로그램이 연 포트(단추 만들기 쪽 주소)
     tray: bool = False                 # 알림 영역 아이콘이 떠 있다(창을 닫아도 남는다 — kafa/tray.py)
@@ -77,6 +78,7 @@ class Ctx:
         self.grid_events = [] if self.grid_events is None else self.grid_events
         self.grid_seen = {} if self.grid_seen is None else self.grid_seen
         self.grid_intent = {} if self.grid_intent is None else self.grid_intent
+        self.grid_pending = {} if self.grid_pending is None else self.grid_pending
 
 
 # ── 전표 검토 읽기·쓰기 ──
@@ -496,6 +498,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/pg-answer-rows": lambda: a.pg_answer_rows(ctx, q.get("client", "")),
             "/api/compare": lambda: a.compare_state(ctx, q.get("client", ""), q.get("period", "")),
             "/api/fix-list": lambda: a.fix_list(ctx, q.get("client", ""), q.get("period", "")),
+            "/api/grid-pending": lambda: __import__("kafa.screen.grid_inbox", fromlist=["pending"]).pending(ctx),
             "/api/grid-events": lambda: __import__("kafa.screen.grid_inbox", fromlist=["events"]).events(ctx, int(q.get("after", "0") or 0)),
             "/api/wehago-read-script": lambda: a.wehago_read_script(ctx, q.get("client", ""), q.get("period", ""), q.get("purpose", "compare")),
             "/api/wehago-read-cfg": lambda: a.wehago_read_cfg(ctx, q.get("period", ""), q.get("purpose", "compare"), "ext", q.get("client", "")),
@@ -564,6 +567,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/office": lambda: a.office_save(ctx, body.get("name", "")),
              "/api/wehago-grid-put": lambda: a.wehago_grid_put(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/compare-after": lambda: a.compare_after(ctx, body.get("client", ""), body.get("period", ""), body.get("filename", ""), body.get("data", "")),
+             "/api/grid-assign": lambda: __import__("kafa.screen.grid_inbox", fromlist=["assign"]).assign(ctx, body.get("id", ""), body.get("client", "")),
              "/api/grid-push": lambda: __import__("kafa.screen.grid_inbox", fromlist=["take_push"]).take_push(ctx, body.get("text", ""), body.get("client", "")),
              "/api/pg-answer-parse": lambda: a.pg_answer_parse(ctx, body.get("client", ""), body.get("text", "")),
              "/api/pg-answer-add": lambda: a.pg_answer_add(ctx, body.get("client", ""), body.get("items") or []),

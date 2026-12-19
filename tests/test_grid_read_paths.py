@@ -355,3 +355,27 @@ def test_inferred_owner_never_overrides_an_exact_other_client_and_guesses_only_l
     with pytest.raises(a.ActionError):
         gi.take_push(ctx, _grid(purpose="intake", via="ext", company_bizno=""), client="고객A")
     assert not [e for e in gi.events(ctx, before_ids)["events"] if "넣었습니다" in e["text"]]            # 실패면 '넣었습니다'가 없다
+
+
+def test_unknown_table_waits_and_a_person_picks_the_client(tmp_path, monkeypatch):
+    """어느 수임처인지 모르는 표 — 내려받기 파일은 그대로 두고 기다리는 표로, 화면 알림 · 자료 넣기에서 수임처를 고르면 그리로 넣고 파일을 지운다.
+    도우미가 보낸 것(파일 없음)도 메모리에 두었다가 같은 길로(2026-12-19 사용자: 알림에서 수임처 골라 넣기)."""
+    ctx = _ctx(tmp_path, monkeypatch)
+    f = ctx.downloads / "kafa_위하고표_20260102-20261102_20261219105947.json"
+    f.write_text(_grid(company_bizno="", purpose="button", rows=[{"date": "20260102", "vendor": "가게", "total": 1100},
+                                                                  {"date": "20261102", "vendor": "나게", "total": 2200}]), encoding="utf-8")
+    assert gi.scan_once(ctx, now=time.time() + 5) == 0 and f.exists()
+    ev = gi.events(ctx)["events"][-1]
+    assert ev["kind"] == "unknown" and ev["pending"] == f.name and "수임처 골라 넣기" in ev["text"]
+    assert gi.pending(ctx)["items"] == [{"id": f.name, "name": f.name, "rows": 2, "span": "20260102-20261102"}]
+    with pytest.raises(a.ActionError, match="수임처를 골라"):
+        gi.assign(ctx, f.name, "없는수임처")
+    r = gi.assign(ctx, f.name, "고객B")
+    assert r["ok"] and not f.exists() and gi.pending(ctx)["items"] == []
+    assert list((ctx.base / "_내부" / "대조" / "고객B").glob("위하고표_*.json"))
+    with pytest.raises(a.ActionError, match="이미 넣었거나"):
+        gi.assign(ctx, f.name, "고객B")
+    r = gi.take_push(ctx, _grid(company_bizno="", purpose="button"))                    # 도우미 도구 막대 — 수임처 모름
+    pid = r["events"][-1]["pending"]
+    assert not r["ok"] and pid.startswith("도우미-")
+    assert gi.assign(ctx, pid, "고객A")["ok"] and gi.pending(ctx)["items"] == []
