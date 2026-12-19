@@ -74,7 +74,7 @@ def pay_kind(credit_text: str) -> str:
 
 
 def code_key(code) -> str:
-    """카드 · 거래처 코드 맞추기 — 앞 0 을 뗀다(client_basics._code 와 같게: '0000012345' = '12345')."""
+    """카드 · 거래처 코드 맞추기 — 앞 0 을 뗀다(기초정보 가져오기의 코드 맞추기와 같게: '0000012345' = '12345')."""
     t = str(code or "").strip()
     return (t.lstrip("0") or "0") if t.isdigit() else t
 
