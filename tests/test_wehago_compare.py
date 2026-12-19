@@ -224,3 +224,13 @@ def test_grid_lines_blank_pending_debit_and_mark_unknown_status():
             {"date": "20260306", "vendor": "가게", "total": 1100, "type": "3", "debit_name": "현금", "debit_code": "10100", "status": "9"}]
     a, b = _grid_lines(rows, "2026-03", {57: "카과", 3: "일반"}, {"9": "중복전표"})
     assert (a.acct, a.vtype, a.status) == ("", "카과", "#3") and (b.acct, b.vtype, b.status) == ("현금", "일반", "중복전표")
+
+
+def test_grid_lines_use_the_hidden_account_code():
+    """위하고 숨은 계정 코드(5자리) ÷ 100 = kafa 코드(2026-12-19 실화면) — 이름이 띄어쓰기 · 표기로 달라도 그 수임처 계정표 이름으로 맞춘다."""
+    from kafa.screen.actions import _grid_lines
+    rows = [{"date": "20261003", "vendor": "가게", "total": 1100, "type": "3", "debit_name": "(제)여비교통 비", "debit_code": "51200", "status": "1"},
+            {"date": "20261004", "vendor": "가게", "total": 1100, "type": "3", "debit_name": "(제)촬영비", "debit_code": "52800", "status": "1"},
+            {"date": "20261005", "vendor": "가게", "total": 1100, "type": "3", "debit_name": "미추천", "debit_code": "", "status": "5"}]
+    a, b, c = _grid_lines(rows, "2026-10", {3: "일반"}, {"5": "미추천"}, {512: "(제)여비교통비"}, 100)
+    assert a.acct == "(제)여비교통비" and b.acct == "(제)촬영비" and (c.acct, c.status) == ("", "미추천")

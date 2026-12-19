@@ -4319,12 +4319,14 @@ def _num(v) -> int:
         return 0
 
 
-def _grid_lines(rows: list, period: str, types: dict, status_labels: dict | None = None) -> list:
+def _grid_lines(rows: list, period: str, types: dict, status_labels: dict | None = None,
+                names: dict | None = None, code_scale: int = 0) -> list:
     """위하고 표 읽기 줄 → 대조표 줄(고친 뒤). 유형은 코드(57 …)를 이름(카과 …)으로, 차변계정은 이름 그대로(대조는 코드로 맞춰 본다) —
     '미추천'이거나 숨은 코드(debit_code)가 비면 빈칸. 전표상태는 번호라 config grid.status_labels(실화면으로 확인한 것)로 이름, 모르면 '#번호'."""
     from kafa.io_wehago.schema import PENDING_ACCOUNT_TOKENS
     from kafa.wehago_compare import Line
     labels = {str(k): str(v) for k, v in (status_labels or {}).items()}
+    names = names or {}
     out = []
     for r in rows:
         d = _grid_date(r.get("date"))
@@ -4335,6 +4337,11 @@ def _grid_lines(rows: list, period: str, types: dict, status_labels: dict | None
         acct = str(r.get("debit_name") or "").strip()
         if acct in PENDING_ACCOUNT_TOKENS or ("debit_code" in r and not str(r.get("debit_code") or "").strip()):
             acct = ""                                      # 미추천(위하고가 아직 계정을 정하지 않음) — 엑셀 읽기와 같게
+        else:
+            # 위하고 숨은 코드 ÷ code_scale = kafa 계정 코드(2026-12-19 실화면 — 12가지 모두 ×100) → 그 수임처 계정표의 이름으로(대조는 코드로)
+            cd = re.sub(r"\D", "", str(r.get("debit_code") or ""))
+            if code_scale and cd and int(cd) % code_scale == 0 and names.get(int(cd) // code_scale):
+                acct = names[int(cd) // code_scale]
         st = str(r.get("status") if r.get("status") is not None else "").strip()
         st = labels.get(st, ("#" + st) if st.isdigit() else st)
         out.append(Line(idx=len(out), date=d, vendor=str(r.get("vendor") or ""), total=_num(r.get("total")),
@@ -4417,8 +4424,9 @@ def compare_state(ctx, client: str, period: str) -> dict:
         aj = _after_path(ctx, folder, period, "json")
         if aj.exists():                                    # 위하고 표 읽기(S1)
             try:
-                after = _grid_lines(_read_grid_json(aj.read_bytes())["rows"], period, types,
-                                    (_wehago_fix_cfg(ctx).get("grid") or {}).get("status_labels"))
+                gcfg = _wehago_fix_cfg(ctx).get("grid") or {}
+                after = _grid_lines(_read_grid_json(aj.read_bytes())["rows"], period, types, gcfg.get("status_labels"),
+                                    names, int((gcfg.get("list") or {}).get("account_code_scale") or 0))
             except ActionError:
                 after = None
         elif ap.exists():
