@@ -849,6 +849,11 @@ async function putFile(client, f) {
   const period = S.progPeriod || (S.prog && S.prog.period) || "";
   let force = false;
   let r = await api("/api/upload", { client, filename: f.name, data, period });
+  if (r.grid) {                                          // 위하고 표 읽기 — 처리할 자료가 아니라 결제 카드(카드사_Code)로 둔다
+    S.monthNotes = (S.monthNotes || []).concat([`${client} '${f.name}' — 위하고 표 ${r.rows}줄 · 결제 카드 ${r.cards_in_file}장(등록 카드와 맞는 것 ${r.cards_matched}장)을 대행사 조회에 씁니다`
+      + (r.checked ? "" : " — 열린 회사를 사업자번호로 확인하지 못했습니다(수임처 사업자번호를 넣어 두면 확인합니다)")]);
+    return -1;
+  }
   if (r.duplicate) {
     if (!(await askDuplicate(f.name, r.duplicate, client))) return 0;
     force = true;
@@ -871,7 +876,7 @@ async function putFiles(client, files, bad) {
   // 여러 파일 넣기 — 넣은 파일 수 · 안 넣은 파일 수 · 취소한 파일 수(부르는 화면이 알린다)
   let ok = 0, skip = 0, cancel = 0;
   for (const f of files) {
-    try { const n = await putFile(client, f); if (n === null) cancel++; else if (n > 0) ok += n; else skip++; }
+    try { const n = await putFile(client, f); if (n === null) cancel++; else if (n > 0) ok += n; else if (n === 0) skip++; }
     catch (e) { bad.push(`${f.name}: ${e.message}`); }
   }
   return { ok, skip, cancel };
@@ -2649,7 +2654,7 @@ async function viewWork() {
     el("span", { class: "num", "aria-hidden": "true", text: doneFlags[i] ? "✓" : String(i + 1) }),
     el("div", { class: "body" }, el("h3", {}, title, el("span", { class: "sw", text: state })), ...kids));
   // ① 자료 넣기
-  const pickFile = el("input", { type: "file", accept: ".xlsx", multiple: true, style: "display:none", onchange: (e) => { const fs = [...e.target.files]; e.target.value = ""; upload(fs); } });
+  const pickFile = el("input", { type: "file", accept: ".xlsx,.json", multiple: true, style: "display:none", onchange: (e) => { const fs = [...e.target.files]; e.target.value = ""; upload(fs); } });
   const pcard = el("input", { type: "file", accept: ".xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp", style: "display:none", onchange: async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
     try { if (await putPersonalCard(d.name, f)) { refreshOverview(); refresh(); } } catch (err) { banner("bad", err.message); } } });
@@ -2853,7 +2858,10 @@ async function viewSettings() {
 // ── 자료 넣기 ──
 async function viewIntake() {
   const { clients } = await api("/api/clients");
-  header("자료 넣기", "위하고에서 받은 '신용카드' 엑셀을 수임처 줄에 끌어다 놓거나 '파일 넣기'를 누르세요",
+  header("자료 넣기", "위하고에서 받은 '신용카드' 엑셀을 수임처 줄에 끌어다 놓거나 '파일 넣기'를 누르세요 — 위하고 표 읽기 파일(json)도 함께 넣으면 결제 카드를 압니다",
+    el("button", { class: "btn btn-sec", type: "button", text: "위하고 표 읽기 스크립트 복사",
+      title: "엑셀을 받을 때 같은 신용카드 화면에서 표 읽기도 — 거래마다 결제한 카드(카드사_Code)를 알아 대행사 조회가 그 카드부터 합니다(위하고 자료는 바꾸지 않음)",
+      onclick: () => copyReadScript("", S.progPeriod || "", "같은 수임처 줄에 엑셀과 함께 끌어다 놓습니다(결제 카드 Code — 대행사 조회가 그 카드부터).") }),
     el("button", { class: "btn btn-sec", type: "button", text: "받은자료 폴더 열기", onclick: () => openFolder("inbox") }), prepBtn());
   const q = el("input", { type: "search", placeholder: "수임처 이름 · 사업자번호로 찾기", value: S.iq, "aria-label": "수임처 찾기",
     oninput: (e) => { S.iq = e.target.value; draw(); } });
@@ -2881,7 +2889,7 @@ async function viewIntake() {
     const filesBox = el("div", {});
     const status = el("button", { type: "button", class: c.waiting ? "badge b-ok" : "badge b-mute", style: "cursor:pointer;border-style:solid",
       title: "넣은 파일 이름 보기", text: c.waiting ? `${c.waiting}개` : "없음", onclick: () => showFiles(c, filesBox, status) });
-    const input = el("input", { type: "file", accept: ".xlsx", multiple: true, style: "display:none",
+    const input = el("input", { type: "file", accept: ".xlsx,.json", multiple: true, style: "display:none",
       onchange: (e) => { const fs = [...e.target.files]; e.target.value = ""; upload(c, fs, status); } });   // 같은 파일을 다시 골라도 넣기가 돈다
     const pcard = el("input", { type: "file", accept: ".xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp", style: "display:none", onchange: async (e) => {
       const f = e.target.files[0]; e.target.value = ""; if (!f) return;
@@ -3481,6 +3489,17 @@ const CMP_STATE = {
   same: ["같음", "var(--ok)"], diff: ["다름", "#8a4b06"], only_after: ["새 줄", "#8a4b06"],
   no_kafa: ["계정 없음", "#8a4b06"], skip: ["제외", "var(--fg3)"],
 };
+async function copyReadScript(client, period, where) {
+  // 위하고 표 읽기 스크립트(읽기만) — 대조표 '고친 뒤' · 자료 넣기(결제 카드 Code) · 대행사 조회에 같은 것
+  try {
+    const r = await api(`/api/wehago-read-script?client=${encodeURIComponent(client || "")}&period=${encodeURIComponent(period || "")}`);
+    await navigator.clipboard.writeText(r.script);
+    banner("info", "위하고 표 읽기 스크립트를 복사했습니다.", [
+      `평소 Edge 에서 위하고 › ${client || "그 수임처"} › 회계 › 신용카드 화면을 ${period ? ym(period) + "이 든 " : ""}기간으로 조회하고, 위쪽 목록 표의 줄을 한 번 누릅니다.`,
+      "F12 › 콘솔에 붙여 넣고(Ctrl+V) Enter — 처음이면 allow pasting 을 먼저 칩니다.",
+      `내려받기 폴더에 생긴 kafa_위하고표_….json 을 ${where}`]);
+  } catch (x) { banner("bad", "복사하지 못했습니다 — " + x.message); }
+}
 async function viewCompare() {
   const client = S.cmpClient || S.cSel || "";
   if (!client) return go("home");
@@ -3500,16 +3519,8 @@ async function viewCompare() {
   } });
   // S1 — 위하고 표 읽기(읽기만): 스크립트를 복사해 위하고 신용카드 화면 F12 콘솔에 붙여 넣으면 표를 파일로 받는다(위하고 자료는 바꾸지 않음)
   const readBtn = el("button", { class: "btn btn-sec", type: "button", text: "위하고 표 읽기 스크립트 복사",
-    title: "위하고 신용카드 화면의 표를 읽기만 해서 파일로 받는 스크립트 — 위하고 자료는 바꾸지 않습니다", onclick: async () => {
-      try {
-        const r = await api(`/api/wehago-read-script?client=${encodeURIComponent(client)}&period=${encodeURIComponent(period)}`);
-        await navigator.clipboard.writeText(r.script);
-        banner("info", "위하고 표 읽기 스크립트를 복사했습니다.", [
-          `평소 Edge 에서 위하고 › ${client} › 회계 › 신용카드 화면을 ${ym(period)}이 든 기간으로 조회하고, 위쪽 목록 표의 줄을 한 번 누릅니다.`,
-          "F12 › 콘솔에 붙여 넣고(Ctrl+V) Enter — 처음이면 allow pasting 을 먼저 칩니다.",
-          "내려받기 폴더에 생긴 kafa_위하고표_….json 을 '고친 뒤 위하고 파일 넣기'로 넣습니다."]);
-      } catch (x) { banner("bad", "복사하지 못했습니다 — " + x.message); }
-    } });
+    title: "위하고 신용카드 화면의 표를 읽기만 해서 파일로 받는 스크립트 — 위하고 자료는 바꾸지 않습니다",
+    onclick: () => copyReadScript(client, period, "'고친 뒤 위하고 파일 넣기'로 넣습니다.") });
   header(`대조표 — ${client}`, `${ym(period)} · 위하고 신용카드 표를 고치기 전 / 고친 뒤로 — 고친 뒤 표는 kafa 와 같으면 녹색, 다르면 노란색`,
     pick, el("button", { class: "btn btn-sec", type: "button", text: "수임처 작업", onclick: () => openWork(client) }), readBtn,
     el("button", { class: "btn " + (d.after ? "btn-sec" : "btn-pri"), type: "button", text: d.after ? "고친 뒤 파일 다시 넣기" : "고친 뒤 위하고 파일 넣기",
@@ -3991,7 +4002,7 @@ async function viewClient() {
   const stat = (n, label) => el("div", {}, el("b", { text: n }), el("span", { text: label }));
   const todo = card("이번 달 할 일", null, el("div", { class: "stat" },
     stat(`${d.files.length}개`, "처리 전 파일"), stat(`${d.sheet.pick}건`, "계정 없음"), stat(`${d.sheet.reco}건`, "추천 검토"), stat(`${d.uploads.length}개`, "업로드본")));
-  const pickFile = el("input", { type: "file", accept: ".xlsx", multiple: true, style: "display:none", onchange: (e) => { const fs = [...e.target.files]; e.target.value = ""; upload(fs); } });
+  const pickFile = el("input", { type: "file", accept: ".xlsx,.json", multiple: true, style: "display:none", onchange: (e) => { const fs = [...e.target.files]; e.target.value = ""; upload(fs); } });
   async function upload(files) {
     const bad = [];
     S.monthNotes = [];                                   // 이번에 넣은 파일 것만

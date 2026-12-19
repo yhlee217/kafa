@@ -247,8 +247,9 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
     paths = _paths(ctx)
     folder = paths.inbox / _client_dir_name(client)
     name = Path(str(filename or "").replace("\\", "/")).name
-    if not name or Path(name).suffix.lower() not in DATA_EXT:
-        raise ActionError("위하고 '신용카드' 화면에서 받은 엑셀 파일(.xlsx)만 넣을 수 있습니다.")
+    is_grid = Path(name).suffix.lower() == ".json"         # 위하고 표 읽기(카드 Code — 2026-12-19 사용자: 수집할 때 그 정보도)
+    if not name or (Path(name).suffix.lower() not in DATA_EXT and not is_grid):
+        raise ActionError("위하고 '신용카드' 화면에서 받은 엑셀 파일(.xlsx)이나 위하고 표 읽기 파일(kafa_위하고표_….json)만 넣을 수 있습니다.")
     try:
         raw = base64.b64decode(data_b64 or "", validate=True)
     except (ValueError, TypeError) as e:
@@ -257,6 +258,8 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
         raise ActionError("빈 파일입니다.")
     if len(raw) > MAX_FILE:
         raise ActionError("파일이 너무 큽니다(40MB 넘음).")
+    if is_grid:
+        return _upload_grid_read(ctx, client, raw)
     keys = _inspect_upload(ctx, raw, Path(name).suffix.lower())   # 위하고 자료가 아니면 넣지 않는다(그래도 넣기로도)
     # 달별로 나눠 넣기(사용자 2026-12-17) — 여러 달이 든 파일(한 해 치 등)은 달마다 건수 · 상태를 보이고 고른 달만 넣는다.
     # 카드 매입은 거래한 날짜의 달로 처리한다 — 신고 기간이 지난 달 · 이미 위하고에 올린 달을 다시 넣으면 두 번 들어간다
@@ -1406,7 +1409,14 @@ def wehago_grid_put(ctx, filename: str, data_b64: str) -> dict:
     if len(hits) != 1:
         raise ActionError("이 사업자번호의 수임처를 찾지 못했습니다 — 관리 › 수임처의 상세 정보에 사업자번호를 넣은 뒤 다시."
                           if not hits else "같은 사업자번호의 수임처가 둘 이상입니다 — 관리 › 수임처에서 확인해 주세요.")
-    folder = _client_dir_name(hits[0])
+    return _save_grid_read(ctx, _client_dir_name(hits[0]), raw, d)
+
+
+def _save_grid_read(ctx, folder: str, raw: bytes, d: dict) -> dict:
+    """위하고 표 읽기 파일을 그 수임처 몫으로(넣을 때마다 따로 — 위하고표_<읽은 때>.json) → 카드 수 · 등록 카드와 맞는 수."""
+    from kafa.lookup.cards import candidates
+    from kafa.lookup.pg_auto import code_key
+    from kafa.wehago_compare import SNAP_DIR
     stamp = re.sub(r"\D", "", str(d.get("read_at") or ""))[:14] or datetime.now().strftime("%Y%m%d%H%M%S")
     dest = _paths(ctx).internal / SNAP_DIR / folder / GRID_READS.replace("*", stamp)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1417,6 +1427,21 @@ def wehago_grid_put(ctx, filename: str, data_b64: str) -> dict:
     mine = {code_key(c.get("code")) for c in candidates(folder) if c.get("code")}
     return {"ok": True, "client": folder, "rows": len(d["rows"]), "cards_in_file": len(codes), "cards_matched": len(codes & mine),
             "cards_registered": len(candidates(folder))}
+
+
+def _upload_grid_read(ctx, client: str, raw: bytes) -> dict:
+    """자료 넣기에 위하고 표 읽기 파일 — 처리할 자료가 아니라 그 수임처의 결제 카드(카드사_Code)로 둔다. 열린 회사 사업자번호가 그 수임처와
+    다르면 넣지 않는다(다른 회사 표). 수임처 사업자번호를 모르면 넣되 알린다."""
+    d = _read_grid_json(raw)
+    folder = _client_dir_name(client)
+    mine = re.sub(r"\D", "", next((c.get("bizno", "") for c in clients_overview(ctx) if c["name"] == folder), "") or "")
+    theirs = re.sub(r"\D", "", str(d.get("company_bizno") or ""))
+    if mine and theirs and mine != theirs:
+        raise ActionError(f"이 위하고 표는 '{folder}' 의 것이 아닙니다(열린 회사 사업자번호가 다름) — 위하고에서 그 수임처를 연 뒤 다시 읽어 주세요.")
+    out = _save_grid_read(ctx, folder, raw, d)
+    out["grid"] = True
+    out["checked"] = bool(mine and theirs)
+    return out
 
 
 def _results_linked(ctx, sheet_rows) -> tuple[dict, dict]:
@@ -4345,7 +4370,7 @@ def _after_path(ctx, folder: str, period: str, kind: str = "xlsx") -> Path:
     return _paths(ctx).internal / SNAP_DIR / folder / f"{period}_고친뒤.{kind}"
 
 
-GRID_READ_FIELDS = ("seq", "date", "vendor", "vendor_code", "card_code", "bizno", "item", "supply", "vat", "service", "total", "type",
+GRID_READ_FIELDS = ("seq", "date", "vendor", "vendor_code", "card_code", "bizno", "credit_name", "credit_code", "nts", "bizcond", "bizcate", "item", "supply", "vat", "service", "total", "type",
                     "debit_name", "debit_code", "status")
 
 

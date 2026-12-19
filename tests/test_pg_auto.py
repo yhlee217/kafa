@@ -976,3 +976,29 @@ def test_same_code_on_two_cards_does_not_narrow_the_human_site(tmp_path, fast):
     drv.assist = True
     LookupJob(base=tmp_path, targets=[t], drivers={"inicis": drv}, session_factory=FakeSession).run()
     assert [n for _, n in drv.filled] == [CARD_A, CARD_B]
+
+
+def test_intake_takes_the_grid_read_file_as_card_codes(tmp_path, monkeypatch):
+    """자료 넣기에 위하고 표 읽기 파일(json)도 — 처리할 자료가 아니라 그 수임처의 결제 카드로(2026-12-19 사용자: 수집할 때 그 정보도).
+    열린 회사 사업자번호가 그 수임처와 다르면 넣지 않는다."""
+    import base64
+    import json
+
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    cards.upsert_many("고객A", [{"number": CARD_A, "label": "", "kind": "", "code": "101"}])
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": "123-45-67891"}])
+    body = {"kind": "kafa-wehago-grid", "version": 1, "company_bizno": "1234567891", "read_at": "2026-12-19T02:04:00Z",
+            "rows": [{"date": "20260310", "vendor": "토스페이먼츠", "total": 55000, "card_code": "0000000101"},
+                     {"date": "20260311", "vendor": "가게", "total": 1100, "card_code": "0000000102"}]}
+    enc = lambda d: base64.b64encode(json.dumps(d, ensure_ascii=False).encode()).decode()   # noqa: E731
+    with pytest.raises(a.ActionError, match="의 것이 아닙니다"):
+        a.save_upload(ctx, "고객A", "kafa_위하고표_t.json", enc({**body, "company_bizno": "2222222227"}))
+    r = a.save_upload(ctx, "고객A", "kafa_위하고표_t.json", enc(body))
+    assert r["grid"] and r["checked"] and (r["rows"], r["cards_in_file"], r["cards_matched"]) == (2, 2, 1)
+    assert not list((b / "1_받은자료").rglob("*.json"))                       # 받은자료(처리할 자료)에는 넣지 않는다
+    assert a._grid_card_index(ctx, "고객A")[("2026-03-10", "토스페이먼츠", 55000)] == "0000000101"
