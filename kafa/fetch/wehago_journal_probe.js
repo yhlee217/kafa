@@ -48,6 +48,7 @@
   const F = { no: by(/번호/, /거래처|사업자|카드/), day: by(/^일$|일자/), side: by(/^구분$|차대/), code: by(/계정.*코드|^코드$|계정과목코드/), name: by(/계정과목|계정명/, /코드/),
     memo: by(/적요/, /코드/), dr: by(/차변/), cr: by(/대변/) };
   if (!F.code) F.code = by(/계정/, /명|과목$/);
+  if (!F.code) { const c = cols.find((x) => /acctit|acct_?code|cd_acct/i.test(x.field) && !/^key_|^nm_/i.test(x.field)); F.code = c ? c.field : ''; }   // 위하고 일반전표: 머리글 'Code' · 칸 cd_acctit(2026-12-19 실화면)
   say('칸 역할(짐작):', Object.entries(F).map(([k, v]) => `${({ no: '전표번호', day: '일', side: '구분', code: '계정코드', name: '계정이름', memo: '적요', dr: '차변', cr: '대변' })[k]}=${v || '못 찾음'}`).join(' · '));
   const mask = (s) => String(s).replace(/\d+/g, '#').replace(/[가-힣]+/g, (w) => {
     let out = '', rest = w;
