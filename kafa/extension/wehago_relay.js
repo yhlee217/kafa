@@ -34,18 +34,24 @@
     } catch (e) {}
   }
 
+  // 표를 아직 안 눌렀을 때 — 2분 동안 누를 때마다 다시 읽어 본다(조회 단추 · 기간 칸을 먼저 눌러도 기다림이 끝나지 않게).
+  // 읽으면 kafa 로, 다른 까닭(저장 안 한 변경 · 다른 회사 …)이면 알리고 멈춘다. 2분이 지나면 멈췄다고 알린다
   function arm(cfg, client) {
     disarm();
+    let busy = false;
     const go = () => {
-      disarm();
+      if (busy) return;
+      busy = true;
       setTimeout(async () => {                                  // 누른 줄이 '지금 표'가 된 뒤에
         const out = await run(cfg);
-        if (out.ok) chrome.runtime.sendMessage({op: 'late', out, client}).catch(() => {});
-        else if (out.reason !== 'nogrid') toast('kafa: ' + out.error, true);
+        busy = false;
+        if (!armed || armed.go !== go) return;                  // 그사이 멈춤(다른 탭에서 읽음 · 시간 지남)
+        if (out.ok) { disarm(); chrome.runtime.sendMessage({op: 'late', out, client}).catch(() => {}); }
+        else if (out.reason !== 'nogrid' && out.reason !== 'notlist') { disarm(); toast('kafa: ' + out.error, true); }
       }, 300);
     };
-    document.addEventListener('pointerup', go, {capture: true, once: true});
-    armed = {go, t: setTimeout(disarm, ARM)};
+    document.addEventListener('pointerup', go, {capture: true});
+    armed = {go, t: setTimeout(() => { disarm(); toast('kafa: 2분이 지나 표 읽기 기다림을 멈췄습니다 — kafa 에서 다시 눌러 주세요', true); }, ARM)};
   }
   function disarm() {
     if (!armed) return;
@@ -56,16 +62,14 @@
 
   chrome.runtime.onMessage.addListener((m, sender, reply) => {
     if (sender.id !== chrome.runtime.id || !m || typeof m !== 'object') return;
-    if (m.op === 'read') {
-      run(m.cfg).then((out) => {
-        if (!out.ok && out.reason === 'nogrid' && m.arm) {
-          arm(m.cfg, m.client || '');
-          toast('kafa: 위쪽 신용카드 목록 표의 줄을 한 번 누르면 바로 읽어 kafa 로 넘깁니다(2분 안)');
-        }
-        reply(out);
-      });
-      return true;
+    if (m.op === 'read') { run(m.cfg).then(reply); return true; }
+    if (m.op === 'arm') {                                        // kafa 가 부탁했는데 표를 아직 안 눌렀다 — 누르면 읽는다
+      arm(m.cfg, m.client || '');
+      toast('kafa: 위쪽 신용카드 목록 표의 줄을 한 번 누르면 바로 읽어 kafa 로 넘깁니다(2분 안)');
+      reply({ok: true});
+      return;
     }
+    if (m.op === 'disarm') { disarm(); reply({ok: true}); return; }
     if (m.op === 'toast') { toast(String(m.text || ''), !!m.bad); reply({ok: true}); }
   });
   chrome.runtime.sendMessage({op: 'hello-wehago'}).catch(() => {});

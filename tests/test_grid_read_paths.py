@@ -18,7 +18,7 @@ from tests.test_grid_try import LIST
 
 ROOT = Path(__file__).resolve().parents[1]
 EXT = ROOT / "kafa" / "extension"
-NO_NET = "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"           # 가짜 위하고 주소가 진짜 위하고로 나가지 않게(아이콘 요청 등)
+NO_NET = ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"]   # 가짜 위하고 주소가 진짜 위하고로 나가지 않게(아이콘 요청 등)
 
 
 def _ctx(tmp_path, monkeypatch, bizno="1234567890"):
@@ -45,7 +45,7 @@ def test_extension_carries_the_same_engine_and_no_remote_code():
     assert m["manifest_version"] == 3 and m["permissions"] == ["storage"]
     assert "host_permissions" not in m and "optional_permissions" not in m
     hosts = {h for c in m["content_scripts"] for h in c["matches"]}
-    assert hosts == {"https://smarta.wehago.com/*", "http://127.0.0.1/*", "http://localhost/*"}
+    assert hosts == {"https://smarta.wehago.com/*", "http://127.0.0.1:8765/*", "http://localhost:8765/*"}   # kafa 주소에서만(다른 로컬 화면 X)
     for f in EXT.glob("*.js"):
         src = f.read_text(encoding="utf-8")
         for bad in ("fetch(", "XMLHttpRequest", "eval(", "new Function", "WebSocket", "sendBeacon", "importScripts", "localStorage"):
@@ -61,6 +61,12 @@ def test_read_cfg_is_data_only_and_engine_changes_with_fields(tmp_path, monkeypa
     assert "run" not in b and b["engine"] == c["engine"]                          # 단추는 누를 때마다 이름 — 판은 같은 엔진 · 같은 칸이면 같다
     monkeypatch.setattr(a, "_wehago_fix_cfg", lambda ctx: {"grid": {"list": {**c["fields"], "item": "nm_other"}}, "bridge": {"origins": c["origins"]}})
     assert a.wehago_read_cfg(ctx, "", "button", "button")["engine"] != b["engine"]
+    monkeypatch.undo()
+    _ctx(tmp_path, monkeypatch)
+    src = a.READ_ENGINE.read_text(encoding="utf-8")
+    monkeypatch.setattr(a, "READ_ENGINE", tmp_path / "e.js")
+    (tmp_path / "e.js").write_text("// 바뀐 주석만\n" + src, encoding="utf-8")
+    assert a.wehago_read_cfg(ctx, "", "button", "button")["engine"] == b["engine"]   # 주석만 바뀌면 단추를 다시 만들 일 없다
 
 
 # ── 즐겨찾기 단추 ──
@@ -69,7 +75,7 @@ def _page():
     pw_api = pytest.importorskip("playwright.sync_api")
     pw = pw_api.sync_playwright().start()
     try:
-        return pw, pw.chromium.launch(args=[NO_NET])
+        return pw, pw.chromium.launch(args=NO_NET)
     except Exception:  # noqa: BLE001
         pw.stop()
         pytest.skip("Chromium 없음")
@@ -132,7 +138,12 @@ def test_button_file_follows_the_read_request_from_kafa(tmp_path, monkeypatch):
     a.grid_intent(ctx, "고객A", "2026-03", "compare")
     gi.take_push(ctx, _grid(engine="e1"))
     assert seen == [("고객A", "2026-03")] and gi.events(ctx)["events"][-1]["kind"] == "compare"
-    ctx.grid_intent["고객A"]["at"] = time.time() - a.INTENT_TTL - 1                # 오래된 요청은 따르지 않는다
+    a.grid_intent(ctx, "", "", "intake")                                          # 그다음 자료 넣기(수임처 없이)에서 눌렀다 — 나중 것을 따른다
+    gi.take_push(ctx, _grid(engine="e1"))
+    assert len(seen) == 1 and gi.events(ctx)["events"][-1]["kind"] == "cards"
+    a.grid_intent(ctx, "고객A", "2026-03", "compare")
+    for it in ctx.grid_intent.values():
+        it["at"] = time.time() - a.INTENT_TTL - 1                                  # 오래된 요청은 따르지 않는다
     gi.take_push(ctx, _grid(engine="e1"))
     assert len(seen) == 1 and gi.events(ctx)["events"][-1]["kind"] == "cards"
 
@@ -151,6 +162,11 @@ def test_push_checks_the_chosen_client_and_waits_for_the_lock(tmp_path, monkeypa
     r = gi.take_push(ctx, _grid(purpose="intake", via="ext"), client="고객B")       # 위하고에 열린 회사가 kafa 에서 고른 수임처가 아님
     assert not r["ok"] and "고객B" in r["events"][-1]["text"]
     assert not list((ctx.base / "_내부" / "대조").glob("고객*/위하고표_*.json"))
+    r = gi.take_push(ctx, _grid(purpose="intake", via="ext", company_bizno=""), client="고객A")   # 화면 번호를 못 읽음 — 고른 수임처로, 알림과 함께
+    assert r["ok"] and any("확인하지 못했습니다" in e["text"] for e in r["events"])
+    assert list((ctx.base / "_내부" / "대조" / "고객A").glob("위하고표_*.json"))
+    r = gi.take_push(ctx, _grid(purpose="intake", via="ext", company_bizno="9999999999"))           # 도구 막대(수임처 모름) · 모르는 회사
+    assert not r["ok"] and "'위하고 표 읽기'를 눌러" in r["events"][-1]["text"] and "끌어다" not in r["events"][-1]["text"]
     with pytest.raises(a.ActionError):
         gi.take_push(ctx, "{not json")
     ctx.lock.acquire()
@@ -180,13 +196,16 @@ def helper(tmp_path, monkeypatch):
     pw_api = pytest.importorskip("playwright.sync_api")
     from kafa.screen.server import make_server
     _ctx(tmp_path, monkeypatch)
-    srv = make_server(tmp_path / "kafa", port=0, opener=lambda u: None)
+    try:
+        srv = make_server(tmp_path / "kafa", port=8765, opener=lambda u: None)    # 도우미는 kafa 주소(8765)에서만 붙는다
+    except OSError:
+        pytest.skip("8765 포트가 쓰이는 중")
     srv.kafa_ctx.downloads = tmp_path / "Downloads"
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     pw = pw_api.sync_playwright().start()
     try:
         bc = pw.chromium.launch_persistent_context(tempfile.mkdtemp(), headless=True, channel="chromium",
-                                                   args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}", NO_NET])
+                                                   args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}", *NO_NET])
     except Exception as e:  # noqa: BLE001
         pw.stop()
         srv.shutdown()
@@ -237,15 +256,19 @@ def test_helper_reads_the_open_wehago_screen_when_kafa_asks(helper):
 
 def test_helper_waits_for_a_click_on_the_list_and_then_pushes(helper):
     """표를 아직 안 눌렀으면(지금 표 없음) 위하고 화면에 안내 → 목록 줄을 누르면 바로 읽어 kafa 로."""
-    lazy = LIST.replace("window.Grids = {getActiveGrid: () => g};",
-                        "let act = null; window.Grids = {getActiveGrid: () => act}; document.addEventListener('mousedown', () => { act = g; });")
+    lazy = LIST.replace('<div id="g"></div>', '<button id="q">조회</button><div id="g" style="width:300px;height:100px"></div>').replace(
+        "window.Grids = {getActiveGrid: () => g};",
+        "let act = null; window.Grids = {getActiveGrid: () => act}; document.getElementById('g').addEventListener('mousedown', () => { act = g; });")
     w = helper.wehago(lazy)
     k = helper.kafa()
     k.wait_for_timeout(300)
     k.evaluate("() => readGrid('고객A', '', 'intake', '')")
     k.wait_for_function("() => /한 번 눌러 주세요/.test(document.querySelector('#banner-wrap').innerText)", timeout=15000)
     assert "누르면 바로 읽어" in w.inner_text("body")
-    w.mouse.click(30, 60)
+    w.click("#q")                                                                   # 먼저 조회 단추를 눌러도 기다림은 그대로
+    w.wait_for_timeout(600)
+    assert not list((helper.ctx.base / "_내부" / "대조").glob("고객A/위하고표_*.json"))
+    w.click("#g")
     k.wait_for_function("() => /읽어 넣었습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=15000)
     w.wait_for_function("() => /kafa: .*고객A/.test(document.body.innerText)", timeout=10000)
 

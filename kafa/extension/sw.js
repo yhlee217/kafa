@@ -6,14 +6,13 @@ async function tabs(key) {
   const v = (await chrome.storage.session.get(key))[key];
   return Array.isArray(v) ? v : [];
 }
-async function remember(key, id) {
-  const v = (await tabs(key)).filter((x) => x !== id);
-  v.unshift(id);                                              // 가장 최근에 알린 탭이 먼저
-  await chrome.storage.session.set({[key]: v.slice(0, 20)});
+let queue = Promise.resolve();                                // 탭 목록 고치기는 하나씩(동시에 읽고 쓰면 서로 덮는다)
+function change(key, fn) {
+  queue = queue.then(async () => { await chrome.storage.session.set({[key]: fn(await tabs(key))}); }).catch(() => {});
+  return queue;
 }
-async function forget(key, id) {
-  await chrome.storage.session.set({[key]: (await tabs(key)).filter((x) => x !== id)});
-}
+function remember(key, id) { return change(key, (v) => [id, ...v.filter((x) => x !== id)].slice(0, 20)); }   // 가장 최근에 알린 탭이 먼저
+function forget(key, id) { return change(key, (v) => v.filter((x) => x !== id)); }
 chrome.tabs.onRemoved.addListener((id) => { forget('wehagoTabs', id); forget('kafaTabs', id); });
 
 async function send(key, id, msg) {
@@ -21,19 +20,22 @@ async function send(key, id, msg) {
   catch (e) { await forget(key, id); return undefined; }      // 닫혔거나 다른 화면으로 갔다
 }
 
-async function readWehago(cfg, client, arm) {
+async function readWehago(cfg, client) {
   const outs = [];
   for (const id of await tabs('wehagoTabs')) {
-    const out = await send('wehagoTabs', id, {op: 'read', cfg, client, arm});
+    const out = await send('wehagoTabs', id, {op: 'read', cfg});
     if (!out) continue;
     if (out.ok) return out;
-    outs.push(out);
+    outs.push([id, out]);
   }
   if (!outs.length) return {ok: false, reason: 'notab', error: 'Edge 에 열린 위하고 신용카드 화면이 없습니다 — 위하고 › 그 수임처 › 회계 › 신용카드를 열고 조회해 주세요'};
-  outs.sort((a, b) => ORDER.indexOf(a.reason) - ORDER.indexOf(b.reason));
-  return outs[0];
+  outs.sort((a, b) => ORDER.indexOf(a[1].reason) - ORDER.indexOf(b[1].reason));
+  const best = outs[0][1];
+  if (best.reason === 'nogrid') {                             // 표를 아직 안 눌렀다 — 그런 탭에서 누르면 읽게(다른 까닭이 있으면 그것부터 알린다)
+    for (const [id, out] of outs) if (out.reason === 'nogrid') await send('wehagoTabs', id, {op: 'arm', cfg, client});
+  }
+  return best;
 }
-
 async function toKafa(msg) {
   for (const id of await tabs('kafaTabs')) {
     const r = await send('kafaTabs', id, msg);
@@ -48,13 +50,13 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.op === 'hello-wehago') { remember('wehagoTabs', tab); return; }
   if (m.op === 'hello-kafa') { remember('kafaTabs', tab); return; }
   if (m.op === 'read') {                                      // kafa 창에서 — 위하고 탭에서 읽어 결과를 그대로
-    readWehago(m.cfg, m.client, true).then(reply);
+    readWehago(m.cfg, m.client).then(reply);
     return true;
   }
-  if (m.op === 'late') {                                      // kafa 가 부탁한 뒤 사람이 표를 눌러 읽은 것 — kafa 로
-    toKafa({op: 'push', text: m.out && m.out.text, client: m.client || ''}).then((r) => {
-      send('wehagoTabs', tab, {op: 'toast', text: say(r), bad: !(r && r.ok)});
-    });
+  if (m.op === 'late') {                                      // kafa 가 부탁한 뒤 사람이 표를 눌러 읽은 것 — kafa 로(다른 탭의 기다림은 멈춤)
+    tabs('wehagoTabs').then((ids) => Promise.all(ids.filter((x) => x !== tab).map((x) => send('wehagoTabs', x, {op: 'disarm'}))))
+      .then(() => toKafa({op: 'push', text: m.out && m.out.text, client: m.client || ''}))
+      .then((r) => send('wehagoTabs', tab, {op: 'toast', text: say(r), bad: !(r && r.ok)}));
   }
 });
 
@@ -73,7 +75,7 @@ async function readTab(tabId) {
     if (ok === undefined) await mark('위');
     return {ok: false};
   }
-  const out = await send('wehagoTabs', tabId, {op: 'read', cfg: cfg.cfg, client: '', arm: false});
+  const out = await send('wehagoTabs', tabId, {op: 'read', cfg: cfg.cfg});
   if (out === undefined) { await mark('위'); return {ok: false}; }    // 위하고 화면이 아님(도우미가 붙지 않은 탭)
   if (!out.ok) { await send('wehagoTabs', tabId, {op: 'toast', text: 'kafa: ' + out.error, bad: true}); return out; }
   const r = await toKafa({op: 'push', text: out.text, client: ''});

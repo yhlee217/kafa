@@ -4415,7 +4415,8 @@ def wehago_read_cfg(ctx, period: str = "", purpose: str = "compare", via: str = 
     if period and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
         raise ActionError("달은 2026-11 처럼 골라 주세요.")
     origins = [str(o) for o in ((cfg.get("bridge") or {}).get("origins") or [])]
-    engine = hashlib.sha1(READ_ENGINE.read_bytes() + json.dumps([fields, origins], sort_keys=True).encode()).hexdigest()[:10]
+    engine = hashlib.sha1((_engine_code(READ_ENGINE.read_text(encoding="utf-8"))
+                           + json.dumps([fields, origins], sort_keys=True)).encode("utf-8")).hexdigest()[:10]   # 주석만 바뀐 판은 같은 판
     conf = {"mode": "run", "fields": fields, "origins": origins, "period": period, "engine": engine, "via": via,
             "purpose": purpose if purpose in READ_PURPOSES else "compare"}   # 어디에 넣을지(즐겨찾기 단추는 button — kafa 의 읽기 요청을 따른다)
     if client:                                                             # 도우미 — kafa 에서 고른 수임처가 아닌 회사가 열려 있으면 엔진이 멈춘다
@@ -4428,6 +4429,11 @@ def wehago_read_cfg(ctx, period: str = "", purpose: str = "compare", via: str = 
     except Exception:  # noqa: BLE001
         conf["auto"] = False
     return conf
+
+
+def _engine_code(src: str) -> str:
+    """엔진에서 실제로 도는 글 — 한 줄 주석을 뺀다(즐겨찾기 단추에 넣는 것과 같게). 판(engine)은 이것으로 센다."""
+    return "\n".join(ln for ln in src.split("\n") if not ln.lstrip().startswith("//")).strip()
 
 
 def _read_engine_with(conf: dict) -> str:
@@ -4450,8 +4456,7 @@ def wehago_bookmarklet(ctx) -> dict:
     한 줄 주석은 빼고 모두 %-인코딩한다(주소에서 줄바꿈이 사라지면 // 주석이 뒤를 먹는다). 끝의 void 0 — 주소 결과로 위하고 화면이 바뀌지 않게."""
     from urllib.parse import quote
     conf = wehago_read_cfg(ctx, "", "button", "button")
-    lines = [ln for ln in _read_engine_with(conf).split("\n") if not ln.lstrip().startswith("//")]
-    code = "\n".join(lines).strip() + "\nvoid 0;"
+    code = _engine_code(_read_engine_with(conf)) + "\nvoid 0;"
     return {"href": "javascript:" + quote(code, safe="!$&'()*+,;=:@/?-._~[]{}|^`"), "engine": conf["engine"]}
 
 
@@ -4499,16 +4504,15 @@ def grid_intent(ctx, client: str, period: str = "", purpose: str = "compare") ->
     if period and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
         raise ActionError("달은 2026-11 처럼 골라 주세요.")
     purpose = purpose if purpose in ("compare", "intake", "pg") else "intake"
-    if folder:
-        ctx.grid_intent[folder] = {"purpose": purpose, "period": period, "at": time.time()}
+    ctx.grid_intent[folder] = {"purpose": purpose, "period": period, "at": time.time()}     # 수임처 없이(자료 넣기) 누르면 모든 수임처 몫('')
     return {"ok": True, "client": folder, "purpose": purpose, "period": period}
 
 
 def grid_intent_for(ctx, folder: str) -> dict | None:
-    it = (ctx.grid_intent or {}).get(folder)
-    if it and time.time() - float(it.get("at") or 0) <= INTENT_TTL:
-        return it
-    return None
+    """그 수임처에 맞는 가장 최근 요청 — 그 수임처 것과 수임처 없이 누른 것('') 중 나중 것(대조표 다음에 자료 넣기에서 누르면 자료 넣기)."""
+    now = time.time()
+    its = [it for it in ((ctx.grid_intent or {}).get(folder), (ctx.grid_intent or {}).get("")) if it and now - float(it.get("at") or 0) <= INTENT_TTL]
+    return max(its, key=lambda it: float(it.get("at") or 0)) if its else None
 
 
 def helper_info(ctx) -> dict:

@@ -178,18 +178,28 @@ def _scan(ctx, todo: list) -> int:
 def _take(ctx, f, raw: bytes, g: dict, read_at: str, want: str = "") -> bool:
     """한 파일 넣기 → 넣었으면 True(지워도 됨), 넣지 않고 둘 것이면 False. want: 도우미가 kafa 에서 고른 수임처(다르면 넣지 않음)."""
     from kafa.screen import actions as a
-    fname = f if isinstance(f, str) else f.name
+    pushed = isinstance(f, str)                               # 도우미가 보낸 것(파일 없음)
+    fname = "도우미로 읽은 위하고 표" if pushed else f.name
     theirs = re.sub(r"\D", "", str(g.get("company_bizno") or ""))
-    hits = [c["name"] for c in a.clients_overview(ctx) if theirs and re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
-    if len(hits) != 1:
-        _event(ctx, "unknown", (f"'{fname}' — 열린 회사 사업자번호가 등록된 수임처와 맞지 않아 넣지 않았습니다. "
-                                "관리 › 수임처 상세에 사업자번호를 넣으면 저절로 다시 보고, 아니면 자료 넣기에서 그 수임처 줄에 끌어다 놓으세요.")
+    rows = a.clients_overview(ctx)
+    hits = [c["name"] for c in rows if theirs and re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
+    if want:                                                  # 도우미 — kafa 에서 고른 수임처. 화면 번호가 다른 수임처 것이면 넣지 않는다
+        folder = a._client_dir_name(want)
+        mine = re.sub(r"\D", "", next((str(c.get("bizno") or "") for c in rows if c["name"] == folder), ""))
+        if (theirs and mine and theirs != mine) or (hits and folder not in [a._client_dir_name(h) for h in hits]):
+            _event(ctx, "bad", f"위하고에 열린 회사가 '{folder}' 가 아니라 넣지 않았습니다 — 위하고에서 그 수임처를 연 뒤 다시 읽어 주세요.")
+            return False
+        if not (theirs and mine):
+            _event(ctx, "bad", f"{folder} — 위하고에 열린 회사를 사업자번호로 확인하지 못했습니다"
+                               f"({'수임처 사업자번호가 없음' if not mine else '위하고 화면에서 번호를 못 읽음'}) — 그 수임처를 연 상태였는지 확인하세요.", folder)
+    elif len(hits) != 1:
+        how = ("kafa 에서 그 수임처 화면(대조표 · 자료 넣기)의 '위하고 표 읽기'를 눌러 읽어 주세요." if pushed
+               else "관리 › 수임처 상세에 사업자번호를 넣으면 저절로 다시 보고, 아니면 자료 넣기에서 그 수임처 줄에 끌어다 놓으세요.")
+        _event(ctx, "unknown", (f"'{fname}' — 열린 회사 사업자번호가 등록된 수임처와 맞지 않아 넣지 않았습니다. " + how)
                if not hits else f"'{fname}' — 같은 사업자번호의 수임처가 둘 이상이라 넣지 않았습니다(관리 › 수임처에서 확인).")
         return False
-    folder = a._client_dir_name(hits[0])
-    if want and a._client_dir_name(want) != folder:
-        _event(ctx, "bad", f"위하고에 열린 회사가 '{a._client_dir_name(want)}' 가 아니라 넣지 않았습니다 — 위하고에서 그 수임처를 연 뒤 다시 읽어 주세요.")
-        return False
+    else:
+        folder = a._client_dir_name(hits[0])
     period = str(g.get("period") or "")
     purpose = str(g.get("purpose") or "")
     if g.get("via") == "button" and g.get("engine") and g.get("engine") != _engine_now(ctx) and not getattr(ctx, "grid_old_button", False):
