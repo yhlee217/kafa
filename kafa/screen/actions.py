@@ -3476,9 +3476,11 @@ def _client_history(paths, name: str) -> dict:
     from kafa.store.db import VoucherStore
     db = paths.internal / "kafa.db"
     if not db.exists():
-        return {"vouchers": 0, "periods": 0, "latest": "", "father": 0}
+        return {"vouchers": 0, "periods": 0, "latest": "", "father": 0, "months": []}
     with VoucherStore(db) as store:
-        return store.client_summary(name)
+        out = store.client_summary(name)
+        out["months"] = store.client_periods(name)        # 상세 › 처리 이력 표(달별 수치)
+        return out
 
 
 def _known_names(ctx, name: str) -> set:
@@ -4130,7 +4132,7 @@ BASICS_FOLDER = "6_기초정보"          # 위하고에서 받은 기초정보 
 
 
 def _register_basics(ctx, name: str, paths: list) -> dict:
-    """받은 기초정보 파일들을 그 수임처에 등록 — '위하고 기초정보 › 가져오기'와 같다. 결과는 건수만."""
+    """받은 기초정보 파일들을 그 수임처에 등록 — 수임처 상세 › 기초정보 '가져오기'와 같다. 결과는 건수만."""
     from kafa import client_basics
     from kafa.client_info import KEYS
     from kafa.config_loader import load_clients

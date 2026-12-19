@@ -549,4 +549,4 @@ def summary(client: str) -> dict:
             "account": _mask_digits(re.sub(r"\D", "", v.get("account_no", "")))} for v in rec.get("금융") or []]
     kinds = {k: sum(1 for c in cards if c.get("kind") == k) for k in ("신용", "체크")}
     return {"일반": len(gen), "금융": len(fin), "카드": len(cards), "card_kinds": kinds,
-            "imported": rec.get("imported") or {}, "general": gen[:200], "finance": fin[:100]}
+            "imported": rec.get("imported") or {}, "general": gen[:5000], "finance": fin[:1000]}     # 상세 › 거래처 · 통장 표(찾기 칸이 있어 다 보인다)

@@ -249,7 +249,8 @@ def remove_card(client: str, index: int) -> None:
 
 def masked_list(client: str) -> list[dict]:
     return [{"index": i, "masked": mask(c["number"]), "label": c.get("label", ""), "kind": c.get("kind", ""),
-             "full": is_full(c["number"])} for i, c in enumerate(load_cards().get(client) or [])]
+             "full": is_full(c["number"]), "code": str(c.get("code") or "")}
+            for i, c in enumerate(load_cards().get(client) or [])]
 
 
 def candidates(client: str) -> list[dict]:

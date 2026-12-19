@@ -539,6 +539,15 @@ class VoucherStore:
         return {"vouchers": int(row[0] or 0), "periods": int(row[1] or 0), "latest": row[2] or "",
                 "father": int(row[3] or 0)}
 
+    def client_periods(self, client_id: str, limit: int = 36) -> list[dict]:
+        """수임처 한 곳의 달별 처리 이력(수치만) — 수임처 상세 › 처리 이력 표. 최근 달부터. 건수 · 담당자가 정함은 빠진 건(중복 등 skipped) 빼고."""
+        sql = ("SELECT period, COALESCE(SUM(skipped=0),0), COALESCE(SUM(확정출처 IN (?,?) AND skipped=0),0), "
+               "COALESCE(SUM(공제여부='공제'),0), COALESCE(SUM(공제여부='불공제'),0), "
+               "COALESCE(SUM(판정유형='recommended'),0), COALESCE(SUM(판정유형='unresolved'),0), datetime(MAX(ingested_at),'localtime') "
+               "FROM vouchers WHERE client_id=? GROUP BY period ORDER BY period DESC LIMIT ?")
+        cols = ["period", "vouchers", "father", "deduct", "nondeduct", "recommended", "unresolved", "ingested"]
+        return [dict(zip(cols, r)) for r in self._conn.execute(sql, (*FATHER_SOURCES, client_id, int(limit)))]
+
     def board_rows(self) -> list[dict]:
         """고객별 집계(진행 현황 보드용). 값은 모두 비-PII 수치/기간."""
         sql = (
