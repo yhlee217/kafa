@@ -63,7 +63,7 @@ kafa/
     vat_summary.py    부가세 신고 보조 집계(과세공제/불공제/면세/의제/검토 합산)
   agent/              세무대리인 보조(신고전점검·사업자번호검증·원천징수·자료수취·대사)
   fetch/              감독형 수집(RPA) — 사람이 로그인한 창을 이어받아 클릭만. kafa-fetch CLI 는 운영에서 뺌(2026-11-26 이메일 인증).
-                      자동화 창은 기본 끔(관리 › 설정 · KAFA_AUTOMATION — browser_mode.py). 자동화 표시는 숨기지 않는다(2026-12-18)
+                      자동화 창은 쓰지 않음(개발용 KAFA_AUTOMATION 만 — browser_mode.py, 화면에 켜는 칸 · 안내 없음 2026-12-19). 자동화 표시는 숨기지 않는다(2026-12-18)
                       2026-12-14 부터 프로그램 화면의 '위하고 자동 받기'(collect.py)가 이 부품(수임처 열기 · 화면 확인)과 flow.py(기록 · 다시 하기)를 쓴다
   clients.py          수임처 속성 조사표(엑셀 .xlsx/.xls) ↔ ~/.kafa/clients.yaml(레포 밖, 실명) + CLI(kafa-clients)
   client_accounts.py  수임처별 계정과목 — ~/.kafa/accounts/<수임처>.yaml(SmartA 추출본 · 업로드 양식 가져오기 · 직접 추가).
@@ -113,8 +113,8 @@ kafa/
                       화면이 '확정' 누른 건(reviewed)을 보내면 손대지 않은 추천은 '추천그대로'(이력 '추천'), 비운 칸은 '담당자비움'(재추천 없음)
   update.py           자동 업데이트(CD) — CI 가 테스트 통과 커밋을 stable 로 올리면, 프로그램이 켜질 때 받아 적용(앞으로 감기 ·
                       바뀐 패키지만 설치). 고친 파일 · 개발 브랜치 · 오프라인이면 건드리지 않음. 설정 config/update.yaml
-  browser_mode.py     자동화 창(Playwright 로 연 Edge) 기본 끔(2026-12-18 사용자 — 모든 작업). 켜기는 관리 › 설정 › 자동화 창(~/.kafa/browser.yaml) ·
-                      KAFA_AUTOMATION=1. 문지기 둘: fetch/session.browser_page · lookup/pg_auto.BrowserSession — 꺼져 있으면 AutomationOff
+  browser_mode.py     자동화 창(Playwright 로 연 Edge) 쓰지 않음(2026-12-18 · 12-19 사용자 — 모든 작업, 화면에 켜는 칸 · '켤 수 있다' 안내 없음).
+                      개발용 KAFA_AUTOMATION=1(또는 예전에 켠 ~/.kafa/browser.yaml — 그때만 설정에 끄는 칸). 문지기 둘: fetch/session.browser_page · lookup/pg_auto.BrowserSession — 꺼져 있으면 AutomationOff
   tray.py             알림 영역 kafa 아이콘(pystray, Windows) — 창을 닫아도 남고 우클릭 열기 · 다시 시작 · 끝내기(아이콘이 없으면 창을 닫으면 꺼짐)
   quiet.py            명령 프로그램(git · pip · powershell)을 창 없이 — Windows 에서 검은 cmd 창이 깜박이지 않게(subprocess 에 **hidden())
   app.py              kafa 프로그램 실행기(kafa-app — Windows 에선 콘솔 없는 kafa-app.exe, 바탕화면 'kafa 세무').

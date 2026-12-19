@@ -80,7 +80,7 @@ def tick(ctx, now: datetime | None = None) -> list[str]:
             # 자동화 창이 꺼져 있으면(기본) 위하고 자동 받기 예약은 하지 않고 이번 차례를 넘긴다 — '기다림'으로 남기거나
             # 7일 뒤 '프로그램이 꺼져 있어 건너뜀'으로 잘못 적지 않게
             schedule.update_run(internal, run["id"], last_due=_stamp(at), pending="",
-                                last_result=f"{_stamp(at)} 자동화 창을 꺼 두어 건너뜀 — 위하고에서 받아 자료 넣기로(관리 › 설정에서 켤 수 있음)")
+                                last_result=f"{_stamp(at)} 위하고 자동 받기는 쓰지 않아 건너뜀 — 위하고에서 받아 자료 넣기로")
             done.append(f"{run['id']} 건너뜀(자동화 창 꺼짐)")
             continue
         if run.get("kind") == "collect" and not (ctx.last_ping and time.time() - ctx.last_ping < SCREEN_ALIVE):

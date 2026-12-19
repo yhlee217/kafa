@@ -40,7 +40,7 @@ def test_both_doors_refuse_to_open_an_automation_window(off, monkeypatch):
     monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
     from kafa.fetch.session import browser_page
     from kafa.lookup.pg_auto import BrowserSession
-    with pytest.raises(browser_mode.AutomationOff, match="위하고 창: 자동화 창은 꺼 두었습니다"):
+    with pytest.raises(browser_mode.AutomationOff, match="위하고 창: kafa 가 여는 창은 쓰지 않습니다"):
         with browser_page(profile_dir="unused"):
             pass
     with pytest.raises(browser_mode.AutomationOff, match="대행사 조회 창"):
@@ -61,7 +61,7 @@ def test_screen_opens_wehago_in_the_normal_browser_and_blocks_automation_jobs(tm
     for call in (lambda: a.collect_start(ctx), lambda: a.collect_record(ctx, "가상상사"),
                  lambda: a.pg_start(ctx), lambda: a.pg_file_start(ctx),
                  lambda: a.pg_one_start(ctx, "toss", "2026-11-01", 1000)):
-        with pytest.raises(a.ActionError, match="자동화 창은 꺼 두었습니다"):
+        with pytest.raises(a.ActionError, match="kafa 가 여는 창은 쓰지 않습니다"):
             call()
     st = a.collect_state(ctx)
     assert st["ready"] is False and st["automation"] is False
@@ -87,7 +87,7 @@ def test_command_line_tools_end_with_one_line(mod, monkeypatch, capsys, off):
         browser_mode.require("위하고 창")
     monkeypatch.setattr(m, "_main", boom)
     assert m.main([]) == 2
-    assert "자동화 창은 꺼 두었습니다" in capsys.readouterr().out
+    assert "kafa 가 여는 창은 쓰지 않습니다" in capsys.readouterr().out
 
 
 def test_broken_setting_file_falls_back_to_off(off):
@@ -112,7 +112,7 @@ def test_scheduled_collect_is_skipped_not_left_waiting(tmp_path, monkeypatch, of
     done = scheduler.tick(ctx, datetime(2026, 12, 16, 9, 1))
     run = schedule.load(i)["runs"][0]
     assert done and "자동화 창 꺼짐" in done[0]
-    assert run["pending"] == "" and run["last_due"] == "2026-12-16 09:00" and "자동화 창을 꺼 두어" in run["last_result"]
+    assert run["pending"] == "" and run["last_due"] == "2026-12-16 09:00" and "위하고 자동 받기는 쓰지 않아" in run["last_result"]
     assert scheduler.tick(ctx, datetime(2026, 12, 16, 9, 2)) == []
 
 
@@ -152,10 +152,10 @@ def test_collect_schedule_is_refused_when_off(tmp_path, off):
     ctx = _ctx(tmp_path)
     i = a._paths(ctx).internal
     when = {"repeat": "monthly", "day": 16, "time": "09:00"}
-    with pytest.raises(schedule.ScheduleError, match="자동화 창이 꺼져"):
+    with pytest.raises(schedule.ScheduleError, match="위하고 자동 받기는 쓰지 않아"):
         schedule.add_run(i, kind="collect", when=when, now=datetime(2026, 12, 1))
     assert schedule.add_run(i, kind="prepare", when=when, now=datetime(2026, 12, 1))["kind"] == "prepare"
-    with pytest.raises(a.ActionError, match="자동화 창이 꺼져"):
+    with pytest.raises(a.ActionError, match="위하고 자동 받기는 쓰지 않아"):
         asst.add_run(ctx, {"kind": "collect", "repeat": "monthly", "day": 16, "time": "09:00"})
 
 
@@ -195,13 +195,13 @@ def test_review_followups(tmp_path, monkeypatch, off):
     from kafa import assistant, schedule
     from kafa.screen import assistant_actions as asst
     ctx = _ctx(tmp_path)
-    with pytest.raises(schedule.ScheduleError, match="자동화 창"):
+    with pytest.raises(schedule.ScheduleError, match="위하고 자동 받기는 쓰지 않아"):
         assistant._check("propose_add_run", {"kind": "collect", "repeat": "monthly", "day": 16, "time": "09:00"}, ctx)
     monkeypatch.setenv("KAFA_AUTOMATION", "1")
     run = schedule.add_run(a._paths(ctx).internal, kind="collect", when={"repeat": "monthly", "day": 16, "time": "09:00"},
                            now=datetime(2026, 12, 1))
     monkeypatch.delenv("KAFA_AUTOMATION")
-    with pytest.raises(a.ActionError, match="지금 할 수 없습니다"):
+    with pytest.raises(a.ActionError, match="위하고 자동 받기는 쓰지 않습니다"):
         asst.run_now(ctx, run["id"])
     ctx.opener = lambda url: pytest.fail("열면 안 됨")
     for bad in ("", "   ", None):
