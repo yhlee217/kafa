@@ -3645,7 +3645,7 @@ def app_state(ctx) -> dict:
             # 켜져 있는 동안 확인한 새 버전(받지는 않음) — 화면이 하던 일이 없을 때 적용한다
             "available": asdict(latest) if latest is not None and latest.state == "available" else None,
             # 마지막 확인 결과(uptodate · available · failed …) — 메뉴의 업데이트 단추에만 보인다
-            "checked": latest.state if latest is not None else None,
+            "checked": _checked_word(latest),
             "check_reason": getattr(latest, "reason", "") if latest is not None else "",
             "last": up.last_update(_paths(ctx).base), "can_restart": ctx.restart is not None, "tray": bool(ctx.tray)}
 
@@ -3657,6 +3657,16 @@ def busy_reason(ctx) -> str:
     if ctx.lock.locked():
         return "처리하기 · 업로드본 만들기 같은 작업이 진행 중입니다"
     return ""
+
+
+def _checked_word(info) -> str | None:
+    """메뉴 업데이트 단추에 보일 확인 결과 — uptodate · available · paused(일부러 쉼: 개발 브랜치 · 고친 파일 · 갈라짐 · 꺼 둠) ·
+    failed(확인 자체를 못 함: 인터넷 · git 오류). 2026-12-19 사용자: 쉬는 것까지 '확인 못 함'으로 보여 헷갈렸다."""
+    if info is None:
+        return None
+    if info.state == "skip":
+        return "failed" if getattr(info, "offline", False) else "paused"
+    return info.state
 
 
 def restart_app(ctx) -> dict:

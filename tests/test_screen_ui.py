@@ -2661,3 +2661,20 @@ def test_read_grid_without_helper_shows_the_button_way(screen):
     card.get_by_role("button", name="단추 만들기(Edge 에서 열기)").click()
     expect(p.locator("#banner-wrap")).to_contain_text("'단추 만들기' 쪽을 열었습니다")
     assert not screen.errors, screen.errors
+
+
+def test_update_button_tells_a_pause_from_a_failure(screen):
+    """개발 브랜치 · 고친 파일로 일부러 쉬는 것은 '업데이트 쉼', 확인을 못 한 것만 '확인 못 함'(2026-12-19 사용자)."""
+    from kafa import update as up
+    fake, _ = _fake_updates(screen)
+    p = screen.page
+    screen.ctx.updater.check = lambda root=None, **kw: up.UpdateInfo(state="skip", reason="개발 브랜치(HEAD)라 업데이트하지 않습니다")
+    screen.ctx.update_latest = screen.ctx.updater.check()
+    _open(screen, "home")
+    p.locator('.rail-b[data-rail="u"]').click()
+    expect(p.locator(".upd button")).to_have_text("업데이트 쉼")
+    assert "개발 브랜치" in p.locator(".upd button").get_attribute("title")
+    screen.ctx.updater.check = lambda root=None, **kw: up.UpdateInfo(state="skip", reason="인터넷이 느려 업데이트를 확인하지 못했습니다", offline=True)
+    p.locator(".upd button").click()
+    expect(p.locator(".upd button")).to_have_text("확인 못 함 — 다시 확인")
+    assert fake.applied == 0

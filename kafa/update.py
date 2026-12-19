@@ -33,6 +33,7 @@ class UpdateInfo:
     subjects: list = field(default_factory=list)
     deps_installed: list = field(default_factory=list)
     at: str = ""
+    offline: bool = False          # skip 중 확인 자체를 못 한 것(인터넷 · git 오류) — 아니면 일부러 쉰 것(개발 브랜치 · 고친 파일 …)
 
 
 def settings(config_dir: str | None = None) -> dict:
@@ -134,9 +135,9 @@ def check(root: Path | None = None, *, config_dir: str | None = None) -> UpdateI
             info.state = "available"
             info.subjects = [s for s in _git(root, "log", "--format=%s", f"HEAD..{ref}").splitlines() if s][:20]
     except subprocess.TimeoutExpired:
-        info.state, info.reason = "skip", "인터넷이 느려 업데이트를 확인하지 못했습니다"
+        info.state, info.reason, info.offline = "skip", "인터넷이 느려 업데이트를 확인하지 못했습니다", True
     except (OSError, subprocess.SubprocessError) as e:
-        info.state, info.reason = "skip", f"업데이트를 확인하지 못했습니다({type(e).__name__})"
+        info.state, info.reason, info.offline = "skip", f"업데이트를 확인하지 못했습니다({type(e).__name__})", True
     return info
 
 

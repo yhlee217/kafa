@@ -1288,9 +1288,10 @@ function versionLine() {
   // 업데이트가 필요한지는 이 단추에만 보인다(화면 위에 따로 알리지 않는다 — 사용자 2026-12-12)
   const avail = a.available, stale = a.stale, checked = a.checked;
   const text = S.updChecking ? "확인하는 중…" : stale ? "다시 시작해 적용" : avail ? `새 버전 업데이트 (${avail.behind}가지)`
-    : checked === "uptodate" ? "최신 버전 ✓" : checked === "failed" ? "확인 못 함 — 다시 확인" : "업데이트 확인";
+    : checked === "uptodate" ? "최신 버전 ✓" : checked === "failed" ? "확인 못 함 — 다시 확인" : checked === "paused" ? "업데이트 쉼" : "업데이트 확인";
   const title = stale ? "받아 둔 새 버전으로 다시 시작합니다" : avail ? `바뀐 것: ${avail.subjects.slice(0, 5).join(" · ")} — 하던 일을 마치고 잠시 손을 떼면 저절로 업데이트합니다`
     : checked === "failed" ? `업데이트를 확인하지 못했습니다${a.check_reason ? ` — ${a.check_reason}` : ""}. 누르면 다시 확인합니다`
+    : checked === "paused" ? `자동 업데이트를 하지 않습니다${a.check_reason ? ` — ${a.check_reason}` : ""}. 누르면 다시 확인합니다`
     : "새 버전이 있는지 보고, 있으면 받아서 다시 시작합니다";
   // 버전은 단추에 마우스를 올리면 보인다(2026-12-16 사용자: 단추 위에 따로 띄우지 않는다)
   const ver = `버전 ${a.version.commit}${a.version.date ? ` (${a.version.date})` : ""}`;
@@ -1328,7 +1329,9 @@ async function checkUpdate() {
   S.updChecking = false;
   if (c.state === "available") return applyUpdate(c.subjects);
   // 최신이거나 확인하지 못했으면 — 단추 글자로만 알린다
-  S.app = Object.assign({}, S.app, { checked: c.state === "uptodate" ? "uptodate" : "failed", check_reason: c.reason || "" });
+  // 일부러 쉬는 것(개발 브랜치 · 고친 파일 · 갈라짐 · 꺼 둠)은 '업데이트 쉼', 확인 자체를 못 한 것(인터넷 · git 오류 · 프로그램 응답 없음)만 '확인 못 함'
+  const word = c.state === "uptodate" ? "uptodate" : c.state === "skip" && !c.offline ? "paused" : "failed";
+  S.app = Object.assign({}, S.app, { checked: word, check_reason: c.reason || "" });
   renderNav();
 }
 async function applyUpdate(subjects) {
