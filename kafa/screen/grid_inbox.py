@@ -5,6 +5,7 @@
   (수임처 사업자번호가 바뀌면 다시 본다).
 - 어디에 넣을지는 스크립트를 복사한 곳(파일의 purpose): 대조표(compare) → 그 달 대조표 '고친 뒤'(그 달 처리 기록이 있고, 지금 '고친 뒤'보다
   나중에 읽은 표일 때), 그 밖(자료 넣기 · 대행사 조회) → 그 수임처 결제 카드 Code(_내부/대조/<수임처>/위하고표_<읽은 때>.json).
+  자료 넣기(intake)면 그 달 새 건을 받은자료에 넣고 처리하기까지 — 전표 검토로 이어진다(kafa/screen/grid_intake.py).
   즐겨찾기 단추 'kafa 표 읽기'(purpose button)는 어디서 눌렀는지 모른다 — kafa 화면에서 그 수임처의 '위하고 표 읽기'를 누른 요청
   (actions.grid_intent, 몇 시간 안)을 따르고, 없으면 결제 카드로 둔다. 단추의 엔진 판이 지금 kafa 와 다르면 다시 만들라고 알린다.
 - kafa 도우미(Edge 확장)는 파일 없이 kafa 창을 거쳐 같은 길로 넣는다(take_push).
@@ -139,6 +140,7 @@ def scan_once(ctx, now: float | None = None) -> int:
         return _scan(ctx, todo)
     finally:
         ctx.lock.release()
+        _kick(ctx)
 
 
 def _scan(ctx, todo: list) -> int:
@@ -207,9 +209,11 @@ def _take(ctx, f, raw: bytes, g: dict, read_at: str, want: str = "") -> bool:
             if guess in names and (not hits or guess in hits):
                 known, how_known = guess, "방금 kafa 에서 '위하고 표 읽기'를 누른 수임처"
     notes = []
+    mismatch = False                                          # 고른 수임처와 위하고에 열린 회사가 다르다 — 처리 자료로는 넣지 않는다(검토)
     if known:
         folder = known
         mine = re.sub(r"\D", "", next((str(c.get("bizno") or "") for c in rows if a._client_dir_name(c["name"]) == folder), ""))
+        mismatch = bool((hits and folder not in hits) or (not hits and theirs and mine and theirs != mine))
         if hits and folder not in hits:
             notes.append(f"{folder} — 위하고에 열린 회사가 '{hits[0]}' 로 보이지만 {how_known}라 넣었습니다. "
                          "위하고에서 이 수임처를 연 상태였는지 확인하세요.")
@@ -247,7 +251,7 @@ def _take(ctx, f, raw: bytes, g: dict, read_at: str, want: str = "") -> bool:
         notes.append("즐겨찾기 단추 'kafa 표 읽기'가 옛 판입니다 — 이번 것은 넣었지만, 관리 › 설정 › '위하고 표 읽기'에서 새로 만들어 주세요.")
     if purpose == "button":                                  # 즐겨찾기 단추 — kafa 에서 누른 '위하고 표 읽기' 요청을 따른다
         it = a.grid_intent_for(ctx, folder)
-        purpose, period = (it["purpose"], it["period"]) if it else ("intake", "")
+        purpose, period = (it["purpose"], it["period"]) if it else ("cards", "")   # 요청이 없으면 결제 카드만(달을 짐작해 처리하지 않는다 — 검토)
 
     def done(kind, text):                                    # 넣은 뒤에 — 확인할 것(notes)은 '넣었지만 확인'(warn)으로
         _event(ctx, kind, text, folder, period)
@@ -266,8 +270,34 @@ def _take(ctx, f, raw: bytes, g: dict, read_at: str, want: str = "") -> bool:
         return done("cards", f"{folder} — {period} 처리 기록이 없어 대조표에는 넣지 않았습니다(처리한 뒤 대조표에서 다시 읽어 주세요). "
                              f"결제 카드 {r['cards_in_file']}장은 대행사 조회에 씁니다.")
     r = a._save_grid_read(ctx, folder, raw, g)
-    return done("cards", f"{folder} — 위하고 표 {r['rows']}줄 · 결제 카드 {r['cards_in_file']}장(등록 카드와 맞는 것 "
-                         f"{r['cards_matched']}장)을 대행사 조회에 씁니다.")
+    done("cards", f"{folder} — 위하고 표 {r['rows']}줄 · 결제 카드 {r['cards_in_file']}장(등록 카드와 맞는 것 "
+                  f"{r['cards_matched']}장)을 대행사 조회에 씁니다.")
+    if purpose == "intake":                                  # 자료 넣기 — 그 달 새 건을 받은자료에 넣고 처리하기까지(전표 검토로 — 2026-12-19 사용자)
+        from kafa import progress as pg
+        from kafa.screen.grid_intake import into_review
+        month = period if re.fullmatch(r"\d{4}-\d{2}", period) else pg.default_period()
+        if mismatch:
+            _event(ctx, "cards", f"{folder} — 위하고에 열린 회사가 고른 수임처와 달라 처리 자료(전표 검토)로는 넣지 않았습니다 — "
+                                 "위하고에서 그 수임처를 연 뒤 다시 읽어 주세요.", folder, month)
+            return True
+        kind, text, later = into_review(ctx, folder, g, month)
+        _event(ctx, kind, text, folder, month)
+        if later:
+            ctx.grid_todo.append((folder, month))          # 처리하기는 잠금을 놓은 뒤(_kick)
+    return True
+
+
+def _kick(ctx) -> None:
+    """잠금을 놓은 뒤 — 넣은 자료의 처리하기를 따로(grid_intake.prepare_later). 시험에서는 ctx.grid_run 으로 바로."""
+    import threading
+
+    from kafa.screen.grid_intake import prepare_later
+    todo, ctx.grid_todo = list(dict.fromkeys(ctx.grid_todo)), []
+    for folder, month in todo:
+        if getattr(ctx, "grid_sync", False):
+            prepare_later(ctx, folder, month)
+        else:
+            threading.Thread(target=prepare_later, args=(ctx, folder, month), daemon=True).start()
 
 
 HOLD_PUSH = 5                               # 도우미가 보낸 것(파일 없음) 중 기억해 둘 수(메모리에만)
@@ -349,6 +379,7 @@ def assign(ctx, pid: str, client: str) -> dict:
         return {"ok": bool(ok), "events": [e for e in ctx.grid_events if e["id"] > before], "left": len(ctx.grid_pending)}
     finally:
         ctx.lock.release()
+        _kick(ctx)
 
 
 def _engine_now(ctx) -> str:
@@ -376,6 +407,7 @@ def take_push(ctx, text: str, client: str = "") -> dict:
         return {"ok": bool(ok), "events": [e for e in ctx.grid_events if e["id"] > before]}
     finally:
         ctx.lock.release()
+        _kick(ctx)
 
 
 def loop(ctx, *, every: float = EVERY, sleep=time.sleep) -> None:

@@ -35,7 +35,8 @@ def test_takes_a_read_file_by_company_bizno_and_removes_it(tmp_path, monkeypatch
     assert not f.exists()                                                # 거래처 이름이 든 파일 — 내려받기 폴더에서 지움
     assert list((ctx.base / "_내부" / "대조" / "고객A").glob("위하고표_*.json"))
     ev = gi.events(ctx)["events"]
-    assert ev[-1]["kind"] == "cards" and "고객A" in ev[-1]["text"] and "결제 카드 1장" in ev[-1]["text"]
+    card = [e for e in ev if "결제 카드 1장" in e["text"]]
+    assert card and card[0]["kind"] == "cards" and "고객A" in card[0]["text"]
     assert gi.events(ctx, ev[-1]["id"])["events"] == []
 
 

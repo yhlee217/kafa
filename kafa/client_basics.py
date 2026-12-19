@@ -343,6 +343,19 @@ def classify(file: str, sheet: str, rows: list[list[str]], *, config_dir: str | 
     return s
 
 
+def _value_shape(data: list[list[str]], j) -> str:
+    """카드번호 칸 값의 **모양**만(숫자 → 9, 글자 → A, * · - 는 그대로) — 왜 못 읽었는지 알리려고. 값(번호)은 보이지 않는다."""
+    if j is None:
+        return ""
+    for row in data:
+        v = str(row[j] if j < len(row) else "").strip()
+        if v:
+            if v.startswith(NUMERIC_LONG):
+                return "숫자 칸(15자리 넘는 번호가 깨짐 — 엑셀에서 그 칸을 텍스트로 받아 주세요)"
+            return re.sub(r"[A-Za-z가-힣]", "A", re.sub(r"\d", "9", v))[:30]
+    return ""
+
+
 def _parse_rows(s: Sheet, data: list[list[str]], cfg: dict) -> list[dict]:
     from kafa.lookup.cards import CardError, find_numbers, normalize_number
 
@@ -463,11 +476,18 @@ def import_files(client: str, files: list[tuple[str, Path]], *, config_dir: str 
             s = classify(fname, sname, rows, config_dir=config_dir, company_alias=company_alias)
             line = {"file": fname, "sheet": sname, "kind": s.kind, "unknown": s.unknown[:20]}
             if s.kind in TABS and not s.rows:
+                shape = _value_shape(rows[s.header + 1:] if s.header >= 0 else rows, s.cols.get("card_no")) if s.kind == "카드" else ""
                 line.update(read=0, added=[] if s.kind == "카드" else 0, updated=0, duplicates=0, unusable=0,
-                            error=f"{s.kind} 자료로 보이지만 읽은 줄이 없습니다 — 칸 이름을 알아보지 못했을 수 있습니다.")
+                            error=f"{s.kind} 자료로 보이지만 읽은 줄이 없습니다 — " + (
+                                f"카드번호 칸의 값 모양이 {shape} 입니다(앞 6자리 · 뒤 4자리가 보여야 씁니다)." if shape
+                                else "칸 이름을 알아보지 못했을 수 있습니다."))
             elif s.kind == "카드":
                 good = [r for r in s.rows if not r.get("bad")]
                 line.update(read=len(good), unusable=len(s.rows) - len(good), **upsert_many(client, good))
+                if line["unusable"] and not good:                # 모두 가려진 번호 — 값 모양만 알린다(번호는 보이지 않음)
+                    shape = _value_shape(rows[s.header + 1:] if s.header >= 0 else rows, s.cols.get("card_no"))
+                    if shape:
+                        line["shape"] = shape
             elif s.kind in ("일반", "금융"):
                 line.update(read=len(s.rows), **(upsert(client, s.kind, s.rows) if s.rows else {"added": 0, "updated": 0}))
             elif s.kind == "회사" and s.note:

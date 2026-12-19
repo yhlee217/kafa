@@ -277,3 +277,16 @@ def test_only_screen_and_review_sheet_read_the_basics_file():
     users = sorted(f.relative_to(root).as_posix() for f in root.rglob("*.py")
                    if "client_basics" in f.read_text(encoding="utf-8") and f.name != "client_basics.py")
     assert users and all(u.startswith("screen/") or u == "desk.py" for u in users), users
+
+
+def test_wehago_card_export_headers_and_value_shape_note(tmp_path):
+    """거래처등록 › 카드 엑셀(2026-12-19 실화면): 머리글 'Code' · '카드(가맹점)번호' · '사용' — 카드로 알아보고 읽는다.
+    번호가 가려져 못 쓰면 값 **모양**만 알린다(숫자는 9 — 번호는 보이지 않음)."""
+    ctx = _ctx(tmp_path)
+    f = _xlsx(tmp_path / "거래처등록_20261219 (4).xlsx", [["Code", "카드(가맹점)번호", "사용"], ["99601", CARD_A, "사용"]])
+    line = _send(ctx, f)["report"][0]
+    assert line["kind"] == "카드" and len(line["added"]) == 1 and not line.get("error")
+    assert cards.load_cards()["가상상사"][0]["code"] == "99601"
+    g = _xlsx(tmp_path / "거래처등록_가림.xlsx", [["Code", "카드(가맹점)번호", "사용"], ["99602", "9410-****-****-3333", "사용"]])
+    line = _send(ctx, g)["report"][0]
+    assert line["kind"] == "카드" and line["unusable"] == 1 and line["shape"] == "9999-****-****-9999" and "3333" not in str(line)

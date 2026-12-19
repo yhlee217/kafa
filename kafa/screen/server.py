@@ -67,6 +67,7 @@ class Ctx:
     downloads: object = None           # 위하고 표 읽기 파일을 찾을 내려받기 폴더(시험에서 바꿔 끼운다 — 없으면 설정 · ~/Downloads)
     grid_events: list = None           # 내려받기 폴더에서 저절로 넣은 위하고 표 읽기 소식(화면 알림 — kafa/screen/grid_inbox.py)
     grid_seen: dict = None             # 넣지 못해 둔 파일(이름 → 바뀐 때) — 같은 알림을 되풀이하지 않게
+    grid_todo: list = None             # 표 읽기로 넣은 자료 — 잠금을 놓은 뒤 처리하기(grid_inbox._kick)
     grid_pending: dict = None          # 어느 수임처인지 몰라 기다리는 표 읽기(화면에서 골라 넣기 — kafa/screen/grid_inbox.py)
     grid_intent: dict = None           # kafa 에서 누른 '위하고 표 읽기'(수임처 → 쓸 곳 · 달 · 때) — 즐겨찾기 단추 파일을 어디에 넣을지
     port: int = 0                      # 이 프로그램이 연 포트(단추 만들기 쪽 주소)
@@ -79,6 +80,7 @@ class Ctx:
         self.grid_seen = {} if self.grid_seen is None else self.grid_seen
         self.grid_intent = {} if self.grid_intent is None else self.grid_intent
         self.grid_pending = {} if self.grid_pending is None else self.grid_pending
+        self.grid_todo = [] if self.grid_todo is None else self.grid_todo
 
 
 # ── 전표 검토 읽기·쓰기 ──
