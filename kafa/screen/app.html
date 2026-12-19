@@ -3505,6 +3505,50 @@ async function copyReadScript(client, period, where, purpose) {
       `내려받기 폴더에 생긴 kafa_위하고표_….json 을 ${where}`]);
   } catch (x) { banner("bad", "복사하지 못했습니다 — " + x.message); }
 }
+async function openFixList(client, period) {
+  // 고칠 목록(위하고 반영 S2) — kafa 와 다른 위하고 줄만, 위하고 화면 줄 차례대로. 새 창에 열어 인쇄(사람이 위하고에서 손으로 고칠 때)
+  let d;
+  try { d = await api(`/api/fix-list?client=${encodeURIComponent(client)}&period=${encodeURIComponent(period)}`); }
+  catch (e) { banner("bad", e.message); return; }
+  const w = window.open("", "_blank", "width=1100,height=800");
+  if (!w) { banner("bad", "새 창을 열지 못했습니다 — 팝업을 허용해 주세요."); return; }
+  const doc = w.document;
+  doc.open(); doc.write("<!doctype html><meta charset='utf-8'><title>고칠 목록</title><body></body>"); doc.close();
+  const E = (tag, text, attrs) => { const x = doc.createElement(tag); if (text != null) x.textContent = String(text); Object.assign(x, attrs || {}); return x; };
+  const st = E("style");
+  st.textContent = "body{font:14px/1.5 'Pretendard','Malgun Gothic',sans-serif;margin:24px;color:#111}h1{font-size:20px;margin:0 0 4px}"
+    + "p{margin:4px 0 12px;color:#444}table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:4px 8px;text-align:left;vertical-align:top}"
+    + "th{background:#f2f2f2}td.n{text-align:right;white-space:nowrap}td.c{text-align:center}.to{font-weight:700}.box{width:18px}"
+    + "@media print{button{display:none}body{margin:8mm}}";
+  doc.head.append(st);
+  const c = d.counts;
+  doc.body.append(E("h1", `고칠 목록 — ${d.client} ${ym(d.period)}`),
+    E("p", (d.source === "grid" ? `지금 위하고: ${d.read_at} 에 읽은 위하고 표` : "지금 위하고: 처음 받은 자료(위하고 표를 읽어 넣으면 지금 값으로 다시 맞춥니다)")
+      + ` · 고칠 줄 ${c.fix}(차변 ${c.acct} · 유형 ${c.type}) · 이미 맞음 ${c.same}` + (c.missing ? ` · 위하고에서 못 찾음 ${c.missing}` : "")
+      + (c.skip ? ` · 올리지 않음 ${c.skip}` : "")),
+    E("button", "인쇄", { onclick: () => w.print() }));
+  const tbl = E("table");
+  const head = E("tr");
+  for (const h of ["✓", "화면 줄", "일자", "거래처", "품명", "합계", "지금 위하고", "→ 바꿀 값(kafa)", ""]) head.append(E("th", h));
+  tbl.append(head);
+  const pair = (v, what) => [what.includes("acct") ? v[0] : "", what.includes("type") ? v[1] : ""].filter(Boolean).join(" · ") || "—";
+  for (const x of d.items) {
+    const tr = E("tr");
+    tr.append(E("td", "☐", { className: "c box" }), E("td", x.pos || "", { className: "n" }), E("td", (x.date || "").slice(5)),
+      E("td", x.vendor), E("td", x.item || ""), E("td", won(x.total), { className: "n" }),
+      E("td", pair(x.now, x.what)), E("td", pair(x.kafa, x.what), { className: "to" }), E("td", x.same ? `같은 건 ${x.same}` : ""));
+    tbl.append(tr);
+  }
+  if (!d.items.length) { const tr = E("tr"); tr.append(E("td", "고칠 줄이 없습니다 — 위하고가 kafa 값과 같습니다.", { colSpan: 9 })); tbl.append(tr); }
+  doc.body.append(tbl);
+  if (d.missing.length) {
+    doc.body.append(E("h1", "위하고 표에서 못 찾은 kafa 줄", { style: "font-size:16px;margin-top:20px" }));
+    const t2 = E("table");
+    const h2 = E("tr"); for (const h of ["일자", "거래처", "품명", "합계", "kafa"]) h2.append(E("th", h)); t2.append(h2);
+    for (const x of d.missing) { const tr = E("tr"); tr.append(E("td", (x.date || "").slice(5)), E("td", x.vendor), E("td", x.item || ""), E("td", won(x.total), { className: "n" }), E("td", x.kafa.filter(Boolean).join(" · "))); t2.append(tr); }
+    doc.body.append(t2);
+  }
+}
 async function viewCompare() {
   const client = S.cmpClient || S.cSel || "";
   if (!client) return go("home");
@@ -3528,6 +3572,8 @@ async function viewCompare() {
     onclick: () => copyReadScript(client, period, "'고친 뒤 위하고 파일 넣기'로 넣습니다.", "compare") });
   header(`대조표 — ${client}`, `${ym(period)} · 위하고 신용카드 표를 고치기 전 / 고친 뒤로 — 고친 뒤 표는 kafa 와 같으면 녹색, 다르면 노란색`,
     pick, el("button", { class: "btn btn-sec", type: "button", text: "수임처 작업", onclick: () => openWork(client) }), readBtn,
+    el("button", { class: "btn btn-sec", type: "button", text: "고칠 목록", title: "kafa 와 다른 위하고 줄만 위하고 화면 줄 차례대로 — 새 창에서 인쇄해 보며 위하고에서 손으로 고칩니다",
+      onclick: () => openFixList(client, period) }),
     el("button", { class: "btn " + (d.after ? "btn-sec" : "btn-pri"), type: "button", text: d.after ? "고친 뒤 파일 다시 넣기" : "고친 뒤 위하고 파일 넣기",
       title: "위하고에서 고친 뒤 그 달 신용카드를 다시 받은 엑셀(.xlsx) 또는 위하고 표 읽기 파일(kafa_위하고표_….json)", onclick: () => pick.click() }),
     d.after ? el("button", { class: "btn btn-pri", type: "button", text: "전송했어요", onclick: () => compareSent(client, period, d) }) : null);

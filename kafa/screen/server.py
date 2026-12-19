@@ -485,6 +485,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/pg-sites": lambda: a.pg_sites(ctx),
             "/api/pg-answer-rows": lambda: a.pg_answer_rows(ctx, q.get("client", "")),
             "/api/compare": lambda: a.compare_state(ctx, q.get("client", ""), q.get("period", "")),
+            "/api/fix-list": lambda: a.fix_list(ctx, q.get("client", ""), q.get("period", "")),
             "/api/wehago-read-script": lambda: a.wehago_read_script(ctx, q.get("client", ""), q.get("period", ""), q.get("purpose", "compare")),
             "/api/pg-one": lambda: a.pg_one_state(ctx),
             "/api/cards": lambda: a.cards_of(ctx, q.get("client", "")),

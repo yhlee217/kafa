@@ -238,3 +238,45 @@ def test_grid_lines_use_the_hidden_account_code():
     a, b, c = _grid_lines(rows, "2026-10", {3: "일반"}, {"5": "미추천"}, _names(None), 100, resolve)
     assert a.acct == _names(None)[512] and (c.acct, c.status) == ("", "미추천")
     assert b.acct == "(제)촬영비"                       # 기본표의 528(포장비)로 바꾸지 않는다 — 수임처 전용 계정(검토)
+
+
+def test_fix_list_from_first_values_then_from_the_latest_grid_read(tmp_path, monkeypatch):
+    """고칠 목록(S2) — 표 읽기가 없으면 처음 받은 값과 kafa 값이 다른 줄, 있으면 그 달 가장 최근 표 읽기와 다른 줄만 위하고 화면 줄 차례대로."""
+    import base64
+    import json
+
+    from kafa.desk import Paths, prepare
+    from kafa.io_wehago.reader import read_download_xlsx
+    from kafa.rules.vat_type import label_to_code
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx, save_changes, sheet_state
+    from tests.test_desk import _done, _todo, _xlsx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    src = tmp_path / "3월.xlsx"
+    rows = [_done(), _todo(), _todo(vendor="라마바약국", bizno="333-33-33336", 업태="보건", 종목="약국", 일자="03-20", 합계=5500)]
+    _xlsx(src, rows)
+    assert a.save_upload(ctx, "고객A", "3월.xlsx", base64.b64encode(src.read_bytes()).decode())["ok"]
+    prepare(b)
+    sheet = {x["vendor"]: x for x in sheet_state(ctx)["rows"]}
+    assert save_changes(ctx, [{"file": sheet["가나다인쇄소"]["file"], "row": sheet["가나다인쇄소"]["row"], "chosen": "(판)도서인쇄비"},
+                              {"file": sheet["라마바약국"]["file"], "row": sheet["라마바약국"]["row"], "chosen": "(판)복리후생비"}])["ok"]
+    fl = a.fix_list(ctx, "고객A", "2026-03")
+    assert fl["source"] == "collected" and {x["vendor"] for x in fl["items"]} == {"가나다인쇄소", "라마바약국"}
+    first = next(x for x in fl["items"] if x["vendor"] == "가나다인쇄소")
+    assert first["what"] == ["acct"] and first["kafa"][0] == "(판)도서인쇄비" and first["now"][0] == ""
+
+    # 위하고에서 인쇄소만 손으로 고친 뒤 표를 읽어 자료 넣기로 — 약국만 남는다, 화면 줄 차례(pos)
+    grid = []
+    for i, r in enumerate(read_download_xlsx(src)):
+        acct = "도서인쇄비" if r.거래처 == "가나다인쇄소" else (r.차변계정 or "")
+        grid.append({"seq": f"{i + 1:04d}", "date": f"{r.연도}{r.일자}".replace("-", ""), "vendor": r.거래처, "total": float(r.합계),
+                     "type": str(label_to_code(r.유형) or ""), "debit_name": acct, "bizno": r.사업자등록번호})
+    body = {"kind": "kafa-wehago-grid", "version": 1, "company_bizno": "", "read_at": "2026-12-19T03:00:00Z", "rows": [{"date": "20260101", "vendor": "x", "total": 1}] + grid}
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": ""}])
+    a.save_upload(ctx, "고객A", "kafa_위하고표_t.json", base64.b64encode(json.dumps(body, ensure_ascii=False).encode()).decode())
+    fl = a.fix_list(ctx, "고객A", "2026-03")
+    assert fl["source"] == "grid" and fl["read_at"] == "2026-12-19 03:00"
+    assert [x["vendor"] for x in fl["items"]] == ["라마바약국"] and fl["items"][0]["pos"] == 4    # 그 표의 4번째 줄
+    assert fl["counts"]["fix"] == 1 and fl["counts"]["same"] >= 2 and not fl["missing"]
