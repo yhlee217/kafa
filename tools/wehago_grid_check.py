@@ -56,11 +56,26 @@ def check(d: dict) -> list[str]:
     say("유형: " + " · ".join(f"{t} {n}" for t, n in types.most_common()))
     st = Counter(str(r.get("status") if r.get("status") is not None else "(빈)") for r in rows)
     say("전표상태 번호: " + " · ".join(f"{s} {n}" for s, n in sorted(st.items())))
+    # 번호의 뜻을 가리려고 — 상태 번호마다 차변 코드 빈칸(미추천) 줄 수 · 유형(config grid.status_labels 를 채울 근거)
+    for sv in sorted(st):
+        sub = [r for r in rows if str(r.get("status") if r.get("status") is not None else "(빈)") == sv]
+        empty = sum(_empty(r.get("debit_code")) for r in sub)
+        ty = Counter(TYPES.get(str(r.get("type") or "").strip(), f"코드{r.get('type')}") for r in sub)
+        say(f"  상태 {sv}: {len(sub)}줄 — 차변 코드 빈칸 {empty} · 차변 이름 '미추천' {sum(str(r.get('debit_name') or '').strip() == '미추천' for r in sub)}"
+            f" · 유형 " + " · ".join(f"{t} {n}" for t, n in ty.most_common()))
 
     acct = Counter((str(r.get("debit_name") or "").strip() or "(빈 — 미추천?)") for r in rows)
     say(f"차변계정(이름) {len(acct)}가지: " + " · ".join(f"{a} {n}" for a, n in acct.most_common(25)) + (" …" if len(acct) > 25 else ""))
     name_no_code = sum(1 for r in rows if not _empty(r.get("debit_name")) and _empty(r.get("debit_code")))
     code_no_name = sum(1 for r in rows if _empty(r.get("debit_name")) and not _empty(r.get("debit_code")))
+    # 계정 이름 → 위하고 5자리 계정 코드(계정 코드 · 이름은 개인정보 아님 — kafa 3자리 코드와의 관계를 보려고)
+    pairs = {}
+    for r in rows:
+        nm, cd = str(r.get("debit_name") or "").strip(), re.sub(r"[^0-9]", "", str(r.get("debit_code") or ""))
+        if nm and cd:
+            pairs.setdefault(nm, set()).add(cd)
+    if pairs:
+        say("차변 이름 → 위하고 코드: " + " · ".join(f"{nm} {'/'.join(sorted(cds))}" for nm, cds in sorted(pairs.items())))
     shapes = Counter(len(re.sub(r"[^0-9]", "", str(r.get("debit_code") or ""))) for r in rows if not _empty(r.get("debit_code")))
     say(f"차변 이름은 있는데 코드 빈칸 {name_no_code} · 코드는 있는데 이름 빈칸 {code_no_name} · 코드 자릿수 " + " · ".join(f"{k}자리 {n}" for k, n in sorted(shapes.items())))
 
