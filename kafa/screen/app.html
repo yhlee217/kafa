@@ -1628,21 +1628,45 @@ async function busy(btn, label, fn) {
     if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = old; }
   }
 }
+function splitNotes(sp) {
+  // 처리하기 전에 달별로 나눈 여러 달 파일 — 남긴 달 · 뺀 달(신고 기간 지남 · 위하고 올림 표시)을 한 줄씩(2026-12-19 사용자)
+  if (!sp) return [];
+  const mon = (m) => `${m.slice(0, 4)}년 ${Number(m.slice(5))}월`;
+  return (sp.split || []).map((x) => {
+    const kept = (x.kept || []).filter((k) => k.rows);
+    const drop = x.dropped || [];
+    const skipped = (x.kept || []).filter((k) => k.dup).map((k) => `${mon(k.month)} ${k.dup}건`);
+    return `${x.client} — '${x.file}'에 여러 달이 들어 있어 달별로 나눴습니다: `
+      + (kept.length ? kept.map((k) => `${mon(k.month)} ${k.rows}건${k.marked ? "(위하고 올림 표시한 달 — 새 건만)" : ""}`).join(" · ") : "남길 건 없음(원본은 휴지통)")
+      + (drop.length ? ` / 뺀 달: ${drop.map((k) => `${mon(k.month)} ${k.rows}건(${k.why})`).join(" · ")}` : "")
+      + (skipped.length ? ` / 이미 업로드본을 만든 건은 뺌: ${skipped.join(" · ")}` : "");
+  }).concat((sp.processed || []).map((x) => `${x.client} — 이미 처리한 '${x.file}'에 여러 달(${mon(x.months[0])} ~ ${mon(x.months[x.months.length - 1])})이 들어 있습니다. `
+    + "업로드본을 만들기 전에 수임처 상세 › 처리 전 파일 › '달별로 나누기'로 나눠 주세요(고친 칸이 빠지는 달을 먼저 알려 드립니다)."));
+}
 async function doPrepare(btn, client) {
   // client 가 있으면 그 수임처만 처리한다(다른 수임처의 전표 검토 행 · 고친 칸은 그대로 — 2026-12-14)
   await busy(btn, "처리하는 중…", async () => {
     if (!(await saveNow())) return;
     try {
       const r = await api("/api/prepare", client ? { client } : {});
+      const splitLines = splitNotes(r.split);
+      if (r.held) {                                    // 여러 달 파일을 나누지 못해 이 수임처는 처리하지 않았다
+        banner("bad", `${client ? client + " — " : ""}여러 달이 든 파일을 달별로 나누지 못해 처리하지 않았습니다.`,
+          splitLines.concat((r.failures || []).map((f) => `${f.file} — ${f.why}`)));
+        refreshOverview(); if (S.route === "home") viewHome();
+        return;
+      }
       if (!r.files) {                                   // 넣은 파일이 없다 — 빈 전표 검토로 데려가지 않는다(사용성 점검 4차)
         banner(r.unsupported ? "bad" : "info", r.unsupported
           ? `${client ? client + " — " : ""}넣은 파일 ${r.unsupported}개는 옛 엑셀 형식(.xls)이라 처리하지 못합니다 — 위하고 신용카드 화면에서 엑셀(.xlsx)로 다시 받아 넣어 주세요.`
-          : `${client ? client + " — " : ""}처리할 자료가 없습니다 — 먼저 '자료 넣기'에서 위하고 신용카드 파일을 넣으세요.`);
+          : `${client ? client + " — " : ""}처리할 자료가 없습니다 — 먼저 '자료 넣기'에서 위하고 신용카드 파일을 넣으세요.`,
+          splitLines.concat((r.failures || []).map((f) => `처리하지 못함: ${f.file} — ${f.why}`)));
         refreshOverview(); if (S.route === "home") viewHome();
         return;
       }
       const items = [`확인할 건 ${r.rows}건 · 계정이 빈 건 ${r.unresolved}건`];
       if (!r.new_files) items.unshift("새로 넣은 자료는 없어 이미 처리한 자료를 다시 읽었습니다(고친 칸은 그대로입니다).");
+      items.unshift(...splitLines);
       if (r.unsupported) items.push(`옛 엑셀 형식(.xls) 파일 ${r.unsupported}개는 처리하지 못했습니다 — 위하고에서 엑셀(.xlsx)로 다시 받아 넣어 주세요.`);
       if (r.ai_filled) items.push(`AI 답으로 채운 건 ${r.ai_filled}건`);
       if (r.kept) items.push(`이미 고치신 칸 ${r.kept}건은 그대로 두었습니다`);
@@ -3924,13 +3948,35 @@ async function compareSent(client, period, d) {
   catch (x) { banner("bad", x.message); }
 }
 // ── 업로드본 ──
+function mixedMonths(u) {
+  // 한 업로드본에 여러 달 거래가 섞임(2026-12-19 1~12월이 8월분으로) — 올리지 말고 되돌려 달별로 다시
+  const ms = Object.keys(u.months || {});
+  if (ms.length < 2) return null;
+  const span = `${ym(ms[0]).replace("분", "")} ~ ${ym(ms[ms.length - 1]).replace("분", "")}`;
+  return el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:3px" },
+    el("span", { class: "badge b-bad", title: ms.map((m) => `${ym(m)} ${u.months[m]}건`).join(" · "), text: `${ms.length}개월 섞임 (${span})` }),
+    u.marked ? null : el("button", { class: "btn btn-sec btn-sm", type: "button", text: "되돌려 달별로", onclick: () => undoUploadAsk(u) }));
+}
+async function undoUploadAsk(u) {
+  const ms = Object.keys(u.months || {});
+  if (!await askOk("업로드본 되돌리기", `${u.display || u.client} '${u.name}'에는 ${ms.length}개월(${ms.map((m) => `${Number(m.slice(5))}월 ${u.months[m]}건`).join(" · ")}) 거래가 ${ym(u.period)}로 묶여 있습니다. `
+    + "이 업로드본을 휴지통으로 옮기고, 원본 파일을 받은자료로 되돌립니다. 다음 '처리하기'가 달별로 나눠 처리합니다(부가세 신고 기간이 지난 달은 뺍니다). "
+    + "처리 이력은 지우지 않고 거래한 달로 고칩니다. 이 업로드본을 위하고에 이미 올렸다면 되돌리지 마세요.", "되돌리기")) return;
+  try {
+    const r = await api("/api/undo-upload", { client: u.client, period: u.period, name: u.name });
+    banner("info", `${u.display || u.client}: 업로드본을 되돌렸습니다 — 원본 '${r.file}'이 받은자료에 돌아왔습니다.`,
+      [`처리 이력 ${r.relabeled}건을 거래한 달로 고쳤습니다.`, "이제 '처리하기'를 누르면 달별로 나눠 처리합니다."]);
+    refreshOverview(); viewUploads();
+  } catch (e) { banner("bad", e.message); }
+}
 async function viewUploads() {
   const { uploads } = await api("/api/uploads");
   header("업로드본", "위하고 '신용카드 매입 엑셀 업로드'에서 올리고, 위하고 화면에서 확인한 뒤 전송하세요",
     el("button", { class: "btn btn-sec", type: "button", text: "업로드본 폴더 열기", onclick: () => openFolder("uploads") }), wehagoBtn("btn-pri"));
   // 줄마다 건수 · 합계 · 계정 빈 건 · 위하고 올림(사용성 점검 6차) — 계정 빈 업로드본을 올리기 전에 보이게
   const rows = uploads.map((u) => el("tr", {}, el("td", { class: "vend", text: u.client }), el("td", { class: "num", text: ym(u.period) }),
-    el("td", {}, el("div", { text: u.name }), u.blank ? el("span", { class: "badge b-warn", style: "margin-top:3px", title: "위하고에서 계정이 빈 채로 올라갑니다 — 전표 검토에서 고르고 업로드본을 다시 만드세요", text: `계정 빈 건 ${u.blank}건` }) : null),
+    el("td", {}, el("div", { text: u.name }), u.blank ? el("span", { class: "badge b-warn", style: "margin-top:3px", title: "위하고에서 계정이 빈 채로 올라갑니다 — 전표 검토에서 고르고 업로드본을 다시 만드세요", text: `계정 빈 건 ${u.blank}건` }) : null,
+      mixedMonths(u)),
     el("td", { class: "num", text: u.rows == null ? "" : `${u.rows}건` }), el("td", { class: "num", text: u.total == null ? "" : won(u.total) }),
     el("td", { class: "num", text: u.mtime }),
     el("td", {}, u.marked ? el("span", { class: "badge b-ok", title: `${u.marked} 표시`, text: "올렸음" })

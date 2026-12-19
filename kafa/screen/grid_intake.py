@@ -248,6 +248,10 @@ def prepare_later(ctx, folder: str, month: str, *, wait: float = 600.0, run=None
             from kafa.screen.server import run_prepare as run
         t0 = time.time()
         rep = run(ctx, client=folder)
+        if isinstance(rep, dict) and rep.get("held"):     # 달별로 나누지 못한 파일이 있어 이 수임처는 처리하지 않았다
+            why = "; ".join(f"{x.get('file')} — {x.get('why')}" for x in rep.get("failures") or [])[:300]
+            _event(ctx, "review", f"{folder} {ym} — 처리하기는 하지 못했습니다(여러 달 파일을 나누지 못함: {why}) — 확인한 뒤 '처리하기'를 눌러 주세요.", folder, month)
+            return
         n = rep.get("rows") if isinstance(rep, dict) else None
         _event(ctx, "review", f"{folder} {ym} — 처리했습니다 — 전표 검토에서 확인하세요" + (f"({n}건)" if isinstance(n, int) else "")
                + (f" · {int(time.time() - t0)}초" if time.time() - t0 >= 10 else "") + ".", folder, month)

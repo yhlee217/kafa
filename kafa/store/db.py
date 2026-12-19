@@ -548,6 +548,40 @@ class VoucherStore:
         cols = ["period", "vouchers", "father", "deduct", "nondeduct", "recommended", "unresolved", "ingested"]
         return [dict(zip(cols, r)) for r in self._conn.execute(sql, (*FATHER_SOURCES, client_id, int(limit)))]
 
+    def written_in(self, client_id: str, period: str, keys: list[str], *, source_file: str = "",
+                   skip_reason: str | None = None) -> set:
+        """그 키들 중 처리 이력에 그 달로 적힌 것. skip_reason 이 없으면 빠지지 않은 건(skipped=0 — 그 달 업로드본에 실제로 들어간 건),
+        있으면 그 사유로 빠진 건. source_file 이 있으면 그 원본에서 온 것만(같은 달 다른 파일 몫은 빼고)."""
+        out: set = set()
+        keys = list(dict.fromkeys(keys))
+        cond = "skipped=0" if skip_reason is None else "skipped=1 AND skip_reason=?"
+        extra = () if skip_reason is None else (skip_reason,)
+        if source_file:
+            cond += " AND source_file=?"
+            extra += (source_file,)
+        for i in range(0, len(keys), 500):
+            part = keys[i:i + 500]
+            q = ",".join("?" * len(part))
+            out |= {r[0] for r in self._conn.execute(
+                f"SELECT voucher_key FROM vouchers WHERE client_id=? AND period=? AND {cond} AND voucher_key IN ({q})",
+                (client_id, period, *extra, *part))}
+        return out
+
+    def relabel_periods(self, client_id: str, *, keys: list[str], period: str) -> int:
+        """처리 이력의 기간을 거래한 달로 고친다 — 여러 달 파일을 한 달로 처리했던 건(2026-12-19 8월분 사고).
+        그 키들 중 지금 period 로 적힌 건만, 거래일자가 YYYY-MM… 인 건만. 바뀐 건수를 돌려준다."""
+        n = 0
+        keys = list(dict.fromkeys(keys))
+        for i in range(0, len(keys), 500):
+            part = keys[i:i + 500]
+            q = ",".join("?" * len(part))
+            n += self._conn.execute(
+                "UPDATE vouchers SET period=substr(거래일자,1,7) WHERE client_id=? AND period=? "
+                "AND 거래일자 GLOB '[12][0-9][0-9][0-9]-[01][0-9]*' AND period<>substr(거래일자,1,7) "
+                f"AND voucher_key IN ({q})", (client_id, period, *part)).rowcount or 0
+        self._conn.commit()
+        return int(n)
+
     def board_rows(self) -> list[dict]:
         """고객별 집계(진행 현황 보드용). 값은 모두 비-PII 수치/기간."""
         sql = (

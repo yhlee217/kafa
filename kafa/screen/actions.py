@@ -760,6 +760,84 @@ def split_waiting(ctx, client: str, filename: str, months=None, period: str = ""
             "sheet_moved": sheet_moved, "sheet_dropped": sheet_dropped, "current": pg.default_period()}
 
 
+SPLIT_SKIP = {"filed": "신고 기간이 지난 달"}
+
+
+def _sheet_files(ctx) -> set:
+    """지금 전표 검토에 줄이 있는 파일(받은자료 기준 '수임처/파일')."""
+    try:
+        from kafa.screen.server import sheet_state
+        return {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}
+    except Exception:  # noqa: BLE001 — 못 읽으면 None: 저절로 나누지 않는다(이미 처리한 파일을 모르고 나누지 않게)
+        return None
+
+
+def auto_split_waiting(ctx, only=None) -> dict:
+    """처리하기 전 — 여러 달이 든 처리 전 파일을 달별로 나눈다(2026-12-19 사용자: "1월부터 12월까지 넣었는데 8월분으로 잡혔다").
+    처리하기는 파일 하나를 거래가 가장 많은 한 달로 기록하므로(pipeline._period_of), 나누지 않으면 다른 달 거래가 그 달 업로드본 ·
+    진행표 · 처리 이력으로 들어간다. 탐색기로 받은자료에 넣은 파일 · 개인카드 · 예전에 넣은 파일이 '자료 넣기'의 달별 나누기를 거치지 않는다.
+    - 아직 전표 검토에 없는 파일만 저절로 나눈다. 이미 처리한 파일(고친 칸 · 확정 표시가 있을 수 있다)은 'processed' 로 알리고 그대로 —
+      사람이 수임처 상세 › 처리 전 파일 › '달별로 나누기'(고친 칸이 빠지는 달을 먼저 알린다)로. 업로드본 만들기는 그런 파일이 있으면 멈춘다.
+    - 남기는 달 = 신고 기간이 지나지 않은 달. 위하고 올렸음 표시한 달도 남기되 이미 업로드본을 만든 건은 뺀다(month_split.pick) —
+      늦게 들어온 거래가 빠지지 않게. 남길 건이 없으면 원본은 휴지통으로.
+    - 받은자료/<수임처>/ 바로 아래가 아닌 파일(맨 위 · 하위 폴더)은 나눌 수 없어 'failed' — 그 수임처는 이번 처리하기에서 뺀다.
+    돌려줌: {"split": [{client, file, files, kept:[{month, rows, dup, marked}], dropped:[{month, rows, why}]}],
+             "processed": [{client, file, months}], "failed": [{client, file, why}]}"""
+    from kafa.pipeline.runner import list_inbox, resolve_client
+    paths = _paths(ctx)
+    out = {"split": [], "processed": [], "failed": []}
+    if not paths.inbox.is_dir():
+        return out
+    in_sheet, done_files = False, None
+    for f in list_inbox(paths.inbox, paths.internal, clients=only):
+        months = file_months(paths, f)
+        if len(months) < 2:
+            continue
+        client = resolve_client(paths.inbox, f)
+        rel = f.relative_to(paths.inbox).as_posix()
+        if f.parent.parent != paths.inbox:
+            out["failed"].append({"client": client, "file": f.name, "path": rel,
+                                  "why": f"여러 달이 든 파일은 받은자료\\{client} 폴더 바로 아래에 두어야 달별로 나눌 수 있습니다"})
+            continue
+        if in_sheet is False:
+            in_sheet, done_files = _sheet_files(ctx), processed_files(paths)
+        if in_sheet is None or rel in in_sheet or rel in done_files:
+            out["processed"].append({"client": client, "file": f.name, "path": rel, "months": sorted(months)})
+            continue
+        try:
+            plan = split_waiting(ctx, client, f.name)["split"]["months"]
+            keep = [p_["month"] for p_ in plan if p_["state"] not in SPLIT_SKIP]
+            marked = {p_["month"] for p_ in plan if p_["state"] == "done"}
+            dropped = [{"month": p_["month"], "rows": p_["rows"], "why": SPLIT_SKIP[p_["state"]]}
+                       for p_ in plan if p_["state"] in SPLIT_SKIP]
+            if keep:
+                res = split_waiting(ctx, client, f.name, months=keep)
+                made = res["files"]
+                kept = [{"month": x["month"], "rows": x["new"], "dup": x.get("dup", 0), "marked": x["month"] in marked}
+                        for x in res["put"]]
+            else:
+                remove_waiting(ctx, client, f.name)
+                made, kept = [], []
+            out["split"].append({"client": client, "file": f.name, "files": made, "kept": kept, "dropped": dropped})
+        except Exception as e:  # noqa: BLE001 — 나누지 못한 파일은 이번 처리하기에서 뺀다(한 달로 잘못 잡히지 않게)
+            out["failed"].append({"client": client, "file": f.name, "path": rel, "why": str(e)})
+    return out
+
+
+def multi_month_waiting(ctx, only=None) -> list[dict]:
+    """업로드본 만들기 전 — 여러 달이 든 처리 전 파일(있으면 업로드본을 만들지 않는다: 한 달 업로드본으로 묶이지 않게)."""
+    from kafa.pipeline.runner import list_inbox, resolve_client
+    paths = _paths(ctx)
+    if not paths.inbox.is_dir():
+        return []
+    out = []
+    for f in list_inbox(paths.inbox, paths.internal, clients=only):
+        months = file_months(paths, f)
+        if len(months) >= 2:
+            out.append({"client": resolve_client(paths.inbox, f), "file": f.relative_to(paths.inbox).as_posix(), "months": sorted(months)})
+    return out
+
+
 def _drop_made(made) -> None:
     for f in made:
         try:
@@ -1089,11 +1167,16 @@ def _upload_stats(p: Path) -> dict:
         ci = {h: i for i, h in enumerate(head)}
         rows = blank = 0
         total = 0.0
+        months: dict[str, int] = {}
         for r in range(1, ws.nrows):
             vals = ws.row_values(r)
             if not any(str(v).strip() for v in vals):
                 continue
             rows += 1
+            if "거래일자" in ci:                          # 업로드본에 든 거래 달 — 여러 달이 한 업로드본에 섞였는지(2026-12-19 8월분 사고)
+                dg = re.sub(r"\D", "", str(vals[ci["거래일자"]]))
+                if len(dg) >= 6 and dg[:2] in ("19", "20"):
+                    months[f"{dg[:4]}-{dg[4:6]}"] = months.get(f"{dg[:4]}-{dg[4:6]}", 0) + 1
             if "차변계정코드" in ci and not str(vals[ci["차변계정코드"]]).strip():
                 blank += 1
             if "합계" in ci:
@@ -1101,7 +1184,7 @@ def _upload_stats(p: Path) -> dict:
                     total += float(str(vals[ci["합계"]]).replace(",", "") or 0)
                 except ValueError:
                     pass
-        got = {"rows": rows, "blank": blank, "total": int(round(total))}
+        got = {"rows": rows, "blank": blank, "total": int(round(total)), "months": dict(sorted(months.items()))}
     except Exception:  # noqa: BLE001 — 못 읽어도 목록은 보인다
         got = {}
     _UPLOAD_STATS[sig] = got
@@ -1148,6 +1231,122 @@ def remove_upload(ctx, client: str, period: str, name: str) -> dict:
         folder.rmdir()                                   # 빈 달 · 수임처 폴더는 치운다
         folder = folder.parent
     return {"ok": True, "removed": len(group)}
+
+
+def _row_keys(client: str, rows) -> list[tuple]:
+    """원본 행마다 (처리 이력 키, 중복 막기 키 | None) — 처리하기와 같은 셈(store._voucher_key · dup_guard.file_keys)."""
+    from types import SimpleNamespace
+
+    from kafa.dup_guard import make_key
+    from kafa.store.db import _voucher_key
+    out, vseen, dseen = [], {}, {}
+    for r in rows:
+        c = SimpleNamespace(source=r)
+        vb = _voucher_key(client, c)
+        vn = vseen.get(vb, 0)
+        vseen[vb] = vn + 1
+        dk = None
+        if (getattr(r, "전표상태", "") or "").strip() != "중복전표":
+            date = f"{r.연도}-{r.일자}"
+            db_ = make_key(date, r.거래처, r.사업자등록번호, r.합계, r.품명)
+            dn = dseen.get(db_, 0)
+            dseen[db_] = dn + 1
+            dk = make_key(date, r.거래처, r.사업자등록번호, r.합계, r.품명, dn)
+        out.append((_voucher_key(client, c, vn), dk))
+    return out
+
+
+EXCLUDED_REASON = "담당자제외"      # desk.EXCLUDED_STATUS — 처리 이력의 skip_reason
+
+
+def undo_upload(ctx, client: str, period: str, name: str) -> dict:
+    """업로드본 되돌리기 — 여러 달 거래가 한 달 업로드본으로 묶인 것을 바로잡는다(2026-12-19 사용자: 1~12월이 8월분으로).
+    위하고에 올렸음 표시가 없는 업로드본만. 하는 일:
+    1) 그 업로드본을 만든 원본을 보관함(_archive/<수임처>)에서 찾는다 — 이름이 같은 원본이 여럿이면(<이름>_2.xlsx …) 처리 이력에 그 달로
+       적힌 건이 가장 많은 것. 하나도 맞지 않으면 멈춘다
+    2) 원본을 받은자료로 먼저 옮기고, 그다음 업로드본 묶음을 휴지통으로(못 옮기면 원본을 되돌리고 멈춘다)
+    3) 중복 막기 기록(dup.json)에서 **이 업로드본으로 올라간 건만** 푼다 — 처리 이력에 이 달 · 빠지지 않은 건(skipped=0)으로 적힌 것.
+       다른 파일 몫으로 빠졌던 건 · 담당자가 뺀 건은 그대로(다시 처리해도 빠진다)
+    4) 처리 이력의 그 건들은 지우지 않고 거래한 달로 고친다(추천에 쓰인다)
+    전표 검토에서 고쳤던 계정 · 유형은 처리 이력에 남아 있어 다시 처리할 때 추천으로 되살아난다."""
+    from kafa.io_wehago.reader import read_download_xlsx
+    from kafa.jsonstore import load_json, save_json
+    from kafa.progress import load_marks
+    paths = _paths(ctx)
+    folder_name = Path(str(client or "")).name
+    period = Path(str(period or "")).name
+    name = Path(str(name or "")).name
+    display = {_client_dir_name(c["name"]): c["name"] for c in clients_overview(ctx)}.get(folder_name, folder_name)
+    mark = (load_marks(paths.internal).get(period) or {})
+    if mark.get(display) or mark.get(folder_name):
+        raise ActionError(f"{display} {ym_text(period)}분은 '위하고에 올렸음' 표시가 있어 되돌리지 않습니다"
+                          " — 이미 올렸다면 위하고에서 그 전표를 먼저 정리해야 합니다. 올리지 않았다면 표시를 끈 뒤 되돌려 주세요.")
+    target = paths.uploads / folder_name / period / name
+    if not name.lower().endswith(".xls") or not target.is_file():
+        raise ActionError("그 업로드본을 찾지 못했습니다.")
+    i = name.find("_upload")
+    stem = name[:i] if i >= 0 else Path(name).stem
+    adir = paths.internal / "_archive" / folder_name
+    stems = {stem} | ({stem[len(folder_name) + 1:]} if stem.startswith(folder_name + "_") else set())   # 업로드본 이름 앞에 수임처(desk.finish)
+    cands = [f for f in (sorted(adir.glob("*.xlsx")) if adir.is_dir() else [])
+             if f.stem in stems or any(re.fullmatch(re.escape(x) + r"_\d+", f.stem) for x in stems)]   # 같은 이름은 _2, _3 …(runner._uniq)
+    db_path = paths.internal / "kafa.db"
+    found = []
+    if cands and db_path.exists():
+        from kafa.store.db import VoucherStore
+        with VoucherStore(db_path) as store:
+            for f in cands:
+                orig = f.name if f.stem in stems else f"{next(x for x in stems if f.stem.startswith(x))}.xlsx"   # 처리할 때의 이름
+                try:
+                    keys = _row_keys(folder_name, read_download_xlsx(f))
+                except Exception:  # noqa: BLE001
+                    continue
+                vks = [vk for vk, _ in keys]
+                written = store.written_in(folder_name, period, vks, source_file=orig)
+                if written:
+                    excluded = store.written_in(folder_name, period, vks, source_file=orig, skip_reason=EXCLUDED_REASON)
+                    found.append((f, orig, keys, written, excluded))
+    if not found:
+        raise ActionError(f"이 업로드본을 만든 원본('{stem}.xlsx')을 보관함에서 찾지 못해 되돌릴 수 없습니다 — 업로드본만 지우려면 '삭제'를 누르세요.")
+    if len(found) > 1:                                  # 같은 이름 · 같은 달로 처리한 원본이 둘 이상 — 어느 것인지 가를 수 없다
+        raise ActionError(f"보관함에 이 업로드본의 원본으로 보이는 파일이 {len(found)}개 있어 되돌리지 않습니다"
+                          f"({', '.join(x[0].name for x in found)}) — 업로드본만 지우려면 '삭제'를 누르세요.")
+    src, orig, keys, written, excluded = found[0]
+    inbox = paths.inbox / folder_name
+    dest = inbox / orig
+    if dest.exists():
+        raise ActionError(f"받은자료에 같은 이름의 파일('{dest.name}')이 있습니다 — 그 파일을 먼저 처리하거나 지운 뒤 되돌려 주세요.")
+    prefix = name[:i + len("_upload")] if i >= 0 else Path(name).stem
+    for f in target.parent.iterdir():                   # 업로드본 묶음이 열려 있으면(엑셀) 아무것도 옮기기 전에 멈춘다 — 반쯤 옮겨지지 않게
+        if f.is_file() and f.name.startswith(prefix):
+            try:
+                with open(f, "r+b"):
+                    pass
+            except OSError as e:
+                raise ActionError(f"'{f.name}'이 열려 있어 되돌리지 못했습니다 — 엑셀에서 닫은 뒤 다시 눌러 주세요.") from e
+    inbox.mkdir(parents=True, exist_ok=True)
+    _move(src, dest)                                    # 2) 원본을 받은자료로 먼저
+    try:
+        remove_upload(ctx, folder_name, period, name)   #    그다음 업로드본(같이 만든 리포트도) 휴지통으로
+    except Exception:
+        _move(dest, src)
+        raise
+    free = {dk for vk, dk in keys if dk and vk in written}
+    keep_out = {dk for vk, dk in keys if dk and vk in excluded}   # 담당자가 '올리지 않음'으로 뺀 건 — 다시 처리해도 빠지게
+    dup_path = paths.internal / folder_name / "_state" / "dup.json"
+    seen = set(load_json(dup_path, []) or [])
+    freed = free & seen
+    if freed or keep_out - seen:
+        save_json(dup_path, sorted((seen - freed) | keep_out))   # 3) 이 업로드본으로 올라간 건의 중복 막기 기록만 푼다
+    from kafa.store.db import VoucherStore
+    with VoucherStore(db_path) as store:                # 4) 처리 이력은 거래한 달로
+        relabeled = store.relabel_periods(folder_name, keys=sorted(written), period=period)
+    return {"ok": True, "client": folder_name, "file": dest.name, "freed": len(freed), "relabeled": relabeled,
+            "kept_out": len(keep_out), "months": file_months(paths, dest)}
+
+
+def ym_text(period: str) -> str:
+    return f"{period[:4]}년 {int(period[5:])}월" if re.fullmatch(r"\d{4}-\d{2}", period or "") else str(period or "")
 
 
 # ── 조사표 가져오기 ──
