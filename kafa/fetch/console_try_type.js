@@ -202,21 +202,36 @@
 
   // 저장 요청 확인 — 바꾸거나 되돌린 뒤 3초 동안 위하고가 서버로 저장 요청(GET 아닌 것)을 보냈는지. 화면 값만 보고 '됐다'고 하지 않는다
   // (2026-12-19 실화면: kafaTry 는 PUT 이 나갔는데 kafaUndo 는 PUT 없이 화면만 돌아갔다 — 위하고는 처음 값과 같으면 저장하지 않는 것으로 보임)
+  const SAVE_PREFIX = '/smarta/';                                         // 위하고 회계 화면의 저장 경로(2026-12-19 실화면 — PUT · DELETE /smarta/saac0105/…)
+  const isWrite = ([m, pth, via]) => ['fetch', 'xhr'].includes(via) && /^(PUT|POST|PATCH|DELETE)$/.test(String(m || '').toUpperCase())
+    && String(pth || '').startsWith(SAVE_PREFIX);
   function saveCheck(what) {
     if (!window.__kafaReq || window.__kafaWatchOff) window.kafaWatch(true, true);
     const n0 = window.__kafaReq.length;
     setTimeout(() => {
-      const sent = window.__kafaReq.slice(n0).filter(([m]) => String(m || 'GET').toUpperCase() !== 'GET');
+      const all = window.__kafaReq.slice(n0), sent = all.filter(isWrite);
+      const other = all.filter((x) => !isWrite(x) && String(x[0] || 'GET').toUpperCase() !== 'GET');
       if (sent.length) say(`${what}: 저장 요청 ${sent.length}개 나감(${sent.map(([m, pth]) => `${String(m).toUpperCase()} ${pth}`).join(' · ')}) — F5 뒤에도 남는지 보세요`);
-      else console.warn('%c[kafa]', 'color:#c00', `⚠ ${what}: 3초 동안 저장 요청이 없었습니다 — 화면만 바뀌었습니다. 위하고 서버에는 다른 값이 남아 있을 수 있으니 F5 로 새로 고쳐 그 줄을 확인하고, 다르면 손으로 고치세요.`);
+      else console.warn('%c[kafa]', 'color:#c00', `⚠ ${what}: 3초 동안 저장 요청이 아직 없습니다 — 위하고가 나중에(줄 · 칸을 옮길 때) 저장하거나 지울 수 있습니다. 이 뒤에 나오는 저장 · 삭제 알림을 보고, 끝나면 F5 로 그 줄(유형 · 차변계정 · 전표상태 · 아래 분개 줄)을 확인하세요.`);
+      if (other.length) say(`(참고 — 저장으로 세지 않은 요청 ${other.length}개: ${[...new Set(other.map(([m]) => String(m).toUpperCase()))].join(' · ')})`);
     }, 3000);
   }
 
   const HOOK_OK = ['onEditRowChanged', 'onCellEdited'];                  // kafaTry 가 부를 수 있는 처리(인자 모양을 아는 것만)
 
+  // 쓰기 시험은 위하고 연습용 · 시험용 회사에서만(2026-12-19 결정 — 실제 수임처에서 분개 줄이 지워졌다). 연습용 회사를 연 뒤 kafaPractice()
+  window.kafaPractice = () => {
+    window.__kafaPractice = true;
+    console.warn('%c[kafa]', 'color:#c00', '연습용 회사 쓰기 시험을 켰습니다 — 지금 열린 회사가 실제 수임처가 아닌지 다시 보세요. 새로 고치면 꺼집니다.');
+  };
+
   window.kafaTry = (how, opts) => {
     if (how && typeof how === 'object') { opts = how; how = opts.how; }
     opts = opts || {};
+    if (window.__kafaPractice !== true) {
+      say('✗ 쓰기 시험은 위하고 연습용 · 시험용 회사에서만 합니다(실제 수임처에서 분개 줄이 지워진 일 — 2026-12-19). 연습용 회사를 연 뒤 kafaPractice() 를 먼저 치세요.');
+      return;
+    }
     if (opts.hooks != null) {
       const bad = (Array.isArray(opts.hooks) ? opts.hooks : [opts.hooks]).filter((k) => !HOOK_OK.includes(k));
       if (!Array.isArray(opts.hooks) || !opts.hooks.length || bad.length) { say(`✗ hooks 는 ${HOOK_OK.join(' · ')} 중에서 골라 배열로 — 예: {hooks: ['onCellEdited']}`); return; }
@@ -225,6 +240,8 @@
     const x = locate(opts.col, opts.row);
     if (x.error) { say('✗', x.error, x.heads ? '— 이 표의 칸: ' + x.heads.join(' · ') : ''); return; }
     const other = !x.isType;                                              // 찾은 칸으로 정한다 — 유형 말고 다른 칸 시험(B12)
+    if (other && fieldsOf(x.g, x.dp).some((f) => String(f).toLowerCase() === 'ty_gubn')) {   // 분개 표 — 차변 · 대변 줄의 같은 칸
+      say('✗ 아래 분개 표에서는 시험하지 않습니다 — 대변 · 신용카드 줄의 계정까지 바뀔 수 있습니다(구분 값 확인 전)'); return; }
     if (other && !otherOk(x)) {
       say(`✗ '${x.col}' 칸은 시험하지 않습니다 — 다른 칸 시험은 차변 계정 칸만(실제로 저장되므로 금액 · 대변 · 거래처 칸은 막음)`); return; }
     if (!other && !x.typeCol) { say(`✗ '${x.col}' 칸은 유형 칸으로 보이지 않아 바꾸지 않았습니다`); return; }
@@ -299,7 +316,7 @@
       say(`✗ 그 줄이 바꾼 뒤 모습과 많이 다릅니다(다른 칸 ${diff.length}/${keys.length} — 다시 조회 · 정렬로 다른 거래일 수 있음) — 되돌리지 않았습니다. 손으로 원래 값(${(t.beforeNull ? '빈칸' : t.col ? safeIn(x, t.before) : word(x.shown(t.before))) || '원래 값'})으로 고쳐 주세요`);
       return;
     }
-    if (diff.length) say(`(바꾼 뒤 위하고가 고친 칸 ${diff.length}개 — ${diff.map((k) => x.headOf[k] || k).join(' · ')} — 같은 줄로 봅니다)`);
+    const side = diff.map((k) => x.headOf[k] || k);                     // 위하고가 함께 바꾼 칸 — 되돌리기는 그 칸까지 돌리지 않는다
     if (x.raw() !== t.after) { say('✗ 그 칸 값이 시험 뒤에 또 바뀌어 되돌리지 않았습니다'); return; }
     x.hooksSel = t.hooks || null;                                       // 바꾼 길과 같은 처리를 불러 원래 값도 위하고가 저장하게
     const showV = (v) => t.col ? (x.isNull() ? '(빈)' : safeIn(x, v)) : show(x, v);
@@ -321,6 +338,12 @@
     } catch (e) { err = String(e.message || e); }
     const ok = x.raw() === t.before && x.isNull() === t.beforeNull;
     if (ok) window.__kafaTry = null;
+    if (ok && side.length) {
+      window.__kafaTry = null;
+      console.warn('%c[kafa]', 'color:#c00', `되돌리기: 시험한 칸만 화면에서 원래 값으로 — ✗ 위하고가 함께 바꾼 칸 ${side.length}개(${side.join(' · ')})는 되돌리지 않았습니다. `
+        + 'F5 뒤 그 줄의 유형 · 차변계정 · 전표상태 · 공급가액 · 세액 · 아래 분개 줄을 손으로 확인 · 고치세요.');
+      return;
+    }
     say(`되돌리기: ${ok ? '✓ 화면은 원래 값으로(저장 여부는 3초 뒤 알림)' : '✗ 되돌리지 못했습니다' + (err ? ` — ${err}` : '') + ' — 저장하지 말고 새로 고치세요'} · 지금 ${showV(x.raw())} · 줄 상태 ${x.state()}`);
   };
 
@@ -341,11 +364,17 @@
       return path.split('/').map((seg) => /%[0-9a-f]{2}/i.test(seg) ? `(인코딩 ${seg.length}자)`
         : seg.replace(/\d+(?:[-.]\d+)+/g, (m) => (m.replace(/\D/g, '').length >= 5 ? '#' : m)).replace(/\d{5,}/g, '#')).join('/');
     };
-    const note = (m, u) => {
+    const note = (m, u, via) => {
       if (window.__kafaWatchOff) return '';
       const path = pathOf(u);
-      window.__kafaReq.push([m, path]);
+      window.__kafaReq.push([m, path, via]);
       say(`요청 ${String(m || 'GET').toUpperCase()} ${path}`);
+      // 시험이 열려 있는 동안(되돌리기 · F5 전) 위하고가 보내는 저장 · 삭제는 몇 초 뒤라도 크게 알린다(2026-12-19: 10초 뒤 DELETE)
+      if ((window.__kafaTry || window.__kafaLast) && isWrite([m, path, via])) {
+        const t0 = window.__kafaT0, sec = t0 != null ? ((window.performance || Date).now() - t0) / 1000 : null;
+        console.warn('%c[kafa]', 'color:#c00', `⚠ 시험 뒤${sec != null ? ` ${sec.toFixed(1)}초` : ''} 위하고 ${String(m).toUpperCase() === 'DELETE' ? '삭제' : '저장'} 요청 ${String(m).toUpperCase()} ${path}`
+          + (String(m).toUpperCase() === 'DELETE' ? ' — 무엇이 지워졌는지 F5 뒤 그 줄 · 아래 분개 줄을 확인하세요' : ''));
+      }
       return path;
     };
     // 응답 코드 · 마지막 kafaTry 뒤 걸린 시간(B10 · B15) — 내용은 읽지 않는다
@@ -363,7 +392,7 @@
         const f = w.fetch;
         if (f) w.fetch = function (u, o) {
           const m = (o && o.method) || (u && u.method) || 'GET';
-          const path = note(m, (u && u.url) || u);
+          const path = note(m, (u && u.url) || u, 'fetch');
           const r = f.apply(this, arguments);
           try { r.then((res) => done(m, path, res && res.status), () => done(m, path, '실패(연결)')); } catch (e) {}
           return r;
@@ -371,16 +400,16 @@
       } catch (e) {}
       try {                                                               // 웹소켓 · sendBeacon 으로 저장하는 화면도 있다 — 보낸 것만(내용 없이)
         const sb = w.navigator && w.navigator.sendBeacon;
-        if (sb) w.navigator.sendBeacon = function (u) { note('BEACON', u); return sb.apply(this, arguments); };
+        if (sb) w.navigator.sendBeacon = function (u) { note('BEACON', u, 'beacon'); return sb.apply(this, arguments); };
       } catch (e) {}
       try {
         const ws = w.WebSocket && w.WebSocket.prototype.send;
-        if (ws) w.WebSocket.prototype.send = function () { note('WS-SEND', this.url || ''); return ws.apply(this, arguments); };
+        if (ws) w.WebSocket.prototype.send = function () { note('WS-SEND', this.url || '', 'ws'); return ws.apply(this, arguments); };
       } catch (e) {}
       try {
         const op = w.XMLHttpRequest.prototype.open;
         w.XMLHttpRequest.prototype.open = function (m, u) {
-          this.__kafaM = m; this.__kafaP = note(m, u);                  // 같은 요청 객체를 다시 써도 응답은 한 번만 찍게
+          this.__kafaM = m; this.__kafaP = note(m, u, 'xhr');                  // 같은 요청 객체를 다시 써도 응답은 한 번만 찍게
           if (!this.__kafaL) { this.__kafaL = 1; try { this.addEventListener('loadend', () => done(this.__kafaM, this.__kafaP, this.status || '실패(연결)')); } catch (e) {} }
           return op.apply(this, arguments);
         };

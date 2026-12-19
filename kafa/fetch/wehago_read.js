@@ -61,11 +61,18 @@
   if (miss.length) { bad(`신용카드 목록 표가 아닙니다(없는 칸: ${miss.join(' · ')}) — 아래 분개 표가 아니라 위쪽 목록 표의 줄을 한 번 누른 뒤 다시`); return; }
 
   const n = g.getItemCount ? g.getItemCount() : dp.getRowCount();
+  const stateOf = (dr) => { try { return dp.getRowState ? String(dp.getRowState(dr) || 'none') : 'none'; } catch (e) { return 'none'; } };
+  // 저장되지 않은 변경이 있는 줄(updated · created · deleted)은 위하고 서버 값이 아니다 — 있으면 파일을 만들지 않는다(2026-12-19 실화면: 화면만 바뀐 줄)
+  let unsaved = 0, dataN = 0;
+  try { for (let r = 0; r < dp.getRowCount(); r++) { const st = stateOf(r); if (st !== 'none') unsaved++; if (!/deleted/i.test(st)) dataN++; } } catch (e) {}
+  if (unsaved) { bad(`위하고 화면에 저장되지 않은 변경이 ${unsaved}줄 있습니다 — 위하고에서 F5 로 새로 고친 뒤 다시 붙여 넣으세요(읽은 값이 서버와 다를 수 있음)`); return; }
   const rows = [];
+  const seen = new Set();
   for (let i = 0; i < n; i++) {
     let dr = i;
     if (g.getDataRow) { try { dr = g.getDataRow(i); } catch (e) { dr = -1; } }
-    if (!(dr >= 0)) continue;                                            // 묶음 · 합계 줄
+    if (!(dr >= 0) || seen.has(dr)) continue;                            // 묶음 · 합계 줄
+    seen.add(dr);
     const r = {};
     for (const [k, f] of Object.entries(pick)) {
       let v = null;
@@ -74,10 +81,12 @@
     }
     rows.push(r);
   }
+  // 필터 · 접힘으로 일부 줄만 보이면(보이는 줄 < 자료 줄) 대조표가 빠진 줄을 '위하고에 없음'으로 본다 — 멈춘다
+  if (dataN && rows.length < dataN) { bad(`표에 보이는 줄(${rows.length})이 자료 줄(${dataN})보다 적습니다 — 위하고 표의 필터 · 접힌 묶음을 풀고 다시 붙여 넣으세요`); return; }
   const ym = String(CFG.period || '').replace('-', '');
   const inMonth = ym ? rows.filter((r) => String(r.date || '').replace(/\D/g, '').startsWith(ym)).length : rows.length;
   const out = {kind: 'kafa-wehago-grid', version: 1, run: CFG.run || '', period: CFG.period || '', read_at: new Date().toISOString(),
-               origin: location.origin, company_bizno: companyBizno(w.document) || companyBizno(document), count: rows.length,
+               origin: location.origin, company_bizno: companyBizno(w.document) || companyBizno(document), count: rows.length, data_count: dataN, unsaved,
                fields: Object.keys(pick), rows};
   const name = `kafa_위하고표_${(CFG.run || 'read').replace(/[^\w-]/g, '')}.json`;
   const text = JSON.stringify(out);

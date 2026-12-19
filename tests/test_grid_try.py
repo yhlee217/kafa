@@ -170,6 +170,7 @@ def _console(page, html):
     page.on("console", lambda m: logs.append(m.text))
     page.evaluate(Path("kafa/fetch/console_try_type.js").read_text(encoding="utf-8"))
     page.evaluate("() => { window.confirm = () => true; }")            # 편집 · 표 화면 길의 '바로 저장될 수 있음' 물음에 '확인'
+    page.evaluate("kafaPractice()")                                    # 가짜 표 = 연습용 회사(쓰기 시험은 연습용에서만 — 2026-12-19)
     return logs
 
 def test_console_script_reads_tries_and_undoes(page):
@@ -276,8 +277,8 @@ def test_console_undo_after_wehago_saved_and_touched_another_column(page):
     page.wait_for_timeout(50)
     page.evaluate("kafaUndo()")
     text = "\n".join(logs)
-    assert page.evaluate("vals[0].VT") == "57" and page.evaluate("window.saves") == 2 and "✓ 화면은 원래 값으로" in text
-    assert "위하고가 고친 칸 1개 — 일자" in text
+    assert page.evaluate("vals[0].VT") == "57" and page.evaluate("window.saves") == 2
+    assert "위하고가 함께 바꾼 칸 1개(일자)는 되돌리지 않았습니다" in text and "✓ 화면은 원래 값으로" not in text   # 함께 바뀐 칸은 손으로(검토)
     page.evaluate("kafaTry('event')")
     page.evaluate("vals.reverse()")                                    # 다른 거래(칸 대부분이 다름)면 되돌리지 않는다
     page.evaluate("kafaUndo()")
@@ -362,7 +363,8 @@ def test_console_try_another_column_and_after(page):
     text = "\n".join(logs)
     assert page.evaluate("vals[0].AC") is None
     assert page.evaluate("window.edits") == [["AC", "830"], ["AC", None]]          # 빈칸도 event 길로 — 위하고가 저장하게
-    assert "'차변계정' 바꾸기 전: (빈) → 바꿔 볼 값: 830" in text and "더 바꾼 칸 1개: 일자(DT)" in text and "✓ 화면은 원래 값으로" in text
+    assert "'차변계정' 바꾸기 전: (빈) → 바꿔 볼 값: 830" in text and "더 바꾼 칸 1개: 일자(DT)" in text
+    assert "함께 바꾼 칸 1개(일자)는 되돌리지 않았습니다" in text                    # 함께 바뀐 칸은 손으로 확인(✓ 아님)
     _no_values(text)
     assert "550" not in text
 
@@ -421,25 +423,26 @@ JOURNAL = """() => {   // 위하고 분개 표 모양(2026-12-19 실화면) — 
   window.Grids = {getActiveGrid: () => g}; window.jrows = rows; }"""
 
 
-def test_console_journal_grid_account_code_by_field_and_row(page):
-    """분개 표(아래 표): 계정 코드 칸은 머리글이 'Code' 라 field(cd_acctit)로 고르고, row 로 줄을 고른다. 거래처 코드 · 금액은 막는다."""
+def test_console_journal_grid_is_not_tried(page):
+    """분개 표(아래 표)는 차변 · 대변 · 신용카드 줄이 같은 계정 코드 칸(cd_acctit)이라 대변 줄까지 바뀔 수 있다 — 구분 값을 확인하기 전까지 시험하지 않는다."""
     logs = _console(page, card())
     page.evaluate(JOURNAL)
     page.evaluate("kafaTry('event', {col: 'Code', to: '82600'})")                     # Code 가 둘 이상 — 고르지 않음
-    for col in ("cd_trade", "mn_bungae1"):
-        page.evaluate(f"kafaTry('event', {{col: '{col}', row: 1, to: '1'}})")
-    assert page.evaluate("[jrows[0].cd_trade, jrows[0].mn_bungae1]") == ["0000012345", 50]
-    page.evaluate("kafaTry('event', {col: 'cd_acctit', row: 9, to: '82600'})")       # 없는 줄
-    page.evaluate("kafaTry('event', {col: 'cd_acctit', row: 1, to: '82600'})")
-    assert page.evaluate("jrows[0].cd_acctit") == "82600" and page.evaluate("jrows[1].cd_acctit") == "13500"
-    page.evaluate("kafaAfter()")
-    page.evaluate("kafaUndo()")
+    for col in ("cd_acctit", "cd_trade", "mn_bungae1"):
+        page.evaluate(f"kafaTry('event', {{col: '{col}', row: 1, to: '82600'}})")
     text = "\n".join(logs)
-    assert page.evaluate("jrows[0].cd_acctit") == "83000" and page.evaluate("window.jedits") == [[0, "cd_acctit", "82600"], [0, "cd_acctit", "83000"]]
-    assert "이름의 칸이 둘 이상" in text and "칸은 시험하지 않습니다" in text and "9번째 줄이 없습니다" in text
-    assert "1번째 줄 · 구분 3" in text and "'Code' 바꾸기 전: 83000 → 바꿔 볼 값: 82600" in text and "✓ 화면은 원래 값으로" in text
+    assert page.evaluate("[jrows[0].cd_acctit, jrows[2].cd_acctit, jrows[0].cd_trade]") == ["83000", "25300", "0000012345"]
+    assert "이름의 칸이 둘 이상" in text and text.count("아래 분개 표에서는 시험하지 않습니다") == 3
     for v in ("가상상사", "나카드", "12345", "99999"):
         assert v not in text
+
+
+def test_console_write_tries_need_practice_mode(page):
+    """쓰기 시험은 연습용 회사에서만 — kafaPractice() 를 치기 전에는 kafaTry 가 아무것도 바꾸지 않는다(새로 고치면 꺼짐)."""
+    logs = _console(page, card())
+    page.evaluate("window.__kafaPractice = false")
+    page.evaluate("kafaTry('event')")
+    assert page.evaluate("vals[0].VT") == "57" and "연습용 · 시험용 회사에서만" in "\n".join(logs)
 
 
 def test_console_list_grid_debit_name_and_case_aliases(page):
@@ -494,7 +497,7 @@ def test_console_warns_when_no_save_request_follows(page):
     page.wait_for_timeout(3300)
     text = "\n".join(logs)
     assert "바꾸기: 저장 요청 1개 나감(PUT /smarta/saac0105/6/4802/)" in text
-    assert "⚠ 되돌리기: 3초 동안 저장 요청이 없었습니다" in text and "✓ 화면은 원래 값으로" in text
+    assert "⚠ 되돌리기: 3초 동안 저장 요청이 아직 없습니다" in text and "✓ 화면은 원래 값으로" in text
 
 
 def test_console_watch_sees_beacon_and_websocket_sends(page):
@@ -563,3 +566,19 @@ def test_read_script_refuses_other_pages_and_the_journal_grid(page, tmp_path):
     text = "\n".join(logs)
     assert page.evaluate("window.saved") is None
     assert "위하고 신용카드 화면이 아닙니다" in text and "신용카드 목록 표가 아닙니다(없는 칸: date · vendor · total · type)" in text
+
+
+def test_console_warns_on_late_delete_after_a_try(page):
+    """2026-12-19 실화면: 시험 10초쯤 뒤 위하고가 분개 줄을 DELETE 했다 — 시험이 열려 있으면 늦게 온 저장 · 삭제도 크게 알린다.
+    저장 요청은 위하고 화면 저장 경로(/smarta/)의 PUT · POST · DELETE 만 센다(웹소켓 · 기록 요청은 참고)."""
+    logs = _console(page, card())
+    page.route("http://kafa.test/**", lambda r: r.fulfill(status=200, body="{}", headers={"Access-Control-Allow-Origin": "*"}))
+    page.evaluate("kafaWatch()")
+    page.evaluate("kafaTry('event')")
+    page.evaluate("fetch('http://kafa.test/log/click', {method: 'POST'})")                     # 기록 요청 — 저장 아님
+    page.wait_for_timeout(3300)
+    page.evaluate("fetch('http://kafa.test/smarta/saac0105/6/4802/1/', {method: 'DELETE'})")   # 늦게 온 삭제
+    page.wait_for_timeout(300)
+    text = "\n".join(logs)
+    assert "⚠ 바꾸기: 3초 동안 저장 요청이 아직 없습니다" in text and "(참고 — 저장으로 세지 않은 요청 1개: POST)" in text
+    assert re.search(r"⚠ 시험 뒤 \d+\.\d초 위하고 삭제 요청 DELETE /smarta/saac0105/6/4802/1/ — 무엇이 지워졌는지", text)

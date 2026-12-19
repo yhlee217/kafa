@@ -205,3 +205,22 @@ def test_compare_after_takes_the_wehago_grid_read_file(tmp_path, monkeypatch):
     assert (snap / "2026-03_고친뒤.xlsx").exists() and not (snap / "2026-03_고친뒤.json").exists()   # 한 달에 하나
     with _pt.raises(a.ActionError, match="2026년 4월 거래가 없습니다"):
         a.compare_after(ctx, "고객A", "2026-04", "kafa_위하고표_t.json", grid("1234567890"))
+
+
+def test_tiebreak_ignores_bizno_hyphens_and_amount_shape():
+    """같은 건 여럿 — 사업자번호 하이픈 · 금액 모양('4091.0')만 달라도 같은 값으로 가른다(엑셀 ↔ 위하고 표 읽기, 검토 후속).
+    계정이 서로 바뀌어 들어간 것을 '같음'으로 숨기지 않는다."""
+    before = [B(0, "2026-03-05", "가게", 4500, "", "", "소모품비", "카과", bizno="111-11-11119", supply="4091.0"),
+              B(1, "2026-03-05", "가게", 4500, "", "", "복리후생비", "카과", bizno="222-22-22227", supply="4091.0")]
+    after = [A(0, "2026-03-05", "가게", 4500, "복리후생비", "카과", bizno="1111111119", supply="4091"),
+             A(1, "2026-03-05", "가게", 4500, "소모품비", "카과", bizno="2222222227", supply="4091")]
+    r = compare(before, after)
+    assert [x["state"] for x in r.after] == ["diff", "diff"]
+
+
+def test_grid_lines_blank_pending_debit_and_mark_unknown_status():
+    from kafa.screen.actions import _grid_lines
+    rows = [{"date": "20260305", "vendor": "가게", "total": 4500, "type": "57", "debit_name": "미추천", "debit_code": "", "status": "3"},
+            {"date": "20260306", "vendor": "가게", "total": 1100, "type": "3", "debit_name": "현금", "debit_code": "10100", "status": "9"}]
+    a, b = _grid_lines(rows, "2026-03", {57: "카과", 3: "일반"}, {"9": "중복전표"})
+    assert (a.acct, a.vtype, a.status) == ("", "카과", "#3") and (b.acct, b.vtype, b.status) == ("현금", "일반", "중복전표")

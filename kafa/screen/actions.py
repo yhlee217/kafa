@@ -4258,7 +4258,7 @@ def _after_path(ctx, folder: str, period: str, kind: str = "xlsx") -> Path:
     return _paths(ctx).internal / SNAP_DIR / folder / f"{period}_고친뒤.{kind}"
 
 
-GRID_READ_FIELDS = ("seq", "date", "vendor", "vendor_code", "bizno", "item", "supply", "vat", "service", "total", "type",
+GRID_READ_FIELDS = ("seq", "date", "vendor", "vendor_code", "card_code", "bizno", "item", "supply", "vat", "service", "total", "type",
                     "debit_name", "debit_code", "status")
 
 
@@ -4319,9 +4319,12 @@ def _num(v) -> int:
         return 0
 
 
-def _grid_lines(rows: list, period: str, types: dict) -> list:
-    """위하고 표 읽기 줄 → 대조표 줄(고친 뒤). 유형은 코드(57 …)를 이름(카과 …)으로, 차변계정은 이름 그대로(대조는 코드로 맞춰 본다)."""
+def _grid_lines(rows: list, period: str, types: dict, status_labels: dict | None = None) -> list:
+    """위하고 표 읽기 줄 → 대조표 줄(고친 뒤). 유형은 코드(57 …)를 이름(카과 …)으로, 차변계정은 이름 그대로(대조는 코드로 맞춰 본다) —
+    '미추천'이거나 숨은 코드(debit_code)가 비면 빈칸. 전표상태는 번호라 config grid.status_labels(실화면으로 확인한 것)로 이름, 모르면 '#번호'."""
+    from kafa.io_wehago.schema import PENDING_ACCOUNT_TOKENS
     from kafa.wehago_compare import Line
+    labels = {str(k): str(v) for k, v in (status_labels or {}).items()}
     out = []
     for r in rows:
         d = _grid_date(r.get("date"))
@@ -4329,10 +4332,15 @@ def _grid_lines(rows: list, period: str, types: dict) -> list:
             continue
         t = str(r.get("type") if r.get("type") is not None else "").strip()
         vt = types.get(int(t), t) if t.isdigit() else t
+        acct = str(r.get("debit_name") or "").strip()
+        if acct in PENDING_ACCOUNT_TOKENS or ("debit_code" in r and not str(r.get("debit_code") or "").strip()):
+            acct = ""                                      # 미추천(위하고가 아직 계정을 정하지 않음) — 엑셀 읽기와 같게
+        st = str(r.get("status") if r.get("status") is not None else "").strip()
+        st = labels.get(st, ("#" + st) if st.isdigit() else st)
         out.append(Line(idx=len(out), date=d, vendor=str(r.get("vendor") or ""), total=_num(r.get("total")),
-                        acct=str(r.get("debit_name") or ""), vtype=vt, bizno=re.sub(r"\D", "", str(r.get("bizno") or "")),
+                        acct=acct, vtype=vt, bizno=re.sub(r"\D", "", str(r.get("bizno") or "")),
                         item=str(r.get("item") or ""), supply=str(_num(r.get("supply"))) if r.get("supply") is not None else "",
-                        tax=str(_num(r.get("vat"))) if r.get("vat") is not None else "", status=str(r.get("status") or "")))
+                        tax=str(_num(r.get("vat"))) if r.get("vat") is not None else "", status=st))
     return out
 
 
@@ -4409,7 +4417,8 @@ def compare_state(ctx, client: str, period: str) -> dict:
         aj = _after_path(ctx, folder, period, "json")
         if aj.exists():                                    # 위하고 표 읽기(S1)
             try:
-                after = _grid_lines(_read_grid_json(aj.read_bytes())["rows"], period, types)
+                after = _grid_lines(_read_grid_json(aj.read_bytes())["rows"], period, types,
+                                    (_wehago_fix_cfg(ctx).get("grid") or {}).get("status_labels"))
             except ActionError:
                 after = None
         elif ap.exists():
@@ -4480,6 +4489,8 @@ def _compare_after_grid(ctx, folder: str, period: str, name: str, raw: bytes) ->
     if mine and theirs and mine != theirs:
         raise ActionError(f"위하고에서 열려 있던 회사가 '{folder}' 가 아닙니다(사업자번호가 다름) — 위하고에서 그 수임처를 연 뒤 다시 읽어 주세요.")
     n = len(_grid_lines(d["rows"], period, _type_labels(ctx.config_dir)))
+    if d.get("unsaved"):
+        raise ActionError(f"위하고 화면에 저장되지 않은 변경이 {d['unsaved']}줄 있을 때 읽은 파일입니다 — 위하고에서 F5 로 새로 고친 뒤 다시 읽어 주세요.")
     if not n:
         raise ActionError(f"이 파일에는 {period[:4]}년 {int(period[5:])}월 거래가 없습니다 — 위하고 신용카드 화면에서 그 달이 든 기간으로 조회한 뒤 다시 읽어 주세요.")
     dest = _after_path(ctx, folder, period, "json")

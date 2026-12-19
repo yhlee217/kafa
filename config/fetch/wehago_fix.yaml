@@ -17,6 +17,7 @@ grid:
     date: da_sbook                         # 일자 YYYYMMDD(연도 포함, 고칠 수 없음)
     vendor: nm_trade                       # 거래처 이름(고칠 수 있음)
     vendor_code: cd_trade                  # 거래처 코드 10자리(빈 줄 있음)
+    card_code: cd_ctrade                   # 카드사_Code 10자리(숨김) — 아드님: 카드마다 정해진 고유값(거래처등록 › 카드의 코드와 같음 → 어느 카드로 결제했는지)
     bizno: bisocial_no                     # 사업자등록번호 10자리(숨김) — 같은 건 보조 열쇠
     item: nm_remark                        # 품명(고칠 수 있음)
     supply: mn_mnam                        # 공급가액(수)
@@ -34,6 +35,9 @@ grid:
     bizcate: bizcate                       # 종목
     seq: sq_sbook                          # 4자리 번호(숨김) — 다시 조회해도 같고 209줄 모두 다름(2026-12-19) → 줄 찾기 열쇠. 줄 넣고 지운 뒤는 모름
     empty_on_screen: [card_no, approval_no, approval_date, co_name]   # 칸은 있으나 비어 있음 — 카드번호 · 승인번호로는 잇지 못함
+  # 전표상태(ty_jungstat)는 번호 — 번호의 뜻(미추천 · 확정가능 · 중복전표 …)은 실화면에서 확인한 것만 적는다(추측 금지). 비어 있으면 '#번호'로 보이고,
+  # 대조표는 위하고에만 있는 줄에 '중복전표일 수 있음'을 붙인다.
+  status_labels: {}
   journal:                                 # 아래쪽 분개 표(고른 전표의 차변 · 대변 줄)
     side: ty_gubn                          # 구분(차변 · 대변 줄 번호)
     account_code: cd_acctit                # 계정 코드 5자리(고칠 수 있음, 머리글 'Code') · 이름 nm_acctit(고칠 수 없음)
