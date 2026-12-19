@@ -4316,7 +4316,17 @@ function basicsCard(d, card, small, refresh) {
   const stat = (n, label) => el("div", {}, el("b", { text: n }), el("span", { text: label }));
   const list = (title, rows, show) => rows.length ? el("details", {}, el("summary", { class: "note", style: "cursor:pointer", text: `${title} 보기` }),
     el("div", { style: "display:flex;flex-direction:column;gap:2px;font-size:.9em;margin-top:6px;max-height:240px;overflow:auto" }, rows.map(show))) : null;
-  return card("위하고 기초정보", el("span", { style: "display:flex;gap:6px" }, small("가져오기", () => pickFile.click()), pickFile),
+  const acctScript = async () => {               // 위하고 계정과목및적요등록 표 읽기(읽기만) — 콘솔에 붙여 넣으면 CSV 로 받는다
+    try {
+      const r = await api("/api/wehago-accounts-script");
+      await navigator.clipboard.writeText(r.script);
+      banner("info", "계정과목 읽기 스크립트를 복사했습니다.", [
+        `위하고 › ${d.name} › 회계 › 기초정보관리 › '계정과목및적요등록(회계)' 화면에서 왼쪽 계정 목록 표의 줄을 한 번 누릅니다.`,
+        "F12 › 콘솔에 붙여 넣고(Ctrl+V) Enter — 처음이면 allow pasting 을 먼저 칩니다.",
+        "내려받기 폴더에 생긴 계정과목및적요등록_….csv 를 이 칸의 '가져오기'로 넣습니다."]);
+    } catch (x) { banner("bad", "복사하지 못했습니다 — " + x.message); }
+  };
+  return card("위하고 기초정보", el("span", { style: "display:flex;gap:6px" }, small("계정과목 읽기 스크립트 복사", acctScript), small("가져오기", () => pickFile.click()), pickFile),
     el("div", { class: "stat" }, stat(`${b.일반}곳`, "거래처(일반)" + when("일반")), stat(`${b.금융}개`, "통장(금융)" + when("금융")),
       stat(`${b.카드}장`, "카드" + (kinds ? ` (${kinds})` : ""))),
     list(`거래처 ${b.일반}곳`, b.general, (x) => el("span", { class: "num", text: [x.code, x.name, x.bizno].filter(Boolean).join(" · ") })),
