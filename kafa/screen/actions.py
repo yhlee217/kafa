@@ -4517,7 +4517,8 @@ def grid_intent(ctx, client: str, period: str = "", purpose: str = "compare") ->
     if period and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
         raise ActionError("달은 2026-11 처럼 골라 주세요.")
     purpose = purpose if purpose in ("compare", "intake", "pg") else "intake"
-    ctx.grid_intent[folder] = {"purpose": purpose, "period": period, "at": time.time()}     # 수임처 없이(자료 넣기) 누르면 모든 수임처 몫('')
+    seq = max((int(it.get("seq") or 0) for it in ctx.grid_intent.values()), default=0) + 1   # 남긴 차례(Windows 시계는 거칠어 같은 시각이 찍힌다)
+    ctx.grid_intent[folder] = {"purpose": purpose, "period": period, "at": time.time(), "seq": seq}   # 수임처 없이(자료 넣기) 누르면 모든 수임처 몫('')
     return {"ok": True, "client": folder, "purpose": purpose, "period": period}
 
 
@@ -4525,7 +4526,7 @@ def grid_intent_for(ctx, folder: str) -> dict | None:
     """그 수임처에 맞는 가장 최근 요청 — 그 수임처 것과 수임처 없이 누른 것('') 중 나중 것(대조표 다음에 자료 넣기에서 누르면 자료 넣기)."""
     now = time.time()
     its = [it for it in ((ctx.grid_intent or {}).get(folder), (ctx.grid_intent or {}).get("")) if it and now - float(it.get("at") or 0) <= INTENT_TTL]
-    return max(its, key=lambda it: float(it.get("at") or 0)) if its else None
+    return max(its, key=lambda it: int(it.get("seq") or 0)) if its else None
 
 
 def helper_info(ctx) -> dict:
