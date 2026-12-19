@@ -181,7 +181,7 @@ def test_console_script_reads_tries_and_undoes(page):
     assert "지금 카과" in text and "편집 칸 열고" in text and "✓ 바뀌었습니다" in text and "다른 칸: 그대로" in text
     assert "가상상사" not in text and "550" not in text and page.evaluate("window.saved") is None
     page.evaluate("kafaUndo()")
-    assert page.evaluate("vals[0].VT") == "57" and "✓ 원래 값으로" in "\n".join(logs)
+    assert page.evaluate("vals[0].VT") == "57" and "✓ 화면은 원래 값으로" in "\n".join(logs)
 
 def test_console_script_refuses_like_the_tool(page):
     logs = _console(page, card(editable=False))
@@ -209,7 +209,7 @@ def test_console_script_handles_a_type_column_without_a_list(page):
     page.evaluate("kafaTry()")
     assert page.evaluate("vals[0].VT") == "일반" and "✓ 바뀌었습니다" in "\n".join(logs)
     page.evaluate("kafaUndo()")
-    assert page.evaluate("vals[0].VT") == "카과" and "✓ 원래 값으로" in "\n".join(logs)
+    assert page.evaluate("vals[0].VT") == "카과" and "✓ 화면은 원래 값으로" in "\n".join(logs)
     page.evaluate("vals[0].VT = '가상값'")                              # 지금 값이 유형 낱말이 아니면 유형 칸으로 보지 않는다
     page.evaluate("kafaTry()")
     assert page.evaluate("vals[0].VT") == "가상값" and "유형 칸으로 보이지 않아" in "\n".join(logs)
@@ -228,7 +228,7 @@ def test_console_script_edit_value_and_grid_paths(page):
     page.evaluate("kafaTry('grid')")
     assert page.evaluate("vals[0].VT") == "3" and page.evaluate("window.gridSet") == 1 and "표 화면 기능" in "\n".join(logs)
     page.evaluate("kafaUndo()")
-    assert page.evaluate("vals[0].VT") == "57" and "✓ 원래 값으로" in "\n".join(logs)
+    assert page.evaluate("vals[0].VT") == "57" and "✓ 화면은 원래 값으로" in "\n".join(logs)
 
 LINK = """() => { const d = gv.getDataSource(); const orig = d.setValue.bind(d);
   d.setValue = (i, f, v) => { orig(i, f, v); if (f === 'VT') vals[i].AMT = (v === '57' ? '550' : '500'); }; }"""
@@ -241,7 +241,7 @@ def test_linked_columns_are_named_and_undo_still_works(page, tmp_path, capsys):
     text = "\n".join(logs)
     assert "함께 바뀐 칸 1개 — 합계" in text and "500" not in text and page.evaluate("vals[0].AMT") == "500"
     page.evaluate("kafaUndo()")
-    assert page.evaluate("vals[0].VT") == "57" and page.evaluate("vals[0].AMT") == "550" and "✓ 원래 값으로" in "\n".join(logs)
+    assert page.evaluate("vals[0].VT") == "57" and page.evaluate("vals[0].AMT") == "550" and "✓ 화면은 원래 값으로" in "\n".join(logs)
     load(page, card())                                                  # try-type(자동화 창 쪽)도 같게
     page.evaluate(LINK)
     assert collect.main(["try-type", "--how", "api"]) == 0
@@ -276,7 +276,7 @@ def test_console_undo_after_wehago_saved_and_touched_another_column(page):
     page.wait_for_timeout(50)
     page.evaluate("kafaUndo()")
     text = "\n".join(logs)
-    assert page.evaluate("vals[0].VT") == "57" and page.evaluate("window.saves") == 2 and "✓ 원래 값으로" in text
+    assert page.evaluate("vals[0].VT") == "57" and page.evaluate("window.saves") == 2 and "✓ 화면은 원래 값으로" in text
     assert "위하고가 고친 칸 1개 — 일자" in text
     page.evaluate("kafaTry('event')")
     page.evaluate("vals.reverse()")                                    # 다른 거래(칸 대부분이 다름)면 되돌리지 않는다
@@ -362,7 +362,7 @@ def test_console_try_another_column_and_after(page):
     text = "\n".join(logs)
     assert page.evaluate("vals[0].AC") is None
     assert page.evaluate("window.edits") == [["AC", "830"], ["AC", None]]          # 빈칸도 event 길로 — 위하고가 저장하게
-    assert "'차변계정' 바꾸기 전: (빈) → 바꿔 볼 값: 830" in text and "더 바꾼 칸 1개: 일자(DT)" in text and "✓ 원래 값으로" in text
+    assert "'차변계정' 바꾸기 전: (빈) → 바꿔 볼 값: 830" in text and "더 바꾼 칸 1개: 일자(DT)" in text and "✓ 화면은 원래 값으로" in text
     _no_values(text)
     assert "550" not in text
 
@@ -437,7 +437,7 @@ def test_console_journal_grid_account_code_by_field_and_row(page):
     text = "\n".join(logs)
     assert page.evaluate("jrows[0].cd_acctit") == "83000" and page.evaluate("window.jedits") == [[0, "cd_acctit", "82600"], [0, "cd_acctit", "83000"]]
     assert "이름의 칸이 둘 이상" in text and "칸은 시험하지 않습니다" in text and "9번째 줄이 없습니다" in text
-    assert "1번째 줄 · 구분 3" in text and "'Code' 바꾸기 전: 83000 → 바꿔 볼 값: 82600" in text and "✓ 원래 값으로" in text
+    assert "1번째 줄 · 구분 3" in text and "'Code' 바꾸기 전: 83000 → 바꿔 볼 값: 82600" in text and "✓ 화면은 원래 값으로" in text
     for v in ("가상상사", "나카드", "12345", "99999"):
         assert v not in text
 
@@ -463,7 +463,7 @@ def test_console_list_grid_debit_name_and_case_aliases(page):
     page.evaluate("kafaUndo()")
     text = "\n".join(logs)
     assert page.evaluate("vals[0].nm_acctit_cha") == "소모품비"
-    assert "'차변계정' 바꾸기 전: 소모품비 → 바꿔 볼 값: 복리후생비" in text and text.count("✓ 원래 값으로") == 2
+    assert "'차변계정' 바꾸기 전: 소모품비 → 바꿔 볼 값: 복리후생비" in text and text.count("✓ 화면은 원래 값으로") == 2
     _no_values(text)
 
 
@@ -479,3 +479,19 @@ def test_console_unique_counts_without_values(page):
     assert "없는칸: 그런 칸이 없습니다" in text
     _no_values(text)
     assert "0001" not in text
+
+
+def test_console_warns_when_no_save_request_follows(page):
+    """2026-12-19 실화면: 바꾸기는 PUT 이 나갔는데 되돌리기는 PUT 없이 화면만 돌아갔다(위하고가 처음 값과 같으면 저장하지 않는 것으로 보임).
+    바꾸기 · 되돌리기 뒤 3초 동안 저장 요청이 있었는지 알리고, 없으면 크게 경고한다(화면 값만 보고 '됐다'고 하지 않음)."""
+    logs = _console(page, card())
+    page.route("http://kafa.test/**", lambda r: r.fulfill(status=200, body="{}", headers={"Access-Control-Allow-Origin": "*"}))
+    page.evaluate("""() => { const first = vals[0].VT;
+      gv.onCellEdited = (g, i, dr, f) => { if (vals[dr][f] !== first) fetch('http://kafa.test/smarta/saac0105/6/4802/', {method: 'PUT'}); }; }""")
+    page.evaluate("kafaTry('event', {hooks: ['onCellEdited']})")
+    page.wait_for_timeout(3300)
+    page.evaluate("kafaUndo()")
+    page.wait_for_timeout(3300)
+    text = "\n".join(logs)
+    assert "바꾸기: 저장 요청 1개 나감(PUT /smarta/saac0105/6/4802/)" in text
+    assert "⚠ 되돌리기: 3초 동안 저장 요청이 없었습니다" in text and "✓ 화면은 원래 값으로" in text

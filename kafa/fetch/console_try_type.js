@@ -200,6 +200,18 @@
     return x.g.setEditValue ? 'edit-value' : 'edit';
   }
 
+  // 저장 요청 확인 — 바꾸거나 되돌린 뒤 3초 동안 위하고가 서버로 저장 요청(GET 아닌 것)을 보냈는지. 화면 값만 보고 '됐다'고 하지 않는다
+  // (2026-12-19 실화면: kafaTry 는 PUT 이 나갔는데 kafaUndo 는 PUT 없이 화면만 돌아갔다 — 위하고는 처음 값과 같으면 저장하지 않는 것으로 보임)
+  function saveCheck(what) {
+    if (!window.__kafaReq || window.__kafaWatchOff) window.kafaWatch(true, true);
+    const n0 = window.__kafaReq.length;
+    setTimeout(() => {
+      const sent = window.__kafaReq.slice(n0).filter(([m]) => String(m || 'GET').toUpperCase() !== 'GET');
+      if (sent.length) say(`${what}: 저장 요청 ${sent.length}개 나감(${sent.map(([m, pth]) => `${String(m).toUpperCase()} ${pth}`).join(' · ')}) — F5 뒤에도 남는지 보세요`);
+      else console.warn('%c[kafa]', 'color:#c00', `⚠ ${what}: 3초 동안 저장 요청이 없었습니다 — 화면만 바뀌었습니다. 위하고 서버에는 다른 값이 남아 있을 수 있으니 F5 로 새로 고쳐 그 줄을 확인하고, 다르면 손으로 고치세요.`);
+    }, 3000);
+  }
+
   const HOOK_OK = ['onEditRowChanged', 'onCellEdited'];                  // kafaTry 가 부를 수 있는 처리(인자 모양을 아는 것만)
 
   window.kafaTry = (how, opts) => {
@@ -241,6 +253,7 @@
     }
     x.hooksSel = opts.hooks || null;
     window.__kafaT0 = (window.performance || Date).now();               // kafaWatch 가 응답까지 걸린 시간을 잰다(B15 — 모든 길)
+    saveCheck('바꾸기');
     const before0 = x.prints();
     let used = '', err = '';
     for (const [text, h] of tries) {
@@ -269,7 +282,7 @@
     if (!ok && !how) say("안 바뀌었으면 kafaTry('grid') → (안 되면) kafaTry('api') 차례로 시험해 보세요.");
     if (!ok && how === 'grid') say("안 바뀌었으면 kafaTry('event') · kafaTry('api') 로 시험해 보세요.");
     if (window.__kafaReq) say(`서버로 간 요청(kafaWatch 켠 뒤 지금까지): ${window.__kafaReq.length}개 — 새로 고친 뒤에도 값이 남으면 저장된 것입니다`);
-    say('저장은 누르지 마세요. 위하고 화면에서 그 줄을 보고 → 몇 초 뒤 kafaAfter()(위하고가 더 바꾼 칸) → kafaUndo() 로 되돌리거나, 새로 고침/닫기.');
+    say('저장은 누르지 마세요. 3초 뒤 저장 요청 알림을 보고 → kafaAfter()(위하고가 더 바꾼 칸) → kafaUndo() → 저장 알림 → F5 로 그 줄 확인.');
   };
 
   window.kafaUndo = () => {
@@ -294,6 +307,7 @@
     if (t.beforeNull && !['api', 'grid', 'event'].includes(t.how)) {
       say('✗ 원래 빈칸(null)은 편집 칸 길로 되돌릴 수 없습니다 — 위하고 화면에서 손으로 비우고, 새로 고쳐 빈칸인지 확인하세요'); return; }
     window.__kafaT0 = (window.performance || Date).now();
+    saveCheck('되돌리기');
     try {
       if (t.how === 'api') put(x, t.before, 'api', t.beforeNull);
       else if (t.how === 'grid' || t.how === 'event') put(x, t.before, t.how, t.beforeNull);   // 같은 길로 — 빈칸도 위하고가 저장하게
@@ -307,11 +321,11 @@
     } catch (e) { err = String(e.message || e); }
     const ok = x.raw() === t.before && x.isNull() === t.beforeNull;
     if (ok) window.__kafaTry = null;
-    say(`되돌리기: ${ok ? '✓ 원래 값으로' : '✗ 되돌리지 못했습니다' + (err ? ` — ${err}` : '') + ' — 저장하지 말고 새로 고치세요'} · 지금 ${showV(x.raw())} · 줄 상태 ${x.state()}`);
+    say(`되돌리기: ${ok ? '✓ 화면은 원래 값으로(저장 여부는 3초 뒤 알림)' : '✗ 되돌리지 못했습니다' + (err ? ` — ${err}` : '') + ' — 저장하지 말고 새로 고치세요'} · 지금 ${showV(x.raw())} · 줄 상태 ${x.state()}`);
   };
 
   // 위하고가 서버로 보내는 요청 지켜보기 — 종류(GET/POST …) · 주소 경로만(물음표 뒤 · 내용 · 값은 안 찍음, 긴 숫자는 #)
-  window.kafaWatch = (on) => {
+  window.kafaWatch = (on, quiet) => {
     const wins = [];
     const walk = (w) => { wins.push(w); try { for (let i = 0; i < w.frames.length; i++) { try { void w.frames[i].document; walk(w.frames[i]); } catch (e) {} } } catch (e) {} };
     walk(window);
@@ -364,7 +378,7 @@
         };
       } catch (e) {}
     }
-    say(`요청 지켜보기를 켰습니다(창 ${wins.length}개). 이제 손으로 유형 칸 하나를 고쳤다가 되돌려 보세요 — 저장 요청이 찍히는지 봅니다.`);
+    if (!quiet) say(`요청 지켜보기를 켰습니다(창 ${wins.length}개). 이제 손으로 유형 칸 하나를 고쳤다가 되돌려 보세요 — 저장 요청이 찍히는지 봅니다.`);
   };
 
   // ── 0단계 추가 확인(설계 8절) — 값은 찍지 않는다 ──
