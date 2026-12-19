@@ -32,7 +32,7 @@ grid:
     nts: ty_gongjea                        # 국세청(공제) 번호
     bizcond: bizcond                       # 업태
     bizcate: bizcate                       # 종목
-    seq: sq_sbook                          # 4자리 번호(숨김) — 다시 불러와도 같은지는 kafaSame 으로 확인 전
+    seq: sq_sbook                          # 4자리 번호(숨김) — 다시 조회해도 같고 209줄 모두 다름(2026-12-19) → 줄 찾기 열쇠. 줄 넣고 지운 뒤는 모름
     empty_on_screen: [card_no, approval_no, approval_date, co_name]   # 칸은 있으나 비어 있음 — 카드번호 · 승인번호로는 잇지 못함
   journal:                                 # 아래쪽 분개 표(고른 전표의 차변 · 대변 줄)
     side: ty_gubn                          # 구분(차변 · 대변 줄 번호)
