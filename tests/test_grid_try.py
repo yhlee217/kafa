@@ -495,3 +495,16 @@ def test_console_warns_when_no_save_request_follows(page):
     text = "\n".join(logs)
     assert "바꾸기: 저장 요청 1개 나감(PUT /smarta/saac0105/6/4802/)" in text
     assert "⚠ 되돌리기: 3초 동안 저장 요청이 없었습니다" in text and "✓ 화면은 원래 값으로" in text
+
+
+def test_console_watch_sees_beacon_and_websocket_sends(page):
+    """되돌리기 뒤 PUT 이 안 보였는데 서버는 원래 값이었다(2026-12-19) — 지켜보지 못한 길(sendBeacon · 웹소켓)도 본다(경로만)."""
+    logs = _console(page, card())
+    page.route("http://kafa.test/**", lambda r: r.fulfill(status=200, body=""))
+    page.evaluate("kafaWatch()")
+    page.evaluate("""() => { navigator.sendBeacon('http://kafa.test/smarta/save/1234567?co=가상상사', 'x');
+      const ws = Object.create(WebSocket.prototype); Object.defineProperty(ws, 'url', {value: 'wss://kafa.test/socket/9876543'});
+      try { ws.send('가상상사'); } catch (e) {} }""")
+    text = "\n".join(logs)
+    assert "요청 BEACON /smarta/save/#" in text and "요청 WS-SEND /socket/#" in text
+    _no_values(text)

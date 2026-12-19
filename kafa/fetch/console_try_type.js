@@ -336,7 +336,7 @@
     const pathOf = (u) => {
       let url = null;
       try { url = new URL(String(u), location.href); } catch (e) {}
-      if (url && !/^https?:$/.test(url.protocol)) return url.protocol + '(내용 생략)';
+      if (url && !/^(https?|wss?):$/.test(url.protocol)) return url.protocol + '(내용 생략)';
       const path = url ? url.pathname : String(u).split(/[?#]/)[0];
       return path.split('/').map((seg) => /%[0-9a-f]{2}/i.test(seg) ? `(인코딩 ${seg.length}자)`
         : seg.replace(/\d+(?:[-.]\d+)+/g, (m) => (m.replace(/\D/g, '').length >= 5 ? '#' : m)).replace(/\d{5,}/g, '#')).join('/');
@@ -368,6 +368,14 @@
           try { r.then((res) => done(m, path, res && res.status), () => done(m, path, '실패(연결)')); } catch (e) {}
           return r;
         };
+      } catch (e) {}
+      try {                                                               // 웹소켓 · sendBeacon 으로 저장하는 화면도 있다 — 보낸 것만(내용 없이)
+        const sb = w.navigator && w.navigator.sendBeacon;
+        if (sb) w.navigator.sendBeacon = function (u) { note('BEACON', u); return sb.apply(this, arguments); };
+      } catch (e) {}
+      try {
+        const ws = w.WebSocket && w.WebSocket.prototype.send;
+        if (ws) w.WebSocket.prototype.send = function () { note('WS-SEND', this.url || ''); return ws.apply(this, arguments); };
       } catch (e) {}
       try {
         const op = w.XMLHttpRequest.prototype.open;
