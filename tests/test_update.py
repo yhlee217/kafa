@@ -65,6 +65,7 @@ def test_leaves_the_install_alone_when_it_should(repos, tmp_path, monkeypatch):
     release(dev, "새 버전")
     (pc / "app.txt").write_text("고침", encoding="utf-8")                 # 고친 파일(개발 중)
     assert up.apply(pc).state == "skip" and "고친 파일" in up.check(pc).reason
+    assert up.check(pc).offline is False                                   # 일부러 쉰 것 — 확인을 못 한 게 아니다
     git(pc, "checkout", "-q", "--", "app.txt")
     git(pc, "checkout", "-q", "-b", "claude/작업")
     assert "개발 브랜치" in up.apply(pc).reason
@@ -254,3 +255,22 @@ def test_unexpected_error_on_a_stale_program_says_restart(tmp_path, monkeypatch)
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_offline_check_is_told_apart_from_a_pause(repos, monkeypatch):
+    """확인 자체를 못 한 것(인터넷 · git 오류)만 offline — 화면 단추가 '확인 못 함' 과 '업데이트 쉼' 을 가른다(2026-12-19 사용자)."""
+    import subprocess
+
+    from kafa.screen.actions import _checked_word
+    _, pc = repos
+    real = up._git
+
+    def no_net(root, *args, **kw):
+        if args and args[0] == "fetch":
+            raise subprocess.CalledProcessError(128, "git fetch")
+        return real(root, *args, **kw)
+    monkeypatch.setattr(up, "_git", no_net)
+    info = up.check(pc)
+    assert info.state == "skip" and info.offline and _checked_word(info) == "failed"
+    assert _checked_word(up.UpdateInfo(state="skip", reason="개발 브랜치")) == "paused"
+    assert _checked_word(up.UpdateInfo(state="uptodate")) == "uptodate" and _checked_word(None) is None
