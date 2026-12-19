@@ -147,3 +147,80 @@ def test_account_key_code_first_then_bare_name():
     assert AcctKey(826, "(판)도서인쇄비") == AcctKey(None, "도서인쇄비")        # 한쪽을 모르면 표시 뗀 이름으로
     assert AcctKey(826, "(판)도서인쇄비") != AcctKey(526, "(제)도서인쇄비")     # 둘 다 알면 코드로(판관 ≠ 제조)
     assert AcctKey(None, "") == AcctKey(None, "")
+
+
+def test_compare_after_takes_the_wehago_grid_read_file(tmp_path, monkeypatch):
+    """S1 — 위하고 표 읽기 파일(kafa_위하고표_….json, 콘솔 스크립트가 받은 것)도 '고친 뒤'로. 날짜 YYYYMMDD · 유형 코드 · 차변계정 이름을
+    대조표 모양으로. 열린 회사 사업자번호가 그 수임처와 다르면 넣지 않는다. 엑셀과 한 달에 하나만(나중에 넣은 것)."""
+    import base64
+    import json
+
+    import pytest as _pt
+
+    from kafa.desk import Paths, prepare
+    from kafa.io_wehago.reader import read_download_xlsx
+    from kafa.rules.vat_type import label_to_code
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx, save_changes, sheet_state
+    from tests.test_desk import _done, _todo, _xlsx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    src = tmp_path / "3월.xlsx"
+    rows = [_done(), _todo()]
+    _xlsx(src, rows)
+    assert a.save_upload(ctx, "고객A", "3월.xlsx", base64.b64encode(src.read_bytes()).decode())["ok"]
+    prepare(b)
+    todo = next(x for x in sheet_state(ctx)["rows"] if x["vendor"] == "가나다인쇄소")
+    assert save_changes(ctx, [{"file": todo["file"], "row": todo["row"], "chosen": "(판)도서인쇄비"}])["ok"]
+    fixed = [list(x) for x in rows]
+    fixed[1][14] = "도서인쇄비"
+    xl = tmp_path / "다시.xlsx"
+    _xlsx(xl, fixed)
+
+    def grid(company=""):
+        out = []
+        for i, r in enumerate(read_download_xlsx(xl)):
+            d = f"{r.연도}{r.일자}".replace("-", "")
+            out.append({"seq": f"{i + 1:04d}", "date": d, "vendor": r.거래처, "total": float(r.합계), "type": str(label_to_code(r.유형) or ""),
+                        "debit_name": r.차변계정 or "", "bizno": r.사업자등록번호, "item": r.품명, "supply": float(r.공급가액), "vat": float(r.세액)})
+        body = {"kind": "kafa-wehago-grid", "version": 1, "run": "t", "period": "2026-03", "company_bizno": company, "count": len(out), "rows": out}
+        return base64.b64encode(json.dumps(body, ensure_ascii=False).encode()).decode()
+
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": "123-45-67890"}])
+    with _pt.raises(a.ActionError, match="열려 있던 회사"):
+        a.compare_after(ctx, "고객A", "2026-03", "kafa_위하고표_t.json", grid("2222222222"))
+    with _pt.raises(a.ActionError, match="위하고 표 읽기 파일이 아닙니다"):
+        a.compare_after(ctx, "고객A", "2026-03", "x.json", base64.b64encode(b'{"rows": []}').decode())
+    st = a.compare_after(ctx, "고객A", "2026-03", "kafa_위하고표_t.json", grid("1234567890"))
+    by = {x["vendor"]: x for x in st["after"]}
+    assert by["가나다인쇄소"]["state"] == "same" and by["행복문구"]["state"] == "same" and "warn" not in st
+    assert by["가나다인쇄소"]["type"] in ("카과", "일반", "카면")                  # 코드(57 …)를 이름으로
+    assert [e["how"] for e in st["events"]][-1] == "위하고 표 읽기"
+    st = a.compare_after(ctx, "고객A", "2026-03", "kafa_위하고표_t.json", grid(""))   # 회사 확인 못 함 — 넣되 알림
+    assert st["warn"] and [e["how"] for e in st["events"]][-1] == "위하고 표 읽기(회사 확인 못 함)"
+    a.compare_after(ctx, "고객A", "2026-03", "다시.xlsx", base64.b64encode(xl.read_bytes()).decode())
+    from kafa.wehago_compare import SNAP_DIR
+    snap = b / "_내부" / SNAP_DIR / "고객A"
+    assert (snap / "2026-03_고친뒤.xlsx").exists() and not (snap / "2026-03_고친뒤.json").exists()   # 한 달에 하나
+    with _pt.raises(a.ActionError, match="2026년 4월 거래가 없습니다"):
+        a.compare_after(ctx, "고객A", "2026-04", "kafa_위하고표_t.json", grid("1234567890"))
+
+
+def test_tiebreak_ignores_bizno_hyphens_and_amount_shape():
+    """같은 건 여럿 — 사업자번호 하이픈 · 금액 모양('4091.0')만 달라도 같은 값으로 가른다(엑셀 ↔ 위하고 표 읽기, 검토 후속).
+    계정이 서로 바뀌어 들어간 것을 '같음'으로 숨기지 않는다."""
+    before = [B(0, "2026-03-05", "가게", 4500, "", "", "소모품비", "카과", bizno="111-11-11119", supply="4091.0"),
+              B(1, "2026-03-05", "가게", 4500, "", "", "복리후생비", "카과", bizno="222-22-22227", supply="4091.0")]
+    after = [A(0, "2026-03-05", "가게", 4500, "복리후생비", "카과", bizno="1111111119", supply="4091"),
+             A(1, "2026-03-05", "가게", 4500, "소모품비", "카과", bizno="2222222227", supply="4091")]
+    r = compare(before, after)
+    assert [x["state"] for x in r.after] == ["diff", "diff"]
+
+
+def test_grid_lines_blank_pending_debit_and_mark_unknown_status():
+    from kafa.screen.actions import _grid_lines
+    rows = [{"date": "20260305", "vendor": "가게", "total": 4500, "type": "57", "debit_name": "미추천", "debit_code": "", "status": "3"},
+            {"date": "20260306", "vendor": "가게", "total": 1100, "type": "3", "debit_name": "현금", "debit_code": "10100", "status": "9"}]
+    a, b = _grid_lines(rows, "2026-03", {57: "카과", 3: "일반"}, {"9": "중복전표"})
+    assert (a.acct, a.vtype, a.status) == ("", "카과", "#3") and (b.acct, b.vtype, b.status) == ("현금", "일반", "중복전표")

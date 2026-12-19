@@ -170,6 +170,7 @@ def _console(page, html):
     page.on("console", lambda m: logs.append(m.text))
     page.evaluate(Path("kafa/fetch/console_try_type.js").read_text(encoding="utf-8"))
     page.evaluate("() => { window.confirm = () => true; }")            # 편집 · 표 화면 길의 '바로 저장될 수 있음' 물음에 '확인'
+    page.evaluate("kafaPractice()")                                    # 가짜 표 = 연습용 회사(쓰기 시험은 연습용에서만 — 2026-12-19)
     return logs
 
 def test_console_script_reads_tries_and_undoes(page):
@@ -181,7 +182,7 @@ def test_console_script_reads_tries_and_undoes(page):
     assert "지금 카과" in text and "편집 칸 열고" in text and "✓ 바뀌었습니다" in text and "다른 칸: 그대로" in text
     assert "가상상사" not in text and "550" not in text and page.evaluate("window.saved") is None
     page.evaluate("kafaUndo()")
-    assert page.evaluate("vals[0].VT") == "57" and "✓ 원래 값으로" in "\n".join(logs)
+    assert page.evaluate("vals[0].VT") == "57" and "✓ 화면은 원래 값으로" in "\n".join(logs)
 
 def test_console_script_refuses_like_the_tool(page):
     logs = _console(page, card(editable=False))
@@ -209,7 +210,7 @@ def test_console_script_handles_a_type_column_without_a_list(page):
     page.evaluate("kafaTry()")
     assert page.evaluate("vals[0].VT") == "일반" and "✓ 바뀌었습니다" in "\n".join(logs)
     page.evaluate("kafaUndo()")
-    assert page.evaluate("vals[0].VT") == "카과" and "✓ 원래 값으로" in "\n".join(logs)
+    assert page.evaluate("vals[0].VT") == "카과" and "✓ 화면은 원래 값으로" in "\n".join(logs)
     page.evaluate("vals[0].VT = '가상값'")                              # 지금 값이 유형 낱말이 아니면 유형 칸으로 보지 않는다
     page.evaluate("kafaTry()")
     assert page.evaluate("vals[0].VT") == "가상값" and "유형 칸으로 보이지 않아" in "\n".join(logs)
@@ -228,7 +229,7 @@ def test_console_script_edit_value_and_grid_paths(page):
     page.evaluate("kafaTry('grid')")
     assert page.evaluate("vals[0].VT") == "3" and page.evaluate("window.gridSet") == 1 and "표 화면 기능" in "\n".join(logs)
     page.evaluate("kafaUndo()")
-    assert page.evaluate("vals[0].VT") == "57" and "✓ 원래 값으로" in "\n".join(logs)
+    assert page.evaluate("vals[0].VT") == "57" and "✓ 화면은 원래 값으로" in "\n".join(logs)
 
 LINK = """() => { const d = gv.getDataSource(); const orig = d.setValue.bind(d);
   d.setValue = (i, f, v) => { orig(i, f, v); if (f === 'VT') vals[i].AMT = (v === '57' ? '550' : '500'); }; }"""
@@ -241,7 +242,7 @@ def test_linked_columns_are_named_and_undo_still_works(page, tmp_path, capsys):
     text = "\n".join(logs)
     assert "함께 바뀐 칸 1개 — 합계" in text and "500" not in text and page.evaluate("vals[0].AMT") == "500"
     page.evaluate("kafaUndo()")
-    assert page.evaluate("vals[0].VT") == "57" and page.evaluate("vals[0].AMT") == "550" and "✓ 원래 값으로" in "\n".join(logs)
+    assert page.evaluate("vals[0].VT") == "57" and page.evaluate("vals[0].AMT") == "550" and "✓ 화면은 원래 값으로" in "\n".join(logs)
     load(page, card())                                                  # try-type(자동화 창 쪽)도 같게
     page.evaluate(LINK)
     assert collect.main(["try-type", "--how", "api"]) == 0
@@ -276,8 +277,8 @@ def test_console_undo_after_wehago_saved_and_touched_another_column(page):
     page.wait_for_timeout(50)
     page.evaluate("kafaUndo()")
     text = "\n".join(logs)
-    assert page.evaluate("vals[0].VT") == "57" and page.evaluate("window.saves") == 2 and "✓ 원래 값으로" in text
-    assert "위하고가 고친 칸 1개 — 일자" in text
+    assert page.evaluate("vals[0].VT") == "57" and page.evaluate("window.saves") == 2
+    assert "위하고가 함께 바꾼 칸 1개(일자)는 되돌리지 않았습니다" in text and "✓ 화면은 원래 값으로" not in text   # 함께 바뀐 칸은 손으로(검토)
     page.evaluate("kafaTry('event')")
     page.evaluate("vals.reverse()")                                    # 다른 거래(칸 대부분이 다름)면 되돌리지 않는다
     page.evaluate("kafaUndo()")
@@ -362,7 +363,8 @@ def test_console_try_another_column_and_after(page):
     text = "\n".join(logs)
     assert page.evaluate("vals[0].AC") is None
     assert page.evaluate("window.edits") == [["AC", "830"], ["AC", None]]          # 빈칸도 event 길로 — 위하고가 저장하게
-    assert "'차변계정' 바꾸기 전: (빈) → 바꿔 볼 값: 830" in text and "더 바꾼 칸 1개: 일자(DT)" in text and "✓ 원래 값으로" in text
+    assert "'차변계정' 바꾸기 전: (빈) → 바꿔 볼 값: 830" in text and "더 바꾼 칸 1개: 일자(DT)" in text
+    assert "함께 바꾼 칸 1개(일자)는 되돌리지 않았습니다" in text                    # 함께 바뀐 칸은 손으로 확인(✓ 아님)
     _no_values(text)
     assert "550" not in text
 
@@ -405,3 +407,178 @@ def test_console_csp_and_spots_print_no_values(page):
     text = "\n".join(logs)
     assert "사업자번호 모양이 보이는 자리 1곳: span#biz.co.num" in text and "출처" in text and "표 기능(Grids) object" in text
     _no_values(text)
+
+
+JOURNAL = """() => {   // 위하고 분개 표 모양(2026-12-19 실화면) — 'Code' 칸이 셋, 계정 코드는 cd_acctit(5자리), 줄마다 구분
+  const rows = [{ty_gubn: '3', cd_acctit: '83000', nm_acctit: '소모품비', mn_bungae1: 50, cd_trade: '0000012345', nm_trade: '가상상사'},
+                {ty_gubn: '3', cd_acctit: '13500', nm_acctit: '부가세대급금', mn_bungae1: 5, cd_trade: '0000012345', nm_trade: '가상상사'},
+                {ty_gubn: '4', cd_acctit: '25300', nm_acctit: '미지급금', mn_bungae2: 55, cd_trade: '0000099999', nm_trade: '나카드'}];
+  const d = {getRowCount: () => rows.length, getValue: (r, f) => rows[r][f], getRowState: () => 'none',
+             getFields: () => Object.keys(rows[0]).map((f) => ({fieldName: f})), setValue(r, f, v) { rows[r][f] = v == null ? null : String(v); }};
+  const g = {getColumns: () => [{name: 'g', fieldName: 'ty_gubn', header: {text: '구분'}}, {name: 'a', fieldName: 'cd_acctit', header: {text: 'Code'}},
+      {name: 'n', fieldName: 'nm_acctit', header: {text: '계정과목'}, editable: false}, {name: 'm', fieldName: 'mn_bungae1', header: {text: '차변'}},
+      {name: 't', fieldName: 'cd_trade', header: {text: 'Code'}}, {name: 'v', fieldName: 'nm_trade', header: {text: '거래처'}, editable: false}],
+    getDataSource: () => d, getDataRow: (i) => i, getItemCount: () => rows.length,
+    onCellEdited: (gg, i, dr, f) => { window.jedits = (window.jedits || []).concat([[dr, f, rows[dr][f]]]); }};
+  window.Grids = {getActiveGrid: () => g}; window.jrows = rows; }"""
+
+
+def test_console_journal_grid_is_not_tried(page):
+    """분개 표(아래 표)는 차변 · 대변 · 신용카드 줄이 같은 계정 코드 칸(cd_acctit)이라 대변 줄까지 바뀔 수 있다 — 구분 값을 확인하기 전까지 시험하지 않는다."""
+    logs = _console(page, card())
+    page.evaluate(JOURNAL)
+    page.evaluate("kafaTry('event', {col: 'Code', to: '82600'})")                     # Code 가 둘 이상 — 고르지 않음
+    for col in ("cd_acctit", "cd_trade", "mn_bungae1"):
+        page.evaluate(f"kafaTry('event', {{col: '{col}', row: 1, to: '82600'}})")
+    text = "\n".join(logs)
+    assert page.evaluate("[jrows[0].cd_acctit, jrows[2].cd_acctit, jrows[0].cd_trade]") == ["83000", "25300", "0000012345"]
+    assert "이름의 칸이 둘 이상" in text and text.count("아래 분개 표에서는 시험하지 않습니다") == 3
+    for v in ("가상상사", "나카드", "12345", "99999"):
+        assert v not in text
+
+
+def test_console_write_tries_need_practice_mode(page):
+    """쓰기 시험은 연습용 회사에서만 — kafaPractice() 를 치기 전에는 kafaTry 가 아무것도 바꾸지 않는다(새로 고치면 꺼짐)."""
+    logs = _console(page, card())
+    page.evaluate("window.__kafaPractice = false")
+    page.evaluate("kafaTry('event')")
+    assert page.evaluate("vals[0].VT") == "57" and "연습용 · 시험용 회사에서만" in "\n".join(logs)
+
+
+def test_console_list_grid_debit_name_and_case_aliases(page):
+    """신용카드 목록 표(2026-12-19 실화면): 같은 칸이 소문자 · 대문자 두 이름(ty_mth2 / TY_MTH2) — 함께 바뀐 칸으로 세지 않는다.
+    차변계정은 이름 칸(nm_acctit_cha)을 고치고(계정 이름은 찍음), 대변계정(nm_acctit_dae)은 막는다."""
+    logs = _console(page, card())
+    page.evaluate("""() => { const cols = gv.getColumns();
+      gv.getColumns = () => cols.concat([{name: 'c', fieldName: 'nm_acctit_cha', header: {text: '차변계정'}},
+                                        {name: 'd', fieldName: 'nm_acctit_dae', header: {text: '대변계정'}}]);
+      vals[0].nm_acctit_cha = '소모품비'; vals[0].nm_acctit_dae = '미지급금';
+      const fs = dp.getFields(); dp.getFields = () => fs.concat([{fieldName: 'vt'}, {fieldName: 'NM_ACCTIT_CHA'}]);
+      const gv0 = dp.getValue; dp.getValue = (i, f) => (f in vals[i] ? vals[i][f] : vals[i][String(f).toUpperCase()] !== undefined
+        ? vals[i][String(f).toUpperCase()] : vals[i][String(f).toLowerCase()]); }""")
+    page.evaluate("kafaTry('event')")
+    assert page.evaluate("vals[0].VT") == "3" and "다른 칸: 그대로" in "\n".join(logs)        # 같은 칸의 다른 이름은 '함께 바뀐 칸'이 아님
+    page.evaluate("kafaUndo()")
+    page.evaluate("kafaTry('event', {col: '대변계정', to: '보통예금'})")
+    assert page.evaluate("vals[0].nm_acctit_dae") == "미지급금" and "칸은 시험하지 않습니다" in "\n".join(logs)
+    page.evaluate("kafaTry('event', {col: '차변계정', to: '복리후생비'})")
+    assert page.evaluate("vals[0].nm_acctit_cha") == "복리후생비"
+    page.evaluate("kafaUndo()")
+    text = "\n".join(logs)
+    assert page.evaluate("vals[0].nm_acctit_cha") == "소모품비"
+    assert "'차변계정' 바꾸기 전: 소모품비 → 바꿔 볼 값: 복리후생비" in text and text.count("✓ 화면은 원래 값으로") == 2
+    _no_values(text)
+
+
+def test_console_unique_counts_without_values(page):
+    logs = _console(page, card())
+    page.evaluate("""() => { vals[0].SQ = '0001'; vals[1].SQ = '0002';
+      const fs = dp.getFields(); dp.getFields = () => fs.concat([{fieldName: 'SQ'}]); }""")
+    page.evaluate("kafaUnique('sq', 'VN', 'AMT', '없는칸')")
+    page.evaluate("vals[1].SQ = '0001'")
+    page.evaluate("kafaUnique('SQ')")
+    text = "\n".join(logs)
+    assert "SQ: 거래 줄 2 · 다른 값 2 · 빈칸 0 · 겹친 줄 0 → 줄마다 다름" in text and "SQ: 거래 줄 2 · 다른 값 1 · 빈칸 0 · 겹친 줄 2" in text
+    assert "없는칸: 그런 칸이 없습니다" in text
+    _no_values(text)
+    assert "0001" not in text
+
+
+def test_console_warns_when_no_save_request_follows(page):
+    """2026-12-19 실화면: 바꾸기는 PUT 이 나갔는데 되돌리기는 PUT 없이 화면만 돌아갔다(위하고가 처음 값과 같으면 저장하지 않는 것으로 보임).
+    바꾸기 · 되돌리기 뒤 3초 동안 저장 요청이 있었는지 알리고, 없으면 크게 경고한다(화면 값만 보고 '됐다'고 하지 않음)."""
+    logs = _console(page, card())
+    page.route("http://kafa.test/**", lambda r: r.fulfill(status=200, body="{}", headers={"Access-Control-Allow-Origin": "*"}))
+    page.evaluate("""() => { const first = vals[0].VT;
+      gv.onCellEdited = (g, i, dr, f) => { if (vals[dr][f] !== first) fetch('http://kafa.test/smarta/saac0105/6/4802/', {method: 'PUT'}); }; }""")
+    page.evaluate("kafaTry('event', {hooks: ['onCellEdited']})")
+    page.wait_for_timeout(3300)
+    page.evaluate("kafaUndo()")
+    page.wait_for_timeout(3300)
+    text = "\n".join(logs)
+    assert "바꾸기: 저장 요청 1개 나감(PUT /smarta/saac0105/6/4802/)" in text
+    assert "⚠ 되돌리기: 3초 동안 저장 요청이 아직 없습니다" in text and "✓ 화면은 원래 값으로" in text
+
+
+def test_console_watch_sees_beacon_and_websocket_sends(page):
+    """되돌리기 뒤 PUT 이 안 보였는데 서버는 원래 값이었다(2026-12-19) — 지켜보지 못한 길(sendBeacon · 웹소켓)도 본다(경로만)."""
+    logs = _console(page, card())
+    page.route("http://kafa.test/**", lambda r: r.fulfill(status=200, body=""))
+    page.evaluate("kafaWatch()")
+    page.evaluate("""() => { navigator.sendBeacon('http://kafa.test/smarta/save/1234567?co=가상상사', 'x');
+      const ws = Object.create(WebSocket.prototype); Object.defineProperty(ws, 'url', {value: 'wss://kafa.test/socket/9876543'});
+      try { ws.send('가상상사'); } catch (e) {} }""")
+    text = "\n".join(logs)
+    assert "요청 BEACON /smarta/save/#" in text and "요청 WS-SEND /socket/#" in text
+    _no_values(text)
+
+
+LIST = """<body><p class="ellipsis">가상상사 123-45-67890</p><div id="g"></div><script>
+  const rows = [{da_sbook: '20261103', nm_trade: '가상상사', mn_total: 55000, ty_mth2: '57', nm_acctit_cha: '소모품비', sq_sbook: '0001', bisocial_no: '1234567890'},
+                {da_sbook: '20261104', nm_trade: '나상사', mn_total: -5500, ty_mth2: '3', nm_acctit_cha: '', sq_sbook: '0002', bisocial_no: '2222222222'},
+                {da_sbook: '20261201', nm_trade: '다상사', mn_total: 1100, ty_mth2: '57', nm_acctit_cha: null, sq_sbook: '0003', bisocial_no: ''}];
+  const dp = {getRowCount: () => rows.length, getValue: (r, f) => rows[r][String(f).toLowerCase()],
+              getFields: () => Object.keys(rows[0]).map((f) => ({fieldName: f.toUpperCase()})), setValue() { window.wrote = 1; }};
+  const g = {getColumns: () => [{fieldName: 'da_sbook', header: {text: '일자'}}, {fieldName: 'nm_trade', header: {text: '거래처'}},
+             {fieldName: 'mn_total', header: {text: '합계'}}, {fieldName: 'ty_mth2', header: {text: '유형'}}],
+             getDataSource: () => dp, getItemCount: () => rows.length, getDataRow: (i) => i, setValue() { window.wrote = 1; }};
+  window.Grids = {getActiveGrid: () => g};
+</script></body>"""
+
+
+def _read_script(tmp_path, origins=False):
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    Paths(tmp_path / "kafa").ensure()
+    s = a.wehago_read_script(Ctx(base=tmp_path / "kafa"), "고객A", "2026-11")["script"]
+    assert "고객A" not in s and "smarta.wehago.com" in s                    # 수임처 이름은 넣지 않는다 · 출처는 설정에서
+    return s if origins else s.replace('"origins": ["https://smarta.wehago.com"]', '"origins": []')
+
+
+def test_read_script_saves_the_list_grid_to_a_file_and_prints_counts_only(page, tmp_path):
+    load(page, LIST)
+    logs = []
+    page.on("console", lambda m: logs.append(m.text))
+    page.evaluate("() => { window.saved = null; window.__kafaSave = (name, text) => { window.saved = {name, text}; }; }")
+    page.evaluate(_read_script(tmp_path))
+    got = page.evaluate("window.saved")
+    d = json.loads(got["text"])
+    assert got["name"].startswith("kafa_위하고표_") and d["kind"] == "kafa-wehago-grid" and d["period"] == "2026-11"
+    assert d["count"] == 3 and d["company_bizno"] == "1234567890" and page.evaluate("window.wrote") is None   # 위하고에 쓰지 않음
+    assert d["rows"][0] == {"seq": "0001", "date": "20261103", "vendor": "가상상사", "bizno": "1234567890", "total": 55000,
+                            "type": "57", "debit_name": "소모품비"}
+    text = "\n".join(logs)
+    assert "위하고 표 3줄(그중 2026-11 2줄)" in text
+    for v in ("가상상사", "55000", "1234567890", "소모품비"):
+        assert v not in text
+
+
+def test_read_script_refuses_other_pages_and_the_journal_grid(page, tmp_path):
+    load(page, LIST)
+    logs = []
+    page.on("console", lambda m: logs.append(m.text))
+    page.evaluate("() => { window.saved = null; window.__kafaSave = (n, t) => { window.saved = 1; }; }")
+    page.evaluate(_read_script(tmp_path, origins=True))                       # about:blank — 위하고 화면이 아님
+    page.evaluate("() => { const g = Grids.getActiveGrid(); g.getColumns = () => [{fieldName: 'cd_acctit', header: {text: 'Code'}}];"
+                  " g.getDataSource().getFields = () => [{fieldName: 'CD_ACCTIT'}]; }")
+    page.evaluate(_read_script(tmp_path))                                     # 아래 분개 표 — 목록 표가 아님
+    text = "\n".join(logs)
+    assert page.evaluate("window.saved") is None
+    assert "위하고 신용카드 화면이 아닙니다" in text and "신용카드 목록 표가 아닙니다(없는 칸: date · vendor · total · type)" in text
+
+
+def test_console_warns_on_late_delete_after_a_try(page):
+    """2026-12-19 실화면: 시험 10초쯤 뒤 위하고가 분개 줄을 DELETE 했다 — 시험이 열려 있으면 늦게 온 저장 · 삭제도 크게 알린다.
+    저장 요청은 위하고 화면 저장 경로(/smarta/)의 PUT · POST · DELETE 만 센다(웹소켓 · 기록 요청은 참고)."""
+    logs = _console(page, card())
+    page.route("http://kafa.test/**", lambda r: r.fulfill(status=200, body="{}", headers={"Access-Control-Allow-Origin": "*"}))
+    page.evaluate("kafaWatch()")
+    page.evaluate("kafaTry('event')")
+    page.evaluate("fetch('http://kafa.test/log/click', {method: 'POST'})")                     # 기록 요청 — 저장 아님
+    page.wait_for_timeout(3300)
+    page.evaluate("fetch('http://kafa.test/smarta/saac0105/6/4802/1/', {method: 'DELETE'})")   # 늦게 온 삭제
+    page.wait_for_timeout(300)
+    text = "\n".join(logs)
+    assert "⚠ 바꾸기: 3초 동안 저장 요청이 아직 없습니다" in text and "(참고 — 저장으로 세지 않은 요청 1개: POST)" in text
+    assert re.search(r"⚠ 시험 뒤 \d+\.\d초 위하고 삭제 요청 DELETE /smarta/saac0105/6/4802/1/ — 무엇이 지워졌는지", text)

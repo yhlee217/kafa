@@ -56,6 +56,21 @@ def norm_date(d: str) -> str:
     return str(d or "").strip()
 
 
+def _digits(v) -> str:
+    return re.sub(r"\D", "", str(v or ""))
+
+
+def _amt(v) -> str:
+    """금액 모양 맞추기 — '4,091' · '4091.0' · 4091 을 같게(엑셀 · 위하고 표 읽기)."""
+    s = str(v if v is not None else "").replace(",", "").strip()
+    if not s:
+        return ""
+    try:
+        return str(int(round(float(s))))
+    except ValueError:
+        return s
+
+
 def key(line: Line) -> tuple:
     return (norm_date(line.date), vendor_core(line.vendor), int(line.total))
 
@@ -114,7 +129,7 @@ def compare(before: list[Line], after: list[Line], *, norm_acct=None, norm_type=
             continue
         free_b, free_a = list(bs), list(as_)
         # D2 — 보조 열쇠로 1:1(그 값을 가진 줄이 양쪽에 딱 하나씩일 때만)
-        for tb in (lambda x: x.bizno, lambda x: x.item, lambda x: (x.supply, x.tax)):
+        for tb in (lambda x: _digits(x.bizno), lambda x: x.item, lambda x: (_amt(x.supply), _amt(x.tax))):   # 모양만 다른 같은 값(하이픈 · 4091.0)은 같게
             vals = {tb(x) for x in free_a} & {tb(x) for x in free_b}
             for v in vals:
                 if not v or v == ("", ""):
@@ -155,7 +170,8 @@ def compare(before: list[Line], after: list[Line], *, norm_acct=None, norm_type=
         b = by_b.get(pair.get(a.idx, -1))
         if b is None:
             row["state"] = "only_after"
-            row["note"] = "위하고 중복전표" if "중복" in a.status else "kafa 처리 뒤 들어온 줄"
+            row["note"] = ("위하고 중복전표" if "중복" in a.status
+                           else "kafa 처리 뒤 들어온 줄(위하고 중복전표일 수 있음)" if a.status.startswith("#") else "kafa 처리 뒤 들어온 줄")
         else:
             row["before"] = b.idx
             row["kafa"] = None if b.kafa_acct is None else [b.kafa_acct, b.kafa_type or ""]
