@@ -419,3 +419,23 @@ def test_client_found_by_the_tab_title_name_and_file_named_by_the_mapped_bizno(t
     assert '"file_tag"' not in a.wehago_read_script(ctx, "고객B", "", "intake")["script"]   # 번호가 없으면 그대로
     up = a._upload_grid_read(ctx, "고객B", _grid(company_bizno="", company_name="고객B").encode("utf-8"))
     assert up["checked"] and up["why"] == ""
+
+
+def test_name_matching_is_careful(tmp_path, monkeypatch):
+    """(검토) 법인 표시가 다르면 다른 회사 · 정확한 표기가 먼저 · 등록 번호가 화면 번호와 다르면 이름이 같아도 아님 · 같은 이름 둘은 골라 넣기 ·
+    고른 수임처가 있고 화면 번호가 아무와도 안 맞아도 멈추지 않는다(NameError 였던 것)."""
+    ctx = _ctx(tmp_path, monkeypatch)
+    rows = [{"name": "(주)한빛", "bizno": ""}, {"name": "한빛", "bizno": ""}, {"name": "(유)누리", "bizno": ""}, {"name": "가람", "bizno": "111-11-11111"}]
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: rows)
+    assert a.grid_owners(ctx, {"company_name": "(주)한빛"}) == (["(주)한빛"], "name")       # 정확한 표기가 먼저
+    assert a.grid_owners(ctx, {"company_name": "한빛 주식회사"}) == (["(주)한빛"], "name")
+    assert a.grid_owners(ctx, {"company_name": "한빛"}) == (["한빛"], "name")
+    assert a.grid_owners(ctx, {"company_name": "(주)누리"}) == ([], "")                    # (주) 와 (유) — 다른 회사
+    assert a.grid_owners(ctx, {"company_name": "누리"}) == (["(유)누리"], "name")            # 한쪽만 법인 표시 — 같게
+    assert a.grid_owners(ctx, {"company_name": "가람", "company_bizno": "2222222227"}) == ([], "")   # 등록 번호가 다름
+    assert a.grid_owners(ctx, {"company_name": "가람", "company_bizno": ""}) == (["가람"], "name")
+    r = gi.take_push(ctx, _grid(company_bizno="5555555555", company_name="", purpose="intake", via="ext"), client="한빛")
+    assert r["ok"] and any("다르지만" in e["text"] or "확인하지 못했지만" in e["text"] for e in r["events"])   # 멈추지 않는다
+    rows.append({"name": "한빛 ", "bizno": ""})                                            # 같은 이름 둘(띄어쓰기만 다름)
+    r = gi.take_push(ctx, _grid(company_bizno="", company_name="한빛", purpose="button"))
+    assert not r["ok"] and "둘 이상" in r["events"][-1]["text"] and r["events"][-1]["pending"]

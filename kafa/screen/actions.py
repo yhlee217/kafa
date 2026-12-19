@@ -4615,29 +4615,45 @@ def open_extensions_page(ctx) -> dict:
     return {"ok": True}
 
 
+_CORP = ("주식회사", "(주)", "（주）", "㈜")
+_LTD = ("유한회사", "(유)", "（유）")
+_OTHER = ("(합)", "(사)", "(재)")
+
+
 def _name_key(name) -> str:
-    """수임처 이름 맞추기 — (주) · 주식회사 · ㈜ · (유) · 유한회사 · 띄어쓰기 · 문장부호를 뺀 것(완전히 같을 때만 같은 회사)."""
+    """수임처 이름 맞추기 — 법인 표시((주) · 주식회사 · ㈜ · (유) · 유한회사 …) · 띄어쓰기 · 문장부호를 뺀 것."""
     t = str(name or "")
-    for w in ("주식회사", "유한회사", "(주)", "（주）", "㈜", "(유)", "（유）", "(합)", "(사)", "(재)"):
+    for w in _CORP + _LTD + _OTHER:
         t = t.replace(w, "")
     return re.sub(r"[\s\W_]+", "", t).lower()
 
 
+def _legal_form(name) -> str:
+    t = str(name or "")
+    return "corp" if any(w in t for w in _CORP) else "ltd" if any(w in t for w in _LTD) else ""
+
+
 def grid_owners(ctx, d: dict, rows: list | None = None) -> tuple[list, str]:
     """표 읽기 파일이 말하는 회사 → (그 회사로 보이는 등록 수임처들, 무엇으로 — 'bizno' · 'name' · '').
-    화면 사업자번호가 맞으면 그것, 없으면 탭 제목의 회사 이름(2026-12-19 실화면: 화면에 번호는 안 보이고 제목에 이름)."""
+    화면 사업자번호가 맞으면 그것, 없으면 탭 제목의 회사 이름(2026-12-19 실화면: 화면에 번호는 안 보이고 제목에 이름).
+    이름은 법인 표시까지 같은 것이 먼저, 없으면 한쪽에만 법인 표시가 있는 것((주)A 와 A) — 법인 표시가 서로 다르면((주)A 와 (유)A) 다른 회사.
+    등록 사업자번호가 화면 번호와 다른 수임처는 이름이 같아도 빼고(검토), 화면 번호가 없거나 아무 수임처와도 안 맞을 때만 이름을 본다."""
     rows = rows if rows is not None else clients_overview(ctx)
     theirs = re.sub(r"\D", "", str(d.get("company_bizno") or ""))
     if theirs:
         hits = [_client_dir_name(c["name"]) for c in rows if re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
         if hits:
             return hits, "bizno"
-    key = _name_key(d.get("company_name"))
-    if len(key) >= 2:
-        hits = [_client_dir_name(c["name"]) for c in rows if _name_key(c["name"]) == key]
-        if hits:
-            return hits, "name"
-    return [], ""
+    title = str(d.get("company_name") or "")
+    key, form = _name_key(title), _legal_form(title)
+    if len(key) < 2:
+        return [], ""
+    same = [c for c in rows if _name_key(c["name"]) == key
+            and not (theirs and re.sub(r"\D", "", str(c.get("bizno") or "")) not in ("", theirs))]
+    exact = [c for c in same if _legal_form(c["name"]) == form]
+    loose = [c for c in same if not form or not _legal_form(c["name"])]
+    pick = exact or loose
+    return ([_client_dir_name(c["name"]) for c in pick], "name") if pick else ([], "")
 
 
 def _read_grid_json(raw: bytes) -> dict:
