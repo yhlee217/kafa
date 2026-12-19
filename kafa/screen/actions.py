@@ -1431,22 +1431,17 @@ def _save_grid_read(ctx, folder: str, raw: bytes, d: dict) -> dict:
 
 
 def _upload_grid_read(ctx, client: str, raw: bytes) -> dict:
-    """자료 넣기에 위하고 표 읽기 파일 — 처리할 자료가 아니라 그 수임처의 결제 카드(카드사_Code)로 둔다. 열린 회사 사업자번호가 그 수임처와
-    다르면 넣지 않는다(다른 회사 표). 수임처 사업자번호를 모르면 넣되 알린다."""
+    """자료 넣기에 위하고 표 읽기 파일 — 처리할 자료가 아니라 그 수임처의 결제 카드(카드사_Code)로 둔다.
+    사람이 고른 수임처 줄을 믿는다(2026-12-19 사용자: 표 읽기 파일은 사람이 만드는 게 아니니 넣은 곳이 맞다) — 화면에서 읽은 회사 번호가
+    다르게 보여도 넣고 알리기만(화면 번호는 거래처 번호를 잘못 집을 수 있었다)."""
     d = _read_grid_json(raw)
     folder = _client_dir_name(client)
     mine = re.sub(r"\D", "", next((c.get("bizno", "") for c in clients_overview(ctx) if c["name"] == folder), "") or "")
     theirs = re.sub(r"\D", "", str(d.get("company_bizno") or ""))
-    if mine and theirs and mine != theirs:
-        raise ActionError(f"이 위하고 표는 '{folder}' 의 것이 아닙니다(열린 회사 사업자번호가 다름) — 위하고에서 그 수임처를 연 뒤 다시 읽어 주세요.")
-    if theirs and not mine:                                  # 이 수임처 번호는 몰라도 다른 수임처 번호면 그 수임처 표다
-        other = [c["name"] for c in clients_overview(ctx) if c["name"] != folder and re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
-        if other:
-            raise ActionError(f"이 위하고 표는 '{other[0]}' 의 것입니다(열린 회사 사업자번호) — 그 수임처 줄에 넣어 주세요.")
     out = _save_grid_read(ctx, folder, raw, d)
     out["grid"] = True
-    out["checked"] = bool(mine and theirs)
-    out["why"] = "" if out["checked"] else ("no_client_bizno" if not mine else "no_screen_bizno")
+    out["checked"] = bool(mine and theirs and mine == theirs)
+    out["why"] = "" if out["checked"] else ("no_client_bizno" if not mine else "no_screen_bizno" if not theirs else "differs")
     return out
 
 
@@ -4442,8 +4437,6 @@ def wehago_read_cfg(ctx, period: str = "", purpose: str = "compare", via: str = 
                            + json.dumps([fields, origins], sort_keys=True)).encode("utf-8")).hexdigest()[:10]   # 주석만 바뀐 판은 같은 판
     conf = {"mode": "run", "fields": fields, "origins": origins, "period": period, "engine": engine, "via": via,
             "purpose": purpose if purpose in READ_PURPOSES else "compare"}   # 어디에 넣을지(즐겨찾기 단추는 button — kafa 의 읽기 요청을 따른다)
-    if client:                                                             # 도우미 — kafa 에서 고른 수임처가 아닌 회사가 열려 있으면 엔진이 멈춘다
-        conf["expect_bizno"] = re.sub(r"\D", "", next((c.get("bizno", "") for c in clients_overview(ctx) if c["name"] == _client_dir_name(client)), "") or "")
     if via != "button":                                                    # 단추는 여러 번 누른다 — 이름은 누를 때마다(엔진이 시각으로)
         conf["run"] = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
     try:
@@ -4471,7 +4464,43 @@ def wehago_read_script(ctx, client: str = "", period: str = "", purpose: str = "
     """S1 — 위하고 신용카드 표 읽기 스크립트(읽기만, 콘솔). 칸 이름 · 출처는 config/fetch/wehago_fix.yaml(실화면에서 확인한 것)에서 넣는다.
     거래처 · 수임처 이름은 넣지 않는다(달 · 일회 번호만)."""
     conf = wehago_read_cfg(ctx, period, purpose, "console")
+    remember_run(ctx, conf["run"], client, conf["purpose"], conf["period"])
     return {"script": _read_engine_with(conf), "run": conf["run"]}
+
+
+RUN_TTL = 24 * 3600                     # kafa 가 수임처를 알고 만든 읽기(일회 번호) — 그 파일은 그 수임처로(하루)
+
+
+def _runs_file(ctx) -> Path:
+    return _paths(ctx).internal / "grid_runs.json"           # 이 PC 의 _내부 에만(수임처 이름) — kafa 를 다시 켜도 이어서
+
+
+def remember_run(ctx, run: str, client: str, purpose: str, period: str) -> None:
+    """콘솔 스크립트 · 도우미 읽기의 일회 번호 → 수임처. 스크립트(클립보드)에는 이름을 넣지 않고 kafa 만 기억한다."""
+    if not run or not client:
+        return
+    f = _runs_file(ctx)
+    try:
+        runs = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    except (OSError, ValueError):
+        runs = {}
+    now = time.time()
+    runs = {k: v for k, v in runs.items() if isinstance(v, dict) and now - float(v.get("at") or 0) <= RUN_TTL}
+    runs[run] = {"client": _client_dir_name(client), "purpose": purpose, "period": period, "at": now}
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(runs, ensure_ascii=False), encoding="utf-8")
+
+
+def run_owner(ctx, run: str) -> dict | None:
+    if not run:
+        return None
+    try:
+        v = json.loads(_runs_file(ctx).read_text(encoding="utf-8")).get(run)
+    except (OSError, ValueError, AttributeError):
+        return None
+    if isinstance(v, dict) and time.time() - float(v.get("at") or 0) <= RUN_TTL and v.get("client"):
+        return v
+    return None
 
 
 def wehago_bookmarklet(ctx) -> dict:
@@ -4537,6 +4566,27 @@ def grid_intent_for(ctx, folder: str) -> dict | None:
     now = time.time()
     its = [it for it in ((ctx.grid_intent or {}).get(folder), (ctx.grid_intent or {}).get("")) if it and now - float(it.get("at") or 0) <= INTENT_TTL]
     return max(its, key=lambda it: int(it.get("seq") or 0)) if its else None
+
+
+INTENT_GUESS = 30 * 60                   # 회사 번호를 못 읽은 단추 파일 — 이만큼 안에 kafa 에서 '위하고 표 읽기'를 누른 수임처로
+
+
+def recent_intent_client(ctx, read_at: str = "") -> str:
+    """가장 최근에(30분 안) 수임처를 골라 누른 '위하고 표 읽기'의 수임처 — 수임처 없이(자료 넣기) 누른 것이 더 최근이면 ''(모름).
+    read_at(파일을 읽은 때, UTC ISO)이 누른 때보다 앞이면 ''(누르기 전에 읽은 표 — 다른 회사 것일 수 있다)."""
+    now = time.time()
+    its = [(k, v) for k, v in (ctx.grid_intent or {}).items() if now - float(v.get("at") or 0) <= INTENT_GUESS]
+    if not its:
+        return ""
+    k, v = max(its, key=lambda kv: int(kv[1].get("seq") or 0))
+    if not k:
+        return ""
+    try:
+        read = datetime.fromisoformat(str(read_at).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return ""
+    at = float(v.get("at") or 0)
+    return k if at - 5 <= read <= at + INTENT_GUESS else ""                  # 시계 차이 몇 초는 봐준다
 
 
 def helper_info(ctx) -> dict:
@@ -4868,9 +4918,7 @@ def _compare_after_grid(ctx, folder: str, period: str, name: str, raw: bytes) ->
         raise ActionError("달을 골라 주세요.")
     mine = re.sub(r"\D", "", next((c.get("bizno", "") for c in clients_overview(ctx) if c["name"] == folder), "") or "")
     theirs = re.sub(r"\D", "", str(d.get("company_bizno") or ""))
-    if mine and theirs and mine != theirs:
-        raise ActionError(f"위하고에서 열려 있던 회사가 '{folder}' 가 아닙니다(사업자번호가 다름) — 위하고에서 그 수임처를 연 뒤 다시 읽어 주세요.")
-    n = len(_grid_lines(d["rows"], period, _type_labels(ctx.config_dir)))
+    n = len(_grid_lines(d["rows"], period, _type_labels(ctx.config_dir)))     # 고른 수임처를 믿는다 — 화면 번호가 달라도 넣고 알림(아래)
     if d.get("unsaved"):
         raise ActionError(f"위하고 화면에 저장되지 않은 변경이 {d['unsaved']}줄 있을 때 읽은 파일입니다 — 위하고에서 F5 로 새로 고친 뒤 다시 읽어 주세요.")
     if not n:
@@ -4883,6 +4931,8 @@ def _compare_after_grid(ctx, folder: str, period: str, name: str, raw: bytes) ->
     _after_path(ctx, folder, period).unlink(missing_ok=True)              # 한 달에 하나 — 나중에 넣은 것
     log_event(_paths(ctx).internal, folder, period, "다시 받음", how="위하고 표 읽기" + ("" if theirs else "(회사 확인 못 함)"), rows=n, file=name)
     out = compare_state(ctx, folder, period)
-    if not (mine and theirs):
+    if mine and theirs and mine != theirs:
+        out["warn"] = f"위하고 화면에서 읽은 회사 사업자번호가 '{folder}' 와 다릅니다 — 이 수임처로 넣었습니다. 위하고에서 이 수임처를 연 상태였는지 확인하세요."
+    elif not (mine and theirs):
         out["warn"] = "열린 회사를 사업자번호로 확인하지 못했습니다 — 위하고에서 이 수임처를 연 상태였는지 확인하세요."
     return out

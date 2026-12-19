@@ -36,6 +36,11 @@ def _grid(**kw):
     return json.dumps(body, ensure_ascii=False)
 
 
+def _now_iso():
+    import datetime as _dt
+    return _dt.datetime.now(_dt.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
 # ── 엔진 · 확장 모양 ──
 
 def test_extension_carries_the_same_engine_and_no_remote_code():
@@ -55,7 +60,7 @@ def test_extension_carries_the_same_engine_and_no_remote_code():
 def test_read_cfg_is_data_only_and_engine_changes_with_fields(tmp_path, monkeypatch):
     ctx = _ctx(tmp_path, monkeypatch)
     c = a.wehago_read_cfg(ctx, "2026-11", "compare", "ext", "고객A")
-    assert c["mode"] == "run" and c["expect_bizno"] == "9876543210" and c["purpose"] == "compare" and c["run"]
+    assert c["mode"] == "run" and "expect_bizno" not in c and c["purpose"] == "compare" and c["run"]   # 엔진은 거절하지 않는다 — kafa 가 알림
     assert set(c["fields"]) >= {"date", "vendor", "total", "type"} and "고객A" not in json.dumps(c, ensure_ascii=False)
     b = a.wehago_read_cfg(ctx, "", "button", "button")
     assert "run" not in b and b["engine"] == c["engine"]                          # 단추는 누를 때마다 이름 — 판은 같은 엔진 · 같은 칸이면 같다
@@ -98,7 +103,7 @@ def test_bookmarklet_reads_into_a_file_and_leaves_the_page_alone(tmp_path, monke
         got = pg.evaluate("window.saved")
         d = json.loads(got["text"])
         assert d["purpose"] == "button" and d["via"] == "button" and d["engine"] == bm["engine"] and d["count"] == 3
-        assert re.fullmatch(r"kafa_위하고표_\d{14}\.json", got["name"])
+        assert re.fullmatch(r"kafa_위하고표_20261103-20261201_\d{14}\.json", got["name"])   # 대상 일자 범위 + 번호(이름 · 사업자번호 없음)
         assert "3줄을 읽었습니다" in pg.inner_text("body")                           # 콘솔이 없으니 화면에 잠깐
         pg.evaluate("() => { window.Grids = {getActiveGrid: () => null}; window.saved = null; }")
         pg.evaluate(f"() => eval({json.dumps(code)})")
@@ -159,11 +164,10 @@ def test_old_button_is_told_once_but_still_taken(tmp_path, monkeypatch):
 
 def test_push_checks_the_chosen_client_and_waits_for_the_lock(tmp_path, monkeypatch):
     ctx = _ctx(tmp_path, monkeypatch)
-    r = gi.take_push(ctx, _grid(purpose="intake", via="ext"), client="고객B")       # 위하고에 열린 회사가 kafa 에서 고른 수임처가 아님
-    assert not r["ok"] and "고객B" in r["events"][-1]["text"]
-    assert not list((ctx.base / "_내부" / "대조").glob("고객*/위하고표_*.json"))
+    r = gi.take_push(ctx, _grid(purpose="intake", via="ext"), client="고객B")       # 화면 번호는 고객A — 그래도 kafa 에서 고른 고객B 로, 알림과 함께
+    assert r["ok"] and any("다르지만" in e["text"] and e["kind"] == "warn" for e in r["events"]) and list((ctx.base / "_내부" / "대조" / "고객B").glob("위하고표_*.json"))
     r = gi.take_push(ctx, _grid(purpose="intake", via="ext", company_bizno=""), client="고객A")   # 화면 번호를 못 읽음 — 고른 수임처로, 알림과 함께
-    assert r["ok"] and any("확인하지 못했습니다" in e["text"] for e in r["events"])
+    assert r["ok"] and any("확인하지 못했지만" in e["text"] for e in r["events"])
     assert list((ctx.base / "_내부" / "대조" / "고객A").glob("위하고표_*.json"))
     r = gi.take_push(ctx, _grid(purpose="intake", via="ext", company_bizno="9999999999"))           # 도구 막대(수임처 모름) · 모르는 회사
     assert not r["ok"] and "'위하고 표 읽기'를 눌러" in r["events"][-1]["text"] and "끌어다" not in r["events"][-1]["text"]
@@ -273,8 +277,8 @@ def test_helper_waits_for_a_click_on_the_list_and_then_pushes(helper):
     w.wait_for_function("() => /kafa: .*고객A/.test(document.body.innerText)", timeout=10000)
 
 
-def test_helper_toolbar_reads_this_tab_and_refuses_another_company(helper):
-    """도구 막대 단추(readTab) — 이 탭을 읽어 kafa 로. kafa 에서 고른 수임처가 아닌 회사가 열려 있으면 읽지 않는다."""
+def test_helper_toolbar_reads_this_tab_and_trusts_the_chosen_client(helper):
+    """도구 막대 단추(readTab) — 이 탭을 읽어 kafa 로. kafa 에서 고른 수임처와 화면 회사가 달라도 고른 수임처로 넣고 알린다(2026-12-19 사용자)."""
     w = helper.wehago()
     k = helper.kafa()
     k.wait_for_timeout(300)
@@ -283,7 +287,8 @@ def test_helper_toolbar_reads_this_tab_and_refuses_another_company(helper):
     assert r["ok"] and any(e["kind"] == "cards" for e in r["events"])
     w.wait_for_function("() => /kafa: .*고객A/.test(document.body.innerText)", timeout=10000)
     k.evaluate("() => readGrid('고객B', '', 'intake', '')")                          # 위하고에는 고객A 가 열려 있다
-    k.wait_for_function("() => /고른 수임처가 아닙니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=15000)
+    k.wait_for_function("() => /확인할 것이 있습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=15000)
+    assert "다르지만(그 번호는 '고객A' 의 것)" in _banner(k)
 
 
 def test_without_helper_the_read_request_is_kept_for_the_button(tmp_path, monkeypatch):
@@ -308,3 +313,45 @@ def test_a_vendor_number_read_as_the_company_is_dropped(tmp_path, monkeypatch):
     assert r["ok"] and not r["checked"] and r["why"] == "no_screen_bizno"
     r = gi.take_push(ctx, raw.decode("utf-8"))
     assert not r["ok"] and "읽지 못해" in r["events"][-1]["text"]
+
+
+def test_console_file_goes_to_the_client_kafa_made_it_for(tmp_path, monkeypatch):
+    """kafa 가 수임처를 알고 만든 콘솔 스크립트의 파일은 화면 번호를 못 읽어도 · 달라도 그 수임처로(일회 번호를 kafa 가 기억 — 스크립트엔 이름 없음).
+    단추 파일처럼 모르는 것은 번호를 못 읽었을 때 30분 안에 '위하고 표 읽기'를 누른 수임처로(2026-12-19 사용자)."""
+    ctx = _ctx(tmp_path, monkeypatch)
+    run = a.wehago_read_script(ctx, "고객B", "", "intake")["run"]
+    assert a.run_owner(ctx, run)["client"] == "고객B" and "고객B" not in a.wehago_read_script(ctx, "고객B", "", "intake")["script"]
+    assert gi.take_push(ctx, _grid(run=run, purpose="intake", via="console", company_bizno=""))["ok"]
+    assert list((ctx.base / "_내부" / "대조" / "고객B").glob("위하고표_*.json"))
+    r = gi.take_push(ctx, _grid(purpose="button", company_bizno=""))                   # 모르는 단추 파일 · 요청 없음
+    assert not r["ok"]
+    a.grid_intent(ctx, "고객B", "", "intake")
+    now = _now_iso()
+    r = gi.take_push(ctx, _grid(purpose="button", company_bizno="", read_at=now))
+    assert r["ok"] and any("방금 kafa 에서" in e["text"] for e in r["events"])
+    a.grid_intent(ctx, "", "", "intake")                                                 # 그 뒤 수임처 없이 눌렀다 — 짐작하지 않는다
+    assert not gi.take_push(ctx, _grid(purpose="button", company_bizno="", read_at=_now_iso()))["ok"]
+
+
+def test_inferred_owner_never_overrides_an_exact_other_client_and_guesses_only_later_reads(tmp_path, monkeypatch):
+    """(검토) 같은 콘솔 스크립트를 다른 회사 화면에서 다시 쓰면 — 화면 번호가 등록된 다른 수임처와 정확히 맞으면 그 수임처로(앞 수임처를 덮지 않음).
+    짐작(방금 누른 수임처)은 누른 뒤에 읽은 파일만 · 등록된 수임처만 · 실패하면 '넣었습니다' 알림을 내지 않는다."""
+    ctx = _ctx(tmp_path, monkeypatch)
+    run = a.wehago_read_script(ctx, "고객A", "", "intake")["run"]
+    r = gi.take_push(ctx, _grid(run=run, purpose="intake", via="console", company_bizno="2222222227"))   # 화면은 고객B
+    assert r["ok"] and list((ctx.base / "_내부" / "대조" / "고객B").glob("위하고표_*.json"))
+    assert not list((ctx.base / "_내부" / "대조").glob("고객A/위하고표_*.json"))
+    a.grid_intent(ctx, "고객A", "", "intake")
+    at = ctx.grid_intent["고객A"]["at"]
+    import datetime as _dt
+    before = _dt.datetime.fromtimestamp(at - 120, _dt.timezone.utc).isoformat().replace("+00:00", "Z")
+    after = _dt.datetime.fromtimestamp(at + 5, _dt.timezone.utc).isoformat().replace("+00:00", "Z")
+    assert not gi.take_push(ctx, _grid(purpose="button", company_bizno="", read_at=before))["ok"]    # 누르기 전에 읽은 표
+    assert gi.take_push(ctx, _grid(purpose="button", company_bizno="", read_at=after))["ok"]
+    ctx.grid_intent = {"없어진수임처": {**ctx.grid_intent["고객A"], "seq": 99}}                      # 이름을 바꿨거나 지운 수임처
+    assert not gi.take_push(ctx, _grid(purpose="button", company_bizno="", read_at=after))["ok"]
+    monkeypatch.setattr(a, "_save_grid_read", lambda *x, **k: (_ for _ in ()).throw(a.ActionError("저장 실패")))
+    before_ids = gi.events(ctx)["events"][-1]["id"]
+    with pytest.raises(a.ActionError):
+        gi.take_push(ctx, _grid(purpose="intake", via="ext", company_bizno=""), client="고객A")
+    assert not [e for e in gi.events(ctx, before_ids)["events"] if "넣었습니다" in e["text"]]            # 실패면 '넣었습니다'가 없다
