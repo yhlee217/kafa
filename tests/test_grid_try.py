@@ -405,3 +405,63 @@ def test_console_csp_and_spots_print_no_values(page):
     text = "\n".join(logs)
     assert "사업자번호 모양이 보이는 자리 1곳: span#biz.co.num" in text and "출처" in text and "표 기능(Grids) object" in text
     _no_values(text)
+
+
+JOURNAL = """() => {   // 위하고 분개 표 모양(2026-12-19 실화면) — 'Code' 칸이 셋, 계정 코드는 cd_acctit(5자리), 줄마다 구분
+  const rows = [{ty_gubn: '3', cd_acctit: '83000', nm_acctit: '소모품비', mn_bungae1: 50, cd_trade: '0000012345', nm_trade: '가상상사'},
+                {ty_gubn: '3', cd_acctit: '13500', nm_acctit: '부가세대급금', mn_bungae1: 5, cd_trade: '0000012345', nm_trade: '가상상사'},
+                {ty_gubn: '4', cd_acctit: '25300', nm_acctit: '미지급금', mn_bungae2: 55, cd_trade: '0000099999', nm_trade: '나카드'}];
+  const d = {getRowCount: () => rows.length, getValue: (r, f) => rows[r][f], getRowState: () => 'none',
+             getFields: () => Object.keys(rows[0]).map((f) => ({fieldName: f})), setValue(r, f, v) { rows[r][f] = v == null ? null : String(v); }};
+  const g = {getColumns: () => [{name: 'g', fieldName: 'ty_gubn', header: {text: '구분'}}, {name: 'a', fieldName: 'cd_acctit', header: {text: 'Code'}},
+      {name: 'n', fieldName: 'nm_acctit', header: {text: '계정과목'}, editable: false}, {name: 'm', fieldName: 'mn_bungae1', header: {text: '차변'}},
+      {name: 't', fieldName: 'cd_trade', header: {text: 'Code'}}, {name: 'v', fieldName: 'nm_trade', header: {text: '거래처'}, editable: false}],
+    getDataSource: () => d, getDataRow: (i) => i, getItemCount: () => rows.length,
+    onCellEdited: (gg, i, dr, f) => { window.jedits = (window.jedits || []).concat([[dr, f, rows[dr][f]]]); }};
+  window.Grids = {getActiveGrid: () => g}; window.jrows = rows; }"""
+
+
+def test_console_journal_grid_account_code_by_field_and_row(page):
+    """분개 표(아래 표): 계정 코드 칸은 머리글이 'Code' 라 field(cd_acctit)로 고르고, row 로 줄을 고른다. 거래처 코드 · 금액은 막는다."""
+    logs = _console(page, card())
+    page.evaluate(JOURNAL)
+    page.evaluate("kafaTry('event', {col: 'Code', to: '82600'})")                     # Code 가 둘 이상 — 고르지 않음
+    for col in ("cd_trade", "mn_bungae1"):
+        page.evaluate(f"kafaTry('event', {{col: '{col}', row: 1, to: '1'}})")
+    assert page.evaluate("[jrows[0].cd_trade, jrows[0].mn_bungae1]") == ["0000012345", 50]
+    page.evaluate("kafaTry('event', {col: 'cd_acctit', row: 9, to: '82600'})")       # 없는 줄
+    page.evaluate("kafaTry('event', {col: 'cd_acctit', row: 1, to: '82600'})")
+    assert page.evaluate("jrows[0].cd_acctit") == "82600" and page.evaluate("jrows[1].cd_acctit") == "13500"
+    page.evaluate("kafaAfter()")
+    page.evaluate("kafaUndo()")
+    text = "\n".join(logs)
+    assert page.evaluate("jrows[0].cd_acctit") == "83000" and page.evaluate("window.jedits") == [[0, "cd_acctit", "82600"], [0, "cd_acctit", "83000"]]
+    assert "이름의 칸이 둘 이상" in text and "칸은 시험하지 않습니다" in text and "9번째 줄이 없습니다" in text
+    assert "1번째 줄 · 구분 3" in text and "'Code' 바꾸기 전: 83000 → 바꿔 볼 값: 82600" in text and "✓ 원래 값으로" in text
+    for v in ("가상상사", "나카드", "12345", "99999"):
+        assert v not in text
+
+
+def test_console_list_grid_debit_name_and_case_aliases(page):
+    """신용카드 목록 표(2026-12-19 실화면): 같은 칸이 소문자 · 대문자 두 이름(ty_mth2 / TY_MTH2) — 함께 바뀐 칸으로 세지 않는다.
+    차변계정은 이름 칸(nm_acctit_cha)을 고치고(계정 이름은 찍음), 대변계정(nm_acctit_dae)은 막는다."""
+    logs = _console(page, card())
+    page.evaluate("""() => { const cols = gv.getColumns();
+      gv.getColumns = () => cols.concat([{name: 'c', fieldName: 'nm_acctit_cha', header: {text: '차변계정'}},
+                                        {name: 'd', fieldName: 'nm_acctit_dae', header: {text: '대변계정'}}]);
+      vals[0].nm_acctit_cha = '소모품비'; vals[0].nm_acctit_dae = '미지급금';
+      const fs = dp.getFields(); dp.getFields = () => fs.concat([{fieldName: 'vt'}, {fieldName: 'NM_ACCTIT_CHA'}]);
+      const gv0 = dp.getValue; dp.getValue = (i, f) => (f in vals[i] ? vals[i][f] : vals[i][String(f).toUpperCase()] !== undefined
+        ? vals[i][String(f).toUpperCase()] : vals[i][String(f).toLowerCase()]); }""")
+    page.evaluate("kafaTry('event')")
+    assert page.evaluate("vals[0].VT") == "3" and "다른 칸: 그대로" in "\n".join(logs)        # 같은 칸의 다른 이름은 '함께 바뀐 칸'이 아님
+    page.evaluate("kafaUndo()")
+    page.evaluate("kafaTry('event', {col: '대변계정', to: '보통예금'})")
+    assert page.evaluate("vals[0].nm_acctit_dae") == "미지급금" and "칸은 시험하지 않습니다" in "\n".join(logs)
+    page.evaluate("kafaTry('event', {col: '차변계정', to: '복리후생비'})")
+    assert page.evaluate("vals[0].nm_acctit_cha") == "복리후생비"
+    page.evaluate("kafaUndo()")
+    text = "\n".join(logs)
+    assert page.evaluate("vals[0].nm_acctit_cha") == "소모품비"
+    assert "'차변계정' 바꾸기 전: 소모품비 → 바꿔 볼 값: 복리후생비" in text and text.count("✓ 원래 값으로") == 2
+    _no_values(text)

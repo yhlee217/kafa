@@ -2595,3 +2595,18 @@ showEditor 로 그 칸으로 커서를 옮기고 편집 칸을 연다(지금 쓰
   (fieldName 으로 불러도) · 다른 칸 시험은 **차변 계정 칸만**(금액 · 대변 · 거래처 · 번호 칸 막음) · kafaHeads · kafaSame 이 표 칸 없이 자료에만 있는 칸도
   봄(줄 고정 번호 후보) · 요청 경로의 하이픈 · 점으로 이은 번호 · 인코딩된 글자 · data: 주소를 가림 · kafaMark 지문은 탭에만(sessionStorage)이고
   kafaSame 이 보자마자 지움 · kafaCSP 가 응답 코드를 보이고 믿을 수 없으면 알림 · 걸린 시간은 모든 길 · 10초 안 응답만 · 같은 요청 객체의 응답은 한 번만.
+
+## 2026-12-19 0단계 — 실화면 다섯째 결과(추가 확인 B1 · B2 · B4 · B7 · B13 · B14, 아드님 평소 Edge 콘솔)
+- B1 · B2 · B4(kafaCSP): 출처 `https://smarta.wehago.com`, 표는 맨 위 프레임(Grids 있음), 안쪽 프레임은 같은 출처 하나. **CSP · COOP 머리글 없음**
+  → 즐겨찾기 단추 · 작은 kafa 창 통로가 막힐 까닭이 안 보인다(즐겨찾기 시험 · window.open 은 아직).
+- B7 · B14(kafaHeads, 목록 표): 209줄 · 묶음 줄 없음. 칸 — 일자 da_sbook(YYYYMMDD, 연도 포함) · 거래처 nm_trade · 거래처 코드 cd_trade(빈 줄 있음) ·
+  **사업자등록번호 bisocial_no(숨김, 10자리)** · 품명 nm_remark · 공급가액 mn_mnam · 세액 mn_vat · 비과세 mn_service · 합계 mn_total(숫자) ·
+  **유형 ty_mth2**(고칠 수 있음) · **차변계정 이름 nm_acctit_cha(고칠 수 있음) + 코드 cd_acctit_cha(숨김, 5자리)** · 대변 nm/cd_acctit_dae ·
+  전표상태 ty_jungstat · 국세청 ty_gongjea · 업태 · 종목 · sq_sbook(4자리, 숨김). 카드번호 · 승인번호 · 가맹점명 칸은 비어 있다 — 줄 잇기는 날짜 · 거래처 ·
+  합계(+ 사업자번호 · 품명 · 공급가액 · 세액). 설정 config/fetch/wehago_fix.yaml grid.
+- 분개 표(아래): 구분 ty_gubn · 계정 코드 cd_acctit(머리글 'Code', 고칠 수 있음) · 이름 nm_acctit(고칠 수 없음) · 차변 · 대변 금액 mn_bungae1 · 2.
+- B13: 표 기능에 getCheckedRows · checkAll · setCheckBar · getItemIndex 있음.
+- **바로잡기**: 넷째 결과의 '연동 칸 TY_MTH2 도 바뀜'은 연동이 아니었다 — 위하고 자료에 같은 칸이 소문자(ty_mth2 — 유형 칸)와 대문자(TY_MTH2) 두 이름으로
+  있어 스크립트가 다른 칸으로 셌다. 스크립트가 대소문자만 다른 이름을 한 칸으로 보게 고침. 다른 칸 시험(B12)은 목록 표의 차변계정 이름 칸 ·
+  분개 표의 계정 코드 칸(field 로, row 로 줄 고르기 · 그 줄 '구분' 번호 찍음)만, 계정 이름 · 코드는 찍는다.
+- 남은 것: 즐겨찾기 시험(B1) · kafaMark/Same(sq_sbook 이 다시 불러와도 같은지) · B9 · B10 · B11 · B15 · B12 · B8 · B3 · B5.

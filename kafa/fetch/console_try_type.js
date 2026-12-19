@@ -15,6 +15,7 @@
 //   kafaWatch()         B10 · B15 — 요청 종류 · 경로 + 응답 코드 · 마지막 kafaTry 뒤 걸린 시간
 //   kafaAfter()         B11 — 마지막 kafaTry 뒤(저장 응답 뒤) 위하고가 그 줄에서 더 바꾼 칸 이름
 //   kafaTry('event', {col: '차변계정', to: '830'})   B12 — 차변 계정 칸만(넣을 값을 꼭 줌, 4자리 이하 번호만 찍음) → kafaUndo()
+//     분개 표(아래 표)는 계정 코드 칸 머리글이 'Code' 라 field 로: kafaTry('event', {col: 'cd_acctit', row: 1, to: '<코드>'}) — 그 줄 '구분' 번호도 찍음
 //   kafaSpots()         B8 — 사업자번호 모양 글자가 있는 화면 자리(태그 · 클래스만)
 (() => {
   const COL = '유형';                                                   // 화면의 유형 칸 머리글(다르면 여기를 바꾼다)
@@ -55,12 +56,23 @@
   // 자료의 모든 칸 이름 — 표 칸 + 칸 없이 자료에만 있는 것(줄 고정 번호가 흔히 여기에)
   const fieldsOf = (g, dp, flat) => { let fs = [];
     try { fs = (dp.getFields ? dp.getFields() : []).map((f) => f.fieldName || f.orgFieldName || f).filter((f) => typeof f === 'string'); } catch (e) {}
-    return [...new Set(fs.concat((flat || colsOf(g)).map((x) => x.fieldName || x.name).filter(Boolean)))]; };
+    // 위하고는 같은 칸을 소문자(표 칸) · 대문자(자료) 두 이름으로 둔다(2026-12-19 실화면 — ty_mth2 / TY_MTH2) — 하나로(표 칸 이름 먼저)
+    const out = [], seen = new Set();
+    for (const f of (flat || colsOf(g)).map((x) => x.fieldName || x.name).filter(Boolean).concat(fs)) {
+      const k = String(f).toLowerCase(); if (!seen.has(k)) { seen.add(k); out.push(f); }
+    }
+    return out; };
   const editOpts = (g) => { try { return (g.getEditOptions ? g.getEditOptions() : g.editOptions) || {}; } catch (e) { return {}; } };
   const canEdit = (eo, c, ed) => !(eo.editable === false || eo.readOnly === true || c.editable === false || c.readOnly === true || (ed && ed.readOnly === true));
   // 다른 칸 시험(B12)은 차변 계정 칸만 — 금액 · 대변 · 거래처 · 번호 칸은 시험하지 않는다(실제로 저장되므로)
   const OTHER_DENY = /합계|공급가|세액|봉사료|비과세|대변|거래처|카드|사업자|승인|금액|일자|유형/;
   const OTHER_OK = /차변|계정/;
+  // 위하고 분개 표(2026-12-19 실화면): 계정 코드 칸은 머리글이 'Code'(cd_acctit) — field 이름으로 고른다. 거래처 코드(cd_trade) · 금액(mn_) 등은 막음
+  // 신용카드 목록 표는 차변계정 이름 칸(nm_acctit_cha)을 고치고 코드 칸(cd_acctit_cha)은 숨김 — 대변(_dae)은 막음
+  const FIELD_OK = /acctit/i, FIELD_DENY = /trade|bungae|^mn_|biz|remark|sbook|gubn|emp|dept|pjt|bjoh|_dae/i;
+  // 계정 칸(acctit)은 계정 코드(6자리까지) · 계정 이름(한글 15자까지)을 그대로(개인정보 아님), 나머지는 safe
+  const safeIn = (x, v) => (FIELD_OK.test(x.field) && /^(\d{1,6}|[가-힣()·\s]{1,15})$/.test(String(v == null ? '' : v)) ? String(v) : safe(v));
+  const otherOk = (x) => !OTHER_DENY.test(x.col) && !FIELD_DENY.test(x.field) && (OTHER_OK.test(x.col) || FIELD_OK.test(x.field));
 
   // 지금 쓰는 표(그림 표 — 줄을 한 번 누른 표). 이 창과 같은 출처의 프레임까지 본다
   function findGrid() {
@@ -75,8 +87,9 @@
     return null;
   }
 
-  function locate(colName) {
+  function locate(colName, rowNo) {
     const COLN = colName || COL;
+    const ROWN = rowNo == null ? ROW : rowNo;
     const hit = findGrid();
     if (!hit) return {error: '그림 표를 찾지 못했습니다 — 표의 줄을 한 번 누른 뒤 다시. 그래도 안 되면 콘솔 위의 "top" 고르기에서 위하고 화면 프레임을 고르고 다시 붙여 넣으세요'};
     const {g, w} = hit;
@@ -89,11 +102,11 @@
     if (!c) return {error: `'${COLN}' 칸이 없습니다 — ` + (colName ? '칸 이름(머리글 또는 fieldName)을 확인하세요' : '맨 위 COL 을 이 표의 칸 이름으로 바꾸세요'), heads};
     const dp = g.getDataSource();
     const items = g.getItemCount ? g.getItemCount() : dp.getRowCount();
-    const i = ROW - 1;
-    if (!(i >= 0 && i < items)) return {error: `${ROW}번째 줄이 없습니다(줄 수 ${items})`};
+    const i = ROWN - 1;
+    if (!(Number.isInteger(ROWN) && i >= 0 && i < items)) return {error: `${ROWN}번째 줄이 없습니다(줄 수 ${items})`};
     let dr = i;
     if (g.getDataRow) { try { dr = g.getDataRow(i); } catch (e) { dr = -1; } }
-    if (!(dr >= 0)) return {error: `${ROW}번째 줄은 거래 줄이 아닙니다(묶음 · 합계 줄)`};
+    if (!(dr >= 0)) return {error: `${ROWN}번째 줄은 거래 줄이 아닙니다(묶음 · 합계 줄)`};
     const field = c.fieldName || c.name;
     const ed = c.editor && typeof c.editor === 'object' ? c.editor : {};   // 위하고는 편집기를 글자(예: 'line')로 둔다(2026-12-17 실화면)
     const edName = typeof c.editor === 'string' ? c.editor : String(ed.type || ed.editorType || '');
@@ -111,7 +124,7 @@
     const shown = (r) => { const k = values.indexOf(r); return k >= 0 && labels[k] ? labels[k] : r; };
     // 그 줄의 다른 칸 지문(값 대신) — 되돌릴 때 같은 줄인지 · 바꾼 뒤 어떤 칸이 함께 바뀌었는지(칸 이름만)
     const prints = () => { const o = {};
-      for (const f of fieldsOf(g, dp, flat)) if (f !== field) { try { o[f] = fp(dp.getValue(dr, f)); } catch (e) {} }
+      for (const f of fieldsOf(g, dp, flat)) if (String(f).toLowerCase() !== String(field).toLowerCase()) { try { o[f] = fp(dp.getValue(dr, f)); } catch (e) {} }
       return o; };
     const print = () => JSON.stringify(prints());
     const state = () => { try { return dp.getRowState ? String(dp.getRowState(dr)) : '?'; } catch (e) { return '?'; } };
@@ -124,7 +137,9 @@
     const HOOKS_D = ['onRowUpdated', 'onValueChanged', 'onRowStateChanged', 'onRowsUpdated'];
     const hooks = HOOKS_G.filter((k) => typeof g[k] === 'function').map((k) => 'grid.' + k)
       .concat(HOOKS_D.filter((k) => typeof dp[k] === 'function').map((k) => 'data.' + k));
-    return {g, w, c, dp, i, dr, field, values, labels, opts, editable, typeCol, isType, colArg: colName || '', raw, isNull, shown, print, prints, headOf, hooks, state, col: label(c) || field,
+    const gubnCol = flat.find((x) => norm(label(x)) === norm('구분'));     // 분개 표의 '구분'(차변 · 대변 줄) — 번호만
+    const gubn = () => { try { return gubnCol ? safe(dp.getValue(dr, gubnCol.fieldName || gubnCol.name)) : ''; } catch (e) { return ''; } };
+    return {g, w, c, dp, i, dr, field, values, labels, opts, editable, typeCol, isType, colArg: colName || '', rowNo: ROWN, gubn, raw, isNull, shown, print, prints, headOf, hooks, state, col: label(c) || field,
             editor: edName || (c.lookupDisplay ? 'lookup' : ''), colKeys: keys(c), edKeys: keys(ed).concat(keys(c.editorOptions).map((k) => 'editorOptions.' + k)),
             button: String(c.button || ''), noList: opts.length === 0};
   }
@@ -194,14 +209,14 @@
       if (!Array.isArray(opts.hooks) || !opts.hooks.length || bad.length) { say(`✗ hooks 는 ${HOOK_OK.join(' · ')} 중에서 골라 배열로 — 예: {hooks: ['onCellEdited']}`); return; }
       if (how !== 'event') { say("✗ hooks 는 kafaTry('event', {hooks: [...]}) 에서만 씁니다"); return; }
     }
-    const x = locate(opts.col);
+    const x = locate(opts.col, opts.row);
     if (x.error) { say('✗', x.error, x.heads ? '— 이 표의 칸: ' + x.heads.join(' · ') : ''); return; }
     const other = !x.isType;                                              // 찾은 칸으로 정한다 — 유형 말고 다른 칸 시험(B12)
-    if (other && (OTHER_DENY.test(x.col) || !OTHER_OK.test(x.col))) {
+    if (other && !otherOk(x)) {
       say(`✗ '${x.col}' 칸은 시험하지 않습니다 — 다른 칸 시험은 차변 계정 칸만(실제로 저장되므로 금액 · 대변 · 거래처 칸은 막음)`); return; }
     if (!other && !x.typeCol) { say(`✗ '${x.col}' 칸은 유형 칸으로 보이지 않아 바꾸지 않았습니다`); return; }
     if (!x.editable) { say('✗ 그 칸은 고칠 수 없는 칸(읽기 전용)이라 바꾸지 않았습니다'); return; }
-    const before = x.raw(), beforeNull = x.isNull(), bw = other ? (beforeNull ? '(빈)' : safe(before)) : word(x.shown(before));
+    const before = x.raw(), beforeNull = x.isNull(), bw = other ? (beforeNull ? '(빈)' : safeIn(x, before)) : word(x.shown(before));
     let to = '', toRaw = '', tries;
     if (other) {
       to = String(opts.to == null ? '' : opts.to).trim();
@@ -233,14 +248,15 @@
     }
     const after = x.raw();
     const ok = after === toRaw;
-    const showV = (v) => other ? (x.isNull() ? '(빈)' : safe(v)) : show(x, v);
+    const showV = (v) => other ? (x.isNull() ? '(빈)' : safeIn(x, v)) : show(x, v);
     // 되돌리기용(이 창에만) — 바꾼 *뒤* 그 줄 모습을 남긴다(위하고 연동으로 다른 칸이 같이 바뀌어도 되돌릴 수 있게 — 2026-12-17 실화면)
     if (after !== before || x.isNull() !== beforeNull) {
-      window.__kafaTry = {before, beforeNull, rowPrint: x.print(), prints: x.prints(), after, field: x.field, col: x.colArg, row: ROW,
+      window.__kafaTry = {before, beforeNull, rowPrint: x.print(), prints: x.prints(), after, field: x.field, col: x.colArg, row: x.rowNo,
                           how: used || how || 'edit', hooks: x.hooksSel};
     }
-    window.__kafaLast = {prints: x.prints(), field: x.field, col: x.colArg};   // kafaAfter — 저장 응답 뒤 위하고가 더 바꾼 칸(B11)
-    say(`'${x.col}' 바꾸기 전: ${other ? bw : bw || (before === '' ? '(빈칸)' : '(유형 낱말 아님)')} → 바꿔 볼 값: ${other ? safe(to) : to}`);
+    window.__kafaLast = {prints: x.prints(), field: x.field, col: x.colArg, row: x.rowNo};   // kafaAfter — 저장 응답 뒤 위하고가 더 바꾼 칸(B11)
+    if (x.gubn()) say(`${x.rowNo}번째 줄 · 구분 ${x.gubn()}`);
+    say(`'${x.col}' 바꾸기 전: ${other ? bw : bw || (before === '' ? '(빈칸)' : '(유형 낱말 아님)')} → 바꿔 볼 값: ${other ? safeIn(x, to) : to}`);
     const HOW = {'event': '값 넣고 \'칸 고친 뒤 처리\' 불러 주기' + (x.lastCalled ? ` (부른 것: ${x.lastCalled.join(' · ') || '없음 — 표에 걸린 처리가 없음'})` : ''),
                  'api': '자료 기능(값 바로 넣기 — 연동 없음)', 'grid': '표 화면 기능(setValue)', 'edit-value': '편집 칸 열고 편집 값 넣기(setEditValue) + 확정',
                  'edit': '편집 칸 열고 입력 칸 값 + 확정'};
@@ -257,7 +273,7 @@
 
   window.kafaUndo = () => {
     const t = window.__kafaTry;
-    const x = locate(t && t.col);
+    const x = locate(t && t.col, t && t.row);
     if (!t) { say('✗ 되돌릴 시험이 없습니다(이 창에서 kafaTry 를 하지 않았거나 이미 되돌림)'); return; }
     if (x.error) { say('✗', x.error); return; }
     // 같은 줄인지 — 바꾼 뒤 모습과 칸 대부분이 같으면 같은 줄(위하고가 저장한 뒤 수정 시각 같은 칸을 바꾼다 — 2026-12-17 실화면).
@@ -266,13 +282,13 @@
     const keys = Object.keys(was);
     const diff = keys.filter((k) => now[k] !== was[k]);
     if (x.field !== t.field || !keys.length || diff.length > Math.max(2, Math.floor(keys.length * 0.1))) {
-      say(`✗ 그 줄이 바꾼 뒤 모습과 많이 다릅니다(다른 칸 ${diff.length}/${keys.length} — 다시 조회 · 정렬로 다른 거래일 수 있음) — 되돌리지 않았습니다. 손으로 원래 값(${(t.beforeNull ? '빈칸' : t.col ? safe(t.before) : word(x.shown(t.before))) || '원래 값'})으로 고쳐 주세요`);
+      say(`✗ 그 줄이 바꾼 뒤 모습과 많이 다릅니다(다른 칸 ${diff.length}/${keys.length} — 다시 조회 · 정렬로 다른 거래일 수 있음) — 되돌리지 않았습니다. 손으로 원래 값(${(t.beforeNull ? '빈칸' : t.col ? safeIn(x, t.before) : word(x.shown(t.before))) || '원래 값'})으로 고쳐 주세요`);
       return;
     }
     if (diff.length) say(`(바꾼 뒤 위하고가 고친 칸 ${diff.length}개 — ${diff.map((k) => x.headOf[k] || k).join(' · ')} — 같은 줄로 봅니다)`);
     if (x.raw() !== t.after) { say('✗ 그 칸 값이 시험 뒤에 또 바뀌어 되돌리지 않았습니다'); return; }
     x.hooksSel = t.hooks || null;                                       // 바꾼 길과 같은 처리를 불러 원래 값도 위하고가 저장하게
-    const showV = (v) => t.col ? (x.isNull() ? '(빈)' : safe(v)) : show(x, v);
+    const showV = (v) => t.col ? (x.isNull() ? '(빈)' : safeIn(x, v)) : show(x, v);
     let err = '';
     if (t.beforeNull && !['api', 'grid', 'event'].includes(t.how)) {
       say('✗ 원래 빈칸(null)은 편집 칸 길로 되돌릴 수 없습니다 — 위하고 화면에서 손으로 비우고, 새로 고쳐 빈칸인지 확인하세요'); return; }
@@ -440,7 +456,7 @@
   window.kafaAfter = () => {                                             // B11 — 마지막 kafaTry 뒤 위하고가 그 줄에서 더 바꾼 칸
     const t = window.__kafaLast;
     if (!t) { say('✗ 먼저 kafaTry(...) 를 하세요'); return; }
-    const x = locate(t.col);
+    const x = locate(t.col, t.row);
     if (x.error) { say('✗', x.error); return; }
     const now = x.prints(), keys = Object.keys(t.prints || {});
     const diff = keys.filter((k) => now[k] !== t.prints[k]);
