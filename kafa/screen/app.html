@@ -1483,7 +1483,7 @@ async function go(route) {
   if (route === "claude") { route = "settings"; S.toAI = true; }   // 예전 'AI' 탭 — 이제 설정 안의 AI 칸
   if (route === "accounts") { route = "settings"; S.toAcct = true; }   // 예전 '계정과목' 탭 — 이제 설정 안의 기본 계정과목 칸
   if (!ROUTES.flatMap(([, items]) => items).some(([k]) => k === route) && route !== "client") route = "home";   // 모르는 주소는 홈으로(빈 화면에 멈추지 않게)
-  document.querySelectorAll(".veil.cl-veil").forEach((x) => x.remove());   // 다른 화면으로 가면 수임처 상세 모달은 닫는다
+  document.querySelectorAll(".veil.cl-veil").forEach((x) => x.remove()); S.clWant = 0;   // 다른 화면으로 가면 수임처 상세 모달은 닫는다
   if (route === "client") {                                          // 예전 '수임처 상세' 화면 — 이제 수임처 목록 위의 모달
     await go("clients");
     if (S.cSel) await viewClient();
@@ -4012,6 +4012,7 @@ function openClient(name) {
 function openClientNow(name) {
   // 수임처 상세 — 화면을 옮기지 않고 모달로(2026-12-16 사용자: 다른 모달과 같은 모양). 닫으면 보던 화면 그대로
   S.cSel = name; store.set("kafa-client", name);
+  S.clSeq = (S.clSeq || 0) + 1; S.clWant = S.clSeq;    // 새로 연 것 — 앞서 다시 그리던 것이 늦게 끝나도 이것을 덮지 않게
   return viewClient();
 }
 async function viewClients() {
@@ -4275,9 +4276,12 @@ async function viewClient() {
   const name = S.cSel || store.get("kafa-client", "");
   if (!name) return go("clients");
   if (S.cSel !== name) { S.cSel = name; renderNav(); }
+  if (!S.clWant) { S.clSeq = (S.clSeq || 0) + 1; S.clWant = S.clSeq; }
+  const want = S.clWant;                              // 읽는 동안 X 로 닫았거나 다른 수임처를 열었으면 그리지 않는다(닫은 창이 다시 뜨지 않게)
   let d;
   try { d = await api("/api/client?client=" + encodeURIComponent(name)); }
-  catch (e) { banner("bad", e.message); return; }
+  catch (e) { if (want === S.clWant) banner("bad", e.message); return; }
+  if (want !== S.clWant) return;
   if (["sheet", "files", "history", "info", "info_fields", "uploads", "cards"].some((k) => d[k] === undefined)) {
     // 켜져 있는 프로그램이 이 화면보다 옛 버전 — 다시 시작해야 한다
     document.querySelectorAll(".veil.cl-veil").forEach((x) => x.remove());
@@ -4285,6 +4289,7 @@ async function viewClient() {
     return oldProgram();
   }
   const acc = await api("/api/accounts?client=" + encodeURIComponent(name)).catch(() => ({ accounts: [] }));
+  if (want !== S.clWant) return;
   $("acctlist").replaceChildren(...(acc.accounts || []).map((a) => el("option", { value: a })));
   // 모달 — 같은 수임처를 다시 그릴 때(수정 뒤)는 그 자리에서, 다른 수임처면 새로(스크롤 자리는 지킨다)
   let v = document.querySelector(".veil.cl-veil");
@@ -4297,7 +4302,7 @@ async function viewClient() {
   v.dataset.client = d.name;
   if (changed) v.dataset.changed = "1";
   const close = () => {                                    // 닫을 때 — 고친 게 있으면 보던 화면도 새로
-    const was = v.dataset.changed; v.remove(); S.clTab = null;   // 다시 열면 개요부터(고른 단추는 그 자리에서 다시 그릴 때만)
+    const was = v.dataset.changed; v.remove(); S.clTab = null; S.clWant = 0;   // 다시 열면 개요부터(고른 단추는 그 자리에서 다시 그릴 때만)
     if (was) { refreshOverview(); if (S.route !== "client") go(S.route); }
   };
   v._close = close;                                       // Esc 로 닫아도 같은 길로
@@ -4338,7 +4343,7 @@ async function viewClient() {
       ["비고", d.note || "—"]]));
   const removeClient = async () => {
       if (!await askOk("수임처 삭제", `${d.name}${josa(d.name, "을/를")} 삭제합니다 — 받은자료 폴더${d.files.length ? `(처리 전 파일 ${d.files.length}개 포함)` : ""} · 업로드본 · 처리 중간 파일 · 자료요청서 · 조사표 속성 · 기본 정보 · AI 지시는 휴지통으로, 지금 전표 검토의 그 수임처 건 · '위하고 올림' 표시${d.cards.length ? ` · 카드번호 ${d.cards.length}장` : ""}은 지웁니다. 처리 이력은 남습니다.`)) return;
-      try { const r = await api("/api/remove-client", { client: d.name }); const what = r.removed.filter((x) => x !== "수임처 목록에서"); banner("info", what.length ? `${d.name}: ${what.join(" · ")}${josa(what[what.length - 1], "을/를")} 삭제했습니다.` : `${d.name}${josa(d.name, "을/를")} 수임처 목록에서 뺐습니다.`, ["처리 이력은 남겨 둡니다(휴지통을 비워도 목록에 다시 나타나지 않습니다)."]); S.cSel = ""; store.set("kafa-client", ""); v.remove(); refreshOverview(); go(S.route === "work" ? "home" : "clients"); }
+      try { const r = await api("/api/remove-client", { client: d.name }); const what = r.removed.filter((x) => x !== "수임처 목록에서"); banner("info", what.length ? `${d.name}: ${what.join(" · ")}${josa(what[what.length - 1], "을/를")} 삭제했습니다.` : `${d.name}${josa(d.name, "을/를")} 수임처 목록에서 뺐습니다.`, ["처리 이력은 남겨 둡니다(휴지통을 비워도 목록에 다시 나타나지 않습니다)."]); S.cSel = ""; store.set("kafa-client", ""); v.remove(); S.clWant = 0; refreshOverview(); go(S.route === "work" ? "home" : "clients"); }
       catch (e) { banner("bad", e.message); } };
 
   const stat = (n, label) => el("div", {}, el("b", { text: n }), el("span", { text: label }));
