@@ -14,8 +14,7 @@ import os
 from pathlib import Path
 
 ENV = "KAFA_AUTOMATION"
-OFF_MESSAGE = ("자동화 창은 꺼 두었습니다 — 위하고 · 대행사 조회 화면은 평소 Edge 에서 직접 여세요. "
-               "꼭 필요하면 관리 › 설정 › '자동화 창'에서 켤 수 있습니다.")
+OFF_MESSAGE = "kafa 가 여는 창은 쓰지 않습니다 — 위하고 · 대행사 조회 화면은 평소 Edge 에서 직접 여세요."   # '켤 수 있다'는 안내 없음(2026-12-19 사용자)
 
 
 class AutomationOff(RuntimeError):
@@ -65,7 +64,7 @@ def set_automation(on: bool) -> bool:
 
 
 def require(what: str = "") -> None:
-    """자동화 창을 열기 전에 — 꺼져 있으면 AutomationOff. 명령 창에서 부를 때를 위해 환경변수도 알린다."""
+    """자동화 창을 열기 전에 — 꺼져 있으면 AutomationOff(화면에 그대로 보인다 — 켜는 법은 알리지 않는다, 2026-12-19 사용자)."""
     if not automation_on():
         head = f"{what}: " if what else ""
-        raise AutomationOff(f"{head}{OFF_MESSAGE} (명령 창에서는 {ENV}=1)")
+        raise AutomationOff(f"{head}{OFF_MESSAGE}")

@@ -2582,29 +2582,32 @@ def test_assistant_asks_ai_what_an_unknown_table_is_with_the_masked_summary_firs
 
 
 def test_automation_window_off_by_default(screen, monkeypatch):
-    """자동화 창 기본 끔(2026-12-18 사용자) — 위하고 작은 창 · 수임처 작업 · 대행사 조회 문구, 설정에서 켜기."""
+    """자동화 창은 쓰지 않는다(2026-12-18 · 12-19 사용자) — 켜는 법 · 꺼 두었다는 안내 없이 평소 Edge 에서 받아 넣기 + kafa 도우미 안내."""
     monkeypatch.delenv("KAFA_AUTOMATION", raising=False)         # conftest 가 켜 둔 것을 지우면 기본(끔)
     _prepare(screen)
     _open(screen, "home")
     p = screen.page
+    expect(p.locator("#view")).to_contain_text("kafa 도우미를 Edge 에 넣어 주세요(한 번)")   # 먼저 할 것 › 설정
     p.locator('.rail-b[data-rail="w"]').click()
     expect(p.locator(".rail-pop")).to_contain_text("평소 브라우저로 위하고를 엽니다")
     p.locator(".rail-pop").get_by_role("button", name="위하고 열기").click()
-    expect(p.locator("#banner-wrap")).to_contain_text("평소 브라우저로 위하고를 엽니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("평소 Edge 로 위하고를 엽니다")
     assert screen.ctx.wehago is None                                          # 자동화 창은 만들지도 않음
     _go(screen, "work", "S.ov = null; S.cSel = '가나상사'")                    # 바로 #work 로 연 것처럼(S.ov 없음)
     expect(p.get_by_role("button", name="위하고에서 자동 받기")).to_have_count(0)
+    expect(p.locator("#view").get_by_role("button", name="위하고 표 읽기")).to_be_visible()
+    _go(screen, "intake")
+    expect(p.locator("#view")).to_contain_text("위하고에서 받기")
+    expect(p.locator("#view")).to_contain_text("기초정보")
     _go(screen, "pg")
-    expect(p.locator("#view")).to_contain_text("자동화 창을 꺼 두었습니다")
+    expect(p.locator("#view")).to_contain_text("대행사 조회는 평소 Edge 에서 직접 찾습니다")
     _go(screen, "settings")
-    box = p.locator("section.card", has=p.locator("h3", has_text="자동화 창"))
-    box.get_by_role("button", name="켬").click()
-    p.get_by_role("button", name="켜기").click()
-    expect(p.locator("#banner-wrap")).to_contain_text("자동화 창을 켰습니다")
-    from kafa.browser_mode import automation_on, set_automation
-    assert automation_on() is True
-    set_automation(False)
-
+    expect(p.locator("section.card", has=p.locator("h3", has_text="자동화 창"))).to_have_count(0)   # 켜는 칸 없음
+    expect(p.locator("#view")).to_contain_text("① kafa 도우미(Edge 확장) — 권장")
+    for where in ("home", "intake", "pg", "settings"):
+        _go(screen, where)
+        text = p.locator("body").inner_text()
+        assert "켤 수 있습니다" not in text and "'자동화 창'" not in text and "자동화 창을 꺼" not in text, where
 
 def test_intake_takes_a_grid_read_file(screen, tmp_path):
     """자료 넣기 수임처 줄에 위하고 표 읽기 파일(json) — 넣은 파일로 세지 않고 결제 카드로 둔다는 안내(2026-12-19 사용자)."""
@@ -2655,8 +2658,8 @@ def test_read_grid_without_helper_shows_the_button_way(screen):
     _open(screen, "settings")
     card = p.locator("section.card", has_text="위하고 표 읽기")
     expect(card.locator("a", has_text="kafa 표 읽기")).to_have_attribute("href", re.compile(r"^javascript:"))
-    expect(card).to_contain_text("도우미")
-    expect(card).to_contain_text("없어도 ① 단추로 됩니다")
+    expect(card).to_contain_text("① kafa 도우미(Edge 확장) — 권장")
+    expect(card).to_contain_text("② 즐겨찾기 단추 'kafa 표 읽기' — 도우미를 쓸 수 없을 때")
     expect(card).to_contain_text("압축을 푼 항목 로드")
     card.get_by_role("button", name="단추 만들기(Edge 에서 열기)").click()
     expect(p.locator("#banner-wrap")).to_contain_text("'단추 만들기' 쪽을 열었습니다")
