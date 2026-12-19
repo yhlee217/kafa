@@ -4570,6 +4570,12 @@ def _read_grid_json(raw: bytes) -> dict:
         raise ActionError("위하고 표 읽기 파일이 아닙니다 — 콘솔 스크립트가 받은 kafa_위하고표_….json 을 넣어 주세요.")
     if len(d["rows"]) > 50000 or not all(isinstance(r, dict) for r in d["rows"]):
         raise ActionError("위하고 표 읽기 파일 모양이 이상합니다.")
+    # 화면에서 읽은 '열린 회사' 번호가 그 표의 거래처 번호면 회사 번호가 아니다 — 줄을 누르면 그 거래처 번호가 화면에 보인다
+    # (2026-12-19 실화면: 맞는 수임처인데 '다른 회사'). 엔진도 거래처 번호를 빼고 고르지만, 그 전에 받은 파일도 여기서 거른다
+    theirs = re.sub(r"\D", "", str(d.get("company_bizno") or ""))
+    if theirs and any(re.sub(r"\D", "", str(r.get("bizno") or "")) == theirs for r in d["rows"]):
+        d["company_bizno"] = ""
+        d["company_was_vendor"] = True
     return d
 
 

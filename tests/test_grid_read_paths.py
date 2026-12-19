@@ -21,7 +21,7 @@ EXT = ROOT / "kafa" / "extension"
 NO_NET = ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"]   # 가짜 위하고 주소가 진짜 위하고로 나가지 않게(아이콘 요청 등)
 
 
-def _ctx(tmp_path, monkeypatch, bizno="1234567890"):
+def _ctx(tmp_path, monkeypatch, bizno="9876543210"):
     b = tmp_path / "kafa"
     Paths(b).ensure()
     dl = tmp_path / "Downloads"
@@ -31,7 +31,7 @@ def _ctx(tmp_path, monkeypatch, bizno="1234567890"):
 
 
 def _grid(**kw):
-    body = {"kind": "kafa-wehago-grid", "version": 1, "company_bizno": "1234567890", "read_at": "2026-12-19T03:00:00Z", "purpose": "button",
+    body = {"kind": "kafa-wehago-grid", "version": 1, "company_bizno": "9876543210", "read_at": "2026-12-19T03:00:00Z", "purpose": "button",
             "via": "button", "period": "", "rows": [{"date": "20260310", "vendor": "가게", "total": 1100, "card_code": "0000000101"}], **kw}
     return json.dumps(body, ensure_ascii=False)
 
@@ -55,7 +55,7 @@ def test_extension_carries_the_same_engine_and_no_remote_code():
 def test_read_cfg_is_data_only_and_engine_changes_with_fields(tmp_path, monkeypatch):
     ctx = _ctx(tmp_path, monkeypatch)
     c = a.wehago_read_cfg(ctx, "2026-11", "compare", "ext", "고객A")
-    assert c["mode"] == "run" and c["expect_bizno"] == "1234567890" and c["purpose"] == "compare" and c["run"]
+    assert c["mode"] == "run" and c["expect_bizno"] == "9876543210" and c["purpose"] == "compare" and c["run"]
     assert set(c["fields"]) >= {"date", "vendor", "total", "type"} and "고객A" not in json.dumps(c, ensure_ascii=False)
     b = a.wehago_read_cfg(ctx, "", "button", "button")
     assert "run" not in b and b["engine"] == c["engine"]                          # 단추는 누를 때마다 이름 — 판은 같은 엔진 · 같은 칸이면 같다
@@ -119,7 +119,7 @@ def test_bookmarklet_page_is_served_without_names(tmp_path, monkeypatch):
     try:
         port = srv.server_address[1]
         html = urllib.request.urlopen(f"http://127.0.0.1:{port}/bookmarklet").read().decode("utf-8")
-        assert 'class="bm" href="javascript:' in html and "고객A" not in html and "1234567890" not in html
+        assert 'class="bm" href="javascript:' in html and "고객A" not in html and "9876543210" not in html
         assert a.open_bookmarklet_page(srv.kafa_ctx)["url"] == f"http://127.0.0.1:{port}/bookmarklet" and opened == [f"http://127.0.0.1:{port}/bookmarklet"]
     finally:
         srv.shutdown()
@@ -294,3 +294,17 @@ def test_without_helper_the_read_request_is_kept_for_the_button(tmp_path, monkey
     assert a.grid_intent(ctx, "고객A", "", "nonsense")["purpose"] == "intake"
     with pytest.raises(a.ActionError):
         a.grid_intent(ctx, "고객A", "2026-13", "compare")
+
+
+def test_a_vendor_number_read_as_the_company_is_dropped(tmp_path, monkeypatch):
+    """엔진이 고치기 전에 받은 파일 — 화면의 '열린 회사' 번호가 그 표의 거래처 번호면 회사 번호가 아니다(2026-12-19 실화면:
+    맞는 수임처에 넣었는데 '다른 회사'). 비워 두면 고른 수임처 줄에는 들어가고(확인 못 함), 저절로 넣기는 끌어다 놓으라고 한다."""
+    ctx = _ctx(tmp_path, monkeypatch)
+    raw = _grid(company_bizno="1112223334", purpose="intake", via="console",
+                rows=[{"date": "20260310", "vendor": "가게", "total": 1100, "bizno": "111-22-23334"}]).encode("utf-8")
+    d = a._read_grid_json(raw)
+    assert d["company_bizno"] == "" and d["company_was_vendor"]
+    r = a._upload_grid_read(ctx, "고객A", raw)
+    assert r["ok"] and not r["checked"] and r["why"] == "no_screen_bizno"
+    r = gi.take_push(ctx, raw.decode("utf-8"))
+    assert not r["ok"] and "읽지 못해" in r["events"][-1]["text"]

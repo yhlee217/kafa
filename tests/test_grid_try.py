@@ -513,7 +513,7 @@ def test_console_watch_sees_beacon_and_websocket_sends(page):
     _no_values(text)
 
 
-LIST = """<body><p class="ellipsis">가상상사 123-45-67890</p><div id="g"></div><script>
+LIST = """<body><p class="co">(주)합성회사 987-65-43210</p><p class="ellipsis">가상상사 123-45-67890</p><div id="g"></div><script>
   const rows = [{da_sbook: '20261103', nm_trade: '가상상사', mn_total: 55000, ty_mth2: '57', nm_acctit_cha: '소모품비', sq_sbook: '0001', bisocial_no: '1234567890'},
                 {da_sbook: '20261104', nm_trade: '나상사', mn_total: -5500, ty_mth2: '3', nm_acctit_cha: '', sq_sbook: '0002', bisocial_no: '2222222222'},
                 {da_sbook: '20261201', nm_trade: '다상사', mn_total: 1100, ty_mth2: '57', nm_acctit_cha: null, sq_sbook: '0003', bisocial_no: ''}];
@@ -545,7 +545,11 @@ def test_read_script_saves_the_list_grid_to_a_file_and_prints_counts_only(page, 
     got = page.evaluate("window.saved")
     d = json.loads(got["text"])
     assert got["name"].startswith("kafa_위하고표_") and d["kind"] == "kafa-wehago-grid" and d["period"] == "2026-11"
-    assert d["count"] == 3 and d["company_bizno"] == "1234567890" and page.evaluate("window.wrote") is None   # 위하고에 쓰지 않음
+    assert d["count"] == 3 and d["company_bizno"] == "9876543210" and page.evaluate("window.wrote") is None   # 위하고에 쓰지 않음
+    # 화면의 거래처 번호(누른 줄)는 회사 번호로 보지 않는다(2026-12-19 실화면) — 회사 번호가 안 보이면 비운다
+    page.evaluate("() => { document.querySelector('p.co').remove(); window.saved = null; }")
+    page.evaluate(_read_script(tmp_path))
+    assert json.loads(page.evaluate("window.saved")["text"])["company_bizno"] == ""
     assert d["rows"][0] == {"seq": "0001", "date": "20261103", "vendor": "가상상사", "bizno": "1234567890", "total": 55000,
                             "type": "57", "debit_name": "소모품비"}
     text = "\n".join(logs)
