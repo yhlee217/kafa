@@ -98,14 +98,14 @@ def parse_account_sheet(path: str | Path, sheet_name: str = "계정과목") -> d
     """
     import pandas as pd
 
-    xls = pd.ExcelFile(path)
-    target = next((s for s in xls.sheet_names
-                   if sheet_name in str(s) or "계정과목" in str(s)), None)
-    if target is None:
-        target = xls.sheet_names[0]
-
-    # 1) 실제 양식: 헤더 위치를 모르므로 원본 그대로 읽어 구조를 찾는다.
-    raw = xls.parse(target, dtype=object, header=None)
+    with pd.ExcelFile(path) as xls:                  # 읽고 바로 닫는다(Windows 에서 열린 채면 임시 파일을 못 지운다)
+        target = next((s for s in xls.sheet_names
+                       if sheet_name in str(s) or "계정과목" in str(s)), None)
+        if target is None:
+            target = xls.sheet_names[0]
+        # 1) 실제 양식: 헤더 위치를 모르므로 원본 그대로 읽어 구조를 찾는다.
+        raw = xls.parse(target, dtype=object, header=None)
+        df = xls.parse(target, dtype=object)             # 2) 단순 구조 폴백용(첫 행 = 헤더)
     found = _find_pair_header(raw)
     if found:
         header_i, code_cols = found
@@ -114,7 +114,6 @@ def parse_account_sheet(path: str | Path, sheet_name: str = "계정과목") -> d
             return mapping
 
     # 2) 단순 구조 폴백: 첫 행을 헤더로 보고 컬럼명으로 탐지.
-    df = xls.parse(target, dtype=object)
     df.columns = [str(c).strip() for c in df.columns]
     code_col = _pick(df.columns, _CODE_KEYS)
     name_col = _pick(df.columns, _NAME_KEYS, exclude=code_col)
@@ -151,9 +150,9 @@ def parse_chart(path: str | Path) -> dict:
     """
     import pandas as pd
 
-    xls = pd.ExcelFile(path)
-    target = next((s for s in xls.sheet_names if "계정과목" in str(s)), xls.sheet_names[0])
-    raw = xls.parse(target, dtype=object, header=None)
+    with pd.ExcelFile(path) as xls:                  # 읽고 바로 닫는다(Windows 임시 파일 지우기)
+        target = next((s for s in xls.sheet_names if "계정과목" in str(s)), xls.sheet_names[0])
+        raw = xls.parse(target, dtype=object, header=None)
     accounts: dict[int, str] = {}
     credit: list[int] = []
 

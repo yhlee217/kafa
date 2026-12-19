@@ -521,7 +521,10 @@ def import_files(client: str, files: list[tuple[str, Path]], *, config_dir: str 
                     line["error"] = f"계정과목 표를 읽지 못했습니다({type(e).__name__})."
                 finally:
                     if src != Path(path):
-                        src.unlink(missing_ok=True)
+                        try:
+                            src.unlink(missing_ok=True)
+                        except OSError:                       # Windows 에서 아직 잡혀 있으면 — 임시 폴더라 남아도 해는 없다
+                            pass
             elif s.kind == "계정과목":
                 continue
             else:
