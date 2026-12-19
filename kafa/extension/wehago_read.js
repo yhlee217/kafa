@@ -117,7 +117,10 @@
     const out = {kind: 'kafa-wehago-grid', version: 1, run: CFG.run || '', period: CFG.period || '', purpose: CFG.purpose || 'compare', engine: CFG.engine || '', via: CFG.via || '', read_at: new Date().toISOString(),
                  origin: location.origin, company_bizno: company, count: rows.length, data_count: dataN, unsaved,
                  fields: Object.keys(pick), rows};
-    const name = `kafa_위하고표_${(CFG.run || new Date().toISOString().replace(/\D/g, '').slice(0, 14)).replace(/[^\w-]/g, '')}.json`;
+    // 파일 이름: 대상 일자 범위 + 일회 번호(사람이 내려받기 폴더에서 알아보게 — 수임처는 kafa 가 번호로 안다. 이름 · 번호는 넣지 않는다)
+    const days = rows.map((r) => String(r.date || '').replace(/\D/g, '').slice(0, 8)).filter((d) => d.length === 8).sort();
+    const span = days.length ? `${days[0]}-${days[days.length - 1]}_` : '';
+    const name = `kafa_위하고표_${span}${(CFG.run || new Date().toISOString().replace(/\D/g, '').slice(0, 14)).replace(/[^\w-]/g, '')}.json`;
     const text = JSON.stringify(out);
     const res = {ok: true, name, count: rows.length, in_month: inMonth, period: CFG.period || ''};
     if (CFG.deliver === 'return') { res.text = text; return res; }     // 도우미(확장) — 파일 없이 kafa 창으로

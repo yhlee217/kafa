@@ -188,8 +188,8 @@ def test_compare_after_takes_the_wehago_grid_read_file(tmp_path, monkeypatch):
         return base64.b64encode(json.dumps(body, ensure_ascii=False).encode()).decode()
 
     monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": "123-45-67890"}])
-    with _pt.raises(a.ActionError, match="열려 있던 회사"):
-        a.compare_after(ctx, "고객A", "2026-03", "kafa_위하고표_t.json", grid("2222222222"))
+    st = a.compare_after(ctx, "고객A", "2026-03", "kafa_위하고표_t.json", grid("3333333331"))   # 고른 수임처를 믿는다 — 넣고 알림
+    assert "다릅니다" in st["warn"]
     with _pt.raises(a.ActionError, match="위하고 표 읽기 파일이 아닙니다"):
         a.compare_after(ctx, "고객A", "2026-03", "x.json", base64.b64encode(b'{"rows": []}').decode())
     st = a.compare_after(ctx, "고객A", "2026-03", "kafa_위하고표_t.json", grid("1234567890"))

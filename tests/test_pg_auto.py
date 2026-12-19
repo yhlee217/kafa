@@ -996,16 +996,16 @@ def test_intake_takes_the_grid_read_file_as_card_codes(tmp_path, monkeypatch):
             "rows": [{"date": "20260310", "vendor": "토스페이먼츠", "total": 55000, "card_code": "0000000101"},
                      {"date": "20260311", "vendor": "가게", "total": 1100, "card_code": "0000000102"}]}
     enc = lambda d: base64.b64encode(json.dumps(d, ensure_ascii=False).encode()).decode()   # noqa: E731
-    with pytest.raises(a.ActionError, match="의 것이 아닙니다"):
-        a.save_upload(ctx, "고객A", "kafa_위하고표_t.json", enc({**body, "company_bizno": "2222222227"}))
+    r = a.save_upload(ctx, "고객A", "kafa_위하고표_t.json", enc({**body, "company_bizno": "2222222227"}))
+    assert r["grid"] and not r["checked"] and r["why"] == "differs"         # 사람이 고른 줄을 믿는다 — 넣고 알리기만(2026-12-19 사용자)
     r = a.save_upload(ctx, "고객A", "kafa_위하고표_t.json", enc(body))
     assert r["grid"] and r["checked"] and (r["rows"], r["cards_in_file"], r["cards_matched"]) == (2, 2, 1)
     assert not list((b / "1_받은자료").rglob("*.json"))                       # 받은자료(처리할 자료)에는 넣지 않는다
     assert a._grid_card_index(ctx, "고객A")[("2026-03-10", "토스페이먼츠", 55000)] == "0000000101"
 
 
-def test_intake_grid_read_refuses_another_clients_table_and_trash_takes_it(tmp_path, monkeypatch):
-    """이 수임처 사업자번호를 몰라도 파일의 번호가 다른 수임처 것이면 거절(검토) · 수임처를 지우면 대조 · 표 읽기도 휴지통으로(검토)."""
+def test_intake_grid_read_follows_the_chosen_row_and_trash_takes_it(tmp_path, monkeypatch):
+    """사람이 고른 수임처 줄을 믿는다(2026-12-19 사용자 — 예전엔 다른 수임처 번호면 거절) · 수임처를 지우면 대조 · 표 읽기도 휴지통으로(검토)."""
     import base64
     import json
 
@@ -1021,8 +1021,8 @@ def test_intake_grid_read_refuses_another_clients_table_and_trash_takes_it(tmp_p
     body = {"kind": "kafa-wehago-grid", "version": 1, "company_bizno": "1234567891",
             "rows": [{"date": "20260310", "vendor": "가게", "total": 1100, "card_code": "101"}]}
     enc = lambda d: base64.b64encode(json.dumps(d, ensure_ascii=False).encode()).decode()   # noqa: E731
-    with pytest.raises(a.ActionError, match="'고객A' 의 것입니다"):
-        a.save_upload(ctx, "고객B", "kafa_위하고표_t.json", enc(body))
+    r = a.save_upload(ctx, "고객B", "kafa_위하고표_t.json", enc(body))        # 다른 수임처 번호여도 고른 줄대로(2026-12-19 사용자)
+    assert r["grid"] and not r["checked"] and r["why"] == "no_client_bizno"
     r = a.save_upload(ctx, "고객B", "kafa_위하고표_t.json", enc({**body, "company_bizno": ""}))
     assert r["why"] == "no_client_bizno"
     monkeypatch.setattr(a, "clients_overview", real)
