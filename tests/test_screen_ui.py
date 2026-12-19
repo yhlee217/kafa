@@ -2706,4 +2706,5 @@ def test_unknown_grid_table_is_picked_from_the_banner_and_intake(screen, tmp_pat
     expect(p.locator("#banner-wrap")).to_contain_text("가나상사에 위하고 표를 넣었습니다", timeout=8000)
     assert not f.exists()
     expect(p.locator("#view")).not_to_contain_text("어느 수임처인지 모르는 위하고 표")
+    assert "null" not in p.locator("#view").inner_text()                     # 기다리는 표가 없을 때 빈 칸(검토 — 'null' 글자)
     assert not screen.errors, screen.errors

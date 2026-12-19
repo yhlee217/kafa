@@ -379,3 +379,23 @@ def test_unknown_table_waits_and_a_person_picks_the_client(tmp_path, monkeypatch
     pid = r["events"][-1]["pending"]
     assert not r["ok"] and pid.startswith("도우미-")
     assert gi.assign(ctx, pid, "고객A")["ok"] and gi.pending(ctx)["items"] == []
+
+
+def test_picking_twice_or_after_it_went_in_does_not_put_it_in_two_clients(tmp_path, monkeypatch):
+    """(검토) 고르는 사이 저절로 들어갔거나 다른 창에서 먼저 골랐으면 하지 않는다 · 파일이 바뀌었으면 넣지 않는다."""
+    ctx = _ctx(tmp_path, monkeypatch)
+    r = gi.take_push(ctx, _grid(company_bizno="", purpose="button"))
+    pid = r["events"][-1]["pending"]
+    assert gi.assign(ctx, pid, "고객A")["ok"]
+    with pytest.raises(a.ActionError, match="이미 넣었거나"):
+        gi.assign(ctx, pid, "고객B")
+    assert not list((ctx.base / "_내부" / "대조").glob("고객B/위하고표_*.json"))
+    f = ctx.downloads / "kafa_위하고표_20260101-20260131_x.json"
+    f.write_text(_grid(company_bizno="", purpose="button"), encoding="utf-8")
+    gi.scan_once(ctx, now=time.time() + 5)
+    import os
+    f.write_text(_grid(company_bizno="", purpose="button", rows=[{"date": "20260105", "vendor": "다른", "total": 9}] * 3), encoding="utf-8")
+    os.utime(f, (time.time() + 60, time.time() + 60))
+    with pytest.raises(a.ActionError, match="바뀌었습니다"):
+        gi.assign(ctx, f.name, "고객B")
+    assert f.exists() and f.name not in ctx.grid_seen                                    # 저절로 넣기가 다시 본다

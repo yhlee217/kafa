@@ -2980,21 +2980,15 @@ async function viewIntake() {
   }
   draw();
   const collectBox = el("div", {});
-  // 어느 수임처인지 몰라 기다리는 위하고 표(내려받기 폴더 · 도우미) — 알림을 닫았어도 여기서 골라 넣는다
-  let waiting = [];
-  try { waiting = (await api("/api/grid-pending", undefined, { bg: true })).items || []; } catch (e) { waiting = []; }
-  const waitBox = waiting.length ? el("section", { class: "card c", style: "margin-bottom:12px" },
-    el("h3", { text: `어느 수임처인지 모르는 위하고 표 ${waiting.length}개` }),
-    el("p", { class: "note", style: "margin:0", text: "위하고 화면에서 회사를 알아보지 못해 기다리는 표입니다. 수임처를 고르면 그 수임처로 넣습니다(결제 카드 · 대조표)." }),
-    el("ul", { style: "margin:0;padding-left:1.2em" }, waiting.map((w) => el("li", { style: "margin:4px 0" },
-      `${w.name} · ${w.rows}줄` + (w.span ? ` · ${w.span.slice(0, 4)}.${w.span.slice(4, 6)}.${w.span.slice(6, 8)} ~ ${w.span.slice(9, 13)}.${w.span.slice(13, 15)}.${w.span.slice(15, 17)}` : "") + " ",
-      el("button", { class: "btn btn-pri btn-sm", type: "button", text: "수임처 골라 넣기", onclick: () => pickGridClient(w.id, w.name) }))))) : null;
+  // 어느 수임처인지 몰라 기다리는 위하고 표(내려받기 폴더 · 도우미) — 알림을 닫았어도 여기서 골라 넣는다. 화면을 그린 뒤 따로 채운다
+  const waitBox = el("div", { id: "grid-wait" });
   $("view").replaceChildren(
     collectBox, waitBox,
     el("div", { class: "toolbar" }, q, el("span", { style: "flex:1" }), newName, addBtn),
     el("section", { class: "card list" }, el("div", { class: "scroll" }, table)),
     el("p", { class: "note", text: "같은 달 파일을 두 번 넣지 않도록 조심하세요. 이미 업로드한 달을 다시 처리하면 이중으로 잡힙니다." }));
   collectCard(collectBox, clients);
+  fillGridWait(waitBox);
 }
 
 // ── 위하고 자동 받기 — 사람이 로그인하고 프로그램은 받기만(kafa/collect.py). 처음 한 번은 화면 기록 ──
@@ -3592,6 +3586,20 @@ function gridPickButtons(ev) {
     el("button", { class: "btn btn-pri btn-sm", type: "button", text: ids.length > 1 ? `수임처 골라 넣기 — ${id.slice(0, 40)}` : "수임처 골라 넣기",
       onclick: () => pickGridClient(id) }))));
 }
+async function fillGridWait(box) {
+  // 자료 넣기 위의 '어느 수임처인지 모르는 위하고 표' 칸 — 화면을 다 그린 뒤 따로 채운다(화면 전체를 다시 그리지 않게 — 검토)
+  if (!box || !box.isConnected) return;
+  let waiting = [];
+  try { waiting = (await api("/api/grid-pending", undefined, { bg: true })).items || []; } catch (e) { return; }
+  if (!box.isConnected) return;
+  const day = (d) => `${d.slice(0, 4)}.${d.slice(4, 6)}.${d.slice(6, 8)}`;
+  box.replaceChildren(...(waiting.length ? [el("section", { class: "card c", style: "margin-bottom:12px" },
+    el("h3", { text: `어느 수임처인지 모르는 위하고 표 ${waiting.length}개` }),
+    el("p", { class: "note", style: "margin:0", text: "위하고 화면에서 회사를 알아보지 못해 기다리는 표입니다. 수임처를 고르면 그 수임처로 넣습니다(결제 카드 · 대조표)." }),
+    el("ul", { style: "margin:0;padding-left:1.2em" }, waiting.map((w) => el("li", { style: "margin:4px 0" },
+      `${w.name} · ${w.rows}줄` + (/^\d{8}-\d{8}$/.test(w.span || "") ? ` · ${day(w.span.slice(0, 8))} ~ ${day(w.span.slice(9))}` : "") + " ",
+      el("button", { class: "btn btn-pri btn-sm", type: "button", text: "수임처 골라 넣기", onclick: () => pickGridClient(w.id, w.name) })))))] : []));
+}
 async function pickGridClient(id, name) {
   // 수임처를 골라 그 표를 넣는다 — 사람이 고른 수임처를 믿는다(화면 번호가 달라도 넣고 알림)
   let clients = [];
@@ -3612,7 +3620,13 @@ async function pickGridClient(id, name) {
       const warn = ev.some((e) => e.kind === "warn");
       banner(bad ? "bad" : "info", bad ? "위하고 표를 넣지 못했습니다" : `${c.name}에 위하고 표를 넣었습니다` + (warn ? " — 확인할 것이 있습니다" : ""), ev.map((e) => e.text));
       gridRedraw(ev);
-      if (S.route === "intake") viewIntake();
+      fillGridWait(document.getElementById("grid-wait"));
+      if (r.left) {                                        // 남은 표의 단추를 다시(알림을 바꿔 앞 단추가 사라졌다 — 검토)
+        try {
+          const left = (await api("/api/grid-pending", undefined, { bg: true })).items || [];
+          if (left.length) { bannerAdd(`아직 어느 수임처인지 모르는 위하고 표 ${left.length}개가 있습니다.`); gridPickButtons(left.map((w) => ({ pending: w.id }))); }
+        } catch (x) { /* 자료 넣기 칸에서 고른다 */ }
+      }
     } });
   v.querySelector(".box").append(grid, el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: close })));
   v._close = close;
@@ -6356,7 +6370,7 @@ async function gridNews() {
   if (document.querySelector("#banner-wrap .banner:not(.info)") && !bad) lines.forEach(bannerAdd);   // 읽던 오류 알림은 덮지 않는다
   else banner(bad ? "bad" : "info", "위하고 표 읽기 — kafa 가 내려받기 폴더에서 가져갔습니다" + (warn && !bad ? " (확인할 것이 있습니다)" : ""), lines);
   gridPickButtons(ev);
-  if (S.route === "intake" && ev.some((e) => e.pending)) viewIntake();      // 자료 넣기의 '기다리는 표' 칸도
+  if (ev.some((e) => e.pending)) fillGridWait(document.getElementById("grid-wait"));   // 자료 넣기의 '기다리는 표' 칸만(화면 전체는 그대로)
   gridRedraw(ev);
 }
 function gridRedraw(ev) {

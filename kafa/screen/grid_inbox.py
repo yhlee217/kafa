@@ -278,7 +278,12 @@ def _hold(ctx, f, raw: bytes, g: dict) -> str:
         pid = f"도우미-{int(time.time() * 1000)}"
         ctx.grid_pending[pid] = {**info, "name": "도우미로 읽은 위하고 표", "raw": raw}
         return pid
-    ctx.grid_pending[f.name] = {**info, "name": f.name, "path": str(f)}
+    try:
+        st = f.stat()
+        mark = [st.st_mtime, st.st_size]
+    except OSError:
+        mark = None
+    ctx.grid_pending[f.name] = {**info, "name": f.name, "path": str(f), "mark": mark}   # 고를 때 같은 파일인지(바뀌었으면 다시 본다)
     return f.name
 
 
@@ -294,31 +299,46 @@ def pending(ctx) -> dict:
 def assign(ctx, pid: str, client: str) -> dict:
     """사람이 고른 수임처로 넣기 → {ok, events}. 내려받기 파일이면 넣은 뒤 지운다."""
     from kafa.screen import actions as a
-    pending(ctx)                                               # 없어진 파일 · 오래된 것은 먼저 뺀다
-    v = ctx.grid_pending.get(str(pid or ""))
-    if not v:
-        raise a.ActionError("그 위하고 표는 이미 넣었거나 내려받기 폴더에서 없어졌습니다.")
     if not client or a._client_dir_name(client) not in {a._client_dir_name(c["name"]) for c in a.clients_overview(ctx)}:
         raise a.ActionError("수임처를 골라 주세요.")
-    path = Path(v["path"]) if v.get("path") else None
-    if path is not None and path.resolve().parent != downloads_dir(ctx).resolve():
-        raise a.ActionError("내려받기 폴더의 파일만 넣습니다.")
-    raw = path.read_bytes() if path is not None else v["raw"]
-    g = a._read_grid_json(raw)
     if not ctx.lock.acquire(timeout=10):
         raise a.ActionError("kafa 가 다른 작업 중입니다 — 끝난 뒤 다시 골라 주세요.")
-    try:
-        before = ctx.grid_events[-1]["id"] if ctx.grid_events else 0
-        ok = _take(ctx, path if path is not None else v["name"], raw, g, str(g.get("read_at") or ""), want=client)
-        if ok:
-            ctx.grid_pending.pop(pid, None)
+    try:                                                       # 잠근 뒤에 찾고 읽는다 — 그사이 저절로 들어갔거나 다른 창에서 골랐으면 하지 않는다(검토)
+        pending(ctx)
+        v = ctx.grid_pending.pop(str(pid or ""), None)         # 먼저 꺼낸다 — 같은 표를 두 번 넣지 않게(못 넣으면 되돌린다)
+        if not v:
+            raise a.ActionError("그 위하고 표는 이미 넣었거나 내려받기 폴더에서 없어졌습니다.")
+        path = Path(v["path"]) if v.get("path") else None
+        try:
             if path is not None:
-                try:
-                    path.unlink()
-                    ctx.grid_seen.pop(path.name, None)
-                except OSError:
-                    _event(ctx, "bad", f"'{path.name}' 을 넣었지만 내려받기 폴더에서 지우지 못했습니다 — 거래처 이름이 들어 있으니 손으로 지워 주세요.")
-        return {"ok": bool(ok), "events": [e for e in ctx.grid_events if e["id"] > before]}
+                if path.resolve().parent != downloads_dir(ctx).resolve():
+                    raise a.ActionError("내려받기 폴더의 파일만 넣습니다.")
+                st = path.stat()
+                if v.get("mark") and [st.st_mtime, st.st_size] != list(v["mark"]):
+                    raise a.ActionError("그 파일이 바뀌었습니다 — kafa 가 다시 살펴본 뒤 알림을 다시 띄웁니다.")
+                if st.st_size > a.MAX_FILE:
+                    raise a.ActionError("파일이 너무 큽니다.")
+                raw = path.read_bytes()
+            else:
+                raw = v["raw"]
+            g = a._read_grid_json(raw)
+            before = ctx.grid_events[-1]["id"] if ctx.grid_events else 0
+            ok = _take(ctx, path if path is not None else v["name"], raw, g, str(g.get("read_at") or ""), want=client)
+        except Exception as e:
+            if not (isinstance(e, a.ActionError) and "바뀌었습니다" in str(e)):
+                ctx.grid_pending[str(pid)] = v                 # 못 넣었다 — 다시 고를 수 있게
+            elif path is not None:
+                ctx.grid_seen.pop(path.name, None)             # 바뀐 파일은 저절로 넣기가 다시 본다
+            raise
+        if not ok:
+            ctx.grid_pending[str(pid)] = v
+        elif path is not None:
+            try:
+                path.unlink()
+                ctx.grid_seen.pop(path.name, None)
+            except OSError:
+                _event(ctx, "bad", f"'{path.name}' 을 넣었지만 내려받기 폴더에서 지우지 못했습니다 — 거래처 이름이 들어 있으니 손으로 지워 주세요.")
+        return {"ok": bool(ok), "events": [e for e in ctx.grid_events if e["id"] > before], "left": len(ctx.grid_pending)}
     finally:
         ctx.lock.release()
 
