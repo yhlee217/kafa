@@ -6209,6 +6209,20 @@ window.addEventListener("beforeunload", (e) => { if (S.dirty.size || S.stuck.siz
 // 프로그램에 '아직 열려 있음'을 알린다 — 창을 닫으면 끊기고, 잠시 뒤 프로그램이 스스로 꺼진다
 function ping() { fetch("/api/ping").catch(() => {}); }
 ping(); setInterval(ping, 15000);
+// 내려받기 폴더의 위하고 표 읽기 파일을 kafa 가 저절로 넣었다는 소식(kafa/screen/grid_inbox.py) — 처음 켤 때 앞 소식은 건너뛴다
+S.gridAfter = null;
+async function gridNews() {
+  let r; try { r = await api(`/api/grid-events?after=${S.gridAfter || 0}`, undefined, { bg: true }); } catch (e) { return; }
+  const ev = r.events || [];
+  if (S.gridAfter === null) { S.gridAfter = ev.length ? ev[ev.length - 1].id : 0; return; }
+  for (const e of ev) {
+    S.gridAfter = e.id;
+    banner(e.kind === "compare" || e.kind === "cards" ? "info" : "bad", `위하고 표 읽기 — ${e.text}`);
+    if (S.route === "compare" && e.kind === "compare" && e.client === S.cmpClient) viewCompare();
+    if (S.route === "pg" && e.kind === "cards") viewPg();
+  }
+}
+gridNews(); setInterval(gridNews, 4000);
 // 창을 다시 보거나(최소화 · 절전에서 돌아옴) 키보드 · 마우스를 쓰면 바로 신호 — 프로그램이 창이 닫혔다고 오해하지 않게
 document.addEventListener("visibilitychange", () => { if (!document.hidden) ping(); });
 window.addEventListener("focus", ping);

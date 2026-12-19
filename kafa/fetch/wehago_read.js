@@ -85,7 +85,7 @@
   if (dataN && rows.length < dataN) { bad(`표에 보이는 줄(${rows.length})이 자료 줄(${dataN})보다 적습니다 — 위하고 표의 필터 · 접힌 묶음을 풀고 다시 붙여 넣으세요`); return; }
   const ym = String(CFG.period || '').replace('-', '');
   const inMonth = ym ? rows.filter((r) => String(r.date || '').replace(/\D/g, '').startsWith(ym)).length : rows.length;
-  const out = {kind: 'kafa-wehago-grid', version: 1, run: CFG.run || '', period: CFG.period || '', read_at: new Date().toISOString(),
+  const out = {kind: 'kafa-wehago-grid', version: 1, run: CFG.run || '', period: CFG.period || '', purpose: CFG.purpose || 'compare', read_at: new Date().toISOString(),
                origin: location.origin, company_bizno: companyBizno(w.document) || companyBizno(document), count: rows.length, data_count: dataN, unsaved,
                fields: Object.keys(pick), rows};
   const name = `kafa_위하고표_${(CFG.run || 'read').replace(/[^\w-]/g, '')}.json`;
@@ -101,6 +101,6 @@
   const WHERE = {intake: "kafa 자료 넣기에서 그 수임처 줄에 엑셀과 함께 끌어다 놓으세요(결제 카드 Code).",
                  pg: "kafa 대행사 조회의 '위하고 표 넣기(결제 카드)'로 넣으세요.",
                  compare: "kafa 대조표 화면의 '고친 뒤 위하고 파일 넣기'로 넣으세요(위하고에서 고친 뒤 읽은 것일 때)."};
-  say(`그 파일(내려받기 폴더)은 ${WHERE[CFG.purpose] || WHERE.compare} 다 넣으면 지워도 됩니다(거래처 이름이 들어 있습니다).`);
+  say(`kafa 가 켜져 있으면 몇 초 안에 그 파일(내려받기 폴더)을 저절로 가져갑니다 — 화면에 알림이 뜹니다. 안 가져가면 ${WHERE[CFG.purpose] || WHERE.compare} (거래처 이름이 들어 있어 가져간 뒤 내려받기 폴더에서 지웁니다)`);
   if (ym && !inMonth) bad(`이 표에는 ${CFG.period} 거래가 없습니다 — 위하고에서 그 달이 든 기수 · 기간으로 조회한 뒤 다시`);
 })();

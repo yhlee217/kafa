@@ -63,10 +63,15 @@ class Ctx:
     assistant: object = None           # 업무 비서 대화(kafa/assistant.py Conversation — 메모리에만)
     assistant_runner: object = None    # 시험에서 Claude Code CLI 대신 끼운다(system, prompt, names, ask_id → CLI json)
     ocr_reader: object = None          # 시험에서 글자 읽기(kafa.ocr.read) 대신 끼운다(path, config_dir= → Result)
+    downloads: object = None           # 위하고 표 읽기 파일을 찾을 내려받기 폴더(시험에서 바꿔 끼운다 — 없으면 설정 · ~/Downloads)
+    grid_events: list = None           # 내려받기 폴더에서 저절로 넣은 위하고 표 읽기 소식(화면 알림 — kafa/screen/grid_inbox.py)
+    grid_seen: dict = None             # 넣지 못해 둔 파일(이름 → 바뀐 때) — 같은 알림을 되풀이하지 않게
 
     def __post_init__(self):
         self.lock = self.lock or threading.Lock()
         self.started = self.started or time.time()
+        self.grid_events = [] if self.grid_events is None else self.grid_events
+        self.grid_seen = {} if self.grid_seen is None else self.grid_seen
 
 
 # ── 전표 검토 읽기·쓰기 ──
@@ -486,6 +491,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/pg-answer-rows": lambda: a.pg_answer_rows(ctx, q.get("client", "")),
             "/api/compare": lambda: a.compare_state(ctx, q.get("client", ""), q.get("period", "")),
             "/api/fix-list": lambda: a.fix_list(ctx, q.get("client", ""), q.get("period", "")),
+            "/api/grid-events": lambda: __import__("kafa.screen.grid_inbox", fromlist=["events"]).events(ctx, int(q.get("after", "0") or 0)),
             "/api/wehago-read-script": lambda: a.wehago_read_script(ctx, q.get("client", ""), q.get("period", ""), q.get("purpose", "compare")),
             "/api/pg-one": lambda: a.pg_one_state(ctx),
             "/api/cards": lambda: a.cards_of(ctx, q.get("client", "")),

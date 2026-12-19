@@ -183,6 +183,8 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
         threading.Thread(target=watch_updates, args=(ctx, updater), daemon=True).start()
     from kafa.screen.scheduler import loop as schedule_loop     # 자동 실행 예약(켜져 있는 동안 30초마다)
     threading.Thread(target=schedule_loop, args=(ctx,), daemon=True).start()
+    from kafa.screen.grid_inbox import loop as grid_loop        # 내려받기 폴더의 위하고 표 읽기 파일 저절로 넣기(몇 초마다)
+    threading.Thread(target=grid_loop, args=(ctx,), daemon=True).start()
     if window:
         threading.Timer(0.3, lambda: log.info("창: %s", opener(url))).start()
     if ready is not None:
