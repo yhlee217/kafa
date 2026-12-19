@@ -382,6 +382,33 @@ def assign(ctx, pid: str, client: str) -> dict:
         _kick(ctx)
 
 
+def discard(ctx, pid: str) -> dict:
+    """넣지 않기 — 어느 수임처인지 몰라 기다리는 표를 버린다(2026-12-19 사용자: "업로드 안 하는 취소 버튼"). 내려받기 파일은 kafa 휴지통으로
+    (거래처 이름이 들어 있어 내려받기 폴더에 남기지 않는다 — 휴지통에서 되살릴 수 있다). 도우미가 보낸 것은 메모리에서 지운다."""
+    from kafa.screen import actions as a
+    if not ctx.lock.acquire(timeout=10):
+        raise a.ActionError("kafa 가 다른 작업 중입니다 — 끝난 뒤 다시 눌러 주세요.")
+    try:
+        pending(ctx)
+        v = ctx.grid_pending.pop(str(pid or ""), None)
+        if not v:
+            raise a.ActionError("그 위하고 표는 이미 넣었거나 내려받기 폴더에서 없어졌습니다.")
+        path = Path(v["path"]) if v.get("path") else None
+        if path is not None and path.is_file():
+            if path.resolve().parent != downloads_dir(ctx).resolve():
+                ctx.grid_pending[str(pid)] = v
+                raise a.ActionError("내려받기 폴더의 파일만 버립니다.")
+            try:
+                a._to_trash(ctx, path, "위하고 표 읽기")
+            except OSError as e:
+                ctx.grid_pending[str(pid)] = v
+                raise a.ActionError(f"'{path.name}' 을 옮기지 못했습니다 — 열려 있으면 닫고 다시 눌러 주세요.") from e
+            ctx.grid_seen.pop(path.name, None)
+        return {"ok": True, "name": v["name"], "left": len(ctx.grid_pending)}
+    finally:
+        ctx.lock.release()
+
+
 def _engine_now(ctx) -> str:
     from kafa.screen import actions as a
     try:

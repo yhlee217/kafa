@@ -597,6 +597,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/office": lambda: a.office_save(ctx, body.get("name", "")),
              "/api/wehago-grid-put": lambda: a.wehago_grid_put(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/compare-after": lambda: a.compare_after(ctx, body.get("client", ""), body.get("period", ""), body.get("filename", ""), body.get("data", "")),
+             "/api/grid-discard": lambda: __import__("kafa.screen.grid_inbox", fromlist=["discard"]).discard(ctx, body.get("id", "")),
              "/api/grid-assign": lambda: __import__("kafa.screen.grid_inbox", fromlist=["assign"]).assign(ctx, body.get("id", ""), body.get("client", "")),
              "/api/grid-push": lambda: __import__("kafa.screen.grid_inbox", fromlist=["take_push"]).take_push(ctx, body.get("text", ""), body.get("client", "")),
              "/api/pg-answer-parse": lambda: a.pg_answer_parse(ctx, body.get("client", ""), body.get("text", "")),

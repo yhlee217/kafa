@@ -3705,9 +3705,20 @@ function gridPickButtons(ev) {
   const ids = [...new Set(ev.map((e) => e.pending).filter(Boolean))];
   const b = document.querySelector("#banner-wrap .banner");
   if (!ids.length || !b) return;
-  b.append(el("div", { class: "acts", style: "margin-top:8px" }, ids.map((id) =>
-    el("button", { class: "btn btn-pri btn-sm", type: "button", text: ids.length > 1 ? `수임처 골라 넣기 — ${id.slice(0, 40)}` : "수임처 골라 넣기",
-      onclick: () => pickGridClient(id) }))));
+  b.append(el("div", { class: "acts", style: "margin-top:8px;display:flex;flex-wrap:wrap;gap:6px" }, ids.flatMap((id) => [
+    el("button", { class: "btn btn-pri btn-sm", type: "button", "data-gid": id, text: ids.length > 1 ? `수임처 골라 넣기 — ${id.slice(0, 40)}` : "수임처 골라 넣기",
+      onclick: () => pickGridClient(id) }),
+    el("button", { class: "btn btn-sec btn-sm", type: "button", "data-gid": id, text: ids.length > 1 ? `넣지 않기 — ${id.slice(0, 24)}` : "넣지 않기",
+      title: "이 표는 넣지 않고 kafa 휴지통으로 옮깁니다(되살릴 수 있음)", onclick: () => discardGrid(id) })])));
+}
+async function discardGrid(id) {
+  // 넣지 않기 — 어느 수임처인지 몰라 기다리는 표를 버린다(2026-12-19 사용자). 파일은 kafa 휴지통으로
+  try {
+    const r = await api("/api/grid-discard", { id });
+    document.querySelectorAll("#banner-wrap [data-gid]").forEach((x) => { if (x.dataset.gid === id) x.remove(); });
+    bannerAdd(`'${r.name}' 은 넣지 않았습니다 — kafa 휴지통으로 옮겼습니다(관리 › 휴지통에서 되살릴 수 있음).`);
+    fillGridWait(document.getElementById("grid-wait"));
+  } catch (x) { banner("bad", x.message); }
 }
 async function fillGridWait(box) {
   // 자료 넣기 위의 '어느 수임처인지 모르는 위하고 표' 칸 — 화면을 다 그린 뒤 따로 채운다(화면 전체를 다시 그리지 않게 — 검토)
@@ -3721,7 +3732,8 @@ async function fillGridWait(box) {
     el("p", { class: "note", style: "margin:0", text: "위하고 화면에서 회사를 알아보지 못해 기다리는 표입니다. 수임처를 고르면 그 수임처로 넣습니다(결제 카드 · 대조표)." }),
     el("ul", { style: "margin:0;padding-left:1.2em" }, waiting.map((w) => el("li", { style: "margin:4px 0" },
       `${w.name} · ${w.rows}줄` + (/^\d{8}-\d{8}$/.test(w.span || "") ? ` · ${day(w.span.slice(0, 8))} ~ ${day(w.span.slice(9))}` : "") + " ",
-      el("button", { class: "btn btn-pri btn-sm", type: "button", text: "수임처 골라 넣기", onclick: () => pickGridClient(w.id, w.name) })))))] : []));
+      el("button", { class: "btn btn-pri btn-sm", type: "button", text: "수임처 골라 넣기", onclick: () => pickGridClient(w.id, w.name) }), " ",
+      el("button", { class: "btn btn-sec btn-sm", type: "button", text: "넣지 않기", title: "kafa 휴지통으로 옮깁니다(되살릴 수 있음)", onclick: () => discardGrid(w.id) })))))] : []));
 }
 async function pickGridClient(id, name) {
   // 수임처를 골라 그 표를 넣는다 — 사람이 고른 수임처를 믿는다(화면 번호가 달라도 넣고 알림)

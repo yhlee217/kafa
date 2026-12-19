@@ -449,3 +449,19 @@ def test_unknown_file_from_an_old_button_says_to_remake_the_button(tmp_path, mon
     assert not r["ok"] and "옛 판이라 위하고 탭 제목" in r["events"][-1]["text"]
     r = gi.take_push(ctx, _grid(company_bizno="", purpose="button", via="button", engine="new"))
     assert "옛 판" not in r["events"][-1]["text"]
+
+
+def test_a_waiting_table_can_be_left_out(tmp_path, monkeypatch):
+    """넣지 않기(2026-12-19 사용자: 업로드 안 하는 취소 단추) — 기다리는 표를 버린다. 내려받기 파일은 kafa 휴지통으로, 도우미 것은 메모리에서."""
+    ctx = _ctx(tmp_path, monkeypatch)
+    f = ctx.downloads / "kafa_위하고표_20260102-20261102_20261219125049.json"
+    f.write_text(_grid(company_bizno="", purpose="button"), encoding="utf-8")
+    assert gi.scan_once(ctx, now=time.time() + 5) == 0 and f.exists()
+    r = gi.discard(ctx, f.name)
+    assert r["ok"] and not f.exists() and gi.pending(ctx)["items"] == []
+    assert list((ctx.base / "_내부").rglob(f"*{f.stem}*")) or list(ctx.base.rglob(f"*{f.stem}*"))   # 휴지통에 있다
+    assert gi.scan_once(ctx, now=time.time() + 10) == 0                                  # 다시 알리지 않는다
+    with pytest.raises(a.ActionError, match="이미 넣었거나"):
+        gi.discard(ctx, f.name)
+    pid = gi.take_push(ctx, _grid(company_bizno="", purpose="button"))["events"][-1]["pending"]
+    assert gi.discard(ctx, pid)["ok"] and gi.pending(ctx)["items"] == []
