@@ -2355,6 +2355,13 @@ def test_compare_screen_before_after_tables(screen, tmp_path):
     p.locator("#vh").get_by_role("button", name="위하고 표 읽기 스크립트 복사").click()   # S1 — 읽기만 하는 콘솔 스크립트
     expect(p.locator("#banner-wrap")).to_contain_text("위하고 표 읽기 스크립트를 복사했습니다")
     assert "kafa-wehago-grid" in p.evaluate("window.copied") and "가나상사" not in p.evaluate("window.copied")
+    with p.expect_popup() as pop:                                                # S2 — 고칠 목록(새 창, 인쇄)
+        p.locator("#vh").get_by_role("button", name="고칠 목록").click()
+    fix = pop.value
+    expect(fix.locator("h1").first).to_contain_text("고칠 목록 — 가나상사")
+    expect(fix.locator("body")).to_contain_text("지금 위하고: 처음 받은 자료")
+    expect(fix.get_by_role("button", name="인쇄")).to_be_visible()
+    fix.close()
     p.locator("#vh input[type=file]").set_input_files(str(after))
     expect(p.locator("#view")).to_contain_text("위하고 — 고친 뒤", timeout=10000)
     expect(p.locator(".cmp-t tr.cmp-ok").first).to_be_visible()

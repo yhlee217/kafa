@@ -1417,7 +1417,7 @@ def _save_grid_read(ctx, folder: str, raw: bytes, d: dict) -> dict:
     from kafa.lookup.cards import candidates
     from kafa.lookup.pg_auto import code_key
     from kafa.wehago_compare import SNAP_DIR
-    stamp = re.sub(r"\D", "", str(d.get("read_at") or ""))[:14] or datetime.now().strftime("%Y%m%d%H%M%S")
+    stamp = _local_when(d.get("read_at"), datetime.now().timestamp()).strftime("%Y%m%d%H%M%S")
     dest = _paths(ctx).internal / SNAP_DIR / folder / GRID_READS.replace("*", stamp)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.stem + "_새.json")
@@ -4453,10 +4453,12 @@ def _grid_lines(rows: list, period: str, types: dict, status_labels: dict | None
     labels = {str(k): str(v) for k, v in (status_labels or {}).items()}
     names = names or {}
     out = []
-    for r in rows:
+    m = 0
+    for n, r in enumerate(rows, 1):
         d = _grid_date(r.get("date"))
         if d[:7] != period:
             continue
+        m += 1
         t = str(r.get("type") if r.get("type") is not None else "").strip()
         vt = types.get(int(t), t) if t.isdigit() else t
         acct = str(r.get("debit_name") or "").strip()
@@ -4474,11 +4476,12 @@ def _grid_lines(rows: list, period: str, types: dict, status_labels: dict | None
         out.append(Line(idx=len(out), date=d, vendor=str(r.get("vendor") or ""), total=_num(r.get("total")),
                         acct=acct, vtype=vt, bizno=re.sub(r"\D", "", str(r.get("bizno") or "")),
                         item=str(r.get("item") or ""), supply=str(_num(r.get("supply"))) if r.get("supply") is not None else "",
-                        tax=str(_num(r.get("vat"))) if r.get("vat") is not None else "", status=st))
+                        tax=str(_num(r.get("vat"))) if r.get("vat") is not None else "", status=st, pos=n, mpos=m,
+                        seq=str(r.get("seq") or "")))
     return out
 
 
-def compare_state(ctx, client: str, period: str) -> dict:
+def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, self_compare: bool = False) -> dict:
     """대조표 — 고치기 전(처음 수집한 위하고 줄 + 그 줄의 kafa 값)과 고친 뒤(다시 받은 위하고 파일)를 잇고 비교한다.
     kafa 값은 처리하기 · 업로드본 만들기 때 남긴 줄 기록에, 아직 업로드본을 만들지 않았으면 지금 전표 검토의 확정 계정 · 유형 · 올리지 않음을 얹는다."""
     from kafa.config_loader import using_client
@@ -4549,9 +4552,16 @@ def compare_state(ctx, client: str, period: str) -> dict:
         after: list[Line] | None = None
         ap = _after_path(ctx, folder, period)
         aj = _after_path(ctx, folder, period, "json")
-        if aj.exists():                                    # 위하고 표 읽기(S1)
+        gcfg = _wehago_fix_cfg(ctx).get("grid") or {}
+        if grid_rows is not None:                          # 고칠 목록 — 가장 최근 위하고 표 읽기를 '지금 위하고'로
+            after = _grid_lines(grid_rows, period, types, gcfg.get("status_labels"), names,
+                                int((gcfg.get("list") or {}).get("account_code_scale") or 0),
+                                lambda n: getattr(map_account_name_to_code(str(n), config_dir=ctx.config_dir), "value", None))
+        elif self_compare:                                 # 고칠 목록 — 읽은 표가 없으면 처음 받은 값이 '지금 위하고'
+            after = [Line(idx=b.idx, date=b.date, vendor=b.vendor, total=b.total, acct=b.acct, vtype=b.vtype, bizno=b.bizno,
+                          item=b.item, supply=b.supply, tax=b.tax, status=b.status) for b in before]
+        elif aj.exists():                                  # 위하고 표 읽기(S1)
             try:
-                gcfg = _wehago_fix_cfg(ctx).get("grid") or {}
                 after = _grid_lines(_read_grid_json(aj.read_bytes())["rows"], period, types, gcfg.get("status_labels"),
                                     names, int((gcfg.get("list") or {}).get("account_code_scale") or 0),
                                     lambda n: getattr(map_account_name_to_code(str(n), config_dir=ctx.config_dir), "value", None))
@@ -4570,7 +4580,8 @@ def compare_state(ctx, client: str, period: str) -> dict:
             for i, a in enumerate(after):
                 a.idx = i
         res = compare(before, after or [], norm_acct=code_of, norm_type=type_of) if after is not None else None
-    row = lambda x: {"date": x.date, "vendor": x.vendor, "item": x.item, "total": x.total, "acct": x.acct, "type": x.vtype}   # noqa: E731
+    row = lambda x: {"date": x.date, "vendor": x.vendor, "item": x.item, "total": x.total, "acct": x.acct, "type": x.vtype,   # noqa: E731
+                     "pos": x.pos, "mpos": x.mpos, "seq": x.seq}
     out_before = [{**row(b), "kafa": None if b.kafa_acct is None else [b.kafa_acct, b.kafa_type or ""], "skip": b.skip} for b in before]
     out_after = None
     if res is not None:
@@ -4580,6 +4591,93 @@ def compare_state(ctx, client: str, period: str) -> dict:
     return {"client": folder, "period": period, "events": events(paths.internal, folder, period),
             "has_snapshot": bool(before), "before": out_before, "after": out_after,
             "summary": res.summary if res is not None else None}
+
+
+def _local_when(text: str, mtime: float | None = None) -> datetime:
+    """읽은 때(스크립트의 toISOString — UTC 'Z') → 이 PC 시각. 못 읽으면 파일 시각."""
+    from datetime import timezone
+    try:
+        dt = datetime.fromisoformat(str(text or "").replace("Z", "+00:00"))
+        return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone()
+    except ValueError:
+        return datetime.fromtimestamp(mtime or 0).astimezone()
+
+
+def _fix_source(ctx, folder: str, period: str, need: int) -> dict | None:
+    """고칠 목록의 '지금 위하고' — 그 달을 다 담은(그 달 줄 수 ≥ kafa 줄 수) 것 중 가장 최근: 위하고 표 읽기(대조표 고친 뒤 · 자료 넣기 · 대행사 조회 —
+    어느 달 것이든 그 달 줄이 있으면) · 다시 받은 엑셀(고친 뒤). 다 담은 것이 없으면 가장 최근 것에 partial 표시. 없으면 None."""
+    from kafa.io_wehago.month_split import month_of
+    from kafa.io_wehago.reader import read_download_xlsx
+    from kafa.wehago_compare import SNAP_DIR
+    d = _paths(ctx).internal / SNAP_DIR / folder
+    if not d.is_dir():
+        return None
+    cands = []
+    for f in sorted(set(d.glob("*_고친뒤.json")) | set(d.glob(GRID_READS))):
+        try:
+            g = _read_grid_json(f.read_bytes())
+        except (OSError, ActionError):
+            continue
+        n = sum(1 for r in g["rows"] if _grid_date(r.get("date"))[:7] == period)
+        if n:
+            dates = sorted(_grid_date(r.get("date")) for r in g["rows"] if r.get("date"))
+            cands.append({"kind": "grid", "rows": g["rows"], "n": n, "when": _local_when(g.get("read_at"), f.stat().st_mtime),
+                          "range": [dates[0], dates[-1]] if dates else ["", ""], "total": len(g["rows"])})
+    xp = _after_path(ctx, folder, period)
+    if xp.exists():
+        try:
+            n = sum(1 for r in read_download_xlsx(xp) if month_of(r) == period)
+        except Exception:  # noqa: BLE001 — 깨진 파일은 고르지 않는다
+            n = 0
+        if n:
+            cands.append({"kind": "xlsx", "rows": None, "n": n, "when": datetime.fromtimestamp(xp.stat().st_mtime).astimezone(),
+                          "range": ["", ""], "total": n})
+    if not cands:
+        return None
+    full = [c for c in cands if c["n"] >= need]
+    best = max(full or cands, key=lambda c: c["when"])
+    best["partial"] = not full
+    return best
+
+
+def fix_list(ctx, client: str, period: str) -> dict:
+    """고칠 목록(위하고 반영 S2) — kafa 값과 다른 위하고 줄만, 위하고 화면 줄 차례대로. 사람이 위하고에서 손으로 고칠 때 본다(인쇄).
+    '지금 위하고'는 그 달을 다 담은 가장 최근 위하고 표 읽기 · 다시 받은 엑셀, 없으면 처음 받은 값. 표에 없는 kafa 줄은 '못 찾음'으로 따로,
+    kafa 가 모르는 위하고 줄 · kafa 계정 없는 줄은 수로 알린다(그때는 '모두 같음'이라 하지 않는다)."""
+    folder = _client_dir_name(client)
+    period = str(period or "").strip()
+    first = compare_state(ctx, folder, period, self_compare=True)
+    need = len(first.get("before") or [])
+    src = _fix_source(ctx, folder, period, need) if need else None
+    if src is None:
+        st = first
+    elif src["kind"] == "grid":
+        st = compare_state(ctx, folder, period, grid_rows=src["rows"])
+    else:
+        st = compare_state(ctx, folder, period)           # 다시 받은 엑셀 — 대조표와 같은 '고친 뒤'
+    after = st.get("after") or []
+    items = []
+    for a in after:
+        if a.get("state") != "diff":
+            continue
+        items.append({"pos": a.get("pos") or 0, "mpos": a.get("mpos") or 0, "seq": a.get("seq") or "", "date": a["date"], "vendor": a["vendor"],
+                      "item": a.get("item", ""), "total": a["total"], "now": [a.get("acct") or "", a.get("type") or ""],
+                      "kafa": a.get("kafa") or ["", ""], "what": a.get("diff") or [], "same": a.get("same", "")})
+    missing = []
+    if src is not None:
+        for b in st.get("before") or []:
+            if b.get("state") == "only_before" and b.get("kafa") and not b.get("skip"):
+                missing.append({"date": b["date"], "vendor": b["vendor"], "item": b.get("item", ""), "total": b["total"], "kafa": b["kafa"]})
+    items.sort(key=lambda x: (x["pos"] or 10 ** 9, x["date"]))
+    count = lambda k: sum(1 for a in after if a.get("state") == k)   # noqa: E731
+    return {"client": folder, "period": period, "source": "collected" if src is None else src["kind"],
+            "read_at": src["when"].strftime("%Y-%m-%d %H:%M") if src else "", "partial": bool(src and src["partial"]),
+            "range": src["range"] if src else ["", ""], "read_rows": src["total"] if src else 0,
+            "items": items, "missing": missing, "need": need,
+            "counts": {"fix": len(items), "acct": sum("acct" in x["what"] for x in items), "type": sum("type" in x["what"] for x in items),
+                       "same": count("same"), "skip": count("skip"), "no_kafa": count("no_kafa"), "only_after": count("only_after"),
+                       "missing": len(missing)},
+            "has_snapshot": first.get("has_snapshot", False)}
 
 
 def compare_after(ctx, client: str, period: str, filename: str, data_b64: str) -> dict:

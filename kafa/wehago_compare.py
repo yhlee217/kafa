@@ -33,6 +33,9 @@ class Line:
     kafa_acct: str | None = None  # 고치기 전 줄에만 — kafa 가 정한 값(None = kafa 에 없음)
     kafa_type: str | None = None
     skip: bool = False            # kafa 에서 '올리지 않음'
+    pos: int = 0                  # 위하고 표 읽기에서 화면 줄 차례(1부터, 0 = 모름) — 고칠 목록을 화면 순서대로
+    mpos: int = 0                 # 그 달 줄 안에서의 차례(위하고에서 그 달만 조회했을 때)
+    seq: str = ""                 # 위하고 줄 번호(sq_sbook — 다시 조회해도 그대로)
 
 
 @dataclass
