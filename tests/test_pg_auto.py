@@ -1002,3 +1002,34 @@ def test_intake_takes_the_grid_read_file_as_card_codes(tmp_path, monkeypatch):
     assert r["grid"] and r["checked"] and (r["rows"], r["cards_in_file"], r["cards_matched"]) == (2, 2, 1)
     assert not list((b / "1_받은자료").rglob("*.json"))                       # 받은자료(처리할 자료)에는 넣지 않는다
     assert a._grid_card_index(ctx, "고객A")[("2026-03-10", "토스페이먼츠", 55000)] == "0000000101"
+
+
+def test_intake_grid_read_refuses_another_clients_table_and_trash_takes_it(tmp_path, monkeypatch):
+    """이 수임처 사업자번호를 몰라도 파일의 번호가 다른 수임처 것이면 거절(검토) · 수임처를 지우면 대조 · 표 읽기도 휴지통으로(검토)."""
+    import base64
+    import json
+
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    a.client_save(ctx, "고객B", {"client_type": "corporate"}, new=True)
+    real = a.clients_overview
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": "123-45-67891"}, {"name": "고객B", "bizno": ""}])
+    body = {"kind": "kafa-wehago-grid", "version": 1, "company_bizno": "1234567891",
+            "rows": [{"date": "20260310", "vendor": "가게", "total": 1100, "card_code": "101"}]}
+    enc = lambda d: base64.b64encode(json.dumps(d, ensure_ascii=False).encode()).decode()   # noqa: E731
+    with pytest.raises(a.ActionError, match="'고객A' 의 것입니다"):
+        a.save_upload(ctx, "고객B", "kafa_위하고표_t.json", enc(body))
+    r = a.save_upload(ctx, "고객B", "kafa_위하고표_t.json", enc({**body, "company_bizno": ""}))
+    assert r["why"] == "no_client_bizno"
+    monkeypatch.setattr(a, "clients_overview", real)
+    assert (b / "_내부" / "대조" / "고객B").is_dir()
+    a.remove_client(ctx, "고객B")
+    assert not (b / "_내부" / "대조" / "고객B").exists()
+    assert a._grid_card_index(ctx, "고객B") == {}
+    it = next(x for x in a.trash_list(ctx)["items"] if "고객B" in x.get("name", ""))
+    a.trash_restore(ctx, it["id"])                                         # 되살리면 대조 · 표 읽기도 돌아온다
+    assert list((b / "_내부" / "대조" / "고객B").glob("위하고표_*.json"))

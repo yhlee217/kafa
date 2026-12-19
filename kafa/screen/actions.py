@@ -1438,9 +1438,14 @@ def _upload_grid_read(ctx, client: str, raw: bytes) -> dict:
     theirs = re.sub(r"\D", "", str(d.get("company_bizno") or ""))
     if mine and theirs and mine != theirs:
         raise ActionError(f"이 위하고 표는 '{folder}' 의 것이 아닙니다(열린 회사 사업자번호가 다름) — 위하고에서 그 수임처를 연 뒤 다시 읽어 주세요.")
+    if theirs and not mine:                                  # 이 수임처 번호는 몰라도 다른 수임처 번호면 그 수임처 표다
+        other = [c["name"] for c in clients_overview(ctx) if c["name"] != folder and re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
+        if other:
+            raise ActionError(f"이 위하고 표는 '{other[0]}' 의 것입니다(열린 회사 사업자번호) — 그 수임처 줄에 넣어 주세요.")
     out = _save_grid_read(ctx, folder, raw, d)
     out["grid"] = True
     out["checked"] = bool(mine and theirs)
+    out["why"] = "" if out["checked"] else ("no_client_bizno" if not mine else "no_screen_bizno")
     return out
 
 
@@ -2173,6 +2178,12 @@ def _remove_client_traces(ctx, name: str, dirname: str, group: "_ClientTrash") -
     if mid.is_dir() and not dirname.startswith("_") and dirname != TRASH:
         group.move(mid, "처리중간")                      # 업로드본 재료 · 리포트 · 중복 기록(_state) — 다시 만들면 새로 쌓인다
         done.append("처리 중간 파일")
+    from kafa.wehago_compare import SNAP_DIR
+    snap = paths.internal / SNAP_DIR / dirname              # 대조표 · 위하고 표 읽기(결제 카드 Code) — 같은 이름을 다시 만들어도 섞이지 않게
+    if snap.is_dir():
+        group.move(snap, "대조")
+        done.append("대조표 · 위하고 표 읽기")
+    _CARD_CACHE.pop(dirname, None)
     marks = load_marks(paths.internal)
     if any(name in m for m in marks.values()):
         group.record["marks"] = {k: m[name] for k, m in marks.items() if name in m}
@@ -3701,7 +3712,7 @@ def client_info_save(ctx, name: str, client_type: str | None, fields: dict) -> d
 _STAMP = re.compile(r"^(\d{8}-\d{6})(?:-\d+)?_(.+)$")      # 겹침 번호는 시각 쪽(-2)에 — 원래 이름의 '_숫자' 는 그대로 둔다
 TRASH_KIND = {"받은자료": "넣은 파일", "업로드본": "업로드본", "전표검토": "전표 검토", "수임처": "수임처", CLIENT_GROUP: "수임처",
               "계정과목": "수임처 계정과목", "대행사조회": "대행사 조회 파일", "가져오기_되돌리기": "가져오기 되돌리기"}
-_GROUP_PARTS = ("폴더", "업로드본", "처리중간", "자료요청")
+_GROUP_PARTS = ("폴더", "업로드본", "처리중간", "자료요청", "대조")
 
 
 def _split_stamp(name: str) -> tuple[str, str]:
@@ -3995,7 +4006,8 @@ def _restore_group(ctx, g: Path) -> dict:
             done.append("급여")
     ask_dir = paths.base / FOLDER / PG_ASK_FOLDER
     for part, dest, label in (("폴더", paths.inbox / dirname, "받은자료 폴더"), ("업로드본", paths.uploads / dirname, "업로드본"),
-                              ("처리중간", paths.internal / dirname, "처리 중간 파일"), ("자료요청", ask_dir, "자료요청서 · 받은 답")):
+                              ("처리중간", paths.internal / dirname, "처리 중간 파일"), ("자료요청", ask_dir, "자료요청서 · 받은 답"),
+                              ("대조", paths.internal / "대조" / dirname, "대조표 · 위하고 표 읽기")):
         if (g / part).exists():
             _merge_back(g / part, dest)
             done.append(label)
@@ -4383,7 +4395,7 @@ def _wehago_fix_cfg(ctx) -> dict:
         return {}
 
 
-def wehago_read_script(ctx, client: str = "", period: str = "") -> dict:
+def wehago_read_script(ctx, client: str = "", period: str = "", purpose: str = "compare") -> dict:
     """S1 — 위하고 신용카드 표 읽기 스크립트(읽기만). 칸 이름 · 출처는 config/fetch/wehago_fix.yaml(실화면에서 확인한 것)에서 넣는다.
     거래처 · 수임처 이름은 넣지 않는다(달 · 일회 번호만)."""
     import json
@@ -4396,7 +4408,8 @@ def wehago_read_script(ctx, client: str = "", period: str = "") -> dict:
     if period and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
         raise ActionError("달은 2026-11 처럼 골라 주세요.")
     run = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
-    conf = {"fields": fields, "origins": [str(o) for o in ((cfg.get("bridge") or {}).get("origins") or [])], "run": run, "period": period}
+    conf = {"fields": fields, "origins": [str(o) for o in ((cfg.get("bridge") or {}).get("origins") or [])], "run": run, "period": period,
+            "purpose": purpose if purpose in ("compare", "intake", "pg") else "compare"}   # 콘솔 끝 안내 — 어디에 넣을지
     src = (Path(__file__).resolve().parents[1] / "fetch" / "wehago_read.js").read_text(encoding="utf-8")
     a, b = "/*KAFA_CFG*/", "/*KAFA_CFG_END*/"
     i, j = src.index(a), src.index(b)
