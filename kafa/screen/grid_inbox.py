@@ -72,9 +72,10 @@ def downloads_dir(ctx) -> Path:
     return _windows_downloads() or Path.home() / "Downloads"
 
 
-def _event(ctx, kind: str, text: str, client: str = "", period: str = "") -> None:
+def _event(ctx, kind: str, text: str, client: str = "", period: str = "", pending: str = "") -> None:
     seq = (ctx.grid_events[-1]["id"] if ctx.grid_events else 0) + 1
-    ctx.grid_events.append({"id": seq, "kind": kind, "text": text, "client": client, "period": period, "at": time.strftime("%H:%M")})
+    ctx.grid_events.append({"id": seq, "kind": kind, "text": text, "client": client, "period": period, "at": time.strftime("%H:%M"),
+                            "pending": pending})
     del ctx.grid_events[:-KEEP]
 
 
@@ -164,6 +165,7 @@ def _scan(ctx, todo: list) -> int:
         if not ok:
             ctx.grid_seen[f.name] = mark
             continue
+        ctx.grid_pending.pop(f.name, None)                  # 저절로 들어갔다(수임처 번호를 넣음 등) — 고를 것에서 뺀다
         try:
             f.unlink()                                      # 거래처 이름이 든 파일 — kafa 안에만 둔다
             ctx.grid_seen.pop(f.name, None)
@@ -225,7 +227,8 @@ def _take(ctx, f, raw: bytes, g: dict, read_at: str, want: str = "") -> bool:
                        else "kafa 에서 그 수임처의 '위하고 표 읽기'를 누른 뒤 다시 읽거나, 자료 넣기에서 그 수임처 줄에 끌어다 놓아 주세요."))
         else:
             text = f"'{fname}' — 열린 회사의 사업자번호와 같은 수임처가 kafa 에 없어 넣지 않았습니다. " + how
-        _event(ctx, "unknown", text)
+        pid = "" if hits else _hold(ctx, f, raw, g)          # 어느 수임처인지 모름 — 화면 알림에서 골라 넣을 수 있게 기억(같은 번호 둘은 관리에서)
+        _event(ctx, "unknown", text + (" — 아래 '수임처 골라 넣기'로 넣을 수 있습니다." if pid else ""), pending=pid)
         return False
     else:
         folder = hits[0]
@@ -257,6 +260,87 @@ def _take(ctx, f, raw: bytes, g: dict, read_at: str, want: str = "") -> bool:
     r = a._save_grid_read(ctx, folder, raw, g)
     return done("cards", f"{folder} — 위하고 표 {r['rows']}줄 · 결제 카드 {r['cards_in_file']}장(등록 카드와 맞는 것 "
                          f"{r['cards_matched']}장)을 대행사 조회에 씁니다.")
+
+
+HOLD_PUSH = 5                               # 도우미가 보낸 것(파일 없음) 중 기억해 둘 수(메모리에만)
+HOLD_TTL = 2 * 3600
+
+
+def _hold(ctx, f, raw: bytes, g: dict) -> str:
+    """어느 수임처인지 모르는 표 — 사람이 화면 알림에서 수임처를 골라 넣을 수 있게(2026-12-19 사용자). 내려받기 파일은 그 파일 이름(파일은 그대로),
+    도우미가 보낸 것은 메모리에(몇 개 · 두 시간). → 고를 때 쓰는 번호."""
+    days = sorted(re.sub(r"\D", "", str(r.get("date") or ""))[:8] for r in g.get("rows") or [] if len(re.sub(r"\D", "", str(r.get("date") or ""))) >= 8)
+    info = {"rows": len(g.get("rows") or []), "span": f"{days[0]}-{days[-1]}" if days else "", "read_at": str(g.get("read_at") or ""), "at": time.time()}
+    if isinstance(f, str):
+        pushes = sorted((k for k in ctx.grid_pending if k.startswith("도우미-")), key=lambda k: ctx.grid_pending[k]["at"])
+        for k in pushes[:max(0, len(pushes) - HOLD_PUSH + 1)]:
+            ctx.grid_pending.pop(k, None)
+        pid = f"도우미-{int(time.time() * 1000)}"
+        ctx.grid_pending[pid] = {**info, "name": "도우미로 읽은 위하고 표", "raw": raw}
+        return pid
+    try:
+        st = f.stat()
+        mark = [st.st_mtime, st.st_size]
+    except OSError:
+        mark = None
+    ctx.grid_pending[f.name] = {**info, "name": f.name, "path": str(f), "mark": mark}   # 고를 때 같은 파일인지(바뀌었으면 다시 본다)
+    return f.name
+
+
+def pending(ctx) -> dict:
+    """화면 — 어느 수임처인지 몰라 기다리는 표(이름 · 줄 수 · 일자 범위). 파일이 없어졌거나 오래된 것은 뺀다."""
+    now = time.time()
+    for k, v in list(ctx.grid_pending.items()):
+        if (v.get("path") and not Path(v["path"]).is_file()) or (v.get("raw") is not None and now - v["at"] > HOLD_TTL):
+            ctx.grid_pending.pop(k, None)
+    return {"items": [{"id": k, "name": v["name"], "rows": v["rows"], "span": v["span"]} for k, v in ctx.grid_pending.items()]}
+
+
+def assign(ctx, pid: str, client: str) -> dict:
+    """사람이 고른 수임처로 넣기 → {ok, events}. 내려받기 파일이면 넣은 뒤 지운다."""
+    from kafa.screen import actions as a
+    if not client or a._client_dir_name(client) not in {a._client_dir_name(c["name"]) for c in a.clients_overview(ctx)}:
+        raise a.ActionError("수임처를 골라 주세요.")
+    if not ctx.lock.acquire(timeout=10):
+        raise a.ActionError("kafa 가 다른 작업 중입니다 — 끝난 뒤 다시 골라 주세요.")
+    try:                                                       # 잠근 뒤에 찾고 읽는다 — 그사이 저절로 들어갔거나 다른 창에서 골랐으면 하지 않는다(검토)
+        pending(ctx)
+        v = ctx.grid_pending.pop(str(pid or ""), None)         # 먼저 꺼낸다 — 같은 표를 두 번 넣지 않게(못 넣으면 되돌린다)
+        if not v:
+            raise a.ActionError("그 위하고 표는 이미 넣었거나 내려받기 폴더에서 없어졌습니다.")
+        path = Path(v["path"]) if v.get("path") else None
+        try:
+            if path is not None:
+                if path.resolve().parent != downloads_dir(ctx).resolve():
+                    raise a.ActionError("내려받기 폴더의 파일만 넣습니다.")
+                st = path.stat()
+                if v.get("mark") and [st.st_mtime, st.st_size] != list(v["mark"]):
+                    raise a.ActionError("그 파일이 바뀌었습니다 — kafa 가 다시 살펴본 뒤 알림을 다시 띄웁니다.")
+                if st.st_size > a.MAX_FILE:
+                    raise a.ActionError("파일이 너무 큽니다.")
+                raw = path.read_bytes()
+            else:
+                raw = v["raw"]
+            g = a._read_grid_json(raw)
+            before = ctx.grid_events[-1]["id"] if ctx.grid_events else 0
+            ok = _take(ctx, path if path is not None else v["name"], raw, g, str(g.get("read_at") or ""), want=client)
+        except Exception as e:
+            if not (isinstance(e, a.ActionError) and "바뀌었습니다" in str(e)):
+                ctx.grid_pending[str(pid)] = v                 # 못 넣었다 — 다시 고를 수 있게
+            elif path is not None:
+                ctx.grid_seen.pop(path.name, None)             # 바뀐 파일은 저절로 넣기가 다시 본다
+            raise
+        if not ok:
+            ctx.grid_pending[str(pid)] = v
+        elif path is not None:
+            try:
+                path.unlink()
+                ctx.grid_seen.pop(path.name, None)
+            except OSError:
+                _event(ctx, "bad", f"'{path.name}' 을 넣었지만 내려받기 폴더에서 지우지 못했습니다 — 거래처 이름이 들어 있으니 손으로 지워 주세요.")
+        return {"ok": bool(ok), "events": [e for e in ctx.grid_events if e["id"] > before], "left": len(ctx.grid_pending)}
+    finally:
+        ctx.lock.release()
 
 
 def _engine_now(ctx) -> str:

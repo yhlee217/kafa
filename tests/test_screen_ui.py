@@ -2678,3 +2678,33 @@ def test_update_button_tells_a_pause_from_a_failure(screen):
     p.locator(".upd button").click()
     expect(p.locator(".upd button")).to_have_text("확인 못 함 — 다시 확인")
     assert fake.applied == 0
+
+
+def test_unknown_grid_table_is_picked_from_the_banner_and_intake(screen, tmp_path):
+    """어느 수임처인지 모르는 위하고 표 — 알림의 '수임처 골라 넣기' · 자료 넣기의 기다리는 표 칸에서 수임처를 골라 넣는다(2026-12-19 사용자)."""
+    import json
+    import time
+
+    from kafa.screen import grid_inbox as gi
+    p = screen.page
+    dl = tmp_path / "Downloads"
+    dl.mkdir()
+    screen.ctx.downloads = dl
+    _open(screen, "intake")
+    p.wait_for_timeout(500)
+    f = dl / "kafa_위하고표_20261101-20261130_1.json"
+    f.write_text(json.dumps({"kind": "kafa-wehago-grid", "version": 1, "company_bizno": "", "purpose": "button",
+                             "rows": [{"date": "20261103", "vendor": "합성", "total": 1100, "card_code": "0000000101"}]}), encoding="utf-8")
+    gi.scan_once(screen.ctx, now=time.time() + 5)
+    btn = p.locator("#banner-wrap").get_by_role("button", name="수임처 골라 넣기")
+    expect(btn).to_be_visible(timeout=10000)
+    expect(p.locator("#view")).to_contain_text("어느 수임처인지 모르는 위하고 표 1개")
+    btn.click()
+    dlg = p.locator(".veil")
+    expect(dlg).to_contain_text("어느 수임처의 위하고 표인가요?")
+    dlg.locator("tbody tr", has_text="가나상사").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("가나상사에 위하고 표를 넣었습니다", timeout=8000)
+    assert not f.exists()
+    expect(p.locator("#view")).not_to_contain_text("어느 수임처인지 모르는 위하고 표")
+    assert "null" not in p.locator("#view").inner_text()                     # 기다리는 표가 없을 때 빈 칸(검토 — 'null' 글자)
+    assert not screen.errors, screen.errors
