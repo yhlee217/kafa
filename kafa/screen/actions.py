@@ -4252,9 +4252,88 @@ def collect_stop(ctx) -> dict:
 
 # ── 위하고 반영 1단계 — 대조표(계획 docs/proposals/위하고_올림_개선_계획.md, kafa/wehago_compare.py) ──
 
-def _after_path(ctx, folder: str, period: str) -> Path:
+def _after_path(ctx, folder: str, period: str, kind: str = "xlsx") -> Path:
+    """고친 뒤 위하고 줄 — 다시 받은 엑셀(.xlsx) 또는 위하고 표 읽기 파일(.json, S1). 한 달에 하나만 둔다(나중에 넣은 것)."""
     from kafa.wehago_compare import SNAP_DIR
-    return _paths(ctx).internal / SNAP_DIR / folder / f"{period}_고친뒤.xlsx"
+    return _paths(ctx).internal / SNAP_DIR / folder / f"{period}_고친뒤.{kind}"
+
+
+GRID_READ_FIELDS = ("seq", "date", "vendor", "vendor_code", "bizno", "item", "supply", "vat", "service", "total", "type",
+                    "debit_name", "debit_code", "status")
+
+
+def _wehago_fix_cfg(ctx) -> dict:
+    import yaml
+    p = Path(ctx.config_dir or Path(__file__).resolve().parents[2] / "config") / "fetch" / "wehago_fix.yaml"
+    try:
+        return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError, yaml.YAMLError):
+        return {}
+
+
+def wehago_read_script(ctx, client: str = "", period: str = "") -> dict:
+    """S1 — 위하고 신용카드 표 읽기 스크립트(읽기만). 칸 이름 · 출처는 config/fetch/wehago_fix.yaml(실화면에서 확인한 것)에서 넣는다.
+    거래처 · 수임처 이름은 넣지 않는다(달 · 일회 번호만)."""
+    import json
+    import secrets
+    cfg = _wehago_fix_cfg(ctx)
+    fields = {k: str(v) for k, v in ((cfg.get("grid") or {}).get("list") or {}).items() if k in GRID_READ_FIELDS and isinstance(v, str)}
+    if not {"date", "vendor", "total", "type"} <= set(fields):
+        raise ActionError("위하고 표 칸 설정(config/fetch/wehago_fix.yaml grid.list)이 비어 있습니다 — 아드님께 알려 주세요.")
+    period = str(period or "").strip()
+    if period and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
+        raise ActionError("달은 2026-11 처럼 골라 주세요.")
+    run = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
+    conf = {"fields": fields, "origins": [str(o) for o in ((cfg.get("bridge") or {}).get("origins") or [])], "run": run, "period": period}
+    src = (Path(__file__).resolve().parents[1] / "fetch" / "wehago_read.js").read_text(encoding="utf-8")
+    a, b = "/*KAFA_CFG*/", "/*KAFA_CFG_END*/"
+    i, j = src.index(a), src.index(b)
+    script = src[:i + len(a)] + json.dumps(conf, ensure_ascii=False) + src[j:]
+    return {"script": script, "run": run}
+
+
+def _read_grid_json(raw: bytes) -> dict:
+    """위하고 표 읽기 파일(kafa_위하고표_….json) — 모양만 확인."""
+    import json
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as e:
+        raise ActionError("위하고 표 읽기 파일을 읽지 못했습니다 — 콘솔 스크립트가 받은 kafa_위하고표_….json 을 넣어 주세요.") from e
+    if not isinstance(d, dict) or d.get("kind") != "kafa-wehago-grid" or not isinstance(d.get("rows"), list):
+        raise ActionError("위하고 표 읽기 파일이 아닙니다 — 콘솔 스크립트가 받은 kafa_위하고표_….json 을 넣어 주세요.")
+    if len(d["rows"]) > 50000 or not all(isinstance(r, dict) for r in d["rows"]):
+        raise ActionError("위하고 표 읽기 파일 모양이 이상합니다.")
+    return d
+
+
+def _grid_date(v) -> str:
+    from kafa.wehago_compare import norm_date
+    s = re.sub(r"\D", "", str(v or ""))
+    return f"{s[:4]}-{s[4:6]}-{s[6:8]}" if len(s) == 8 else norm_date(v)
+
+
+def _num(v) -> int:
+    try:
+        return int(round(float(str(v).replace(",", ""))))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _grid_lines(rows: list, period: str, types: dict) -> list:
+    """위하고 표 읽기 줄 → 대조표 줄(고친 뒤). 유형은 코드(57 …)를 이름(카과 …)으로, 차변계정은 이름 그대로(대조는 코드로 맞춰 본다)."""
+    from kafa.wehago_compare import Line
+    out = []
+    for r in rows:
+        d = _grid_date(r.get("date"))
+        if d[:7] != period:
+            continue
+        t = str(r.get("type") if r.get("type") is not None else "").strip()
+        vt = types.get(int(t), t) if t.isdigit() else t
+        out.append(Line(idx=len(out), date=d, vendor=str(r.get("vendor") or ""), total=_num(r.get("total")),
+                        acct=str(r.get("debit_name") or ""), vtype=vt, bizno=re.sub(r"\D", "", str(r.get("bizno") or "")),
+                        item=str(r.get("item") or ""), supply=str(_num(r.get("supply"))) if r.get("supply") is not None else "",
+                        tax=str(_num(r.get("vat"))) if r.get("vat") is not None else "", status=str(r.get("status") or "")))
+    return out
 
 
 def compare_state(ctx, client: str, period: str) -> dict:
@@ -4327,7 +4406,13 @@ def compare_state(ctx, client: str, period: str) -> dict:
             b.idx = i
         after: list[Line] | None = None
         ap = _after_path(ctx, folder, period)
-        if ap.exists():
+        aj = _after_path(ctx, folder, period, "json")
+        if aj.exists():                                    # 위하고 표 읽기(S1)
+            try:
+                after = _grid_lines(_read_grid_json(aj.read_bytes())["rows"], period, types)
+            except ActionError:
+                after = None
+        elif ap.exists():
             after = []
             for r in read_download_xlsx(ap):
                 if month_of(r) != period:
@@ -4335,6 +4420,7 @@ def compare_state(ctx, client: str, period: str) -> dict:
                 after.append(Line(idx=len(after), date=norm_date(f"{r.연도}-{r.일자}"), vendor=r.거래처, total=int(r.합계),
                                   acct=r.차변계정 or "", vtype=r.유형 or "", bizno=r.사업자등록번호, item=r.품명,
                                   supply=str(r.공급가액), tax=str(r.세액), status=r.전표상태 or ""))
+        if after is not None:
             after.sort(key=lambda a: (a.date, a.idx))
             for i, a in enumerate(after):
                 a.idx = i
@@ -4358,12 +4444,15 @@ def compare_after(ctx, client: str, period: str, filename: str, data_b64: str) -
     from kafa.wehago_compare import log_event
     folder, period = _client_dir_name(client), str(period or "").strip()
     name = Path(str(filename or "").replace("\\", "/")).name
-    if Path(name).suffix.lower() != ".xlsx":
-        raise ActionError("위하고 '신용카드' 화면에서 다시 받은 엑셀(.xlsx)을 넣어 주세요.")
+    suffix = Path(name).suffix.lower()
+    if suffix not in (".xlsx", ".json"):
+        raise ActionError("위하고 '신용카드' 화면에서 다시 받은 엑셀(.xlsx)이나 위하고 표 읽기 파일(kafa_위하고표_….json)을 넣어 주세요.")
     try:
         raw = base64.b64decode(data_b64 or "", validate=True)
     except (ValueError, TypeError) as e:
         raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    if suffix == ".json":
+        return _compare_after_grid(ctx, folder, period, name, raw)
     _inspect_upload(ctx, raw, ".xlsx")
     dest = _after_path(ctx, folder, period)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -4374,5 +4463,33 @@ def compare_after(ctx, client: str, period: str, filename: str, data_b64: str) -
         tmp.unlink(missing_ok=True)
         raise ActionError(f"이 파일에는 {period[:4]}년 {int(period[5:])}월 거래가 없습니다 — 위하고 신용카드 화면에서 그 달이 든 자료를 받아 주세요.")
     tmp.replace(dest)
+    _after_path(ctx, folder, period, "json").unlink(missing_ok=True)     # 한 달에 하나 — 나중에 넣은 것
     log_event(_paths(ctx).internal, folder, period, "다시 받음", how="고친 뒤 파일 넣기", rows=n, file=name)
     return compare_state(ctx, folder, period)
+
+
+def _compare_after_grid(ctx, folder: str, period: str, name: str, raw: bytes) -> dict:
+    """위하고 표 읽기 파일(S1)을 고친 뒤로 — 열린 회사 사업자번호가 이 수임처와 다르면 넣지 않는다(다른 회사 표를 읽었을 수 있다)."""
+    from kafa.desk import _type_labels
+    from kafa.wehago_compare import log_event
+    d = _read_grid_json(raw)
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
+        raise ActionError("달을 골라 주세요.")
+    mine = re.sub(r"\D", "", next((c.get("bizno", "") for c in clients_overview(ctx) if c["name"] == folder), "") or "")
+    theirs = re.sub(r"\D", "", str(d.get("company_bizno") or ""))
+    if mine and theirs and mine != theirs:
+        raise ActionError(f"위하고에서 열려 있던 회사가 '{folder}' 가 아닙니다(사업자번호가 다름) — 위하고에서 그 수임처를 연 뒤 다시 읽어 주세요.")
+    n = len(_grid_lines(d["rows"], period, _type_labels(ctx.config_dir)))
+    if not n:
+        raise ActionError(f"이 파일에는 {period[:4]}년 {int(period[5:])}월 거래가 없습니다 — 위하고 신용카드 화면에서 그 달이 든 기간으로 조회한 뒤 다시 읽어 주세요.")
+    dest = _after_path(ctx, folder, period, "json")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.stem + "_새.json")
+    tmp.write_bytes(raw)
+    tmp.replace(dest)
+    _after_path(ctx, folder, period).unlink(missing_ok=True)              # 한 달에 하나 — 나중에 넣은 것
+    log_event(_paths(ctx).internal, folder, period, "다시 받음", how="위하고 표 읽기" + ("" if theirs else "(회사 확인 못 함)"), rows=n, file=name)
+    out = compare_state(ctx, folder, period)
+    if not (mine and theirs):
+        out["warn"] = "열린 회사를 사업자번호로 확인하지 못했습니다 — 위하고에서 이 수임처를 연 상태였는지 확인하세요."
+    return out

@@ -78,6 +78,7 @@ kafa/
                       fetch/console.py: 콘솔 통로 — Claude 가 로그인된 창에 스크립트를 보내고 **가린 결과**만 받는다(save 는 값을 로컬 엑셀에만).
                       입력도(click · keys · --data 로 값은 이 PC 파일에서) — **저장 · 전송은 사람만**(human_only_buttons 를 스크립트 클릭이 못 누르게 막음)
                       신용카드 매입도(fetch/card_script.py — 예전 수집기로 한 해 치 → io_wehago/month_split.py 로 고른 달의 새 건만 1_받은자료/<수임처>/)
+                      위하고 반영 S1(읽기만): fetch/wehago_read.js — 신용카드 목록 표를 읽어 이 PC 에 json(칸 이름은 wehago_fix.yaml grid.list) → 대조표 고친 뒤
                       위하고 반영 0단계 시험: fetch/grid_try.py — `collect try-type` 신용카드 화면 첫째 줄 유형을 읽고 바꿔 보고 되돌림
                       (사람처럼 번호+Tab / 표 기능, 다른 칸은 지문으로만 비교, 설정 config/fetch/wehago_fix.yaml, 안내 docs/위하고_반영_0단계_시험.md)
   client_info.py      수임처 기본 정보(사업자번호 · 대표자 · 주민번호 · 주소 · 연락처 · 세무서 · 수임 여부) — ~/.kafa/client_info.yaml(0600).

@@ -508,3 +508,58 @@ def test_console_watch_sees_beacon_and_websocket_sends(page):
     text = "\n".join(logs)
     assert "요청 BEACON /smarta/save/#" in text and "요청 WS-SEND /socket/#" in text
     _no_values(text)
+
+
+LIST = """<body><p class="ellipsis">가상상사 123-45-67890</p><div id="g"></div><script>
+  const rows = [{da_sbook: '20261103', nm_trade: '가상상사', mn_total: 55000, ty_mth2: '57', nm_acctit_cha: '소모품비', sq_sbook: '0001', bisocial_no: '1234567890'},
+                {da_sbook: '20261104', nm_trade: '나상사', mn_total: -5500, ty_mth2: '3', nm_acctit_cha: '', sq_sbook: '0002', bisocial_no: '2222222222'},
+                {da_sbook: '20261201', nm_trade: '다상사', mn_total: 1100, ty_mth2: '57', nm_acctit_cha: null, sq_sbook: '0003', bisocial_no: ''}];
+  const dp = {getRowCount: () => rows.length, getValue: (r, f) => rows[r][String(f).toLowerCase()],
+              getFields: () => Object.keys(rows[0]).map((f) => ({fieldName: f.toUpperCase()})), setValue() { window.wrote = 1; }};
+  const g = {getColumns: () => [{fieldName: 'da_sbook', header: {text: '일자'}}, {fieldName: 'nm_trade', header: {text: '거래처'}},
+             {fieldName: 'mn_total', header: {text: '합계'}}, {fieldName: 'ty_mth2', header: {text: '유형'}}],
+             getDataSource: () => dp, getItemCount: () => rows.length, getDataRow: (i) => i, setValue() { window.wrote = 1; }};
+  window.Grids = {getActiveGrid: () => g};
+</script></body>"""
+
+
+def _read_script(tmp_path, origins=False):
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    Paths(tmp_path / "kafa").ensure()
+    s = a.wehago_read_script(Ctx(base=tmp_path / "kafa"), "고객A", "2026-11")["script"]
+    assert "고객A" not in s and "smarta.wehago.com" in s                    # 수임처 이름은 넣지 않는다 · 출처는 설정에서
+    return s if origins else s.replace('"origins": ["https://smarta.wehago.com"]', '"origins": []')
+
+
+def test_read_script_saves_the_list_grid_to_a_file_and_prints_counts_only(page, tmp_path):
+    load(page, LIST)
+    logs = []
+    page.on("console", lambda m: logs.append(m.text))
+    page.evaluate("() => { window.saved = null; window.__kafaSave = (name, text) => { window.saved = {name, text}; }; }")
+    page.evaluate(_read_script(tmp_path))
+    got = page.evaluate("window.saved")
+    d = json.loads(got["text"])
+    assert got["name"].startswith("kafa_위하고표_") and d["kind"] == "kafa-wehago-grid" and d["period"] == "2026-11"
+    assert d["count"] == 3 and d["company_bizno"] == "1234567890" and page.evaluate("window.wrote") is None   # 위하고에 쓰지 않음
+    assert d["rows"][0] == {"seq": "0001", "date": "20261103", "vendor": "가상상사", "bizno": "1234567890", "total": 55000,
+                            "type": "57", "debit_name": "소모품비"}
+    text = "\n".join(logs)
+    assert "위하고 표 3줄(그중 2026-11 2줄)" in text
+    for v in ("가상상사", "55000", "1234567890", "소모품비"):
+        assert v not in text
+
+
+def test_read_script_refuses_other_pages_and_the_journal_grid(page, tmp_path):
+    load(page, LIST)
+    logs = []
+    page.on("console", lambda m: logs.append(m.text))
+    page.evaluate("() => { window.saved = null; window.__kafaSave = (n, t) => { window.saved = 1; }; }")
+    page.evaluate(_read_script(tmp_path, origins=True))                       # about:blank — 위하고 화면이 아님
+    page.evaluate("() => { const g = Grids.getActiveGrid(); g.getColumns = () => [{fieldName: 'cd_acctit', header: {text: 'Code'}}];"
+                  " g.getDataSource().getFields = () => [{fieldName: 'CD_ACCTIT'}]; }")
+    page.evaluate(_read_script(tmp_path))                                     # 아래 분개 표 — 목록 표가 아님
+    text = "\n".join(logs)
+    assert page.evaluate("window.saved") is None
+    assert "위하고 신용카드 화면이 아닙니다" in text and "신용카드 목록 표가 아닙니다(없는 칸: date · vendor · total · type)" in text

@@ -2351,6 +2351,10 @@ def test_compare_screen_before_after_tables(screen, tmp_path):
     expect(p.locator("#vh h1")).to_have_text("대조표 — 가나상사")
     expect(p.locator("#view")).to_contain_text("위하고 — 고치기 전")
     expect(p.locator("#view .strip")).to_contain_text("전표 수집")
+    p.evaluate("() => { Object.defineProperty(navigator, 'clipboard', {value: {writeText: async (t) => { window.copied = t; }}}); }")
+    p.locator("#vh").get_by_role("button", name="위하고 표 읽기 스크립트 복사").click()   # S1 — 읽기만 하는 콘솔 스크립트
+    expect(p.locator("#banner-wrap")).to_contain_text("위하고 표 읽기 스크립트를 복사했습니다")
+    assert "kafa-wehago-grid" in p.evaluate("window.copied") and "가나상사" not in p.evaluate("window.copied")
     p.locator("#vh input[type=file]").set_input_files(str(after))
     expect(p.locator("#view")).to_contain_text("위하고 — 고친 뒤", timeout=10000)
     expect(p.locator(".cmp-t tr.cmp-ok").first).to_be_visible()
