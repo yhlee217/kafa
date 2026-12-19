@@ -5,6 +5,9 @@
   (수임처 사업자번호가 바뀌면 다시 본다).
 - 어디에 넣을지는 스크립트를 복사한 곳(파일의 purpose): 대조표(compare) → 그 달 대조표 '고친 뒤'(그 달 처리 기록이 있고, 지금 '고친 뒤'보다
   나중에 읽은 표일 때), 그 밖(자료 넣기 · 대행사 조회) → 그 수임처 결제 카드 Code(_내부/대조/<수임처>/위하고표_<읽은 때>.json).
+  즐겨찾기 단추 'kafa 표 읽기'(purpose button)는 어디서 눌렀는지 모른다 — kafa 화면에서 그 수임처의 '위하고 표 읽기'를 누른 요청
+  (actions.grid_intent, 몇 시간 안)을 따르고, 없으면 결제 카드로 둔다. 단추의 엔진 판이 지금 kafa 와 다르면 다시 만들라고 알린다.
+- kafa 도우미(Edge 확장)는 파일 없이 kafa 창을 거쳐 같은 길로 넣는다(take_push).
 - 읽은 때 차례로(옛 표가 새 표를 덮지 않게 — Edge 가 '(1)' 을 붙인 이름은 이름 차례와 다르다).
 - 가져간 파일은 내려받기 폴더에서 지운다(거래처 이름 — kafa 안 _내부 에만). 못 지우면 다시 넣지 않고 손으로 지우라고 한 번 알린다.
 - 다른 작업(처리하기 · 업로드본 만들기 …)이 ctx.lock 을 쥐고 있으면 그 차례는 건너뛴다.
@@ -172,25 +175,36 @@ def _scan(ctx, todo: list) -> int:
     return done
 
 
-def _take(ctx, f: Path, raw: bytes, g: dict, read_at: str) -> bool:
-    """한 파일 넣기 → 넣었으면 True(지워도 됨), 넣지 않고 둘 것이면 False."""
+def _take(ctx, f, raw: bytes, g: dict, read_at: str, want: str = "") -> bool:
+    """한 파일 넣기 → 넣었으면 True(지워도 됨), 넣지 않고 둘 것이면 False. want: 도우미가 kafa 에서 고른 수임처(다르면 넣지 않음)."""
     from kafa.screen import actions as a
+    fname = f if isinstance(f, str) else f.name
     theirs = re.sub(r"\D", "", str(g.get("company_bizno") or ""))
     hits = [c["name"] for c in a.clients_overview(ctx) if theirs and re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
     if len(hits) != 1:
-        _event(ctx, "unknown", (f"'{f.name}' — 열린 회사 사업자번호가 등록된 수임처와 맞지 않아 넣지 않았습니다. "
+        _event(ctx, "unknown", (f"'{fname}' — 열린 회사 사업자번호가 등록된 수임처와 맞지 않아 넣지 않았습니다. "
                                 "관리 › 수임처 상세에 사업자번호를 넣으면 저절로 다시 보고, 아니면 자료 넣기에서 그 수임처 줄에 끌어다 놓으세요.")
-               if not hits else f"'{f.name}' — 같은 사업자번호의 수임처가 둘 이상이라 넣지 않았습니다(관리 › 수임처에서 확인).")
+               if not hits else f"'{fname}' — 같은 사업자번호의 수임처가 둘 이상이라 넣지 않았습니다(관리 › 수임처에서 확인).")
         return False
     folder = a._client_dir_name(hits[0])
+    if want and a._client_dir_name(want) != folder:
+        _event(ctx, "bad", f"위하고에 열린 회사가 '{a._client_dir_name(want)}' 가 아니라 넣지 않았습니다 — 위하고에서 그 수임처를 연 뒤 다시 읽어 주세요.")
+        return False
     period = str(g.get("period") or "")
-    if g.get("purpose") == "compare" and re.fullmatch(r"\d{4}-\d{2}", period):
+    purpose = str(g.get("purpose") or "")
+    if g.get("via") == "button" and g.get("engine") and g.get("engine") != _engine_now(ctx) and not getattr(ctx, "grid_old_button", False):
+        ctx.grid_old_button = True                                   # 켜져 있는 동안 한 번만
+        _event(ctx, "bad", "즐겨찾기 단추 'kafa 표 읽기'가 옛 판입니다 — 이번 것은 넣었지만, 관리 › 설정 › '위하고 표 읽기 단추'에서 새로 만들어 주세요.")
+    if purpose == "button":                                  # 즐겨찾기 단추 — kafa 에서 누른 '위하고 표 읽기' 요청을 따른다
+        it = a.grid_intent_for(ctx, folder)
+        purpose, period = (it["purpose"], it["period"]) if it else ("intake", "")
+    if purpose == "compare" and re.fullmatch(r"\d{4}-\d{2}", period):
         if a.compare_state(ctx, folder, period, self_compare=True).get("has_snapshot"):
             cur = _after_when(ctx, folder, period)
             if cur and read_at and read_at < cur:
-                _event(ctx, "old", f"'{f.name}' — {folder} {period} 대조표에 이미 더 나중에 읽은 '고친 뒤'가 있어 넣지 않고 지웠습니다.", folder, period)
+                _event(ctx, "old", f"'{fname}' — {folder} {period} 대조표에 이미 더 나중에 읽은 '고친 뒤'가 있어 넣지 않고 지웠습니다.", folder, period)
                 return True
-            a._compare_after_grid(ctx, folder, period, f.name, raw)
+            a._compare_after_grid(ctx, folder, period, fname, raw)
             _event(ctx, "compare", f"{folder} {period[:4]}년 {int(period[5:])}월 대조표의 '고친 뒤'로 위하고 표를 넣었습니다.", folder, period)
             return True
         r = a._save_grid_read(ctx, folder, raw, g)
@@ -201,6 +215,33 @@ def _take(ctx, f: Path, raw: bytes, g: dict, read_at: str) -> bool:
     _event(ctx, "cards", f"{folder} — 위하고 표 {r['rows']}줄 · 결제 카드 {r['cards_in_file']}장(등록 카드와 맞는 것 "
                          f"{r['cards_matched']}장)을 대행사 조회에 씁니다.", folder, period)
     return True
+
+
+def _engine_now(ctx) -> str:
+    from kafa.screen import actions as a
+    try:
+        return a.wehago_read_cfg(ctx, "", "button", "button")["engine"]
+    except Exception:  # noqa: BLE001 — 모르면 옛 판이라고 하지 않는다
+        return ""
+
+
+def take_push(ctx, text: str, client: str = "") -> dict:
+    """kafa 도우미(Edge 확장)가 kafa 창을 거쳐 보낸 읽은 표 — 내려받기 파일과 같은 길로 넣는다(파일은 남지 않는다).
+    → {ok, events: 이번에 생긴 알림}. 다른 작업 중이면 잠시 기다렸다가, 그래도 바쁘면 다시 보내라고 한다."""
+    from kafa.screen import actions as a
+    raw = str(text or "").encode("utf-8")
+    if len(raw) > a.MAX_FILE:
+        raise a.ActionError("읽은 표가 너무 큽니다.")
+    g = a._read_grid_json(raw)
+    if not ctx.lock.acquire(timeout=10):
+        raise a.ActionError("kafa 가 다른 작업 중입니다 — 끝난 뒤 다시 읽어 주세요.")
+    try:
+        before = ctx.grid_events[-1]["id"] if ctx.grid_events else 0
+        name = f"kafa_위하고표_{re.sub(r'[^0-9A-Za-z-]', '', str(g.get('run') or 'helper'))}.json"
+        ok = _take(ctx, name, raw, g, str(g.get("read_at") or ""), want=client)
+        return {"ok": bool(ok), "events": [e for e in ctx.grid_events if e["id"] > before]}
+    finally:
+        ctx.lock.release()
 
 
 def loop(ctx, *, every: float = EVERY, sleep=time.sleep) -> None:
