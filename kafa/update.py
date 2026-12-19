@@ -140,9 +140,31 @@ def check(root: Path | None = None, *, config_dir: str | None = None) -> UpdateI
     return info
 
 
+def _pending_file(root: Path) -> Path:
+    """설치하지 못한 새 패키지 — 코드는 이미 받아 다음 확인에서 pyproject 가 '바뀌지 않음'이 되므로 따로 적어 두고 다시 시도한다."""
+    return root / ".git" / "kafa-pending-deps.json"
+
+
+def _retry_pending(root: Path, pip=None) -> None:
+    f = _pending_file(root)
+    try:
+        pending = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+    except (OSError, ValueError):
+        pending = []
+    if not pending:
+        return
+    try:
+        (pip or _pip_install)(pending)
+        f.unlink(missing_ok=True)
+    except (OSError, subprocess.SubprocessError):
+        pass                                                   # 다음에 또
+
+
 def apply(root: Path | None = None, *, config_dir: str | None = None, pip=None) -> UpdateInfo:
-    """새 배포본이 있으면 앞으로 감기(fast-forward)로 받고, 바뀐 패키지만 설치한다."""
+    """새 배포본이 있으면 앞으로 감기(fast-forward)로 받고, 바뀐 패키지만 설치한다. 앞서 설치하지 못한 패키지는 먼저 다시 시도한다."""
     root = root or repo_root()
+    if (root / ".git").is_dir():
+        _retry_pending(root, pip)
     info = check(root, config_dir=config_dir)
     if info.state != "available":
         return info
@@ -154,7 +176,11 @@ def apply(root: Path | None = None, *, config_dir: str | None = None, pip=None) 
         after = (root / "pyproject.toml").read_text(encoding="utf-8") if (root / "pyproject.toml").exists() else ""
         new = sorted(set(_deps(after)) - set(_deps(before)))
         if new:
-            (pip or _pip_install)(new)
+            try:
+                (pip or _pip_install)(new)
+            except (OSError, subprocess.SubprocessError):
+                _pending_file(root).write_text(json.dumps(new, ensure_ascii=False), encoding="utf-8")   # 다음에 다시
+                raise
             info.deps_installed = new
         info.state, info.current = "updated", _git(root, "rev-parse", "--short", "HEAD")
     except (OSError, subprocess.SubprocessError) as e:

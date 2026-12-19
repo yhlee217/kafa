@@ -3650,10 +3650,23 @@ def app_state(ctx) -> dict:
             "last": up.last_update(_paths(ctx).base), "can_restart": ctx.restart is not None, "tray": bool(ctx.tray)}
 
 
+def busy_reason(ctx) -> str:
+    """지금 끄거나 다시 시작하면 끊기는 일 — 처리하기 · 업로드본 만들기 · 예약 실행(ctx.lock), 대행사 조회 · 위하고 자동 받기. 없으면 ''."""
+    if any(j is not None and getattr(j, "running", False) for j in (ctx.pg_job, ctx.collect_job)):
+        return "대행사 조회나 위하고 자동 받기가 진행 중입니다"
+    if ctx.lock.locked():
+        return "처리하기 · 업로드본 만들기 같은 작업이 진행 중입니다"
+    return ""
+
+
 def restart_app(ctx) -> dict:
-    """프로그램만 다시 시작(새로 받은 코드로) — kafa-app 으로 켰을 때만. 창은 그대로 두고 화면이 다시 붙는다."""
+    """프로그램만 다시 시작(새로 받은 코드로) — kafa-app 으로 켰을 때만. 창은 그대로 두고 화면이 다시 붙는다.
+    하던 일이 있으면 하지 않는다(끊기면 전표 검토 엑셀이 덜 써질 수 있다 — 다시 누른 바탕화면 아이콘이 부를 때도)."""
     if ctx.restart is None:
         raise ActionError("창을 닫았다가 바탕화면 아이콘으로 다시 열어 주세요.")
+    why = busy_reason(ctx)
+    if why:
+        raise ActionError(f"{why} — 끝난 뒤 다시 시작합니다.")
     ctx.restart()
     return {"ok": True, "restart": True}
 

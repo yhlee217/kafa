@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import threading
 import time
 from collections import Counter
@@ -775,13 +776,18 @@ def _say(e: Exception) -> str:
     return "처리 중 문제가 생겼습니다. 화면을 사진으로 찍어 아드님께 보내 주세요(자세한 내용은 이 PC 의 기록에 남았습니다)."
 
 
+class _Server(ThreadingHTTPServer):
+    # Windows 의 SO_REUSEADDR 는 이미 쓰는 포트에 또 붙게 한다 — kafa 가 둘 뜨면 둘 다 8765 를 잡는다. 그곳에서는 끈다(둘째는 붙지 못하고 첫째의 창을 연다)
+    allow_reuse_address = not sys.platform.startswith("win")
+
+
 def make_server(base, *, port: int = 0, config_dir: str | None = None,
                 opener=None) -> ThreadingHTTPServer:
     from kafa.desk import base_dir
     ctx = Ctx(base=base_dir(base), config_dir=config_dir, opener=opener)
     from kafa.update import version
     ctx.code_version = version()
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(ctx))
+    srv = _Server(("127.0.0.1", port), make_handler(ctx))
     ctx.port = srv.server_address[1]
     srv.daemon_threads = True
     srv.kafa_ctx = ctx

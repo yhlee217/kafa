@@ -21,6 +21,12 @@ class Tray:
     def __init__(self, icon):
         self.icon = icon
 
+    def notify(self, message: str, title: str = "kafa") -> None:
+        try:
+            self.icon.notify(message, title)
+        except Exception:  # noqa: BLE001 — 알림을 못 띄워도 그만
+            log.info("알림 영역 알림을 띄우지 못함")
+
     def stop(self) -> None:
         try:
             self.icon.stop()

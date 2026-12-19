@@ -145,7 +145,7 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
     """프로그램을 띄우고 끝날 때까지 돈다 — 알림 영역 아이콘이 있으면 아이콘 › 끝내기까지, 없으면 창이 닫힐 때까지.
 
     update: 켜기 전에 배포본(stable)을 받아 적용(updater 는 시험용으로 바꿔 끼운다 — 기본 kafa.update).
-    tray: 알림 영역 아이콘을 띄우는 함수(open, restart, quit) → 아이콘 또는 None. 기본 kafa.tray.start(Windows 만).
+    tray: 알림 영역 아이콘을 띄우는 함수(open, restart, quit) → 아이콘 또는 None. kafa-app(main)은 kafa.tray.start, 없으면 아이콘 없음.
     """
     from kafa.desk import base_dir
 
@@ -171,10 +171,20 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
         log.info("업데이트: %s %s", started_update.state, started_update.reason)
         updater.record(base, started_update)
     from kafa.screen.server import make_server        # 업데이트한 코드로 화면을 띄운다
+    if find_running(port) is not None:               # 업데이트를 받는 사이 다른 kafa 가 먼저 떴다(아이콘을 두 번 누름) — 그 창만
+        log.info("업데이트 사이 다른 kafa 가 떴음 — 창만 연다")
+        if window:
+            opener(f"http://127.0.0.1:{port}/")
+        return 0
     try:
         srv = make_server(base, port=port)
-    except OSError:                       # 다른 프로그램이 그 포트를 쓰고 있다 — 빈 포트로
-        srv = make_server(base, port=0)
+    except OSError:
+        if find_running(port) is not None:           # 그 포트는 kafa 가 쓰고 있다 — 둘째 kafa 를 띄우지 않는다(둘이 영영 남지 않게)
+            log.info("다른 kafa 가 이미 그 포트에 — 창만 연다")
+            if window:
+                opener(f"http://127.0.0.1:{port}/")
+            return 0
+        srv = make_server(base, port=0)               # 다른 프로그램이 그 포트를 쓰고 있다 — 빈 포트로
     ctx = srv.kafa_ctx
     ctx.updater = updater
     ctx.update_info = started_update
@@ -184,16 +194,30 @@ def run(base=None, *, port: int = DEFAULT_PORT, window: bool = True, opener=open
         restart["wanted"] = True
         threading.Thread(target=srv.shutdown, daemon=True).start()
 
-    def want_quit():
-        log.info("알림 영역 아이콘 › 끝내기")
-        threading.Thread(target=srv.shutdown, daemon=True).start()
     ctx.restart = want_restart
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     log.info("시작 %s", url)
-    if tray is None:
-        from kafa.tray import start as tray
-    icon = tray(lambda: opener(url), want_restart, want_quit)   # 창을 닫아도 남는다 — 끄기는 아이콘 › 끝내기
-    ctx.tray = icon is not None
+    held = {}
+
+    def guarded(what, fn):
+        # 알림 영역 메뉴의 끝내기 · 다시 시작 — 하던 일(처리하기 · 예약 실행 · 대행사 조회 …)이 있으면 끊지 않고 알리기만
+        def go():
+            from kafa.screen.actions import busy_reason
+            why = busy_reason(ctx)
+            if why:
+                log.info("알림 영역 %s — 작업 중이라 하지 않음", what)
+                tell_ = getattr(held.get("icon"), "notify", None)
+                if tell_:
+                    tell_(f"{why} — 끝난 뒤 다시 눌러 주세요.", f"kafa {what}")
+                return
+            log.info("알림 영역 아이콘 › %s", what)
+            fn()
+        return go
+    # 알림 영역 아이콘 — kafa-app(main)이 kafa.tray.start 를 넘긴다(시험 · 개발용 run 은 아이콘 없이 예전처럼)
+    icon = tray(lambda: opener(url), guarded("다시 시작", want_restart),
+                guarded("끝내기", lambda: threading.Thread(target=srv.shutdown, daemon=True).start())) if tray else None
+    held["icon"] = icon
+    ctx.tray = icon is not None                      # 창을 닫아도 남는다 — 끄기는 아이콘 › 끝내기
 
     def watchdog():
         step = min(5.0, idle / 3)
@@ -392,7 +416,8 @@ def main(argv: list[str] | None = None) -> int:
         except (SystemExit, OSError, RuntimeError) as e:     # RuntimeError: ShortcutError
             tell(f"바탕화면 아이콘을 만들지 못했습니다.\n{e}", error=True)
             return 1
-    return run(args.base, port=args.port, window=not args.no_window, update=not args.no_update)
+    from kafa.tray import start as tray
+    return run(args.base, port=args.port, window=not args.no_window, update=not args.no_update, tray=tray)
 
 
 def tell(message: str, *, error: bool = False, box=None) -> None:
