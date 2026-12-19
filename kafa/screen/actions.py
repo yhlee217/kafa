@@ -4410,6 +4410,11 @@ def wehago_read_script(ctx, client: str = "", period: str = "", purpose: str = "
     run = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
     conf = {"fields": fields, "origins": [str(o) for o in ((cfg.get("bridge") or {}).get("origins") or [])], "run": run, "period": period,
             "purpose": purpose if purpose in ("compare", "intake", "pg") else "compare"}   # 콘솔 끝 안내 — 어디에 넣을지
+    try:
+        from kafa.screen.grid_inbox import auto_on, downloads_dir
+        conf["auto"] = bool(auto_on(ctx) and downloads_dir(ctx).is_dir())      # 저절로 가져감을 약속해도 되는지
+    except Exception:  # noqa: BLE001
+        conf["auto"] = False
     src = (Path(__file__).resolve().parents[1] / "fetch" / "wehago_read.js").read_text(encoding="utf-8")
     a, b = "/*KAFA_CFG*/", "/*KAFA_CFG_END*/"
     i, j = src.index(a), src.index(b)

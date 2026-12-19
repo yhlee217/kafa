@@ -71,3 +71,58 @@ def test_off_switch(tmp_path, monkeypatch):
     _file(dl)
     monkeypatch.setattr(gi, "_cfg", lambda ctx: {"auto_import": False})
     assert gi.scan_once(ctx, now=time.time() + 5) == 0
+
+
+def test_undeletable_file_is_not_taken_again(tmp_path, monkeypatch):
+    """내려받기 폴더에서 못 지운 파일(백신 · 읽기 전용) — 3초마다 다시 넣지 않고 손으로 지우라고 한 번(검토)."""
+    from pathlib import Path
+    ctx, dl = _ctx(tmp_path, monkeypatch)
+    _file(dl)
+    real = Path.unlink
+    monkeypatch.setattr(Path, "unlink", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError()) if self.parent == dl else real(self, *a, **k))
+    later = time.time() + 5
+    assert [gi.scan_once(ctx, now=later) for _ in range(3)] == [1, 0, 0]
+    assert sum("지우지 못했습니다" in e["text"] for e in gi.events(ctx)["events"]) == 1
+
+
+def test_older_read_does_not_overwrite_a_newer_after_table(tmp_path, monkeypatch):
+    """Edge 가 '(1)' 을 붙여 이름 차례가 거꾸로여도 읽은 때 차례로 — 옛 표가 새 '고친 뒤'를 덮지 않는다(검토)."""
+    import json as _j
+
+    from kafa.desk import prepare
+    from tests.test_desk import _done, _xlsx
+    ctx, dl = _ctx(tmp_path, monkeypatch)
+    src = tmp_path / "3월.xlsx"
+    _xlsx(src, [_done()])
+    a.save_upload(ctx, "고객A", "3월.xlsx", base64.b64encode(src.read_bytes()).decode())
+    prepare(ctx.base)
+    _file(dl, name="kafa_위하고표_R (1).json", purpose="compare", period="2026-03", read_at="2026-12-19T05:00:00Z")
+    _file(dl, name="kafa_위하고표_R.json", purpose="compare", period="2026-03", read_at="2026-12-19T04:00:00Z")
+    assert gi.scan_once(ctx, now=time.time() + 5) == 2
+    got = _j.loads((ctx.base / "_내부" / "대조" / "고객A" / "2026-03_고친뒤.json").read_text(encoding="utf-8"))
+    assert got["read_at"] == "2026-12-19T05:00:00Z"
+    _file(dl, name="kafa_위하고표_old.json", purpose="compare", period="2026-03", read_at="2026-12-19T03:00:00Z")
+    gi.scan_once(ctx, now=time.time() + 5)
+    assert gi.events(ctx)["events"][-1]["kind"] == "old"
+
+
+def test_unknown_file_is_retried_when_client_bizno_changes(tmp_path, monkeypatch):
+    ctx, dl = _ctx(tmp_path, monkeypatch, bizno="")
+    f = _file(dl)
+    later = time.time() + 5
+    assert gi.scan_once(ctx, now=later) == 0 and f.exists()
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": "123-45-67891"}])
+    assert gi.scan_once(ctx, now=later) == 1 and not f.exists()          # 사업자번호를 넣으면 저절로 다시 본다
+
+
+def test_busy_lock_skips_and_no_file_does_not_lock(tmp_path, monkeypatch):
+    """처리하기 등이 잠근 동안은 건너뛰고, 넣을 파일이 없으면 잠그지 않는다(화면의 처리하기가 '다른 작업 중'에 걸리지 않게)."""
+    ctx, dl = _ctx(tmp_path, monkeypatch)
+    assert gi.scan_once(ctx) == 0 and not ctx.lock.locked()
+    _file(dl)
+    ctx.lock.acquire()
+    try:
+        assert gi.scan_once(ctx, now=time.time() + 5) == 0
+    finally:
+        ctx.lock.release()
+    assert gi.scan_once(ctx, now=time.time() + 5) == 1
