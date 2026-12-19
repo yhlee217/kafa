@@ -439,3 +439,13 @@ def test_name_matching_is_careful(tmp_path, monkeypatch):
     rows.append({"name": "한빛 ", "bizno": ""})                                            # 같은 이름 둘(띄어쓰기만 다름)
     r = gi.take_push(ctx, _grid(company_bizno="", company_name="한빛", purpose="button"))
     assert not r["ok"] and "둘 이상" in r["events"][-1]["text"] and r["events"][-1]["pending"]
+
+
+def test_unknown_file_from_an_old_button_says_to_remake_the_button(tmp_path, monkeypatch):
+    """옛 즐겨찾기 단추(탭 제목을 읽기 전 판)로 읽은 파일은 회사를 못 읽는다 — 모른다는 알림에 단추를 새로 만들라고(2026-12-19 실화면)."""
+    ctx = _ctx(tmp_path, monkeypatch)
+    monkeypatch.setattr(gi, "_engine_now", lambda ctx: "new")
+    r = gi.take_push(ctx, _grid(company_bizno="", purpose="button", via="button", engine="old"))
+    assert not r["ok"] and "옛 판이라 위하고 탭 제목" in r["events"][-1]["text"]
+    r = gi.take_push(ctx, _grid(company_bizno="", purpose="button", via="button", engine="new"))
+    assert "옛 판" not in r["events"][-1]["text"]
