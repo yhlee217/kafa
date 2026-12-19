@@ -22,7 +22,7 @@ grid:
   list:                                    # 위쪽 신용카드 목록 표(209줄 기수 — 묶음 · 합계 줄 없음)
     date: da_sbook                         # 일자 YYYYMMDD(연도 포함, 고칠 수 없음)
     vendor: nm_trade                       # 거래처 이름(고칠 수 있음)
-    vendor_code: cd_trade                  # 거래처 코드 10자리(빈 줄 있음)
+    vendor_code: cd_trade                  # 거래처 코드 10자리(빈 줄 있음) — 거래처의 고유코드(2026-12-19 사용자) = 엑셀 'Code' 칸 · 기초정보 거래처등록 일반의 코드
     card_code: cd_ctrade                   # 카드사_Code 10자리(숨김) — 아드님: 카드마다 정해진 고유값(거래처등록 › 카드의 코드와 같음 → 어느 카드로 결제했는지)
     bizno: bisocial_no                     # 사업자등록번호 10자리(숨김) — 같은 건 보조 열쇠
     item: nm_remark                        # 품명(고칠 수 있음)
