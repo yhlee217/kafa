@@ -350,7 +350,8 @@ def _value_shape(data: list[list[str]], j) -> str:
     for row in data:
         v = str(row[j] if j < len(row) else "").strip()
         if v:
-            v = v.replace(NUMERIC_LONG, "(숫자 칸)")
+            if v.startswith(NUMERIC_LONG):
+                return "숫자 칸(15자리 넘는 번호가 깨짐 — 엑셀에서 그 칸을 텍스트로 받아 주세요)"
             return re.sub(r"[A-Za-z가-힣]", "A", re.sub(r"\d", "9", v))[:30]
     return ""
 

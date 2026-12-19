@@ -597,7 +597,7 @@ HEAD = """<div id="smartASpace"><span id="headecompany">(주) 합성상사</span
 def test_read_script_takes_the_company_from_the_header_box(page, tmp_path):
     """위하고 윗줄 '접속회사' 칸(2026-12-19 실화면) — 회사 이름 · 등록번호(번호 모양일 때만, 거래처 번호보다 먼저) · 기수."""
     body = LIST.replace("<title>신용카드(14기) - (주)합성회사</title>", "").replace('<p class="co">(주)합성회사 987-65-43210</p>', "")
-    for regno, want in (("111-22-33333", "1112233333"), ("개인 ", "")):
+    for regno, want in (("111-22-33333", "1112233333"), ("개인 ", ""), ("110111-1234567", "")):   # 13자리 번호의 가운데를 집지 않는다
         load(page, body.replace("<body>", "<body>" + HEAD.format(regno=regno)))
         page.evaluate("() => { window.saved = null; window.__kafaSave = (name, text) => { window.saved = {name, text}; }; }")
         page.evaluate(_read_script(tmp_path))

@@ -34,7 +34,9 @@ def _ctx(tmp_path, monkeypatch):
     monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": ""}])
     import kafa.progress as pg
     monkeypatch.setattr(pg, "default_period", lambda today=None: "2026-11")
-    return Ctx(base=b, downloads=tmp_path / "dl")
+    ctx = Ctx(base=b, downloads=tmp_path / "dl")
+    ctx.grid_sync = True                                                     # 처리하기를 바로(시험) — 실제는 잠금을 놓은 뒤 따로
+    return ctx
 
 
 def test_rows_become_the_download_shape_with_confirmed_labels(tmp_path, monkeypatch):
@@ -46,6 +48,10 @@ def test_rows_become_the_download_shape_with_confirmed_labels(tmp_path, monkeypa
     assert (r1.전표상태, r1.국세청, r1.유형, r1.차변계정) == ("확정가능", "불공제", "일반", "소모품비")
     rows, why = gt.to_rows(ctx, _grid([_row(status="4")]))                    # 모르는 번호(전표확정 · 중복전표 …) — 바꾸지 않는다
     assert not rows and "모르는 전표상태 번호 #4" in why[0]
+    rows, why = gt.to_rows(ctx, _grid([_row(status="3")]))                    # 확정제외 — 처리 자료로 바꾸지 않는다(검토)
+    assert not rows and "확정제외" in why[0]
+    rows, why = gt.to_rows(ctx, _grid([_row(status="4", day="20261005"), _row()]), "2026-11")   # 다른 달의 모르는 번호는 이 달을 막지 않는다
+    assert len(rows) == 1 and not why
     rows, why = gt.to_rows(ctx, _grid([_row()], fields=["date", "vendor", "total", "type"]))   # 옛 판(상태 · 국세청 칸 없음)
     assert not rows and "없는 칸" in why[0]
 
@@ -56,9 +62,9 @@ def test_intake_read_lands_in_inbox_and_opens_the_review(tmp_path, monkeypatch):
     g = _grid([_row(), _row(day="20261104", vendor="다라식당", total=22000, status="1", nts="2", typ="3", debit="복리후생비"),
                _row(day="20261005", vendor="지난달", total=5500)])
     r = gi.take_push(ctx, json.dumps(g, ensure_ascii=False), client="고객A")
-    assert r["ok"]
-    rev = [e for e in r["events"] if e["kind"] == "review"]
-    assert rev and "새 건 2건" in rev[0]["text"] and "처리했습니다" in rev[0]["text"]
+    assert r["ok"] and any("새 건 2건" in e["text"] for e in r["events"])
+    rev = [e for e in gi.events(ctx)["events"] if e["kind"] == "review"]
+    assert rev and "처리했습니다" in rev[-1]["text"] and not ctx.lock.locked()
     files = list((ctx.base / "1_받은자료" / "고객A").glob("*_위하고표*.xlsx"))
     assert [f.name for f in files] == ["2026년11월_위하고표.xlsx"]
     from kafa.screen.server import sheet_state
@@ -76,13 +82,54 @@ def test_month_put_by_excel_is_left_alone(tmp_path, monkeypatch):
     r = gt.put_month(ctx, "고객A", _grid([_row()]), "2026-11")
     assert "엑셀로 넣은 자료" in r["skip"]
     assert not list((ctx.base / "1_받은자료" / "고객A").glob("*.xlsx"))
-    kind, text = gt.into_review(ctx, "고객A", _grid([_row()]), "2026-11")
-    assert kind == "cards" and "처리 자료로는 넣지 않았습니다" in text
+    kind, text, later = gt.into_review(ctx, "고객A", _grid([_row()]), "2026-11")
+    assert kind == "cards" and "처리 자료로는 넣지 않았습니다" in text and not later
 
 
 def test_auto_prepare_off_only_puts_the_file(tmp_path, monkeypatch):
     ctx = _ctx(tmp_path, monkeypatch)
     monkeypatch.setattr(gt, "auto_prepare", lambda ctx: False)
-    kind, text = gt.into_review(ctx, "고객A", _grid([_row()]), "2026-11")
-    assert kind == "review" and "'처리하기'를 누르면" in text
+    kind, text, later = gt.into_review(ctx, "고객A", _grid([_row()]), "2026-11")
+    assert kind == "review" and "'처리하기'를 누르면" in text and not later
     assert list((ctx.base / "1_받은자료" / "고객A").glob("*_위하고표.xlsx"))
+
+
+def test_review_findings_guard_the_books(tmp_path, monkeypatch):
+    """(검토) 고른 수임처와 위하고 회사가 다르면 처리 자료로 넣지 않음 · 보관함의 엑셀(12-17 전 처리)도 엑셀 달 · 개인카드는 엑셀이 아님 ·
+    표 읽기로 넣은 달에 엑셀을 또 넣지 않음 · 요청 없는 즐겨찾기 단추는 결제 카드만."""
+    import base64
+
+    from kafa.io_wehago import month_split
+    from kafa.wehago_compare import log_event
+    ctx = _ctx(tmp_path, monkeypatch)
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": "111-11-11119"}, {"name": "고객B", "bizno": "333-33-33333"}])
+    r = gi.take_push(ctx, json.dumps(_grid([_row()], company_bizno="3333333333", company_name=""), ensure_ascii=False), client="고객A")
+    assert any("고른 수임처와 달라 처리 자료" in e["text"] for e in r["events"])
+    assert not list((ctx.base / "1_받은자료" / "고객A").glob("*_위하고표*.xlsx"))
+    rows, _ = gt.to_rows(ctx, _grid([_row()]))
+    arch = ctx.base / "_내부" / "_archive" / "고객A"
+    month_split.write(rows, arch / "11월_엑셀.xlsx")                                  # 12-17 전에 처리해 보관함에만 있는 엑셀
+    assert "엑셀로 처리한" in gt.put_month(ctx, "고객A", _grid([_row()]), "2026-11")["skip"]
+    (arch / "11월_엑셀.xlsx").rename(arch / "개인카드_11월.xlsx")                       # 개인카드는 겹칠 수 없다
+    log_event(a._paths(ctx).internal, "고객A", "2026-11", "수집", how="개인카드", rows=1, file="개인카드_11월.xlsx")
+    assert gt.put_month(ctx, "고객A", _grid([_row()]), "2026-11").get("new") == 1
+    assert gt.grid_month(ctx, "고객A", "2026-11")
+    xl = tmp_path / "11월.xlsx"
+    month_split.write(rows, xl)
+    with pytest.raises(a.ActionError, match="위하고 표 읽기로 이미 넣은 달"):
+        a.save_upload(ctx, "고객A", "11월.xlsx", base64.b64encode(xl.read_bytes()).decode(), period="2026-11")
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객C", "bizno": ""}])
+    (ctx.base / "1_받은자료" / "고객C").mkdir(parents=True, exist_ok=True)
+    gi.take_push(ctx, json.dumps(_grid([_row()], purpose="button", via="button", company_name="고객C", period=""), ensure_ascii=False))
+    assert not list((ctx.base / "1_받은자료" / "고객C").glob("*.xlsx"))                 # 요청 없는 단추 — 달을 짐작해 처리하지 않는다
+
+
+def test_debit_code_picks_the_clients_account_name(tmp_path, monkeypatch):
+    """(검토) 차변은 위하고 숨은 코드(÷100)가 그 수임처 계정표에 있으면 그 이름 — 이름만으로는 (제) · (판)이 갈릴 수 있다."""
+    ctx = _ctx(tmp_path, monkeypatch)
+    from kafa.desk import _names
+    names = _names(ctx.config_dir)
+    code = next(c for c, n in names.items() if "복리후생비" in n)
+    r = dict(_row(status="1", debit="복리후생비"), debit_code=str(code * 100))
+    rows, why = gt.to_rows(ctx, _grid([r], fields=FIELDS + ["debit_code"]), "2026-11", "고객A")
+    assert not why and rows[0].차변계정 == names[code]

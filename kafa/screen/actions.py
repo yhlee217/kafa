@@ -266,6 +266,12 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
     # 카드 매입은 거래한 날짜의 달로 처리한다 — 신고 기간이 지난 달 · 이미 위하고에 올린 달을 다시 넣으면 두 번 들어간다
     if how != "개인카드":
         plan = _month_plan(ctx, client, raw, period)
+        from kafa.screen.grid_intake import grid_month
+        by_grid = [p["month"] for p in plan if grid_month(ctx, _client_dir_name(client), p["month"])
+                   and (months is None or p["month"] in [str(m) for m in months])]
+        if by_grid:                                         # 그 달은 위하고 표 읽기로 넣었다 — 엑셀을 또 넣으면 같은 거래가 두 번(검토)
+            raise ActionError(f"{', '.join(f'{m[:4]}년 {int(m[5:])}월' for m in by_grid)}은 위하고 표 읽기로 이미 넣은 달이라 엑셀은 넣지 않습니다"
+                              " — 같은 거래가 두 번 올라가지 않게. 엑셀로 바꾸려면 받은자료의 '_위하고표' 파일을 지운 뒤(처리 전일 때) 넣어 주세요.")
         # 화면(지금 보는 달을 늘 보낸다)에서는 신고 기간이 지난 달이 든 파일을 한 달짜리여도 창으로 — 그 달은 고를 수 없다
         # (같은 자료가 파일 모양에 따라 갈리지 않게, 검토 후속). 달 없이 오는 넣기(프로그램 안 호출)는 예전대로
         if months is None and plan and (len(plan) > 1 or (period and (plan[0]["month"] != period

@@ -76,7 +76,7 @@
         for (const dt of box.querySelectorAll('dt')) {
           if (String(dt.textContent || '').trim() !== (h.regno_label || '등록번호')) continue;
           const dd = dt.nextElementSibling;
-          const m = String((dd && dd.textContent) || '').match(/(\d{3})-?(\d{2})-?(\d{5})/);
+          const m = String((dd && dd.textContent) || '').trim().match(/^(\d{3})-?(\d{2})-?(\d{5})$/);   // 칸 전체가 사업자번호 모양일 때만(13자리 번호의 가운데 X)
           if (m) out.bizno = m[1] + m[2] + m[3];
         }
       }

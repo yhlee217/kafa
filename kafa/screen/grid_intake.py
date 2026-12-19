@@ -51,13 +51,41 @@ def _num(v):
     return int(f) if f == int(f) else f
 
 
-def to_rows(ctx, g: dict) -> tuple[list, list[str]]:
-    """표 읽기 → 다운로드본 모양의 줄들(reader 와 같은 속성 이름) · 못 바꾼 까닭(번호 · 칸 이름만 — 값 없음)."""
+def _intake_statuses(ctx) -> set[str]:
+    """처리 자료로 바꿔도 되는 전표상태 이름 — 그 밖(확정제외 · 전표확정 · 중복전표 · 모르는 번호)이 그 달에 있으면 그 달을 바꾸지 않는다."""
+    from kafa.screen.actions import _wehago_fix_cfg
+    got = (_wehago_fix_cfg(ctx).get("grid") or {}).get("intake_statuses")
+    return {str(x) for x in (got if got is not None else ["확정가능", "미추천"])}
+
+
+def _debit_names(ctx, folder: str) -> tuple[dict, int, object]:
+    """그 수임처 계정표 {코드: 이름} · 위하고 코드 배수 · 이름 → 코드(그 수임처 계정표로)."""
+    from kafa.config_loader import using_client
+    from kafa.desk import _names
+    from kafa.rules.accounts import map_account_name_to_code
+    from kafa.screen.actions import _wehago_fix_cfg
+    scale = int(((_wehago_fix_cfg(ctx).get("grid") or {}).get("list") or {}).get("account_code_scale") or 0)
+    with using_client(folder):
+        names = _names(ctx.config_dir)
+
+    def resolve(n):
+        with using_client(folder):
+            return getattr(map_account_name_to_code(str(n), config_dir=ctx.config_dir), "value", None)
+    return names, scale, resolve
+
+
+def to_rows(ctx, g: dict, month: str = "", folder: str = "") -> tuple[list, list[str]]:
+    """표 읽기 → 다운로드본 모양의 줄들(reader 와 같은 속성 이름) · 못 바꾼 까닭(번호 · 칸 이름만 — 값 없음).
+    month 를 주면 그 달 줄만 보고 바꾼다(다른 달의 전표확정 · 중복전표 번호 때문에 이 달을 막지 않게 — 검토).
+    차변계정은 위하고 숨은 코드(debit_code ÷ 배수)가 그 수임처 계정표에 있으면 그 이름 — 이름만으로는 (제) · (판)이 갈릴 수 있다(검토)."""
     fields = set(g.get("fields") or [])
     missing = [f for f in NEED if fields and f not in fields]
     if missing:
         return [], [f"표 읽기에 없는 칸: {', '.join(missing)}(즐겨찾기 단추 · 도우미를 새 판으로)"]
     status, nts, types = _labels(ctx)
+    allowed = _intake_statuses(ctx)
+    names, scale, _resolve = _debit_names(ctx, folder) if folder else ({}, 0, None)
+    ym = month.replace("-", "")
     unknown: dict[str, set] = {}
     out = []
     for r in g.get("rows") or []:
@@ -65,42 +93,73 @@ def to_rows(ctx, g: dict) -> tuple[list, list[str]]:
         if len(d) != 8:
             unknown.setdefault("일자", set()).add("?")
             continue
+        if ym and not d.startswith(ym):
+            continue
         st, nt, ty = _code(r.get("status")), _code(r.get("nts")), _code(r.get("type"))
         for what, code, table in (("전표상태", st, status), ("국세청", nt, nts), ("유형", ty, types)):
             if code not in table:
                 unknown.setdefault(what, set()).add(code or "빈칸")
+        if st in status and status[st] not in allowed:
+            unknown.setdefault("처리 자료로 바꾸지 않는 전표상태", set()).add(status[st])
+        debit = str(r.get("debit_name") or "")
+        cd = re.sub(r"\D", "", str(r.get("debit_code") or ""))
+        if scale and cd and int(cd) % scale == 0 and names.get(int(cd) // scale):
+            debit = names[int(cd) // scale]                   # 위하고 코드가 가리키는 그 수임처 계정
         out.append(SimpleNamespace(
             연도=d[:4], 일자=f"{d[4:6]}-{d[6:8]}", code=str(r.get("vendor_code") or ""), 거래처=str(r.get("vendor") or ""), 구분="",
             품명=str(r.get("item") or ""), 공급가액=_num(r.get("supply")), 세액=_num(r.get("vat")), 비과세=_num(r.get("service")),
             합계=_num(r.get("total")), 국세청=nts.get(nt, ""), 업태=str(r.get("bizcond") or ""), 종목=str(r.get("bizcate") or ""),
-            유형=types.get(ty, ""), 차변계정=str(r.get("debit_name") or ""), 대변계정=str(r.get("credit_name") or ""), 관리="",
+            유형=types.get(ty, ""), 차변계정=debit, 대변계정=str(r.get("credit_name") or ""), 관리="",
             전표상태=status.get(st, ""), 사업자등록번호=_bizno(r.get("bizno"))))
     if unknown:
-        return [], [f"모르는 {k} 번호 {', '.join('#' + c for c in sorted(v)[:5])}" for k, v in unknown.items()]
+        return [], [(f"{k}: {', '.join(sorted(v)[:5])}" if k.startswith("처리 자료로") else f"모르는 {k} 번호 {', '.join('#' + c for c in sorted(v)[:5])}")
+                    for k, v in unknown.items()]
     return out, []
 
 
-def _excel_month(ctx, folder: str, month: str) -> str:
-    """그 달이 엑셀로 들어온 적이 있나 → 까닭(없으면 '')."""
+PERSONAL_HOW = "개인카드"                   # 대표자 개인카드(위하고에 안 뜸) — 표 읽기와 겹칠 수 없다(검토)
+PERSONAL_PREFIX = "개인카드_"
+
+
+def _excel_file(name: str) -> bool:
+    return FILE_MARK not in name and not name.startswith(PERSONAL_PREFIX)
+
+
+def _has_month(f: Path, month: str) -> bool:
     from kafa.io_wehago.month_split import month_of
     from kafa.io_wehago.reader import read_download_xlsx
+    try:
+        return any(month_of(r) == month for r in read_download_xlsx(f))
+    except Exception:  # noqa: BLE001 — 다른 모양 파일은 보지 않는다
+        return False
+
+
+def _excel_month(ctx, folder: str, month: str) -> str:
+    """그 달이 엑셀로 들어온 적이 있나 → 까닭(없으면 ''). 수집 기록(2026-12-17 부터) · 처리 기록 · 받은자료 · **보관함(처리 끝난 원본 — 그 전 것도)**."""
     from kafa.screen import actions as a
     from kafa.wehago_compare import events
     paths = a._paths(ctx)
-    got = [e for e in events(paths.internal, folder, month) if e.get("what") == "수집"]
+    got = [e for e in events(paths.internal, folder, month) if e.get("what") == "수집" and e.get("how") != PERSONAL_HOW]
     if any(e.get("how") != GRID_HOW for e in got):
         return "이 달은 엑셀로 넣은 자료가 있습니다"
-    if not got and a.compare_state(ctx, folder, month, self_compare=True).get("has_snapshot"):
-        return "이 달은 이미 처리한 자료가 있습니다(엑셀로 넣은 것)"
     for f in a._waiting(paths.inbox / folder):
-        if FILE_MARK in f.stem or f.suffix.lower() != ".xlsx":
-            continue
-        try:
-            if any(month_of(r) == month for r in read_download_xlsx(f)):
-                return "이 달 엑셀이 받은자료에 넣어져 있습니다"
-        except Exception:  # noqa: BLE001 — 다른 모양 파일(개인카드 변환본 등)은 보지 않는다
-            continue
+        if f.suffix.lower() == ".xlsx" and _excel_file(f.name) and _has_month(f, month):
+            return "이 달 엑셀이 받은자료에 넣어져 있습니다"
+    arch = paths.internal / "_archive" / folder
+    if arch.is_dir():
+        for f in sorted(arch.glob("*.xlsx")):
+            if _excel_file(f.name) and _has_month(f, month):
+                return "이 달은 엑셀로 처리한 자료가 있습니다"
+    if not got and a.compare_state(ctx, folder, month, self_compare=True).get("has_snapshot"):
+        return "이 달은 이미 처리한 자료가 있습니다"
     return ""
+
+
+def grid_month(ctx, folder: str, month: str) -> bool:
+    """그 달을 위하고 표 읽기로 넣은 적이 있나 — 엑셀을 그 달에 또 넣지 않게(자료 넣기가 묻는다)."""
+    from kafa.screen import actions as a
+    from kafa.wehago_compare import events
+    return any(e.get("what") == "수집" and e.get("how") == GRID_HOW for e in events(a._paths(ctx).internal, folder, month))
 
 
 def put_month(ctx, folder: str, g: dict, month: str) -> dict:
@@ -111,7 +170,7 @@ def put_month(ctx, folder: str, g: dict, month: str) -> dict:
     from kafa.screen import actions as a
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month or ""):
         return {"skip": "달을 모릅니다"}
-    rows, why = to_rows(ctx, g)
+    rows, why = to_rows(ctx, g, month, folder)
     if why:
         return {"skip": " · ".join(why)}
     if not any(month_split.month_of(r) == month for r in rows):
@@ -157,24 +216,42 @@ def auto_prepare(ctx) -> bool:
     return (_wehago_fix_cfg(ctx).get("bridge") or {}).get("auto_prepare", True) is not False
 
 
-def into_review(ctx, folder: str, g: dict, month: str) -> tuple[str, str]:
-    """put_month + 그 수임처만 처리하기 → (알림 종류, 글). 종류: review(전표 검토로 이어짐) · cards(넣지 않음 — 까닭) · bad."""
+def into_review(ctx, folder: str, g: dict, month: str) -> tuple[str, str, bool]:
+    """put_month → (알림 종류, 글, 처리하기를 할까). 처리하기는 부르는 쪽이 **잠금을 놓은 뒤** 따로 한다(prepare_later —
+    잠금을 쥔 채 오래 돌면 전표 검토 저장 · 대행사 조회 메모가 막힌다 — 검토)."""
     try:
         r = put_month(ctx, folder, g, month)
     except Exception as e:  # noqa: BLE001 — 결제 카드는 이미 넣었다 — 처리 자료만 못 넣었다고
-        return "bad", f"{folder} — 위하고 표를 처리 자료로 바꾸지 못했습니다({type(e).__name__}) — 엑셀로 받아 넣어 주세요."
+        return "bad", f"{folder} — 위하고 표를 처리 자료로 바꾸지 못했습니다({type(e).__name__}) — 엑셀로 받아 넣어 주세요.", False
     ym = f"{month[:4]}년 {int(month[5:])}월" if len(month or "") == 7 else month
     if r.get("skip"):
-        return "cards", f"{folder} {ym} — 처리 자료로는 넣지 않았습니다: {r['skip']}(결제 카드 · 고칠 목록에만 씁니다)."
+        return "cards", f"{folder} {ym} — 처리 자료로는 넣지 않았습니다: {r['skip']}(결제 카드 · 고칠 목록에만 씁니다).", False
     if not r.get("new"):
-        return "cards", f"{folder} {ym} — 새 건이 없습니다" + (f"(이미 있는 {r['dup']}건)" if r.get("dup") else "") + "."
+        return "cards", f"{folder} {ym} — 새 건이 없습니다" + (f"(이미 있는 {r['dup']}건)" if r.get("dup") else "") + ".", False
     head = f"{folder} {ym} — 위하고 표에서 새 건 {r['new']}건을 받은자료에 넣었습니다"
     if not auto_prepare(ctx):
-        return "review", head + " — '처리하기'를 누르면 전표 검토가 열립니다."
+        return "review", head + " — '처리하기'를 누르면 전표 검토가 열립니다.", False
+    return "cards", head + " — 곧 처리하기를 합니다.", True
+
+
+def prepare_later(ctx, folder: str, month: str, *, wait: float = 600.0, run=None) -> None:
+    """잠금을 놓은 뒤 — 다른 작업(처리하기 · 업로드본 만들기 …)이 끝나기를 기다렸다가 그 수임처만 처리하기 → 알림 '전표 검토 열기'."""
+    import time
+
+    from kafa.screen.grid_inbox import _event
+    ym = f"{month[:4]}년 {int(month[5:])}월" if len(month or "") == 7 else month
+    if not ctx.lock.acquire(timeout=wait):
+        _event(ctx, "review", f"{folder} {ym} — 넣은 자료를 처리하지 못했습니다(다른 작업이 길어짐) — '처리하기'를 눌러 주세요.", folder, month)
+        return
     try:
-        from kafa.screen.server import run_prepare
-        rep = run_prepare(ctx, client=folder)
+        if run is None:
+            from kafa.screen.server import run_prepare as run
+        t0 = time.time()
+        rep = run(ctx, client=folder)
+        n = rep.get("rows") if isinstance(rep, dict) else None
+        _event(ctx, "review", f"{folder} {ym} — 처리했습니다 — 전표 검토에서 확인하세요" + (f"({n}건)" if isinstance(n, int) else "")
+               + (f" · {int(time.time() - t0)}초" if time.time() - t0 >= 10 else "") + ".", folder, month)
     except Exception as e:  # noqa: BLE001 — 넣은 파일은 그대로 — 사람이 처리하기를 누르면 된다
-        return "review", head + f" — 처리하기는 하지 못했습니다({type(e).__name__}): '처리하기'를 눌러 주세요."
-    n = rep.get("rows") if isinstance(rep, dict) else None
-    return "review", head + " · 처리했습니다 — 전표 검토에서 확인하세요" + (f"({n}건)" if isinstance(n, int) else "") + "."
+        _event(ctx, "review", f"{folder} {ym} — 처리하기는 하지 못했습니다({type(e).__name__}) — '처리하기'를 눌러 주세요.", folder, month)
+    finally:
+        ctx.lock.release()
