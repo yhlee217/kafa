@@ -217,3 +217,15 @@ def test_backfill_command_reads_the_archive(tmp_path, capsys):
     assert main(["--archive", str(tmp_path / "_archive"), "--db", str(db)]) == 0
     said = capsys.readouterr().out
     assert "전표상태를 채운 행 2건" in said and "전표확정 1" in said and "고객A" not in said
+
+
+def test_client_periods_lists_months_newest_first(tmp_path):
+    """수임처 상세 › 처리 이력 표 — 달별 건수(수치만), 최근 달부터, 다른 수임처는 섞지 않는다."""
+    with VoucherStore(tmp_path / "k.db") as db:
+        db.upsert_vouchers("고객1", "2026-03", [_c("가맹A"), _c("가맹B")])
+        db.upsert_vouchers("고객1", "2026-04", [_c("가맹A", 합계="22000")])
+        db.upsert_vouchers("고객2", "2026-05", [_c("가맹A")])
+        months = db.client_periods("고객1")
+    assert [m["period"] for m in months] == ["2026-04", "2026-03"]
+    assert [m["vouchers"] for m in months] == [1, 2]
+    assert set(months[0]) >= {"father", "deduct", "nondeduct", "recommended", "unresolved", "ingested"}

@@ -259,12 +259,15 @@ def test_client_account_is_added_and_offered_only_for_that_client(screen):
     p = screen.page
     _open(screen, "clients")
     _go(screen, "client", "S.cSel = '가나상사'")
+    p.locator(".cl-veil .cl-tabs [data-tab=accounts]").click()
     p.get_by_role("button", name="계정 추가").click()
     p.get_by_label("계정 이름").fill("촬영비")
     p.get_by_label("계정 코드").fill("810")
     p.locator(".veil").last.locator(".btn-pri").click()
     expect(p.locator("#banner-wrap")).to_contain_text("추가했습니다")
-    expect(p.locator("section.card", has_text="직접 추가한 계정")).to_contain_text("810 · (판)촬영비")
+    panel = p.locator(".cl-veil [data-panel=accounts]")
+    expect(panel).to_contain_text("직접 추가한 계정 1개")
+    expect(panel.locator("table.wgrid tbody tr", has_text="(판)촬영비")).to_contain_text("810")
     _go(screen, "dapji")
     for client, has in (("가나상사", True), ("다온인쇄", False)):
         p.evaluate(f"pickClient({client!r}); S.chip = 'all'; renderDapji()")
@@ -434,10 +437,10 @@ def test_accounts_screen_lists_and_filters(screen):
     expect(p.locator(".rail-pop")).not_to_contain_text("계정과목")              # 관리 메뉴엔 없다
     p.keyboard.press("Escape")
     _go(screen, "client", "S.cSel = '가나상사'")                               # 수임처 계정표는 수임처 상세에서
-    p.locator(".cl-veil section.card", has=p.locator("h3", has_text="계정과목")).get_by_role("button", name="계정표 보기").click()
-    dlg = p.locator(".veil").last
-    expect(dlg.locator("h2")).to_have_text("계정표 — 가나상사")
-    expect(dlg.locator(".acct-t tbody tr").first).to_be_visible()
+    p.locator(".cl-veil .cl-tabs [data-tab=accounts]").click()                # 왼쪽 메뉴 › 계정과목 — 그 자리의 표
+    panel = p.locator(".cl-veil [data-panel=accounts]")
+    expect(panel.locator("table.wgrid tbody tr").first).to_be_visible()
+    expect(panel.locator("table.wgrid tbody")).to_contain_text("복리후생비")
     assert not screen.errors, screen.errors
 
 
@@ -673,7 +676,8 @@ def test_client_detail_and_pg_screen_register_cards(screen):
     _open(screen, "home")
     _go(screen, "client", "S.cSel = '가나상사'")
     p = screen.page
-    sec = p.locator("section.card", has=p.locator("h3", has_text="사업용 카드"))
+    p.locator(".cl-veil .cl-tabs [data-tab=cards]").click()
+    sec = p.locator(".cl-veil [data-panel=cards]")
     expect(sec).to_contain_text("등록된 카드가 없습니다")
     sec.get_by_role("button", name="카드 등록").click()
     veil = p.locator(".veil").last                                            # 수임처 상세 모달 위의 카드 창
@@ -682,7 +686,7 @@ def test_client_detail_and_pg_screen_register_cards(screen):
     expect(veil).to_contain_text("9410-****-****-1111")
     veil.get_by_role("button", name="닫기").click()
     _settled(screen)
-    expect(p.locator("section.card", has=p.locator("h3", has_text="사업용 카드"))).to_contain_text("9410-****-****-1111")
+    expect(p.locator(".cl-veil [data-panel=cards]")).to_contain_text("9410-****-****-1111")   # 다시 그려도 카드 표 그대로
     _go(screen, "pg")
     p.get_by_role("button", name="다온인쇄 카드 등록").click()               # 카드 없는 수임처는 대행사 조회에서 바로
     expect(p.locator(".veil h2")).to_have_text("사업용 카드 — 다온인쇄")
@@ -1247,16 +1251,115 @@ def test_client_detail_imports_wehago_basics(screen, tmp_path):
             wb.active.append(r)
         wb.save(tmp_path / name)
         files.append(str(tmp_path / name))
-    sec = p.locator("section.card", has=p.locator("h3", has_text="위하고 기초정보"))
-    expect(sec).to_contain_text("0곳")
-    sec.locator("input[type=file]").set_input_files(files)
+    glance = p.locator(".cl-veil .cl-row[data-go=general]")                    # 개요 › 한눈에
+    expect(glance).to_contain_text("0곳")
+    p.locator(".cl-veil .cl-tabs [data-tab=general]").click()
+    p.locator(".cl-veil [data-panel=general] input[type=file]").set_input_files(files)
     expect(p.locator("#banner-wrap")).to_contain_text("위하고 기초정보를 가져왔습니다")
     expect(p.locator("#banner-wrap")).to_contain_text("거래처등록 › 카드")
     _settled(screen)
-    sec = p.locator("section.card", has=p.locator("h3", has_text="위하고 기초정보"))
-    expect(sec).to_contain_text("1곳")
-    expect(sec).to_contain_text("체크 1")
-    expect(p.locator("section.card", has=p.locator("h3", has_text="사업용 카드"))).to_contain_text("9410-****-****-1111 가상카드 · 체크")
+    expect(p.locator(".cl-veil [data-panel=general] table.wgrid tbody tr")).to_have_count(1)
+    p.locator(".cl-veil .cl-tabs [data-tab=cards]").click()
+    row = p.locator(".cl-veil [data-panel=cards] table.wgrid tbody tr")
+    expect(row).to_contain_text("9410-****-****-1111")
+    expect(row).to_contain_text("가상카드")
+    expect(row).to_contain_text("체크")
+    p.locator(".cl-veil .cl-tabs [data-tab=home]").click()
+    expect(p.locator(".cl-veil .cl-row[data-go=cards]")).to_contain_text("체크 1")
+    assert not screen.errors, screen.errors
+
+
+def test_client_detail_top_buttons_show_grids(screen, tmp_path):
+    """수임처 상세 위 작은 단추 — 기초정보(거래처 · 통장 · 카드) · 계정과목 · 급여(사원 · 급여 맞추기) · AI 지시 · 처리 이력을
+    누르면 그 자리에서 표(.wgrid)로. 수정 뒤 다시 그려도 고른 단추가 남는다(합성 값)."""
+    import openpyxl
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p = screen.page
+    files = []
+    for name, rows in (("카드.xlsx", [["코드", "카드번호", "카드사", "구분"], ["99601", "9410000000001111", "가상카드", "체크"]]),
+                       ("일반.xlsx", [["코드", "거래처명", "사업자등록번호"], ["00101", "가상문구", "222-22-22227"],
+                                      ["00102", "가상철물", ""]])):
+        wb = openpyxl.Workbook()
+        for r in rows:
+            wb.active.append(r)
+        wb.save(tmp_path / name)
+        files.append(str(tmp_path / name))
+    tabs = p.locator(".cl-veil .cl-tabs")
+    tabs.locator("[data-tab=finance]").click()
+    p.locator(".cl-veil [data-panel=finance] input[type=file]").set_input_files(files)
+    expect(p.locator("#banner-wrap")).to_contain_text("위하고 기초정보를 가져왔습니다")
+    _settled(screen)
+    tabs.locator("[data-tab=home]").click()
+    expect(tabs.locator("[data-tab=home]")).to_have_attribute("aria-pressed", "true")
+    expect(tabs.locator("[data-tab=general]")).to_contain_text("2")              # 단추 옆 건수
+
+    tabs.locator("[data-tab=general]").click()
+    grid = p.locator(".cl-veil [data-panel=general] table.wgrid")
+    expect(grid.locator("tbody tr")).to_have_count(2)
+    expect(grid.locator("tbody tr").first).to_contain_text("가상문구")
+    expect(grid.locator("tbody tr").first).not_to_contain_text("222-22-22227")    # 사업자번호는 가려서
+    p.locator(".cl-veil [data-panel=general] .mg-q").fill("철물")
+    expect(grid.locator("tbody tr")).to_have_count(1)
+
+    tabs.locator("[data-tab=cards]").click()
+    row = p.locator(".cl-veil [data-panel=cards] table.wgrid tbody tr")
+    expect(row).to_have_count(1)
+    expect(row).to_contain_text("99601")                                          # 위하고 카드 Code
+    expect(row).to_contain_text("9410-****-****-1111")
+
+    tabs.locator("[data-tab=finance]").click()
+    expect(p.locator(".cl-veil [data-panel=finance]")).to_contain_text("가져온 통장이 없습니다")
+
+    tabs.locator("[data-tab=accounts]").click()
+    acc = p.locator(".cl-veil [data-panel=accounts] table.wgrid tbody tr")
+    expect(acc.filter(has_text="복리후생비").first).to_be_visible()
+    p.locator(".cl-veil [data-panel=accounts]").get_by_role("button", name="계정 추가").click()
+    dlg = p.locator(".veil").last
+    dlg.get_by_label("계정 이름").fill("촬영비")
+    dlg.get_by_label("계정 코드").fill("810")
+    dlg.get_by_label("계정 코드").press("Enter")
+    expect(p.locator(".veil")).to_have_count(1)
+    _settled(screen)
+    mine = p.locator(".cl-veil [data-panel=accounts] table.wgrid tbody tr", has_text="촬영비")
+    mine.get_by_role("button", name="삭제").click()                                # 직접 추가한 계정은 하나씩 뺄 수 있다
+    p.locator(".veil").last.get_by_role("button", name="삭제").click()
+    expect(p.locator(".cl-veil [data-panel=accounts] table.wgrid tbody tr", has_text="촬영비")).to_have_count(0)
+
+    tabs.locator("[data-tab=people]").click()
+    panel = p.locator(".cl-veil [data-panel=people]")
+    panel.get_by_role("button", name="사원 추가").click()
+    dlg = p.locator(".veil").last
+    dlg.get_by_label("사원코드").fill("1001")
+    dlg.get_by_label("급여 계정").fill("504")
+    dlg.get_by_label("급여 계정").press("Enter")
+    expect(p.locator(".veil")).to_have_count(1)
+    _settled(screen)
+    expect(tabs.locator("[data-tab=people]")).to_have_attribute("aria-pressed", "true")   # 다시 그려도 사원 표 그대로
+    expect(p.locator(".cl-veil [data-panel=people] table.wgrid tbody tr")).to_contain_text("504 (제)임금")
+
+    tabs.locator("[data-tab=recon]").click()
+    expect(p.locator(".cl-veil [data-panel=recon]")).to_contain_text("아직 맞춰 본 달이 없습니다")
+
+    tabs.locator("[data-tab=prompt]").click()
+    expect(p.locator(".cl-veil [data-panel=prompt]")).to_contain_text("분류 기준이 아직 없습니다")
+
+    tabs.locator("[data-tab=hist]").click()
+    expect(p.locator(".cl-veil [data-panel=hist] .stat")).to_be_visible()
+    expect(p.locator(".cl-veil [data-panel=hist] table.wgrid")).to_be_visible()
+
+    tabs.locator("[data-tab=home]").click()
+    expect(p.locator(".cl-veil .cl-grid")).to_be_visible()
+    p.locator(".cl-veil .cl-row[data-go=prompt]").click()                         # 개요 › 한눈에 줄을 누르면 그 메뉴로
+    expect(tabs.locator("[data-tab=prompt]")).to_have_attribute("aria-pressed", "true")
+    p.locator(".cl-veil .cl-body").evaluate("b => b.scrollTop = 400")
+    x = p.locator(".cl-veil .cl-x")
+    expect(x).to_be_in_viewport()                                                 # 닫기는 오른쪽 위 X 하나 — 내려도 그 자리
+    x.click()
+    expect(p.locator(".cl-veil")).to_have_count(0)
+    _go(screen, "client", "S.cSel = '가나상사'")                                   # 다시 열면 개요부터
+    expect(p.locator(".cl-veil .cl-tabs [data-tab=home]")).to_have_attribute("aria-pressed", "true")
     assert not screen.errors, screen.errors
 
 
@@ -1624,7 +1727,8 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     _open(screen, "clients")
     _go(screen, "client", "S.cSel = '가나상사'")
     p = screen.page
-    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="급여"))
+    p.locator(".cl-veil .cl-tabs [data-tab=people]").click()
+    sec = p.locator(".cl-veil [data-panel=people]")
     sec.get_by_role("button", name="사원 추가").click()
     dlg = p.locator(".veil").last
     dlg.get_by_label("사원코드").fill("1001")
@@ -1635,10 +1739,11 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     dlg.get_by_label("급여 계정").fill("504")
     dlg.get_by_label("급여 계정").press("Enter")
     expect(p.locator(".veil")).to_have_count(1)
-    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="급여"))
+    sec = p.locator(".cl-veil [data-panel=people]")
     expect(sec.locator("tbody tr")).to_contain_text("504 (제)임금")
     expect(sec.locator("tbody tr")).to_contain_text("제조")
-    sec.get_by_role("button", name="급여 맞추기").click()
+    p.locator(".cl-veil .cl-tabs [data-tab=recon]").click()
+    p.locator(".cl-veil [data-panel=recon]").get_by_role("button", name="맞추기 열기").click()
     dlg = p.locator(".veil").last
     expect(dlg.locator("h2")).to_have_text("가나상사 — 급여 맞추기")
     dlg.get_by_label("귀속월").fill("2026-11")
@@ -1676,7 +1781,9 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     expect(dlg.locator(".recon-period")).to_contain_text("넣어 둔 달 1개(2026년 11월분)")
     p.keyboard.press("Escape")                                                # 닫으면 상세의 급여 칸에도 그달 표시
     expect(p.locator(".veil")).to_have_count(1)
-    expect(p.locator(".cl-veil section.card", has=p.locator("h3", has_text="급여"))).to_contain_text("2026년 11월분 차이 있음")
+    row = p.locator(".cl-veil [data-panel=recon] table.wgrid tbody tr").first      # 닫으면 급여 맞추기 표에도 그달
+    expect(row).to_contain_text("2026년 11월분")
+    expect(row).to_contain_text("차이 있음")
     assert not screen.errors, screen.errors
 
 
@@ -2004,7 +2111,8 @@ def test_message_stays_inside_client_detail_after_refresh_and_tab_reaches_summar
     _open(screen, "clients")
     _go(screen, "client", "S.cSel = '가나상사'")
     p = screen.page
-    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="계정과목"))
+    p.locator(".cl-veil .cl-tabs [data-tab=accounts]").click()
+    sec = p.locator(".cl-veil [data-panel=accounts]")
     sec.get_by_role("button", name="계정 추가").click()
     dlg = p.locator(".veil").last
     dlg.get_by_label("계정 이름").fill("촬영비")
@@ -2013,7 +2121,8 @@ def test_message_stays_inside_client_detail_after_refresh_and_tab_reaches_summar
     expect(p.locator(".veil")).to_have_count(1)
     p.wait_for_timeout(600)
     expect(p.locator(".cl-veil .veil-msg")).to_contain_text("추가했습니다")    # 다시 그려도 남는다
-    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="사업용 카드"))
+    p.locator(".cl-veil .cl-tabs [data-tab=cards]").click()
+    sec = p.locator(".cl-veil [data-panel=cards]")
     sec.get_by_role("button", name=re.compile("카드 (등록|관리)")).click()
     dlg = p.locator(".veil").last
     reached = set()
@@ -2038,7 +2147,8 @@ def test_round3_new_client_type_account_confirm_and_last_month(screen, monkeypat
     expect(seg.get_by_role("button", name="법인")).to_have_attribute("aria-pressed", "true")
     p.keyboard.press("Escape")
     _go(screen, "client", "S.cSel = '가나상사'")
-    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="계정과목"))
+    p.locator(".cl-veil .cl-tabs [data-tab=accounts]").click()
+    sec = p.locator(".cl-veil [data-panel=accounts]")
     sec.get_by_role("button", name="계정 추가").click()
     dlg = p.locator(".veil").last
     dlg.get_by_label("계정 이름").fill("촬영비")

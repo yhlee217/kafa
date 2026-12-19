@@ -392,6 +392,23 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     except Exception:  # noqa: BLE001
         before = set()
     paths = a._paths(ctx)
+    # 여러 달이 든 파일은 먼저 달별로 나눈다 — 처리하기는 파일 하나를 가장 많은 한 달로 기록한다(2026-12-19 사용자: 한 해 치가 8월분으로).
+    # 나누지 못한 파일이 있는 수임처는 이번에 처리하지 않는다(한 달로 잘못 잡히지 않게)
+    split = a.auto_split_waiting(ctx, only)
+    held = {x["client"] for x in split["failed"]}            # 받은자료 폴더 이름(= 처리하기의 수임처)
+    split["held"] = sorted(held)
+    if held:
+        if only:
+            everyone = only
+        else:                                              # 처리하기가 읽을 수임처 전부(받은자료 맨 위 파일은 파일 이름이 수임처)
+            from kafa.pipeline.runner import list_inbox as _li, resolve_client
+            everyone = sorted({resolve_client(paths.inbox, f) for f in _li(paths.inbox, paths.internal)})
+        only = [c for c in everyone if c not in held and a._client_dir_name(c) not in held]
+        if not only:
+            return {"ok": False, "held": True, "client": str(client or "").strip(), "files": 0, "rows": 0, "unresolved": 0,
+                    "split": split, "new_files": 0, "unsupported": 0,
+                    "failures": [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 처리하지 않았습니다 — " + x["why"]}
+                                 for x in split["failed"]]}
     new_files = unsupported = 0
     if paths.inbox.is_dir():
         for folder in paths.inbox.iterdir():
@@ -415,8 +432,9 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     return {"ok": not rep.failures, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
-            "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only),
-            "failures": [{"file": k, "why": str(v)} for k, v in rep.failures.items()]}
+            "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only), "split": split,
+            "failures": [{"file": k, "why": str(v)} for k, v in rep.failures.items()]
+            + [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 이 수임처는 처리하지 않았습니다 — " + x["why"]} for x in split["failed"]]}
 
 
 def _rows_by_client(ctx: Ctx, only) -> list[dict]:
@@ -440,7 +458,14 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None) -> dict:
     """업로드본 만들기. client 가 있으면 그 수임처만(다른 수임처의 고칠 곳 · 빈 계정에 막히지 않는다).
     reviewed: 화면에서 '확정'을 누른 건의 키 목록 — 확정하지 않은 추천은 처리 이력에 '추천'으로 남긴다(desk.finish)."""
     from kafa.desk import DeskError, finish
+    from kafa.screen import actions as a
     only = _only(client)
+    multi = a.multi_month_waiting(ctx, only)
+    if multi:                                       # 여러 달 파일은 한 달 업로드본으로 묶인다(2026-12-19 8월분) — 먼저 달별로
+        raise a.ActionError("여러 달 거래가 든 처리 전 파일이 있어 업로드본을 만들지 않았습니다 — 한 달 업로드본으로 묶이지 않게 먼저 달별로 나눠 주세요"
+                            "(수임처 상세 › 처리 전 파일 › '달별로 나누기'): "
+                            + " · ".join(f"{x['client']} '{x['file'].split('/')[-1]}'({x['months'][0]} ~ {x['months'][-1]})" for x in multi[:5])
+                            + (f" 외 {len(multi) - 5}개" if len(multi) > 5 else ""))
     seen = [str(k) for k in reviewed] if isinstance(reviewed, list) else None
     try:
         rep = finish(ctx.base, config_dir=ctx.config_dir, clients=only, reviewed=seen)
@@ -505,6 +530,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/wehago-read-script": lambda: a.wehago_read_script(ctx, q.get("client", ""), q.get("period", ""), q.get("purpose", "compare")),
             "/api/wehago-read-cfg": lambda: a.wehago_read_cfg(ctx, q.get("period", ""), q.get("purpose", "compare"), "ext", q.get("client", "")),
             "/api/bookmarklet": lambda: a.wehago_bookmarklet(ctx),
+            "/api/wehago-accounts-script": lambda: {"script": (Path(a.__file__).resolve().parents[1] / "fetch" / "wehago_accounts.js").read_text(encoding="utf-8")},
             "/api/helper-info": lambda: a.helper_info(ctx),
             "/api/pg-one": lambda: a.pg_one_state(ctx),
             "/api/cards": lambda: a.cards_of(ctx, q.get("client", "")),
@@ -532,6 +558,8 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/client-merge": lambda: a.merge_clients(ctx, body.get("drop", ""), body.get("keep", "")),
              "/api/claude-auto": lambda: run_prepare(ctx, auto=True),
              "/api/update-apply": lambda: a.update_apply(ctx),
+             # 여러 달이 한 업로드본으로 묶인 것 되돌리기 — 받은자료 · 중복 기록 · 처리 이력을 바꾸니 잠금 안에서
+             "/api/undo-upload": lambda: a.undo_upload(ctx, body.get("client", ""), body.get("period", ""), body.get("name", "")),
              # 이미 넣은 여러 달 파일 나누기 — 전표 검토 · 파일을 함께 바꾸니 처리하기 · 업로드본 만들기와 겹치지 않게(잠금)
              "/api/split-file": lambda: a.split_waiting(ctx, body.get("client", ""), body.get("filename", ""),
                                                         months=body.get("months"), period=body.get("period", ""))}

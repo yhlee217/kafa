@@ -244,7 +244,7 @@ def test_csv_with_title_row_and_cp949(tmp_path):
     c = tmp_path / "계정과목.csv"
     c.write_bytes("코드,계정과목명,차대구분\n811,복리후생비,차변\n".encode("utf-8"))
     line = _send(ctx, c)["report"][0]
-    assert line["kind"] == "계정과목" and "엑셀" in line["error"]
+    assert line["kind"] == "계정과목" and line["read"] == 1 and not line.get("error")   # CSV 계정과목도 받는다(위하고 계정과목 표 읽기 스크립트 — 2026-12-19)
 
 
 def test_same_vendor_with_or_without_code_is_one_entry():
@@ -290,3 +290,43 @@ def test_wehago_card_export_headers_and_value_shape_note(tmp_path):
     g = _xlsx(tmp_path / "거래처등록_가림.xlsx", [["Code", "카드(가맹점)번호", "사용"], ["99602", "9410-****-****-3333", "사용"]])
     line = _send(ctx, g)["report"][0]
     assert line["kind"] == "카드" and line["unusable"] == 1 and line["shape"] == "9999-****-****-9999" and "3333" not in str(line)
+
+
+def test_account_list_read_script_csv_becomes_the_client_chart(tmp_path):
+    """위하고 계정과목및적요등록 표 읽기 스크립트(kafa/fetch/wehago_accounts.js) — 가짜 표에서 CSV(5자리 → 3자리 코드)를 받고,
+    기초정보 가져오기가 그 CSV 를 수임처 계정표로 넣는다."""
+    from pathlib import Path
+
+    from tests.test_console_bridge import _browser
+    js = (Path(__file__).resolve().parents[1] / "kafa" / "fetch" / "wehago_accounts.js").read_text(encoding="utf-8")
+    pw, b = _browser()
+    try:
+        pg = b.new_page()
+        pg.set_content("""<body><script>
+  const rows = [{CD: '81100', NM: '복리후생비', GB: '판관', GB2: '', US: '1', RL: ''}, {CD: '52800', NM: '촬영비', GB: '제조', GB2: '', US: '1', RL: ''},
+                {CD: '', NM: '', GB: '', GB2: '', US: '', RL: ''}];
+  const dp = {getRowCount: () => rows.length, getValue: (r, f) => rows[r][f]};
+  const g = {getColumns: () => [{fieldName: 'CD', header: {text: 'Code'}}, {fieldName: 'NM', header: {text: '계정과목'}},
+             {fieldName: 'GB2', header: {text: '구분'}, visible: false}, {fieldName: 'GB', header: {text: '구분'}},
+             {fieldName: 'US', header: {text: '사용'}}, {fieldName: 'RL', header: {text: '관계'}}], getDataSource: () => dp};
+  window.Grids = {getActiveGrid: () => g};
+  window.got = null; const real = URL.createObjectURL;
+  URL.createObjectURL = (blob) => { blob.text().then((t) => { window.got = t; }); return 'blob:x'; };
+  HTMLAnchorElement.prototype.click = function () { window.fname = this.download; };
+</script></body>""")
+        pg.evaluate(js)
+        pg.wait_for_function("window.got !== null")
+        text, fname = pg.evaluate("window.got"), pg.evaluate("window.fname")
+    finally:
+        b.close()
+        pw.stop()
+    assert fname.startswith("계정과목및적요등록_") and fname.endswith(".csv")
+    assert text.splitlines()[0].lstrip("\ufeff") == "코드,계정과목,구분,사용,관계" and "811,복리후생비,판관" in text and "528,촬영비,제조" in text
+    ctx = _ctx(tmp_path)
+    f = tmp_path / fname
+    f.write_text(text, encoding="utf-8")
+    line = _send(ctx, f)["report"][0]
+    assert line["kind"] == "계정과목" and line["read"] == 2 and not line.get("error")
+    from kafa import client_accounts
+    acc = client_accounts.load("가상상사")["accounts"]
+    assert set(acc) == {811, 528} and "촬영비" in acc[528]

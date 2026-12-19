@@ -292,3 +292,212 @@ def test_split_moves_keyed_client_answers_and_sets_aside_old_snapshot(tmp_path, 
     assert snap[f"{new}@2026-10-01 10:00"]["rows"]["0"]["date"] == "옛"
     assert all(v.get("date") != "옛" for v in snap[new]["rows"].values())
     assert a.compare_state(ctx, "고객A", now)["events"] == before
+
+
+def _drop_in(b, tmp_path, months, name="한해치.xlsx"):
+    """탐색기로 받은자료 폴더에 바로 넣은 것처럼 — '자료 넣기'의 달별 나누기를 거치지 않는다."""
+    folder = b / "1_받은자료" / "고객A"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_bytes(base64.b64decode(_file(tmp_path, months)))
+    return folder
+
+
+def test_prepare_splits_a_multi_month_file_put_in_the_folder(tmp_path):
+    """처리하기 — 여러 달이 든 파일은 먼저 달별로 나눈다. 한 파일을 가장 많은 달 하나로 기록하지 않게
+    (2026-12-19 사용자: 1~12월을 넣었는데 8월분으로 잡혔다). 신고 기간이 지난 달은 빼고 알린다."""
+    from kafa.screen.server import run_prepare
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = _drop_in(b, tmp_path, ["2020-01", "2020-01", "2020-01", now])
+    r = run_prepare(ctx, auto=False)
+    sp = r["split"]["split"]
+    assert len(sp) == 1 and sp[0]["file"] == "한해치.xlsx"
+    assert sp[0]["kept"] == [{"month": now, "rows": 1, "dup": 0, "marked": False}]
+    assert sp[0]["dropped"] == [{"month": "2020-01", "rows": 3, "why": "신고 기간이 지난 달"}]
+    assert [p.name for p in folder.glob("*.xlsx")] == [f"한해치_{now[:4]}년{now[5:]}월.xlsx"]
+    assert r["files"] == 1 and not r["failures"]
+    assert not a.auto_split_waiting(ctx)["split"]                                  # 나눈 뒤엔 한 달짜리 — 다시 나누지 않는다
+
+
+def test_prepare_trashes_a_file_with_only_filed_months_and_holds_a_client_it_cannot_split(tmp_path, monkeypatch):
+    from kafa.screen.server import run_prepare
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    folder = _drop_in(b, tmp_path, ["2020-01", "2020-02"])
+    r = run_prepare(ctx, auto=False)
+    assert r["split"]["split"][0]["kept"] == [] and not list(folder.glob("*.xlsx"))   # 남길 달이 없으면 휴지통으로
+    now = pg.default_period()
+    _drop_in(b, tmp_path, ["2020-01", now], name="또.xlsx")
+
+    def boom(*_a, **_k):
+        raise a.ActionError("전표 검토 파일이 열려 있습니다")
+    monkeypatch.setattr(a, "split_waiting", boom)
+    r = run_prepare(ctx, auto=False)
+    assert r["ok"] is False and r["files"] == 0                                    # 나누지 못하면 그 수임처는 처리하지 않는다
+    assert "달별로 나누지 못해" in r["failures"][0]["why"] and (folder / "또.xlsx").exists()
+
+
+def test_undo_a_mixed_month_upload_puts_the_original_back_for_monthly_processing(tmp_path):
+    """한 업로드본에 여러 달이 묶인 것(예전 처리하기 — 2026-12-19 1~12월이 8월분으로) → 되돌리기:
+    업로드본은 휴지통, 원본은 받은자료로, 중복 기록은 풀고, 처리 이력은 거래한 달로. 다음 처리하기가 달별로 나눈다."""
+    import sqlite3
+    from kafa.desk import finish, prepare
+    from kafa.jsonstore import load_json
+    from tests.test_desk import _done
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    rows = [_done(vendor=f"가게{i}", bizno=f"111-11-1111{i}", 일자=f"{m[5:]}-0{i + 1}") for i, m in
+            enumerate(["2026-03", "2026-03", "2026-03", now])]
+    for r, m in zip(rows, ["2026-03", "2026-03", "2026-03", now]):
+        r[0] = m[:4]
+    folder = b / "1_받은자료" / "고객A"
+    _xlsx(folder / "한해치.xlsx", rows)
+    prepare(b)                                                     # 예전처럼 나누지 않고 바로(desk 직접)
+    rep = finish(b)
+    assert rep.result.ok and rep.result.outcomes[0].period == "2026-03"        # 가장 많은 달 하나로 묶였다
+    up = [u for u in a.list_uploads(ctx) if u["client"] == "고객A"]
+    assert len(up) == 1 and up[0]["months"] == {"2026-03": 3, now: 1}
+    assert len(load_json(b / "_내부" / "고객A" / "_state" / "dup.json", [])) == 4
+    r = a.undo_upload(ctx, "고객A", up[0]["period"], up[0]["name"])
+    assert r["ok"] and r["freed"] == 4 and r["relabeled"] == 1 and (folder / "한해치.xlsx").exists()
+    assert not a.list_uploads(ctx)                                               # 업로드본은 휴지통으로
+    assert load_json(b / "_내부" / "고객A" / "_state" / "dup.json", []) == []
+    con = sqlite3.connect(b / "_내부" / "kafa.db")
+    assert dict(con.execute("SELECT period, COUNT(*) FROM vouchers GROUP BY period").fetchall()) == {"2026-03": 3, now: 1}
+    con.close()
+    sp = a.auto_split_waiting(ctx)["split"][0]                                   # 다음 처리하기 — 달별로(지난 신고 달은 뺀다)
+    assert [k["month"] for k in sp["kept"]] == [now] and sp["kept"][0]["rows"] == 1
+
+
+def test_undo_refuses_a_marked_upload(tmp_path):
+    from kafa.desk import finish, prepare
+    from tests.test_desk import _done
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [_done(), _done(vendor="둘", 일자="04-02")])
+    prepare(b)
+    finish(b)
+    u = a.list_uploads(ctx)[0]
+    pg.set_mark(b / "_내부", u["period"], "고객A", True)
+    with pytest.raises(a.ActionError) as e:
+        a.undo_upload(ctx, "고객A", u["period"], u["name"])
+    assert "올렸음" in str(e.value)
+
+
+def test_processed_multi_month_file_is_left_for_people_and_upload_waits(tmp_path):
+    """이미 전표 검토에 있는 여러 달 파일은 저절로 나누지 않는다(고친 칸 · 확정 표시) — 알리고, 업로드본 만들기는 멈춘다."""
+    from kafa.desk import prepare
+    from kafa.screen.server import run_finish, run_prepare
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = _drop_in(b, tmp_path, ["2020-01", now, now])
+    prepare(b)                                                    # 예전 처리하기(나누지 않음) — 전표 검토에 줄이 생겼다
+    r = run_prepare(ctx, auto=False)
+    assert not r["split"]["split"] and r["split"]["processed"][0]["file"] == "한해치.xlsx"
+    assert (folder / "한해치.xlsx").exists()
+    with pytest.raises(a.ActionError) as e:
+        run_finish(ctx)
+    assert "달별로 나눠" in str(e.value) and "한해치.xlsx" in str(e.value)
+
+
+def test_nested_multi_month_file_holds_that_client(tmp_path):
+    from kafa.screen.server import run_prepare
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    sub = b / "1_받은자료" / "고객A" / "2026"
+    sub.mkdir(parents=True)
+    (sub / "한해치.xlsx").write_bytes(base64.b64decode(_file(tmp_path, ["2020-01", now])))
+    r = run_prepare(ctx, auto=False)
+    assert r["held"] and "바로 아래" in r["failures"][0]["why"] and (sub / "한해치.xlsx").exists()
+
+
+def test_marked_month_keeps_only_rows_not_yet_uploaded(tmp_path):
+    """위하고 올렸음 표시한 달도 통째로 빼지 않는다 — 이미 업로드본을 만든 건만 빼고 늦게 들어온 건은 남긴다."""
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    pg.set_mark(b / "_내부", now, "고객A", True)
+    _drop_in(b, tmp_path, ["2020-01", now, now])
+    sp = a.auto_split_waiting(ctx)["split"][0]
+    assert sp["kept"] == [{"month": now, "rows": 2, "dup": 0, "marked": True}]
+
+
+def test_undo_finds_the_right_same_named_original_and_frees_only_its_uploaded_rows(tmp_path):
+    """같은 이름의 원본이 보관함에 둘(3월.xlsx · 3월_2.xlsx) — 그 업로드본의 달로 처리 이력에 적힌 쪽을 고른다.
+    앞 파일 몫으로 이미 올라가 이번에 빠졌던 건의 중복 기록은 풀지 않는다(다시 처리해도 빠진다)."""
+    from kafa.desk import finish, prepare
+    from kafa.jsonstore import load_json
+    from tests.test_desk import _done
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = b / "1_받은자료" / "고객A"
+    shared = _done(vendor="같은가게", bizno="111-11-11119", 일자="04-02")
+    _xlsx(folder / "3월.xlsx", [shared])
+    prepare(b)
+    assert finish(b).result.ok                                                   # 2026-04 업로드본 · 보관함 3월.xlsx
+    later = [_done(vendor=f"가게{i}", bizno=f"222-22-2222{i}", 일자=f"03-0{i + 1}") for i in range(3)]
+    last = _done(vendor="이번달", bizno="333-33-33336", 일자=f"{now[5:]}-03")
+    last[0] = now[:4]
+    _xlsx(folder / "3월.xlsx", later + [shared, last])
+    prepare(b)
+    assert finish(b).result.outcomes[0].period == "2026-03"                       # 보관함 3월_2.xlsx
+    assert (b / "_내부" / "_archive" / "고객A" / "3월_2.xlsx").exists()
+    before = set(load_json(b / "_내부" / "고객A" / "_state" / "dup.json", []))
+    u = next(x for x in a.list_uploads(ctx) if x["period"] == "2026-03")
+    r = a.undo_upload(ctx, "고객A", u["period"], u["name"])
+    assert r["file"] == "3월.xlsx" and r["freed"] == 4 and (folder / "3월.xlsx").exists()
+    after = set(load_json(b / "_내부" / "고객A" / "_state" / "dup.json", []))
+    assert len(before - after) == 4 and len(after) == 1                          # 같은가게(앞 파일 몫)는 그대로
+    assert (b / "_내부" / "_archive" / "고객A" / "3월.xlsx").exists()              # 앞 원본은 건드리지 않는다
+    assert [x["period"] for x in a.list_uploads(ctx)] == ["2026-04"]
+
+
+def test_held_client_does_not_drop_top_level_files_and_path_is_shown_once(tmp_path):
+    from kafa.screen.server import run_prepare
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    sub = b / "1_받은자료" / "고객A" / "2026"
+    sub.mkdir(parents=True)
+    (sub / "한해치.xlsx").write_bytes(base64.b64decode(_file(tmp_path, ["2020-01", now])))
+    (b / "1_받은자료" / "고객C.xlsx").write_bytes(base64.b64decode(_file(tmp_path, [now])))   # 맨 위 파일 — 이름이 수임처
+    r = run_prepare(ctx, auto=False)
+    assert r["files"] == 1 and not r.get("held")                                  # 고객A 만 빠지고 고객C 는 처리
+    assert [f["file"] for f in r["failures"]] == ["고객A/2026/한해치.xlsx"]
+
+
+def test_undo_keeps_rows_the_reviewer_left_out(tmp_path):
+    """전표 검토에서 '올리지 않음'으로 뺀 건은 되돌린 뒤 다시 처리해도 빠진다."""
+    from kafa.desk import finish, prepare
+    from tests.test_desk import _done, _set
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    last = _done(vendor="이번달", bizno="333-33-33336", 일자=f"{now[5:]}-03")
+    last[0] = now[:4]
+    rows = [_done(vendor=f"가게{i}", bizno=f"222-22-2222{i}", 일자=f"03-0{i + 1}") for i in range(2)]
+    todo = _todo(vendor="뺄가게", bizno="444-44-44440", 일자="03-09")
+    _xlsx(b / "1_받은자료" / "고객A" / "섞임.xlsx", rows + [todo, last])
+    prepare(b)
+    _set(b, "뺄가게", **{"올리지 않음": "예"})
+    assert finish(b).result.ok
+    u = a.list_uploads(ctx)[0]
+    r = a.undo_upload(ctx, "고객A", u["period"], u["name"])
+    assert r["kept_out"] == 1
+    sp = a.auto_split_waiting(ctx)["split"][0]
+    assert [k["month"] for k in sp["kept"]] == [now]                             # 3월은 신고 지난 달로 빠지고(뺄가게 포함)

@@ -499,16 +499,32 @@ def import_files(client: str, files: list[tuple[str, Path]], *, config_dir: str 
                     line.update(on_company(client, s.rows[0] if s.rows else {}))
             elif s.kind == "계정과목" and not chart_done:
                 chart_done = True
-                if Path(fname).suffix.lower() == ".csv":
-                    line["error"] = "계정과목은 엑셀(.xlsx · .xls)로 받아 넣어 주세요."
-                else:
-                    try:
-                        chart = client_accounts.import_file(client, Path(path), fname)
-                        line.update(read=len(chart["accounts"]), chart_kind=chart["kind"])
-                    except ValueError as e:
-                        line["error"] = str(e) if re.search(r"[가-힣]", str(e)) else "계정과목 표를 읽지 못했습니다."
-                    except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일
-                        line["error"] = f"계정과목 표를 읽지 못했습니다({type(e).__name__})."
+                src = Path(path)
+                if src.suffix.lower() == ".csv":                  # 위하고 계정과목 표 읽기 스크립트(kafa/fetch/wehago_accounts.js)가 받은 CSV — 엑셀로 바꿔 읽는다
+                    import tempfile
+
+                    import openpyxl
+                    wb = openpyxl.Workbook()
+                    wb.active.title = "계정과목"
+                    for r in rows:
+                        wb.active.append(r)
+                    fd, tmpname = tempfile.mkstemp(suffix=".xlsx")
+                    os.close(fd)
+                    wb.save(tmpname)
+                    src = Path(tmpname)
+                try:
+                    chart = client_accounts.import_file(client, src, fname)
+                    line.update(read=len(chart["accounts"]), chart_kind=chart["kind"])
+                except ValueError as e:
+                    line["error"] = str(e) if re.search(r"[가-힣]", str(e)) else "계정과목 표를 읽지 못했습니다."
+                except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일
+                    line["error"] = f"계정과목 표를 읽지 못했습니다({type(e).__name__})."
+                finally:
+                    if src != Path(path):
+                        try:
+                            src.unlink(missing_ok=True)
+                        except OSError:                       # Windows 에서 아직 잡혀 있으면 — 임시 폴더라 남아도 해는 없다
+                            pass
             elif s.kind == "계정과목":
                 continue
             else:
@@ -536,4 +552,4 @@ def summary(client: str) -> dict:
             "account": _mask_digits(re.sub(r"\D", "", v.get("account_no", "")))} for v in rec.get("금융") or []]
     kinds = {k: sum(1 for c in cards if c.get("kind") == k) for k in ("신용", "체크")}
     return {"일반": len(gen), "금융": len(fin), "카드": len(cards), "card_kinds": kinds,
-            "imported": rec.get("imported") or {}, "general": gen[:200], "finance": fin[:100]}
+            "imported": rec.get("imported") or {}, "general": gen[:5000], "finance": fin[:1000]}     # 상세 › 거래처 · 통장 표(찾기 칸이 있어 다 보인다)
