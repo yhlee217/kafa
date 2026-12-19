@@ -2969,6 +2969,28 @@ def payroll_recon(ctx, client: str, month) -> dict:
             "sources": _recon_sources(ctx), "months": reconcile.months(client, ctx.config_dir)}
 
 
+def payroll_journal_script(ctx) -> dict:
+    """급여 2단계 — 위하고 일반전표 급여 전표 읽기 스크립트(설정을 넣은 것)."""
+    from kafa.payroll.journal import JournalError, script
+    try:
+        return {"script": script(ctx.config_dir)}
+    except JournalError as e:
+        raise ActionError(str(e)) from None
+
+
+def payroll_journal_read(ctx, client: str, month, text: str) -> dict:
+    """붙여 넣은 일반전표 결과 → 급여 맞추기 '일반전표' 칸에 채울 값(저장은 화면의 '저장하고 맞춰 보기'). 값은 이 PC 에만."""
+    from kafa.payroll import reconcile
+    from kafa.payroll.journal import JournalError, read
+    from kafa.payroll.people import PayrollError
+    _payroll_client(ctx, client)
+    try:
+        key = reconcile.month_key(month) if month else ""
+        return {"ok": True, **read(text, key, ctx.config_dir)}
+    except (JournalError, PayrollError) as e:
+        raise ActionError(str(e)) from None
+
+
 def payroll_recon_save(ctx, client: str, month, values: dict) -> dict:
     from kafa.payroll import reconcile
     from kafa.payroll.people import PayrollError

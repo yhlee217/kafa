@@ -39,6 +39,6 @@ def test_probe_prints_payroll_line_shapes_without_amounts_or_names():
     assert "급여로 보이는 전표 1묶음" in out and "맞음 1 / 다름 0" in out and "25일 1묶음" in out
     shapes = json.loads(next(x for x in logs if x.startswith("TABLE ") and "적요_가림" in x)[6:])
     got = {(s["계정코드"], s["금액쪽"], s["적요_가림"]) for s in shapes}
-    assert ("80200", "차변", "○ #월 급여") in got and ("25400", "대변", "갑근세(예수)") in got and ("10300", "대변", "○ 차인지급") in got
+    assert ("25400", "대변", "갑근세(예수)") in got and ("10300", "대변", "○ ○") in got and ("80200", "차변", "○ #○ ○") in got
     for secret in ("3000000", "3,000,000", "2815000", "가상일", "가상식당", "복리후생비"):
         assert secret not in out

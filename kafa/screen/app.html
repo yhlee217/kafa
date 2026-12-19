@@ -3709,14 +3709,14 @@ function gridPickButtons(ev) {
     el("button", { class: "btn btn-pri btn-sm", type: "button", "data-gid": id, text: ids.length > 1 ? `수임처 골라 넣기 — ${id.slice(0, 40)}` : "수임처 골라 넣기",
       onclick: () => pickGridClient(id) }),
     el("button", { class: "btn btn-sec btn-sm", type: "button", "data-gid": id, text: ids.length > 1 ? `넣지 않기 — ${id.slice(0, 24)}` : "넣지 않기",
-      title: "이 표는 넣지 않고 kafa 휴지통으로 옮깁니다(되살릴 수 있음)", onclick: () => discardGrid(id) })])));
+      title: "이 표는 넣지 않고 kafa 휴지통 폴더로 옮깁니다", onclick: () => discardGrid(id) })])));
 }
 async function discardGrid(id) {
   // 넣지 않기 — 어느 수임처인지 몰라 기다리는 표를 버린다(2026-12-19 사용자). 파일은 kafa 휴지통으로
   try {
     const r = await api("/api/grid-discard", { id });
     document.querySelectorAll("#banner-wrap [data-gid]").forEach((x) => { if (x.dataset.gid === id) x.remove(); });
-    bannerAdd(`'${r.name}' 은 넣지 않았습니다 — kafa 휴지통으로 옮겼습니다(관리 › 휴지통에서 되살릴 수 있음).`);
+    bannerAdd(`'${r.name}' 은 넣지 않았습니다 — 내려받기 폴더에서 kafa 휴지통 폴더로 옮겼습니다.`);
     fillGridWait(document.getElementById("grid-wait"));
   } catch (x) { banner("bad", x.message); }
 }
@@ -3733,7 +3733,7 @@ async function fillGridWait(box) {
     el("ul", { style: "margin:0;padding-left:1.2em" }, waiting.map((w) => el("li", { style: "margin:4px 0" },
       `${w.name} · ${w.rows}줄` + (/^\d{8}-\d{8}$/.test(w.span || "") ? ` · ${day(w.span.slice(0, 8))} ~ ${day(w.span.slice(9))}` : "") + " ",
       el("button", { class: "btn btn-pri btn-sm", type: "button", text: "수임처 골라 넣기", onclick: () => pickGridClient(w.id, w.name) }), " ",
-      el("button", { class: "btn btn-sec btn-sm", type: "button", text: "넣지 않기", title: "kafa 휴지통으로 옮깁니다(되살릴 수 있음)", onclick: () => discardGrid(w.id) })))))] : []));
+      el("button", { class: "btn btn-sec btn-sm", type: "button", text: "넣지 않기", title: "넣지 않고 kafa 휴지통 폴더로 옮깁니다", onclick: () => discardGrid(w.id) })))))] : []));
 }
 async function pickGridClient(id, name) {
   // 수임처를 골라 그 표를 넣는다 — 사람이 고른 수임처를 믿는다(화면 번호가 달라도 넣고 알림)
@@ -4694,8 +4694,9 @@ async function reconDialog(d, after, month) {
     const stop = areaWait(form, `${ym(mIn.value)} 불러오는 중…`);
     try {
       const r = await api(`/api/payroll-recon?client=${encodeURIComponent(d.name)}&month=${encodeURIComponent(mIn.value)}`);
-      form.replaceChildren(...r.sources.map((src) => el("section", { class: "recon-src" },
+      form.replaceChildren(...r.sources.map((src) => el("section", { class: "recon-src", "data-src": src.key },
         el("h4", {}, src.label, el("span", { class: "note", style: "font-weight:400;margin-left:6px;font-size:.85em", text: src.hint })),
+        src.key === "journal" ? journalReadBox() : null,
         el("div", { class: "recon-items" }, src.items.map(([k, label]) => {
           const v = (r.values[src.key] || {})[k];
           const i = el("input", { type: "text", inputmode: "numeric", class: "big-in num", value: v === undefined ? "" : won(v), "aria-label": `${src.label} ${label}`,
@@ -4710,6 +4711,41 @@ async function reconDialog(d, after, month) {
     } catch (e) { form.replaceChildren(); for (const k of Object.keys(inputs)) delete inputs[k]; msg.textContent = e.message; msg.style.display = ""; }
     finally { stop(); form.style.minHeight = ""; window.__reconLoading = false; }
   }
+  // 급여 2단계 — 위하고 일반전표의 급여 전표 합계를 읽어 '일반전표' 칸에(2026-12-19). 스크립트 복사 → 위하고 콘솔 → 여기 붙여 넣기
+  const jNote = el("div", { class: "note", style: "display:none;font-size:.88em" });
+  function journalReadBox() {
+    jNote.replaceChildren(); jNote.style.display = "none";   // 다른 달로 바꾸면 앞 달의 읽기 알림은 지운다
+    const paste = el("textarea", { rows: 2, placeholder: "위하고 콘솔에서 스크립트를 실행한 뒤 여기에 붙여 넣기(Ctrl+V)", "aria-label": "일반전표 결과 붙여 넣기",
+      style: "width:100%;font-size:.85em;resize:vertical" });
+    const fill = async () => {
+      const text = paste.value.trim(); if (!text) return;
+      const m = shownMonth;                               // 읽는 동안 달을 바꾸면 채우지 않는다
+      try {
+        const r = await api("/api/payroll-journal-read", { client: d.name, month: m, text });
+        if (m !== shownMonth) return;
+        for (const [k, v] of Object.entries(r.values || {})) { const i = inputs[`journal.${k}`]; if (i) { i.value = won(v); } }
+        for (const [key, i] of Object.entries(inputs)) if (key.startsWith("journal.") && !(key.slice(8) in (r.values || {}))) i.value = "";
+        dirty = true; paste.value = "";
+        jNote.replaceChildren(el("b", { text: `급여 전표 ${r.vouchers}개 · ${r.rows}줄을 읽어 칸을 채웠습니다 — '저장하고 맞춰 보기'를 누르세요.` }),
+          ...(r.notes || []).map((t) => el("div", { text: "· " + t })));
+        jNote.style.display = "";
+      } catch (e) { paste.value = ""; jNote.replaceChildren(el("span", { style: "color:var(--bad)", text: e.message })); jNote.style.display = ""; }   // 다음 붙여 넣기가 덧붙지 않게
+    };
+    paste.addEventListener("paste", () => setTimeout(fill, 0));
+    paste.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); fill(); } });
+    const copyBtn = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "위하고 일반전표에서 읽기 — 스크립트 복사", onclick: async () => {
+      try {
+        const r = await api("/api/payroll-journal-script");
+        await navigator.clipboard.writeText(r.script);
+        jNote.replaceChildren(el("b", { text: "스크립트를 복사했습니다." }),
+          el("div", { text: `1) 위하고 › ${d.name} › 회계 › 전표입력 › 일반전표입력에서 ${ym(mIn.value).replace("분", "")} 급여 전표가 있는 달을 조회하고 표의 줄을 한 번 누릅니다.` }),
+          el("div", { text: "2) F12 › 콘솔에 붙여 넣고 Enter(처음이면 allow pasting 을 먼저) — 결과가 클립보드에 담깁니다." }),
+          el("div", { text: "3) 아래 칸에 붙여 넣으면(Ctrl+V) 금액이 채워집니다. 사원 이름은 담기지 않고, 금액은 계정(예수금은 항목)마다 합계만 이 PC 에 옵니다." }));
+        jNote.style.display = "";
+      } catch (e) { jNote.replaceChildren(el("span", { style: "color:var(--bad)", text: "복사하지 못했습니다 — " + e.message })); jNote.style.display = ""; }
+    } });
+    return el("div", { style: "display:flex;flex-direction:column;gap:6px;margin-bottom:8px" }, el("div", {}, copyBtn), paste, jNote);
+  }
   let shownMonth = "";
   async function switchTo(m) {                            // 다른 달로 — 저장하지 않은 숫자가 있으면 먼저 묻는다
     if (m === shownMonth) { mIn.value = m; return; }       // 이미 보이는 달 — 다시 그리지 않는다(넣고 있던 숫자가 지워지지 않게)
@@ -4722,6 +4758,8 @@ async function reconDialog(d, after, month) {
     try {
       const r = await api("/api/payroll-recon-save", { client: d.name, month: mIn.value, values });
       changed = true; dirty = false; msg.style.display = "none"; showResult(r); showMonths(r.months);
+      jNote.querySelectorAll("b").forEach((x) => x.remove());     // '저장하세요'는 지우고, 읽을 때의 알림(나누지 않은 줄 등)은 남긴다
+      if (!jNote.childElementCount) jNote.style.display = "none";
     } catch (e) { msg.textContent = e.message; msg.style.display = ""; }
   }
   const pInputs = {};

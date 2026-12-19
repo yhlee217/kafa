@@ -41,6 +41,59 @@ sources:
     items:
       net: 급여 이체 합계
 
+  journal:
+    label: 일반전표(급여 전표)
+    hint: 위하고 일반전표입력의 그달 급여 전표 합계 — '위하고에서 읽기'로 채우거나 직접
+    items:
+      gross: 차변 급여 합
+      pension: 국민연금 예수
+      health: 의료(건강)보험 예수
+      care: 장기요양보험 예수
+      employ: 고용보험 예수
+      income_tax: 갑근세 예수
+      local_tax: 주민세 예수
+      net: 차인지급(미지급비용 등)
+
+# 일반전표 급여 전표 읽기(급여 2단계 — 2026-12-19 실화면: 그달 전표 하나 · 차변 사람마다 급여 계정 · 대변 사람마다 미지급비용 ·
+# 예수금 계정 하나에 적요로 항목마다 한 줄). 칸 이름은 위하고 일반전표입력 표의 자료 칸(실화면 값).
+journal:
+  grid:
+    year: year
+    month: month
+    day: day
+    number: no_acct          # (키를 no 로 쓰면 YAML 이 거짓으로 읽는다)
+    side: ty_gubn
+    code: cd_acctit
+    name: nm_acctit
+    memo: nm_remark
+    debit: mn_bungae1
+    credit: mn_bungae2
+  side_values: {debit: ["3", "5"], credit: ["4", "6"]}     # 구분: 3 차변 · 4 대변(실화면) — 5 · 6 결산차 · 결산대
+  # 급여로 볼 전표(일 · 번호 묶음) — 낱말이 아니라 모양으로: 차변에 급여 계정 줄(퇴직 제외)이 있고 대변에 예수금 · 미지급 줄이 있는 전표만.
+  # 같은 달의 원천세 · 4대보험 납부(차변 예수금)나 지난달 급여 지급(차변 미지급비용) 전표는 빠진다(2026-12-19 반박 검토)
+  voucher:
+    debit_account: [급여, 임금, 잡급, 상여]
+    debit_not: [퇴직]
+    credit_account: [예수금, 미지급비용, 미지급금]
+  # 적요를 볼 계정 — 이 계정 줄만 적요(가린 것)로 나누고, 나머지 줄은 계정마다 합친다(사람마다 적요가 달라도 한 줄로)
+  memo_accounts: [예수금]
+  # 적요에서 남길 낱말 — 낱말로만 이루어진 글자 덩어리만 남기고 나머지(한글 · 한자 · 영문 등 모든 글자)는 ○, 숫자는 # (사원 이름이 kafa 로 오지 않게)
+  memo_words: [급여, 상여, 임금, 잡급, 수당, 직원, 퇴직, 예수, 예수금, 갑근세, 소득세, 주민세, 지방소득세, 근로소득세, 국민연금, 연금,
+               건강보험, 의료보험, 건강, 의료, 고용보험, 고용, 장기요양, 요양, 산재, 보험, 보험료, 차인, 지급, 미지급, 미지급금, 미지급비용,
+               보통예금, 예금, 현금, 원천, 원천세, 연말정산, 정산, 환급, 추징, 월, 분, 귀속, 지급분, 대체]
+  # 적요 덩어리를 남기려면 이 낱말이 하나는 들어 있어야 한다 — '고용' · '주민세' · '원천세'처럼 낱말로만 된 이름이 남지 않게(2026-12-19 반박 검토)
+  memo_anchor_words: [예수, 예수금, 갑근세, 근로소득세, 지방소득세, 국민연금, 건강보험, 의료보험, 고용보험, 장기요양, 4대보험, 미지급, 연말정산]
+  # 줄 → 항목. 위에서부터 처음 맞는 것(같은 쪽 · 계정 이름 낱말 · 적요 낱말 — 빈 목록은 보지 않음). 맞는 것이 없으면 '그 밖의 줄'로 보인다
+  lines:
+    - {item: gross, side: debit, account: [급여, 임금, 잡급, 상여], account_not: [퇴직]}
+    - {item: local_tax, side: credit, account: [예수금], memo: [주민세, 지방소득세], memo_not: [퇴직]}
+    - {item: income_tax, side: credit, account: [예수금], memo: [갑근세, 근로소득세, 소득세], memo_not: [퇴직]}
+    - {item: care, side: credit, account: [예수금], memo: [장기요양], memo_not: [퇴직]}
+    - {item: pension, side: credit, account: [예수금], memo: [국민연금, 연금], memo_not: [퇴직]}
+    - {item: health, side: credit, account: [예수금], memo: [의료보험, 건강보험], memo_not: [퇴직]}
+    - {item: employ, side: credit, account: [예수금], memo: [고용보험], memo_not: [퇴직]}
+    - {item: net, side: credit, account: [미지급비용, 미지급금, 보통예금]}
+
 # 기간 값으로 넣을 수 있는 출처 — 반기에 한 번 신고하는 원천세는 그 신고 금액을 기간(예: 2026-07~2026-12)에 넣는다.
 # 달 칸에 넣으면 그달 급여 공제와 비교돼 늘 '차이'로 보인다.
 period_sources: [withholding]
@@ -80,6 +133,40 @@ checks:
     label: 차인지급액 ↔ 통장 이체
     left: {payroll: [net]}
     right: {bank: [net]}
+
+  # 일반전표(급여 전표) ↔ 급여자료 — 손으로 넣은 전표의 오타 · 빠진 사람(2026-12-19 급여 2단계)
+  - key: j_gross
+    label: 일반전표 — 차변 급여 합 ↔ 지급총액
+    left: {journal: [gross]}
+    right: {payroll: [gross]}
+  - key: j_income_tax
+    label: 일반전표 — 갑근세 예수 ↔ 소득세 공제
+    left: {journal: [income_tax]}
+    right: {payroll: [income_tax]}
+  - key: j_local_tax
+    label: 일반전표 — 주민세 예수 ↔ 지방소득세 공제
+    left: {journal: [local_tax]}
+    right: {payroll: [local_tax]}
+  - key: j_pension
+    label: 일반전표 — 국민연금 예수 ↔ 공제
+    left: {journal: [pension]}
+    right: {payroll: [pension]}
+  - key: j_health
+    label: 일반전표 — 의료(건강)보험 예수 ↔ 공제
+    left: {journal: [health]}
+    right: {payroll: [health]}
+  - key: j_care
+    label: 일반전표 — 장기요양보험 예수 ↔ 공제
+    left: {journal: [care]}
+    right: {payroll: [care]}
+  - key: j_employ
+    label: 일반전표 — 고용보험 예수 ↔ 공제
+    left: {journal: [employ]}
+    right: {payroll: [employ]}
+  - key: j_net
+    label: 일반전표 — 차인지급(미지급비용) ↔ 차인지급액
+    left: {journal: [net]}
+    right: {payroll: [net]}
 
 # 이만큼(원)까지의 차이는 맞은 것으로 본다 — 기본 0(한 푼도 틀리면 표시). 보험료 끝전 처리로 차이가 나는 곳이 있으면 담당자와 정한다.
 tolerance_won: 0

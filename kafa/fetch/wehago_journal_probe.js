@@ -50,11 +50,13 @@
   if (!F.code) F.code = by(/계정/, /명|과목$/);
   if (!F.code) { const c = cols.find((x) => /acctit|acct_?code|cd_acct/i.test(x.field) && !/^key_|^nm_/i.test(x.field)); F.code = c ? c.field : ''; }   // 위하고 일반전표: 머리글 'Code' · 칸 cd_acctit(2026-12-19 실화면)
   say('칸 역할(짐작):', Object.entries(F).map(([k, v]) => `${({ no: '전표번호', day: '일', side: '구분', code: '계정코드', name: '계정이름', memo: '적요', dr: '차변', cr: '대변' })[k]}=${v || '못 찾음'}`).join(' · '));
-  const mask = (s) => String(s).replace(/\d+/g, '#').replace(/[가-힣]+/g, (w) => {
-    let out = '', rest = w;
-    while (rest) { const k = KEEP.filter((x) => rest.startsWith(x)).sort((a, b) => b.length - a.length)[0];
-      if (k) { out += k; rest = rest.slice(k.length); } else { out += out.endsWith('○') ? '' : '○'; rest = rest.slice(1); } }
-    return out; }).replace(/[A-Za-z]+/g, '○');
+  // 적요 가리기 — 글자 덩어리(어느 글자든)가 정해진 낱말로만 이루어졌을 때만 남기고, 아니면 덩어리째 ○. 숫자는 #(2026-12-19 반박 검토)
+  const words = KEEP.slice().sort((x, y) => y.length - x.length);
+  const whole = (run) => { const ok = new Array(run.length + 1).fill(false); ok[0] = true;
+    for (let i = 0; i < run.length; i++) if (ok[i]) for (const w of words) if (run.startsWith(w, i)) ok[i + w.length] = true;
+    return ok[run.length]; };
+  const ANCHOR = ['예수', '갑근세', '근로소득세', '지방소득세', '국민연금', '건강보험', '의료보험', '고용보험', '장기요양', '4대보험', '미지급', '연말정산'];
+  const mask = (s) => String(s).replace(/\p{N}+/gu, '#').replace(/\p{L}+/gu, (run) => whole(run) && ANCHOR.some((w) => run.includes(w)) ? run : '○').replace(/\s+/g, ' ').trim();
   // 급여로 보이는 전표 — 계정 이름 · 적요에 급여 · 예수 낱말이 있는 줄의 (일, 번호) 묶음 전체
   const key = (r) => `${String(val(r, F.day)).replace(/\D/g, '').slice(-2)}|${val(r, F.no)}`;
   const groups = new Map();
