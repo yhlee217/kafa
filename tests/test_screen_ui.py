@@ -2620,3 +2620,24 @@ def test_intake_takes_a_grid_read_file(screen, tmp_path):
     expect(p.locator("#banner-wrap")).not_to_contain_text("넣지 않았습니다")
     expect(p.locator("#banner-wrap")).not_to_contain_text("거래 달 안내")
     assert not screen.errors, screen.errors
+
+
+def test_auto_imported_grid_read_shows_a_banner(screen, tmp_path):
+    """내려받기 폴더의 위하고 표 읽기 파일을 kafa 가 저절로 넣으면 화면에 알림(몇 초마다 소식을 묻는다)."""
+    import json
+    import time
+
+    from kafa.screen import grid_inbox as gi
+    _open(screen, "home")
+    p = screen.page
+    p.wait_for_timeout(500)                                                  # 처음 소식 묻기(앞 소식 건너뛰기)
+    dl = tmp_path / "Downloads"
+    dl.mkdir()
+    screen.ctx.downloads = dl
+    biz = next((c.get("bizno") for c in __import__("kafa.screen.actions", fromlist=["x"]).clients_overview(screen.ctx) if c.get("bizno")), "")
+    (dl / "kafa_위하고표_t.json").write_text(json.dumps({"kind": "kafa-wehago-grid", "version": 1, "company_bizno": biz or "9999999999",
+                                                        "purpose": "intake", "rows": [{"date": "20261103", "vendor": "합성", "total": 1100}]}),
+                                             encoding="utf-8")
+    gi.scan_once(screen.ctx, now=time.time() + 5)
+    expect(p.locator("#banner-wrap")).to_contain_text("위하고 표 읽기 —", timeout=10000)
+    assert not screen.errors, screen.errors

@@ -1,0 +1,212 @@
+"""위하고 표 읽기 파일 저절로 넣기 — 내려받기 폴더의 kafa_위하고표_*.json 을 kafa 가 가져간다(2026-12-19 사용자: "json을 자동으로 넣게끔").
+
+콘솔 스크립트(kafa/fetch/wehago_read.js)가 받은 파일을 사람이 끌어다 놓지 않게 — 켜져 있는 동안 몇 초마다 본다.
+- 수임처는 파일 안의 '열린 회사 사업자번호'로 찾는다(등록된 수임처 하나와 맞을 때만). 못 찾으면 그대로 두고 화면에 한 번 알린다
+  (수임처 사업자번호가 바뀌면 다시 본다).
+- 어디에 넣을지는 스크립트를 복사한 곳(파일의 purpose): 대조표(compare) → 그 달 대조표 '고친 뒤'(그 달 처리 기록이 있고, 지금 '고친 뒤'보다
+  나중에 읽은 표일 때), 그 밖(자료 넣기 · 대행사 조회) → 그 수임처 결제 카드 Code(_내부/대조/<수임처>/위하고표_<읽은 때>.json).
+- 읽은 때 차례로(옛 표가 새 표를 덮지 않게 — Edge 가 '(1)' 을 붙인 이름은 이름 차례와 다르다).
+- 가져간 파일은 내려받기 폴더에서 지운다(거래처 이름 — kafa 안 _내부 에만). 못 지우면 다시 넣지 않고 손으로 지우라고 한 번 알린다.
+- 다른 작업(처리하기 · 업로드본 만들기 …)이 ctx.lock 을 쥐고 있으면 그 차례는 건너뛴다.
+위하고 페이지가 kafa 로 직접 보내는 길은 쓰지 않는다(로컬 네트워크 허용 창 · kafa 서버를 바깥에 여는 일 — 설계 3-1).
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+log = logging.getLogger("kafa.screen")
+PATTERN = "kafa_위하고표_*.json"
+KEEP = 50                                   # 화면 알림으로 남겨 둘 소식 수
+EVERY = 3.0
+SETTLE = 1.0                                # 내려받는 중일 수 있어 이만큼 지난 파일만
+
+
+def _cfg(ctx) -> dict:
+    from kafa.screen.actions import _wehago_fix_cfg
+    return (_wehago_fix_cfg(ctx).get("bridge") or {})
+
+
+def auto_on(ctx) -> bool:
+    return _cfg(ctx).get("auto_import", True) is not False
+
+
+def _windows_downloads() -> Path | None:
+    """Windows 가 알려 주는 내려받기 폴더(FOLDERID_Downloads — 사용자가 D: · OneDrive 로 옮긴 경우도)."""
+    if not sys.platform.startswith("win"):
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        from uuid import UUID
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD), ("Data4", wintypes.BYTE * 8)]
+        u = UUID("{374DE290-123F-4565-9164-39C4925E467B}")
+        g = GUID(u.time_low, u.time_mid, u.time_hi_version, (wintypes.BYTE * 8).from_buffer_copy(u.bytes[8:]))
+        out = ctypes.c_wchar_p()
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(out)) != 0:
+            return None
+        try:
+            return Path(out.value)
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(out)
+    except Exception:  # noqa: BLE001 — 못 읽으면 사용자 폴더의 Downloads
+        return None
+
+
+def downloads_dir(ctx) -> Path:
+    if ctx.downloads:
+        return Path(ctx.downloads)
+    d = str(_cfg(ctx).get("downloads") or "").strip()
+    if d:
+        return Path(os.path.expandvars(os.path.expanduser(d)))
+    return _windows_downloads() or Path.home() / "Downloads"
+
+
+def _event(ctx, kind: str, text: str, client: str = "", period: str = "") -> None:
+    seq = (ctx.grid_events[-1]["id"] if ctx.grid_events else 0) + 1
+    ctx.grid_events.append({"id": seq, "kind": kind, "text": text, "client": client, "period": period, "at": time.strftime("%H:%M")})
+    del ctx.grid_events[:-KEEP]
+
+
+def events(ctx, after: int = 0) -> dict:
+    """화면이 몇 초마다 묻는다 — after 뒤의 소식. started 로 이 프로그램이 다시 켜졌는지(번호가 1부터 다시) 안다."""
+    return {"started": ctx.started, "events": [e for e in ctx.grid_events if e["id"] > after]}
+
+
+def _bizset(ctx) -> str:
+    from kafa.screen import actions as a
+    nums = sorted(re.sub(r"\D", "", str(c.get("bizno") or "")) for c in a.clients_overview(ctx))
+    return hashlib.sha1(",".join(nums).encode()).hexdigest()[:12]
+
+
+def _after_when(ctx, folder: str, period: str) -> str:
+    """그 달 대조표 '고친 뒤'를 읽은 때(UTC ISO) — 표 읽기면 그 read_at, 다시 받은 엑셀이면 파일 시각. 없으면 ''."""
+    from datetime import datetime, timezone
+
+    from kafa.screen import actions as a
+    j = a._after_path(ctx, folder, period, "json")
+    x = a._after_path(ctx, folder, period)
+    try:
+        if j.exists():
+            return str(a._read_grid_json(j.read_bytes()).get("read_at") or "")
+        if x.exists():
+            return datetime.fromtimestamp(x.stat().st_mtime, timezone.utc).isoformat().replace("+00:00", "Z")
+    except (OSError, a.ActionError):
+        return ""
+    return ""
+
+
+def scan_once(ctx, now: float | None = None) -> int:
+    """한 번 훑기 → 넣은 파일 수. 넣지 못한 파일은 그대로 두고 같은 파일(이름 · 바뀐 때 · 수임처 사업자번호들)에는 한 번만 알린다."""
+    if not auto_on(ctx):
+        return 0
+    d = downloads_dir(ctx)
+    if not d.is_dir() or not any(d.glob(PATTERN)):
+        return 0
+    from kafa.screen import actions as a
+    now = time.time() if now is None else now
+    try:
+        bizset = _bizset(ctx)
+    except Exception:  # noqa: BLE001 — 수임처 목록을 못 읽으면 이번 차례는 쉰다
+        return 0
+    todo = []
+    for f in d.glob(PATTERN):
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        if not f.is_file() or now - st.st_mtime < SETTLE or st.st_size > a.MAX_FILE:
+            continue
+        mark = (st.st_mtime, st.st_size, bizset)
+        if ctx.grid_seen.get(f.name) != mark:              # 앞에서 넣지 못한 그대로의 파일(수임처 번호도 그대로)은 건너뜀
+            todo.append((f, mark))
+    if not todo:
+        return 0                                            # 할 일이 없으면 잠그지 않는다(화면의 처리하기 등이 '다른 작업 중'에 걸리지 않게)
+    if not ctx.lock.acquire(blocking=False):               # 처리하기 · 업로드본 만들기 등이 도는 중 — 다음 차례에
+        return 0
+    try:
+        return _scan(ctx, todo)
+    finally:
+        ctx.lock.release()
+
+
+def _scan(ctx, todo: list) -> int:
+    from kafa.screen import actions as a
+    found = []
+    for f, mark in todo:
+        try:
+            raw = f.read_bytes()
+            g = a._read_grid_json(raw)
+        except (OSError, a.ActionError):
+            ctx.grid_seen[f.name] = mark
+            _event(ctx, "bad", f"'{f.name}' 을 위하고 표 읽기 파일로 읽지 못했습니다 — 콘솔 스크립트를 다시 붙여 넣어 받아 주세요.")
+            continue
+        found.append((str(g.get("read_at") or ""), f, mark, raw, g))
+    done = 0
+    for read_at, f, mark, raw, g in sorted(found, key=lambda x: (x[0], x[1].name)):   # 읽은 때 차례(옛 표 먼저, 새 표가 나중에)
+        try:
+            ok = _take(ctx, f, raw, g, read_at)
+        except Exception as e:  # noqa: BLE001 — 한 파일이 깨져도 다른 파일은 넣는다(값은 남기지 않는다)
+            log.info("위하고 표 읽기 파일 넣기 실패: %s", type(e).__name__)
+            _event(ctx, "bad", f"'{f.name}' 을 넣지 못했습니다({type(e).__name__}) — 자료 넣기에서 그 수임처 줄에 끌어다 놓아 주세요.")
+            ok = None
+        if not ok:
+            ctx.grid_seen[f.name] = mark
+            continue
+        try:
+            f.unlink()                                      # 거래처 이름이 든 파일 — kafa 안에만 둔다
+            ctx.grid_seen.pop(f.name, None)
+        except OSError:
+            ctx.grid_seen[f.name] = mark                    # 다시 넣지 않는다(3초마다 되풀이하지 않게)
+            _event(ctx, "bad", f"'{f.name}' 을 넣었지만 내려받기 폴더에서 지우지 못했습니다 — 거래처 이름이 들어 있으니 손으로 지워 주세요.")
+        done += 1
+    while len(ctx.grid_seen) > 500:                         # 끝없이 커지지 않게
+        ctx.grid_seen.pop(next(iter(ctx.grid_seen)))
+    return done
+
+
+def _take(ctx, f: Path, raw: bytes, g: dict, read_at: str) -> bool:
+    """한 파일 넣기 → 넣었으면 True(지워도 됨), 넣지 않고 둘 것이면 False."""
+    from kafa.screen import actions as a
+    theirs = re.sub(r"\D", "", str(g.get("company_bizno") or ""))
+    hits = [c["name"] for c in a.clients_overview(ctx) if theirs and re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
+    if len(hits) != 1:
+        _event(ctx, "unknown", (f"'{f.name}' — 열린 회사 사업자번호가 등록된 수임처와 맞지 않아 넣지 않았습니다. "
+                                "관리 › 수임처 상세에 사업자번호를 넣으면 저절로 다시 보고, 아니면 자료 넣기에서 그 수임처 줄에 끌어다 놓으세요.")
+               if not hits else f"'{f.name}' — 같은 사업자번호의 수임처가 둘 이상이라 넣지 않았습니다(관리 › 수임처에서 확인).")
+        return False
+    folder = a._client_dir_name(hits[0])
+    period = str(g.get("period") or "")
+    if g.get("purpose") == "compare" and re.fullmatch(r"\d{4}-\d{2}", period):
+        if a.compare_state(ctx, folder, period, self_compare=True).get("has_snapshot"):
+            cur = _after_when(ctx, folder, period)
+            if cur and read_at and read_at < cur:
+                _event(ctx, "old", f"'{f.name}' — {folder} {period} 대조표에 이미 더 나중에 읽은 '고친 뒤'가 있어 넣지 않고 지웠습니다.", folder, period)
+                return True
+            a._compare_after_grid(ctx, folder, period, f.name, raw)
+            _event(ctx, "compare", f"{folder} {period[:4]}년 {int(period[5:])}월 대조표의 '고친 뒤'로 위하고 표를 넣었습니다.", folder, period)
+            return True
+        r = a._save_grid_read(ctx, folder, raw, g)
+        _event(ctx, "cards", f"{folder} — {period} 처리 기록이 없어 대조표에는 넣지 않았습니다(처리한 뒤 대조표에서 다시 읽어 주세요). "
+                             f"결제 카드 {r['cards_in_file']}장은 대행사 조회에 씁니다.", folder, period)
+        return True
+    r = a._save_grid_read(ctx, folder, raw, g)
+    _event(ctx, "cards", f"{folder} — 위하고 표 {r['rows']}줄 · 결제 카드 {r['cards_in_file']}장(등록 카드와 맞는 것 "
+                         f"{r['cards_matched']}장)을 대행사 조회에 씁니다.", folder, period)
+    return True
+
+
+def loop(ctx, *, every: float = EVERY, sleep=time.sleep) -> None:
+    while True:
+        try:
+            scan_once(ctx)
+        except Exception as e:  # noqa: BLE001 — 한 번 깨져도 계속 본다(값이 든 오류 글은 남기지 않는다)
+            log.info("위하고 표 읽기 파일 훑기 실패: %s", type(e).__name__)
+        sleep(every)
