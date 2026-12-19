@@ -193,41 +193,46 @@ def _take(ctx, f, raw: bytes, g: dict, read_at: str, want: str = "") -> bool:
     theirs = re.sub(r"\D", "", str(g.get("company_bizno") or ""))
     rows = a.clients_overview(ctx)
     names = {a._client_dir_name(c["name"]) for c in rows}
-    hits = [a._client_dir_name(c["name"]) for c in rows if theirs and re.sub(r"\D", "", str(c.get("bizno") or "")) == theirs]
+    hits, by = a.grid_owners(ctx, g, rows)                   # 화면 사업자번호, 없으면 탭 제목의 회사 이름(실화면)
+    seen = bool(theirs or g.get("company_name"))            # 화면에서 회사를 무엇이든 읽었나
     known, how_known = "", ""
     if want:
         known, how_known = a._client_dir_name(want), "kafa 에서 고른 수임처"
     elif len(hits) != 1:
         owner = a.run_owner(ctx, str(g.get("run") or ""))
-        if owner and owner.get("client") in names and not hits:
+        if owner and owner.get("client") in names and (not hits or owner["client"] in hits):
             known, how_known = owner["client"], "kafa 에서 그 수임처로 복사한 스크립트"
-        elif not hits and not theirs:                         # 번호를 못 읽음 — 읽기 바로 앞에 kafa 에서 누른 수임처
+        elif (not hits and not seen) or (len(hits) > 1 and by == "name"):   # 회사를 못 읽음 · 같은 이름 둘 — 읽기 바로 앞에 kafa 에서 누른 수임처
             guess = a.recent_intent_client(ctx, read_at)
-            if guess in names:
+            if guess in names and (not hits or guess in hits):
                 known, how_known = guess, "방금 kafa 에서 '위하고 표 읽기'를 누른 수임처"
     notes = []
     if known:
         folder = known
         mine = re.sub(r"\D", "", next((str(c.get("bizno") or "") for c in rows if a._client_dir_name(c["name"]) == folder), ""))
-        if theirs and mine and theirs != mine:
-            other = f"(그 번호는 '{hits[0]}' 의 것)" if hits else ""
-            notes.append(f"{folder} — 위하고 화면에서 읽은 회사 사업자번호가 이 수임처와 다르지만{other} {how_known}라 넣었습니다. "
+        if hits and folder not in hits:
+            notes.append(f"{folder} — 위하고에 열린 회사가 '{hits[0]}' 로 보이지만 {how_known}라 넣었습니다. "
                          "위하고에서 이 수임처를 연 상태였는지 확인하세요.")
-        elif not (theirs and mine):
-            notes.append(f"{folder} — 위하고에 열린 회사를 사업자번호로 확인하지 못했지만 {how_known}라 넣었습니다"
-                         f"({'수임처 사업자번호가 없음' if not mine else '위하고 화면에서 번호를 못 읽음'}).")
+        elif not hits and theirs and mine and theirs != mine:
+            notes.append(f"{folder} — 위하고 화면에서 읽은 회사 사업자번호가 이 수임처와 다르지만 {how_known}라 넣었습니다. "
+                         "위하고에서 이 수임처를 연 상태였는지 확인하세요.")
+        elif not hits:
+            notes.append(f"{folder} — 위하고에 열린 회사를 사업자번호 · 회사 이름으로 확인하지 못했지만 {how_known}라 넣었습니다"
+                         f"({'위하고 화면에서 회사를 못 읽음' if not seen else '화면의 회사가 kafa 수임처와 맞지 않음 — 수임처 이름 · 사업자번호를 확인'}).")
     elif len(hits) != 1:
         how = ("kafa 에서 그 수임처 화면(대조표 · 자료 넣기)의 '위하고 표 읽기'를 눌러 읽어 주세요." if pushed
                else "관리 › 수임처 상세에 사업자번호를 넣으면 저절로 다시 보고, 아니면 자료 넣기에서 그 수임처 줄에 끌어다 놓으세요.")
         if hits:
-            text = f"'{fname}' — 같은 사업자번호의 수임처가 둘 이상이라 넣지 않았습니다(관리 › 수임처에서 확인)."
-        elif not theirs:                                      # 위하고 화면에서 번호를 못 읽었다 — 수임처 번호를 넣어도 소용없다
-            text = (f"'{fname}' — 위하고 화면에서 열린 회사의 사업자번호를 읽지 못해 어느 수임처인지 모릅니다. "
+            text = (f"'{fname}' — 같은 사업자번호의 수임처가 둘 이상이라 넣지 않았습니다(관리 › 수임처에서 확인)." if by == "bizno"
+                    else f"'{fname}' — 위하고 탭 제목의 회사 이름과 같은 수임처가 둘 이상({' · '.join(hits[:3])})이라 정하지 못했습니다.")
+        elif not seen:                                        # 위하고 화면에서 회사를 못 읽었다 — 수임처 번호를 넣어도 소용없다
+            text = (f"'{fname}' — 위하고 화면에서 열린 회사를 읽지 못해 어느 수임처인지 모릅니다. "
                     + ("kafa 에서 그 수임처 화면(대조표 · 자료 넣기)의 '위하고 표 읽기'를 눌러 읽어 주세요." if pushed
                        else "kafa 에서 그 수임처의 '위하고 표 읽기'를 누른 뒤 다시 읽거나, 자료 넣기에서 그 수임처 줄에 끌어다 놓아 주세요."))
         else:
-            text = f"'{fname}' — 열린 회사의 사업자번호와 같은 수임처가 kafa 에 없어 넣지 않았습니다. " + how
-        pid = "" if hits else _hold(ctx, f, raw, g)          # 어느 수임처인지 모름 — 화면 알림에서 골라 넣을 수 있게 기억(같은 번호 둘은 관리에서)
+            text = (f"'{fname}' — 위하고에 열린 회사" + (f"('{g.get('company_name')}')" if g.get("company_name") else "")
+                    + "와 같은 수임처(이름 · 사업자번호)가 kafa 에 없어 넣지 않았습니다. " + how)
+        pid = "" if by == "bizno" else _hold(ctx, f, raw, g)  # 어느 수임처인지 모름 — 화면 알림에서 골라 넣을 수 있게 기억(같은 번호 둘은 관리에서)
         _event(ctx, "unknown", text + (" — 아래 '수임처 골라 넣기'로 넣을 수 있습니다." if pid else ""), pending=pid)
         return False
     else:

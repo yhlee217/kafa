@@ -852,8 +852,8 @@ async function putFile(client, f) {
   let r = await api("/api/upload", { client, filename: f.name, data, period });
   if (r.grid) {                                          // 위하고 표 읽기 — 처리할 자료가 아니라 결제 카드(카드사_Code)로 둔다
     const why = { no_client_bizno: " — 열린 회사를 확인하지 못했습니다(이 수임처 사업자번호를 넣어 두면 확인합니다)",
-                  no_screen_bizno: " — 위하고 화면에서 열린 회사 사업자번호를 읽지 못했습니다(그 수임처를 연 화면이었는지 확인하세요)",
-                  differs: " — 위하고 화면에서 읽은 회사 사업자번호가 이 수임처와 다릅니다(고른 줄대로 넣었습니다 — 그 수임처를 연 화면이었는지 확인하세요)" };
+                  no_screen_bizno: " — 위하고 화면의 회사(사업자번호 · 탭 제목의 이름)를 이 수임처와 맞춰 보지 못했습니다(그 수임처를 연 화면이었는지 확인하세요)",
+                  differs: " — 위하고 화면의 회사(사업자번호 · 이름)가 이 수임처와 다릅니다(고른 줄대로 넣었습니다 — 그 수임처를 연 화면이었는지 확인하세요)" };
     S.gridNotes = (S.gridNotes || []).concat([`${client} '${f.name}' — 위하고 표 ${r.rows}줄 · 결제 카드 ${r.cards_in_file}장(등록 카드와 맞는 것 ${r.cards_matched}장)을 대행사 조회에 씁니다`
       + (why[r.why] || "")]);
     return -1;
