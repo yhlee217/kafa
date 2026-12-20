@@ -66,8 +66,10 @@ def _veil(k):
 
 
 def _wait_done(k, ms=60000):
-    k.wait_for_function("() => /수집 — /.test((document.querySelector('.basics-veil') || {}).innerText || '')", timeout=ms)
-    return _veil(k)
+    """수집이 끝날 때까지 — 다 넣으면 진행 창이 닫히고 결과는 알림에(2026-12-20 사용자: 반영분이 바로 보이게), 실패가 있으면 진행 창에 남는다."""
+    k.wait_for_function("() => /수집 — /.test(((document.querySelector('.basics-veil') || {}).innerText || '')"
+                        " + ((document.querySelector('#banner-wrap') || {}).innerText || ''))", timeout=ms)
+    return _veil(k) or k.locator("#banner-wrap").inner_text()
 
 
 def test_helper_reads_vendor_tabs_and_accounts_into_kafa(helper, monkeypatch):  # noqa: F811
@@ -122,9 +124,9 @@ def test_when_the_helper_cannot_pick_the_table_a_person_clicks_once(helper, monk
             clicks = locals().get("clicks", 0) + 1
             led.wait_for_timeout(600)
         asked = asked or "표의 줄을 한 번 눌러" in _veil(k)                     # kafa 진행 창에도 같은 안내
-        done = "수집 — " in _veil(k)
+        done = "수집 — " in (_veil(k) + _banner(k))
         k.wait_for_timeout(300)
-    assert "1곳 넣음" in _veil(k) and asked
+    assert "1곳 넣음" in (_veil(k) + _banner(k)) and asked
     import openpyxl                                                               # 탭마다 그 탭의 표(앞 탭 표를 다시 받지 않았다)
     folder = helper.ctx.base / "6_기초정보" / "고객A"
     heads = {t: [c.value for c in openpyxl.load_workbook(folder / f"고객A_거래처등록_{t}.xlsx").active[1]] for t in ("일반", "금융", "카드")}
@@ -274,3 +276,34 @@ def test_late_result_without_the_progress_window_is_shown(helper):  # noqa: F811
     k.wait_for_timeout(300)
     k.evaluate("() => navNews({op: 'nav', goal: 'basics', ok: false, client: '고객A', error: '위하고 탭이 닫혀 멈췄습니다'})")
     k.wait_for_function("() => /고객A: 위하고 기초정보를 가져오지 못했습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=5000)
+
+
+
+def test_after_collecting_the_list_shows_the_counts_right_away(helper, monkeypatch):  # noqa: F811
+    """다 넣으면 진행 창이 닫히고, 수임처 관리 목록의 '기초정보' 칸에 건수 · '방금 넣음'이 바로 보인다."""
+    _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
+    _routes(helper)
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => go('clients')")
+    k.wait_for_selector("text=기초정보")
+    _run(k)
+    _wait_done(k)
+    assert k.locator(".basics-veil").count() == 0                                    # 다 넣었으면 닫힌다
+    k.wait_for_function("() => /방금 넣음/.test(document.getElementById('view').innerText)", timeout=10000)
+    # (이 시험의 수임처 목록은 가짜라 건수 칸은 아래 서버 시험이 본다)
+
+
+def test_client_list_carries_basics_counts(tmp_path, monkeypatch):
+    """목록의 '기초정보' 칸 — 서버가 수임처마다 거래처 · 통장 · 계정 건수를 준다."""
+    from kafa import client_accounts, client_basics
+    from kafa.desk import Paths
+    from kafa.screen.server import Ctx
+    b = tmp_path / "kafa"
+    paths = Paths(b)
+    paths.ensure()
+    (paths.inbox / "고객X").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(client_basics, "load_all", lambda: {"고객X": {"일반": [{"code": "1"}, {"code": "2"}], "금융": [{"code": "9"}]}})
+    monkeypatch.setattr(client_accounts, "load", lambda name: {"accounts": {811: "복리후생비", 813: "접대비"}} if name == "고객X" else None)
+    row = next(c for c in a.clients_overview(Ctx(base=b)) if c["name"] == "고객X")
+    assert row["basics"] == {"일반": 2, "금융": 1, "계정": 2}

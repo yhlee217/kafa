@@ -3768,10 +3768,21 @@ function basicsLine(r) {
   }
   return parts.join(" · ") || "넣은 것 없음";
 }
+function basicsCell(c) {
+  // 수임처 관리 목록의 '기초정보' 칸 — 거래처 · 통장 · 계정 건수(방금 수집한 곳은 표시)
+  const b = c.basics || {};
+  const parts = [b["일반"] ? `거래처 ${b["일반"]}` : "", b["금융"] ? `통장 ${b["금융"]}` : "", b["계정"] ? `계정 ${b["계정"]}` : ""].filter(Boolean);
+  return el("td", { style: "white-space:nowrap;font-size:.92em" }, parts.length ? parts.join(" · ") : el("span", { class: "note", text: "—" }),
+    (S.basicsJust || new Set()).has(c.name) ? el("span", { class: "badge b-ok", style: "margin-left:6px", text: "방금 넣음" }) : null);
+}
 function basicsRefresh(client) {
   // 넣은 뒤 — 보고 있는 화면을 바로 새로 그린다(수임처 상세 · 수임처 관리 · 홈 건수)
+  if (client) (S.basicsJust = S.basicsJust || new Set()).add(client);
   refreshOverview();
-  if (document.querySelector(".veil.cl-veil") && S.cSel === client) viewClient().catch(() => {});
+  if (document.querySelector(".veil.cl-veil") && S.cSel === client) {
+    if (!S.clTab || S.clTab.client !== client || S.clTab.tab === "home") S.clTab = { client, tab: "general" };   // 넣은 것이 보이는 거래처 칸으로
+    viewClient().catch(() => {});
+  }
   else if (S.route === "clients" && !document.querySelector(".veil.cl-veil")) viewClients().catch(() => {});
 }
 function basicsDialog(names, all) {
@@ -3834,6 +3845,11 @@ async function runBasics(names, kinds) {
     step.className = "note";
     stopBtn.style.display = "none"; closeBtn.style.display = ""; delete v.dataset.sticky;
     closeBtn.focus();
+    if (good && !bad && !S.basicsStop) {                      // 다 넣었으면 진행 창을 닫고 바로 보이게 — 결과는 알림으로 남긴다
+      v.remove();
+      banner("info", `위하고 기초정보 수집 — ${good}곳 넣음`, [...list.querySelectorAll("p")].map((x) => x.textContent));
+      basicsRefresh(names.length === 1 ? names[0] : "");
+    }
   }
 }
 function readBasics(client) { return basicsDialog([client]); }
@@ -4282,7 +4298,7 @@ async function viewClients() {
       shown = [...shown].sort((a, b) => ceoOf(a).localeCompare(ceoOf(b), "ko") || a.name.localeCompare(b.name, "ko"));
     }
     head.replaceChildren(el("th", { class: "c", style: "width:36px" }, allBox),
-      ...[grouped ? "대표" : null, "수임처", "사업자등록번호", "구분", "직원", "카드", "처리 전 파일", "수임", ""].filter((h) => h !== null).map((h) => el("th", { text: h })));
+      ...[grouped ? "대표" : null, "수임처", "사업자등록번호", "구분", "직원", "카드", "기초정보", "처리 전 파일", "수임", ""].filter((h) => h !== null).map((h) => el("th", { text: h })));
     shownNow = shown;
     allBox.checked = shown.length > 0 && shown.every((c) => picked.has(c.name));
     allBox.indeterminate = !allBox.checked && shown.some((c) => picked.has(c.name));
@@ -4298,12 +4314,13 @@ async function viewClients() {
       el("td", {}, el("span", { class: "badge b-mute", text: c.kind })), el("td", { text: c.employees }),
       el("td", { class: "num" }, c.cards ? `${c.cards}장` : el("button", { class: "link", type: "button", text: "등록", title: "사업용 카드 등록 — 대행사 조회에 씁니다",
         onclick: (e) => { e.stopPropagation(); cardsDialog({ name: c.name }, () => viewClients()); } })),
+      basicsCell(c),
       el("td", { class: "num", text: c.waiting ? `${c.waiting}개` : "—" }),
       el("td", {}, c.engaged ? el("span", { class: c.engaged === "해지" ? "badge b-mute" : "badge b-ok", text: c.engaged }) : el("span", { class: "note", text: c.registered ? "" : "조사표 없음" })),
       el("td", { style: "text-align:right;white-space:nowrap" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "상세 정보", onclick: (e) => { e.stopPropagation(); openClient(c.name); } }), " ",
         el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad)", text: "삭제", title: `${c.name} 삭제`,
           onclick: (e) => { e.stopPropagation(); removeClientsDialog([c.name]); } }))))
-      : [el("tr", {}, el("td", { colspan: grouped ? 10 : 9, class: "note", style: "padding:24px;text-align:center",
+      : [el("tr", {}, el("td", { colspan: grouped ? 11 : 10, class: "note", style: "padding:24px;text-align:center",
         text: clients.length ? "찾는 수임처가 없습니다." : "수임처가 없습니다. '새 수임처'나 '조사표 가져오기'로 넣으세요." }))]));
   }
   drawChips();
