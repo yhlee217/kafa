@@ -125,3 +125,18 @@ def test_empty_people_table_says_so():
     r = em.build("마바상사", "2026-01")
     why = {x["kind"]: x["why"] for x in r["skipped"]}
     assert not r["vouchers"] and "급여 계정표" in why["accident"]
+
+
+def test_partial_journal_takes_each_insurance_from_a_source_that_has_all_its_items(client):
+    """일반전표 칸이 일부만 있으면 그 보험만 급여자료로 — 빠진 항목을 0 으로 보아 예수금 줄이 없어지지 않게(반박 검토)."""
+    rc.save_month(client, "2026-07", {"bill": BILL, "journal": {"pension": "600,000", "health": "500,000"},
+                                      "payroll": {"health": "500,000", "care": "65,000", "pension": "600,000", "employ": "110,000"}})
+    r = em.build(client, "2026-07")
+    v = {x["kind"]: x for x in r["vouchers"]}
+    assert _lines(v["health"])[0] == ("차변", 254, 565000) and _lines(v["employ"])[0] == ("차변", 254, 110000)
+    assert _lines(v["pension"])[0] == ("차변", 254, 600000)
+    assert any("건강보험 · 고용보험: 근로자분을 급여자료" in n for n in r["notes"])
+    rc.save_month(client, "2026-07", {"bill": BILL, "journal": {"pension": "600,000", "health": "500,000"}})
+    r = em.build(client, "2026-07")                                   # 급여자료도 없으면 그 보험은 만들지 않는다
+    why = {x["kind"]: x["why"] for x in r["skipped"]}
+    assert "장기요양 둘 다" in why["health"] and "employ" in why and [x["kind"] for x in r["vouchers"]] == ["pension", "accident"]

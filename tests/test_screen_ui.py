@@ -2889,4 +2889,9 @@ def test_payroll_employer_vouchers_from_recon_dialog(screen):
     expect(out).to_contain_text("4대보험회사분_2026-11.xlsx")
     expect(out.locator("tr.emp-first")).to_have_count(4)                    # 보험마다 전표 하나
     expect(out).to_contain_text("621")
+    dlg.get_by_label("귀속월").fill("2026-12")                              # 달을 바꾸면 회사분 전표 달도 따라간다
+    dlg.get_by_label("귀속월").dispatch_event("change")
+    p.wait_for_function("() => document.querySelector('.recon-f').dataset.month === '2026-12' && !window.__reconLoading")
+    expect(dlg.get_by_label("회사분 전표 시작 달")).to_have_value("2026-12")
+    expect(dlg.get_by_label("회사분 전표 끝 달")).to_have_value("2026-12")
     assert not screen.errors, screen.errors

@@ -65,13 +65,14 @@ def _trade(trades, names) -> tuple[str, str]:
     return "", str(names[0])
 
 
-def _employee(vals: dict, cfg: dict) -> tuple[dict, str]:
-    """근로자분 — 급여 전표(일반전표)에 잡은 예수금이 먼저(그 금액을 지워야 하므로), 없으면 급여자료 공제."""
+def _employee(vals: dict, cfg: dict, items) -> tuple[int, str]:
+    """그 보험의 근로자분 — 그 보험의 항목이 **모두** 있는 출처 하나에서(급여 전표 예수금이 먼저 — 그 금액을 지워야 하므로,
+    없으면 급여자료 공제). 어디에도 다 있지 않으면 (0, '') — 빠진 항목을 0 으로 보지 않는다(2026-12-20 반박 검토)."""
     for src in cfg.get("employee_from") or ["journal", "payroll"]:
         got = vals.get(src) or {}
-        if any(k in got for k in ("pension", "health", "care", "employ")):
-            return got, src
-    return {}, ""
+        if all(i in got for i in items):
+            return sum(int(got[i]) for i in items), str(src)
+    return 0, ""
 
 
 def month_end(month: str) -> int:
@@ -89,12 +90,11 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
     if not bill:
         raise PayrollError(f"{key[:4]}년 {int(key[5:])}월 4대보험 고지(전체)를 먼저 넣어 주세요.")
     office = vals.get("office") or {}
-    emp, emp_src = _employee(vals, cfg)
     names = cfg.get("names") or {}
     site = _site_marker(client, config_dir)
     liab = _code(client, names.get("payable") or ["미지급금"], "", config_dir)
     wh = _code(client, names.get("withheld") or ["예수금"], "", config_dir)
-    vouchers, skipped, notes = [], [], []
+    vouchers, skipped, notes, used_payroll = [], [], [], []
     for kind in KINDS:
         spec = (cfg.get("kinds") or {}).get(kind) or {}
         label = str(spec.get("label") or kind)
@@ -103,11 +103,14 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
             skipped.append({"kind": kind, "label": label, "why": "고지액이 없습니다"})
             continue
         total = sum(a for _, a in bill_parts)
-        emp_items = spec.get("employee") or []
+        emp_items = list(spec.get("employee") or [])
+        worker, emp_src = _employee(vals, cfg, emp_items) if emp_items else (0, "")
         if emp_items and not emp_src:
-            skipped.append({"kind": kind, "label": label, "why": "근로자분(급여 전표 예수금 또는 급여자료 공제)이 없습니다"})
+            skipped.append({"kind": kind, "label": label, "why": "근로자분이 일반전표(급여 전표 예수금) · 급여자료 어디에도 다 있지 않습니다"
+                            + (" — 건강은 건강 · 장기요양 둘 다 필요" if len(emp_items) > 1 else "")})
             continue
-        worker = sum(int(emp.get(i) or 0) for i in emp_items)
+        if emp_src == "payroll":
+            used_payroll.append(label)
         company = total - worker
         off = int(office.get(kind) or 0)
         if company < 0:
@@ -150,10 +153,11 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
             notes.append(f"{label}: 거래처 '{tname}'의 코드를 기초정보에서 찾지 못했습니다 — 위하고에서 넣을 때 고르세요.")
         vouchers.append({"kind": kind, "label": label, "total": total, "worker": worker, "company": company,
                          "office": off, "lines": lines})
-    if emp_src == "payroll":
-        notes.append("근로자분은 급여자료 공제로 계산했습니다 — 급여 전표의 예수금과 다르면 예수금 잔액이 남습니다(일반전표 칸을 채우면 그것으로).")
+    if used_payroll:
+        notes.append(f"{' · '.join(used_payroll)}: 근로자분을 급여자료 공제로 계산했습니다 — 급여 전표의 예수금과 다르면 예수금 잔액이 남습니다"
+                     "(일반전표 칸을 채우면 그것으로).")
     return {"month": key, "day": month_end(key), "vouchers": vouchers, "skipped": skipped, "notes": notes,
-            "employee_from": emp_src}
+            "employee_from": "payroll" if used_payroll else ("journal" if vouchers else "")}
 
 
 def months_between(start, end) -> list[str]:
@@ -191,8 +195,14 @@ def write_xlsx(results: list[dict], path: Path) -> Path:
     for row in ws.iter_rows(min_row=2, min_col=10, max_col=11):
         for c in row:
             c.number_format = "#,##0"
+    import os
+    import tempfile
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp.xlsx")
-    wb.save(tmp)
-    tmp.replace(path)
+    fd, tmp = tempfile.mkstemp(prefix=".kafa-", suffix=".xlsx", dir=path.parent)   # 두 번 눌러도 서로의 임시 파일을 건드리지 않게
+    os.close(fd)
+    try:
+        wb.save(tmp)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
     return path

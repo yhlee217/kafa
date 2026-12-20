@@ -4706,6 +4706,8 @@ async function reconDialog(d, after, month) {
           inputs[`${src.key}.${k}`] = i;
           return el("label", { class: "field" }, el("span", { text: label }), i); })))));
       form.dataset.month = r.month;                     // 그린 달(바꾼 뒤 다 그렸는지 알아보게)
+      // 회사분 전표 달 — 앞 달 그대로(한 달)였으면 새 달로 따라간다(여러 달로 넓혀 둔 것은 그대로)
+      if (eS.value && eS.value === eE.value && eS.value === shownMonth) { eS.value = r.month; eE.value = r.month; eOut.replaceChildren(); }
       dirty = false; shownMonth = r.month;
       showResult(r); showMonths(r.months);
       if (!pS.value) { const [a, b] = half(r.month); pS.value = a; pE.value = b; }
@@ -4796,11 +4798,15 @@ async function reconDialog(d, after, month) {
   const eS = el("input", { type: "month", class: "big-in", "aria-label": "회사분 전표 시작 달", style: "width:170px" });
   const eE = el("input", { type: "month", class: "big-in", "aria-label": "회사분 전표 끝 달", style: "width:170px" });
   const eOut = el("div", { class: "emp-out" });
+  let empBusy = false;
   async function makeEmployer() {
+    if (empBusy) return;                                 // 두 번 눌러도 한 번만(같은 파일을 두 번 쓰지 않게)
     if (dirty) {                                         // 넣고 있던 숫자를 먼저 저장(그 숫자로 만들게)
       if (!await choose("먼저 저장", "이 달에 넣은 숫자를 저장한 뒤 전표를 만듭니다.", "저장하고 만들기")) return;
-      await save(); if (dirty) return;
+      await save();
+      if (dirty) { eOut.replaceChildren(el("p", { class: "warnbox", style: "margin:0", text: "저장하지 못해 만들지 않았습니다 — " + (msg.textContent || "위 숫자를 확인해 주세요.") })); return; }
     }
+    empBusy = true; empBtn.disabled = true;
     const stop = areaWait(eOut, "전표 만드는 중…");
     try {
       const r = await api("/api/payroll-employer", { client: d.name, start: eS.value || mIn.value, end: eE.value || eS.value || mIn.value });
@@ -4825,8 +4831,9 @@ async function reconDialog(d, after, month) {
         ...r.failed.map((f) => el("p", { class: "warnbox", style: "margin:4px 0", text: `${ym(f.month)}: ${f.why}` })),
         !r.results.length && !r.failed.length ? el("p", { class: "note", text: "만들 달이 없습니다 — 위 '4대보험 고지(전체)' 칸을 넣고 저장해 주세요." }) : null);
     } catch (e) { eOut.replaceChildren(el("p", { class: "warnbox", style: "margin:0", text: e.message })); }
-    finally { stop(); }
+    finally { stop(); empBusy = false; empBtn.disabled = false; }
   }
+  const empBtn = el("button", { class: "btn btn-pri", type: "button", text: "회사분 전표 만들기", onclick: makeEmployer });
   mIn.addEventListener("change", () => { if (mIn.value) switchTo(mIn.value); });
   const close = async () => { if (!await leave()) return; v.remove(); if (changed) after(); };
   const v = veil(el("h2", { text: `${d.name} — 급여 맞추기` }),
@@ -4844,7 +4851,7 @@ async function reconDialog(d, after, month) {
       el("p", { class: "note", style: "margin:6px 0", text: "달마다 '4대보험 고지(전체)'와 근로자분(일반전표 칸 — 없으면 급여자료 공제)이 있어야 합니다. 판관 쪽 사람 몫은 (판) 계정, 나머지는 현장 계정으로 나눕니다. 여러 달을 한꺼번에 만들 수 있습니다." }),
       el("div", { style: "display:flex;gap:10px;align-items:end;flex-wrap:wrap" },
         el("label", { class: "field" }, el("span", { text: "시작" }), eS), el("label", { class: "field" }, el("span", { text: "끝" }), eE),
-        el("button", { class: "btn btn-pri", type: "button", text: "회사분 전표 만들기", onclick: makeEmployer })), eOut),
+        empBtn), eOut),
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: close })));
   v._close = close;
   v.querySelector(".box").classList.add("wide");
