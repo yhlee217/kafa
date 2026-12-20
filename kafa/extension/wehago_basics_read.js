@@ -26,6 +26,46 @@
     return flat;
   }
   function count(g) { try { return g.getDataSource().getRowCount(); } catch (e) { return 0; } }
+  // 읽을 줄 번호들 — 접고 펴는(트리) 표는 getRowCount 가 맨 윗단만 셀 수 있어 자손까지(2026-12-20 실화면: 계정 10개만 읽힘)
+  function ids(g) {
+    const n = count(g);
+    let dp = null;
+    try { dp = g.getDataSource(); } catch (e) { return []; }
+    let tree = null;
+    try { if (typeof dp.getDescendants === 'function') tree = dp.getDescendants(-1); } catch (e) {}
+    if (!(Array.isArray(tree) && tree.length) && typeof dp.getChildren === 'function') {
+      const out = [];
+      const walk = (p, depth) => { let ch = null; try { ch = dp.getChildren(p); } catch (e) {} for (const c of ch || []) { out.push(c); if (depth < 8) walk(c, depth + 1); } };
+      walk(-1, 0);
+      tree = out;
+    }
+    if (Array.isArray(tree) && tree.length > n) return tree;
+    return Array.from({length: n}, (_, i) => i);
+  }
+  // 화면의 표 부품 모두 — 지금 쓰는 표 + Grids 꾸러미 안의 것 + 그릇마다(될 때만). 누른 표에 기대지 않고 머리글이 맞는 표를 고르려고
+  // (2026-12-20 실화면: 콘솔 스크립트가 오른쪽 적요 표(Code · 적요내용 · 비고)를 '지금 쓰는 표'로 잡음)
+  function allGrids() {
+    const out = [];
+    const add = (g) => { try { if (g && typeof g.getDataSource === 'function' && typeof g.getColumns === 'function' && !out.includes(g)) out.push(g); } catch (e) {} };
+    const wins = [];
+    const walk = (w) => { wins.push(w); try { for (let i = 0; i < w.frames.length; i++) { try { void w.frames[i].document; walk(w.frames[i]); } catch (e) {} } } catch (e) {} };
+    walk(window);
+    for (const w of wins) for (const k of ['Grids', 'RealGridJS', 'RealGrid']) {
+      const G = w[k];
+      if (!G) continue;
+      try { add(G.getActiveGrid && G.getActiveGrid()); } catch (e) {}
+      try {
+        for (const v of Object.values(G)) {
+          if (Array.isArray(v)) v.forEach(add);
+          else if (v && typeof v === 'object') { add(v); try { Object.values(v).forEach(add); } catch (e) {} }
+        }
+      } catch (e) {}
+      if (typeof G.getGridInstance === 'function') {
+        try { for (const c of w.document.querySelectorAll('.realgrid_z, [id*="GRID"], [id*="Grid"]')) { try { add(G.getGridInstance(c)); } catch (e) {} } } catch (e) {}
+      }
+    }
+    return out;
+  }
   function value(dp, i, f) { try { const v = dp.getValue(i, f); return v == null ? '' : String(v); } catch (e) { return ''; } }
 
   // 표 전체 — 보이는 칸 머리글 그대로(엑셀변환과 같은 모양). need 의 머리글이 다 있어야
@@ -35,7 +75,7 @@
     if ((need || []).some((h) => !heads.some((x) => norm(x) === norm(h)))) return null;
     const dp = g.getDataSource();
     const rows = [];
-    for (let i = 0, n = count(g); i < n; i++) rows.push(vis.map((c) => value(dp, i, c.fieldName || c.name)));
+    for (const i of ids(g)) rows.push(vis.map((c) => value(dp, i, c.fieldName || c.name)));
     return {heads, rows};
   }
   // 고른 칸만 — 머리글 별칭 묶음(같은 머리글이 둘이면 보이는 칸 먼저 — 실화면 계정과목 표의 '구분' 두 칸)
@@ -51,7 +91,7 @@
     }
     const dp = g.getDataSource();
     const rows = [];
-    for (let i = 0, n = count(g); i < n; i++) rows.push(pick.map((f) => value(dp, i, f)));
+    for (const i of ids(g)) rows.push(pick.map((f) => value(dp, i, f)));
     return {heads: (groups || []).map((x) => x[0]), rows};
   }
   // 표 그릇의 첫 줄을 누른 것처럼(합성 — 사람의 누름이 아니다. 안 되면 사람이 한 번 눌러 준다)
@@ -108,6 +148,14 @@
         const got = tryOne();
         if (got) return got;
       }
+    }
+    if (req.want === 'pick') {                                  // 눌러서 안 되면 — 화면의 표 부품을 다 보고 머리글이 맞는 것 중 줄이 가장 많은 것
+      let best = null;
+      for (const g of allGrids()) {
+        const got = readPick(g, req.heads);
+        if (got && !(req.avoid && sig(got) === req.avoid) && (!best || got.rows.length > best.rows.length)) best = got;
+      }
+      if (best) { best.sig = sig(best); return best; }
     }
     return null;
   }

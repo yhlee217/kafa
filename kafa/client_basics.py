@@ -431,6 +431,9 @@ def upsert(client: str, tab: str, items: list[dict]) -> dict:
     data = load_all()
     rec = data.setdefault(client, {})
     cur = list(rec.get(tab) or [])
+    prev = len(cur)
+    new_keys = {k for it in items for k in _keys(tab, it)}
+    missing = sum(1 for x in cur if not any(k in new_keys for k in _keys(tab, x)))   # 전에 있었는데 이번 읽은 표에 없는 것(지우지는 않는다 — 알리기만)
     have = {k: i for i, x in enumerate(cur) for k in _keys(tab, x)}
     added = updated = 0
     for it in items:
@@ -449,7 +452,7 @@ def upsert(client: str, tab: str, items: list[dict]) -> dict:
     rec[tab] = cur
     rec.setdefault("imported", {})[tab] = datetime.now().strftime("%Y-%m-%d %H:%M")
     _save_all(data)
-    return {"added": added, "updated": updated}
+    return {"added": added, "updated": updated, "prev": prev, "missing": missing}
 
 
 def import_files(client: str, files: list[tuple[str, Path]], *, config_dir: str | None = None,
@@ -513,8 +516,12 @@ def import_files(client: str, files: list[tuple[str, Path]], *, config_dir: str 
                     wb.save(tmpname)
                     src = Path(tmpname)
                 try:
+                    before = set(((client_accounts.load(client) or {}).get("accounts") or {}))
                     chart = client_accounts.import_file(client, src, fname)
-                    line.update(read=len(chart["accounts"]), chart_kind=chart["kind"])
+                    now = set(chart["accounts"])
+                    line.update(read=len(chart["accounts"]), chart_kind=chart["kind"], prev=len(before),
+                                added=len(now - before) if before else len(now), missing=len(before - now),
+                                **{k: chart[k] for k in ("rows", "skipped") if chart.get(k)})
                 except ValueError as e:
                     line["error"] = str(e) if re.search(r"[가-힣]", str(e)) else "계정과목 표를 읽지 못했습니다."
                 except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일

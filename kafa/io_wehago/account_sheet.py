@@ -179,19 +179,25 @@ def parse_chart(path: str | Path) -> dict:
             continue
         side_col = next((j for j, h in enumerate(heads) if "차대" in h), None)
         use_col = next((j for j, h in enumerate(heads) if "사용" in h), None)
+        skipped = {"no_code": 0, "unused": 0, "same_code": 0}       # 뺀 줄 — 읽은 줄 수와 계정 수가 다를 때 까닭을 보이려고(값은 담지 않음)
         for k in range(i + 1, len(raw)):
             row = raw.iloc[k]
             code, name = _to_code(row.iloc[code_col]), _norm(row.iloc[name_col])
             if code is None or not name or "회사설정" in name:
+                skipped["no_code"] += 1
                 continue
             if use_col is not None and _norm(row.iloc[use_col]) in ("미사용", "N", "n", "아니오", "X", "x", "0"):
+                skipped["unused"] += 1
                 continue
+            if code in accounts:
+                skipped["same_code"] += 1
             accounts.setdefault(code, _with_marker(code, name))
             if side_col is not None and _norm(row.iloc[side_col]).startswith("대"):
                 credit.append(code)
         if accounts:
             return {"kind": "smarta" if side_col is not None else "simple", "accounts": accounts,
-                    "credit": sorted(set(credit))}
+                    "credit": sorted(set(credit)), "rows": len(raw) - i - 1,
+                    "skipped": {k: v for k, v in skipped.items() if v}}
     raise ValueError("계정과목 표를 찾지 못했습니다(코드 · 계정과목 머리글이 있는 엑셀인지 확인해 주세요)")
 
 

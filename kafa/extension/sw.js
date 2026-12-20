@@ -63,7 +63,8 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.op === 'nav-open-url') { navOpenUrl(tab, m.plan, String(m.url || '')); return; }   // 팝업 차단에 막힌 회계 주소 — 도우미가 새 탭으로
   if (m.op === 'nav-list-done') { navListDone(tab, m.plan, m.out || {}); return; }         // 목록 탭이 끝남(못 찾음 · 로그인 시간 지남 …)
   if (m.op === 'nav-same-tab') { navSameTab(tab, m.plan); return; }                        // 누른 지 20초 — 새 탭이 없으면 이 탭에서
-  if (m.op === 'nav-ledger-done') { navLedgerDone(m.plan, m.out || {}, tab); return; }         // 회계 탭이 신용카드 화면까지 끝남
+  if (m.op === 'nav-ledger-done') { navLedgerDone(m.plan, m.out || {}, tab); return; }
+  if (m.op === 'nav-part') { navPart(m.plan, m.sheets || [], m.company || {}); return; }       // 표 하나 읽음 — 바로 kafa 에 넣게         // 회계 탭이 신용카드 화면까지 끝남
   if (m.op === 'read') {                                      // kafa 창에서 — 위하고 탭에서 읽어 결과를 그대로
     readWehago(m.cfg, m.client).then(reply);
     return true;
@@ -213,7 +214,15 @@ async function startLedger(tab, plan) {
   const r = await send('navTabs', tab, {op: 'nav-ledger', cfg: p.cfg, plan});
   if (!r) await navEnd(plan, {ok: false, error: '회계 탭이 닫혔습니다'});
 }
+let partQ = Promise.resolve();                                // 표 하나씩 보낸 것 — 순서대로, 끝 알림보다 먼저 가게
+function navPart(plan, sheets, company) {
+  partQ = partQ.then(async () => {
+    const p = (await chrome.storage.session.get('navPlan')).navPlan;
+    if (mine(p, plan)) await toKafa({op: 'nav', goal: 'basics', partial: true, part: true, ok: true, client: p.cfg.client, sheets, company});
+  }).catch(() => {});
+}
 async function navLedgerDone(plan, out, tab) {
+  await partQ;                                                 // 앞서 보낸 표들이 먼저 가게
   const p = (await chrome.storage.session.get('navPlan')).navPlan;
   if (!mine(p, plan)) return;
   if (out.partial && out.next_url) return navAgain(p, out, tab);

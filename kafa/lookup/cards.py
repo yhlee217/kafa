@@ -204,6 +204,9 @@ def upsert_many(client: str, items: list[dict]) -> dict:
         raise CardError("수임처를 고르세요.")
     cards = load_cards()
     cur = cards.setdefault(client, [])
+    prev = len(cur)
+    nums = [it.get("number") for it in items if it.get("number")]
+    missing = sum(1 for c in cur if not any(same_card(c["number"], n) for n in nums))   # 전에 있었는데 이번 표에 없는 카드(지우지 않음)
     added, updated, dup = [], 0, 0
     for it in items:
         num = it.get("number")
@@ -233,7 +236,7 @@ def upsert_many(client: str, items: list[dict]) -> dict:
         cards.pop(client, None)
     if added or updated:
         save_cards(cards)
-    return {"added": added, "updated": updated, "duplicates": dup}
+    return {"added": added, "updated": updated, "duplicates": dup, "prev": prev, "missing": missing}
 
 
 def remove_card(client: str, index: int) -> None:

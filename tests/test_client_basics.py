@@ -250,7 +250,7 @@ def test_csv_with_title_row_and_cp949(tmp_path):
 def test_same_vendor_with_or_without_code_is_one_entry():
     cb.upsert("가상상사", "일반", [{"name": "가상문구", "bizno": B1}])
     r = cb.upsert("가상상사", "일반", [{"code": "101", "name": "가상문구", "bizno": B1}])
-    assert r == {"added": 0, "updated": 1}
+    assert r["added"] == 0 and r["updated"] == 1 and r["prev"] == 1 and r["missing"] == 0
     r = cb.upsert("가상상사", "일반", [{"code": "00101", "name": "가상문구"}])          # 글자 칸 '00101' = 숫자 칸 101
     assert r["added"] == 0 and len(cb.get("가상상사")["일반"]) == 1
 
@@ -309,7 +309,9 @@ def test_account_list_read_script_csv_becomes_the_client_chart(tmp_path):
   const g = {getColumns: () => [{fieldName: 'CD', header: {text: 'Code'}}, {fieldName: 'NM', header: {text: '계정과목'}},
              {fieldName: 'GB2', header: {text: '구분'}, visible: false}, {fieldName: 'GB', header: {text: '구분'}},
              {fieldName: 'US', header: {text: '사용'}}, {fieldName: 'RL', header: {text: '관계'}}], getDataSource: () => dp};
-  window.Grids = {getActiveGrid: () => g};
+  const memo = {getColumns: () => [{fieldName: 'cd_acctit', header: {text: 'cd_acctit'}}, {fieldName: 'C', header: {text: 'Code'}},
+                {fieldName: 'T', header: {text: '적요내용'}}], getDataSource: () => ({getRowCount: () => 1, getValue: () => '1'})};
+  window.Grids = {getActiveGrid: () => memo, _all: [memo, g]};   // 2026-12-20 실화면: 지금 쓰는 표가 오른쪽 적요 표 — 머리글로 계정 목록을 찾는다
   window.got = null; const real = URL.createObjectURL;
   URL.createObjectURL = (blob) => { blob.text().then((t) => { window.got = t; }); return 'blob:x'; };
   HTMLAnchorElement.prototype.click = function () { window.fname = this.download; };
@@ -330,3 +332,61 @@ def test_account_list_read_script_csv_becomes_the_client_chart(tmp_path):
     from kafa import client_accounts
     acc = client_accounts.load("가상상사")["accounts"]
     assert set(acc) == {811, 528} and "촬영비" in acc[528]
+
+
+def test_reread_reports_what_was_there_and_what_is_missing(tmp_path):
+    """다시 읽으면 전에 몇 건이었고 이번 표에 없는 것이 몇 건인지(지우지는 않는다) — 화면이 색 · 풍선 글로 보인다(2026-12-20 사용자)."""
+    ctx = _ctx(tmp_path)
+    g = _xlsx(tmp_path / "일반.xlsx", [["코드", "거래처명", "사업자등록번호"], ["00101", "가상문구", B1], ["00102", "나상사", B2]])
+    first = _send(ctx, g)["report"][0]
+    assert first["prev"] == 0 and first["missing"] == 0 and first["added"] == 2
+    _xlsx(g, [["코드", "거래처명", "사업자등록번호"], ["00101", "가상문구", B1]])
+    again = _send(ctx, g)["report"][0]
+    assert again["prev"] == 2 and again["missing"] == 1 and again["added"] == 0
+    assert cb.summary("가상상사")["일반"] == 2                                  # 빠진 것도 남는다
+    c = _xlsx(tmp_path / "카드.xlsx", [["코드", "카드(사)명", "카드번호", "구분"], ["99601", "가상카드", CARD_A, "신용"], ["99602", "나카드", CARD_B, "체크"]])
+    _send(ctx, c)
+    _xlsx(c, [["코드", "카드(사)명", "카드번호", "구분"], ["99601", "가상카드", CARD_A, "신용"]])
+    line = _send(ctx, c)["report"][0]
+    assert line["kind"] == "카드" and line["prev"] == 2 and line["missing"] == 1 and line["added"] == []
+
+
+def test_account_chart_reports_rows_read_and_why_lines_were_left_out(tmp_path):
+    """계정과목 — 표에서 읽은 줄 · 계정표에 든 수 · 뺀 줄(코드 없음 · 미사용 · 같은 코드)을 알린다. 다시 읽으면 늘고 준 것."""
+    ctx = _ctx(tmp_path)
+    head = ["코드", "계정과목명", "차대구분", "사용여부"]
+    f = _xlsx(tmp_path / "계정.xlsx", [head, [811, "복리후생비", "차변", "사용"], [813, "접대비", "차변", "사용"], [814, "통신비", "차변", "미사용"],
+                                      ["", "합계", "", ""], [811, "복리후생비", "차변", "사용"]], title="계정과목")
+    line = _send(ctx, f)["report"][0]
+    assert line["read"] == 2 and line["rows"] == 5 and line["added"] == 2 and line["prev"] == 0
+    assert line["skipped"] == {"no_code": 1, "unused": 1, "same_code": 1}
+    _xlsx(f, [head, [811, "복리후생비", "차변", "사용"], [815, "수도광열비", "차변", "사용"]], title="계정과목")
+    line = _send(ctx, f)["report"][0]
+    assert line["prev"] == 2 and line["added"] == 1 and line["missing"] == 1 and "skipped" not in line
+
+
+def test_grid_probe_script_prints_shapes_not_values():
+    """위하고 표 진단 스크립트 — 칸 이름 · 줄 수 · 접고 펴는 표의 자손 수 · 짧은 칸 값마다 줄 수만. 이름 같은 긴 값은 찍지 않는다."""
+    from pathlib import Path
+
+    from tests.test_console_bridge import _browser
+    js = (Path(__file__).resolve().parents[1] / "kafa" / "fetch" / "wehago_grid_probe.js").read_text(encoding="utf-8")
+    pw, b = _browser()
+    try:
+        pg = b.new_page()
+        pg.set_content("""<body><div class="realgrid_z" id="GRID_TOP" style="width:300px;height:100px"></div><script>
+  const rows = [{CD: '80000', NM: '판매관리비가상이름', US: '1'}, {CD: '81100', NM: '복리후생비가상이름', US: '1'}, {CD: '81300', NM: '접대비가상이름', US: '0'}];
+  const dp = {getRowCount: () => 1, getValue: (r, f) => rows[r][f], getChildren: (p) => (p === -1 ? [0] : p === 0 ? [1, 2] : [])};
+  const g = {getColumns: () => [{fieldName: 'CD', header: {text: 'Code'}}, {fieldName: 'NM', header: {text: '계정과목'}}, {fieldName: 'US', header: {text: '사용'}}],
+             getDataSource: () => dp, getItemCount: () => 1};
+  window.Grids = {getActiveGrid: () => g};
+  window.logs = []; const old = console.log; console.log = (...a) => { window.logs.push(a.join(' ')); };
+</script></body>""")
+        pg.evaluate(js)
+        text = "\n".join(pg.evaluate("window.logs"))
+    finally:
+        b.close()
+        pw.stop()
+    assert "[kafa 진단]" in text and "표 부품: 1개" in text and "줄 1" in text and "맨 윗단 1" in text
+    assert "Code=CD" in text and "계정과목=NM" in text and "'사용' 값마다 줄 수: 1×1" in text
+    assert "가상이름" not in text

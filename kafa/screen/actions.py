@@ -3206,6 +3206,9 @@ def account_chart(ctx, client: str = "") -> dict:
         from kafa.store.db import VoucherStore
         with VoucherStore(db) as store:
             usage = store.account_usage(client or None)
+    base_name = {}
+    for n, c in base.items():
+        base_name.setdefault(c, n)                     # 기본 계정표의 대표 이름(처음 나온 것)
     rows = []
     for code, name in sorted(names.items()):
         if code in custom:
@@ -3214,10 +3217,14 @@ def account_chart(ctx, client: str = "") -> dict:
             source = "수임처 표"
         elif code in imported and imported[code].replace(" ", "") not in base_aliases[code]:
             source = "수임처 이름"
+        elif imported and code not in imported and code in base_aliases:
+            source = "수임처 표에 없음"                  # 기본에는 있는데 가져온 수임처 표에는 없다(2026-12-20 사용자: 기본과 다른 것을 보이게)
         else:
             source = "기본"
-        rows.append({"code": code, "name": name, "side": "대변" if code in credit else "차변",
-                     "source": source, "used": usage.get(code, 0)})
+        row = {"code": code, "name": name, "side": "대변" if code in credit else "차변", "source": source, "used": usage.get(code, 0)}
+        if source == "수임처 이름":
+            row["base_name"] = base_name.get(code, "")
+        rows.append(row)
     return {"client": client, "has_chart": chart is not None, "rows": rows}
 
 
@@ -4960,6 +4967,7 @@ def basics_push(ctx, client: str, sheets: list, company: dict | None = None) -> 
     folder = _paths(ctx).base / BASICS_FOLDER / _client_dir_name(name)
     folder.mkdir(parents=True, exist_ok=True)
     files = []
+    grid_rows = None
     for sh in sheets or []:
         kind = str((sh or {}).get("name") or "").strip()
         heads = [str(x) for x in ((sh or {}).get("heads") or [])]
@@ -4967,6 +4975,7 @@ def basics_push(ctx, client: str, sheets: list, company: dict | None = None) -> 
         if not kind or not heads:
             continue
         if kind == "계정과목":                      # 위하고 계정 코드는 5자리(×100) — 콘솔 계정과목 읽기와 같이 3자리로(2026-12-19 실화면)
+            grid_rows = len(body)                   # 위하고 표에서 읽은 줄(코드 없는 줄을 빼기 전) — 계정 수와 견주어 보이려고(2026-12-20 '10개만')
             heads = ["코드"] + heads[1:]
             body = [[r[0].strip()] + r[1:] for r in body if r and r[0].strip()]           # 코드 없는 줄은 뺀다
             body = [[r[0][:3] if re.fullmatch(r"\d{3}00", r[0]) else r[0]] + r[1:] for r in body]
@@ -4989,6 +4998,9 @@ def basics_push(ctx, client: str, sheets: list, company: dict | None = None) -> 
         reg = _register_basics(ctx, name, files)
     except (client_basics.BasicsError, CardError) as e:
         raise ActionError(str(e)) from e
+    for line in reg.get("report") or []:
+        if line.get("kind") == "계정과목" and grid_rows is not None:
+            line["grid_rows"] = grid_rows
     return {"ok": True, "client": name, "files": [f.name for f in files], **reg}
 
 
