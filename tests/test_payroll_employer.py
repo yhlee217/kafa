@@ -7,6 +7,8 @@ from kafa.payroll import reconcile as rc
 from kafa.payroll.people import PayrollError
 
 BILL = {"health": "1,000,000", "care": "130,000", "pension": "1,200,000", "employ": "250,000", "accident": "90,000"}
+TRADES = [{"code": "00404", "name": "국민건강보험공단"}, {"code": "00403", "name": "국민연금관리공단"},
+          {"code": "00405", "name": "근로복지공단"}]
 JOURNAL = {"health": "500,000", "care": "65,000", "pension": "600,000", "employ": "110,000"}
 
 
@@ -16,8 +18,7 @@ def client():
     pp.save_person("가나상사", "2", "나", "603")      # 공사(도급) 2명
     pp.save_person("가나상사", "3", "다", "603")
     from kafa import client_basics as cb
-    cb._save_all({"가나상사": {"일반": [{"code": "00404", "name": "국민건강보험공단"}, {"code": "00403", "name": "국민연금관리공단"},
-                                       {"code": "00405", "name": "근로복지공단"}]}})
+    cb._save_all({"가나상사": {"일반": TRADES}})
     return "가나상사"
 
 
@@ -27,7 +28,7 @@ def _lines(v):
 
 def test_one_voucher_per_insurance_balanced_and_split_by_band(client):
     rc.save_month(client, "2026-01", {"bill": BILL, "journal": JOURNAL, "office": {"health": "70,000", "pension": "150,000"}})
-    r = em.build(client, "2026-01")
+    r = em.build(client, "2026-01", trades=TRADES)
     assert r["day"] == 31 and r["employee_from"] == "journal" and not r["skipped"]
     v = {x["kind"]: x for x in r["vouchers"]}
     assert list(v) == ["health", "pension", "employ", "accident"]
@@ -72,10 +73,8 @@ def test_no_bill_no_deductions_or_mixed_bands_stop(client):
 
 
 def test_unknown_trade_is_left_blank_with_a_note(client):
-    from kafa import client_basics as cb
-    cb._save_all({})
     rc.save_month(client, "2026-05", {"bill": {"accident": "90,000"}})
-    r = em.build(client, "2026-05")
+    r = em.build(client, "2026-05", trades=[{"code": "1", "name": "다른공단"}])
     assert r["vouchers"][0]["lines"][0]["trade_code"] == "" and any("근로복지공단" in n for n in r["notes"])
 
 

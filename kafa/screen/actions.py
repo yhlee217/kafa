@@ -3042,13 +3042,15 @@ def payroll_employer(ctx, client: str, start, end="") -> dict:
     except PayrollError as e:
         raise ActionError(str(e)) from None
     have = store.load(client)["recon"]
+    from kafa import client_basics
+    trades = [{"code": v.get("code"), "name": v.get("name")} for v in (client_basics.get(client).get("일반") or [])]   # 공단 코드만 찾는다
     results, missing, failed = [], [], []
     for m in ms:
         if not (have.get(m) or {}).get("bill"):
             missing.append(m)
             continue
         try:
-            r = employer.build(client, m, ctx.config_dir)
+            r = employer.build(client, m, ctx.config_dir, trades)
         except PayrollError as e:
             failed.append({"month": m, "why": str(e)})
             continue

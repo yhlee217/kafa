@@ -52,12 +52,12 @@ def _norm(t: str) -> str:
     return re.sub(r"\s+|\(주\)|㈜|주식회사", "", str(t or ""))
 
 
-def _trade(client: str, names) -> tuple[str, str]:
-    """기초정보(거래처등록 일반)에서 공단 거래처 코드 — 이름이 같은 것 하나만. 못 찾으면 ('', 첫 이름)."""
-    from kafa import client_basics
+def _trade(trades, names) -> tuple[str, str]:
+    """공단 거래처 코드 — 부른 쪽(화면)이 기초정보(거래처등록 일반)에서 넘긴 [{code, name}] 중 이름이 같은 것 하나만.
+    못 찾으면 ('', 첫 이름). 기초정보 파일은 화면만 읽고, 이 모듈은 넘겨받기만 한다."""
     want = {_norm(n) for n in names}
-    hits = {(str(v.get("code") or ""), str(v.get("name") or "")) for v in (client_basics.get(client).get("일반") or [])
-            if _norm(v.get("name")) in want and v.get("code")}
+    hits = {(str(v.get("code") or ""), str(v.get("name") or "")) for v in (trades or [])
+            if isinstance(v, dict) and _norm(v.get("name")) in want and v.get("code")}
     if len(hits) == 1:
         return hits.pop()
     return "", str(names[0])
@@ -77,7 +77,7 @@ def month_end(month: str) -> int:
     return calendar.monthrange(y, m)[1]
 
 
-def build(client: str, month, config_dir: str | None = None) -> dict:
+def build(client: str, month, config_dir: str | None = None, trades=None) -> dict:
     """그달 전표들 → {month, day, vouchers: [{kind, label, lines: [{side, code, account, trade_code, trade, memo, amount}]}],
     skipped: [{kind, label, why}], notes, employee_from}. 그달 전체를 못 만들 사정이면 PayrollError."""
     key = reconcile.month_key(month)
@@ -124,7 +124,7 @@ def build(client: str, month, config_dir: str | None = None) -> dict:
         except PayrollError as e:
             skipped.append({"kind": kind, "label": label, "why": str(e)})
             continue
-        tcode, tname = _trade(client, spec.get("trade") or [label])
+        tcode, tname = _trade(trades, spec.get("trade") or [label])
         memo = str(spec.get("memo") or label)
         line = lambda side, acc, amt: {"side": side, "code": acc[0], "account": acc[1], "trade_code": tcode, "trade": tname,  # noqa: E731
                                        "memo": memo, "amount": int(amt)}
