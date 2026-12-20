@@ -3705,7 +3705,7 @@ async function readGrid(client, period, purpose, where) {
 }
 // 위하고에서 그 수임처 열기 — kafa 도우미가 평소 Edge 의 위하고 탭에서 목록 › 그 수임처 '회계' › 신용카드 화면까지(2026-12-20 사용자)
 const EXT_OPEN = "0.2.0";                                       // 이 판부터 '위하고에서 열기'를 안다
-const EXT_CLIENTS = "0.3.1";                                    // 이 판부터 수임처관리 목록 · 기초정보 읽기(계정과목 주소 이동 · 진행 알림)를 안다
+const EXT_CLIENTS = "0.3.2";                                    // 이 판부터 수임처관리 목록 · 기초정보 읽기(계정과목 주소 이동 · 진행 알림)를 안다
 function verAtLeast(v, need) { const a = String(v).split(".").map(Number), b = need.split(".").map(Number);
   for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); } return true; }
 async function openWehagoClient(client, btn, goal, kinds) {
