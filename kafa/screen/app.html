@@ -719,7 +719,7 @@ for (const name of ["append", "prepend", "replaceChildren"]) {
 }
 // kafa 프로그램 화면. 저장·처리는 모두 이 PC 의 프로그램(127.0.0.1)이 한다. 요청에는 X-Kafa 머리글을 붙인다.
 const S = { route: "home", ov: null,
-  rows: [], accounts: [], types: [], clients: [], sheet: null, hasType: false, legacy: false,
+  rows: [], accounts: [], types: [], clients: [], sheet: null, hasType: false, hasAmounts: false, legacy: false,
   client: "", chip: "", flagOnly: false, q: "", sel: null, dirty: new Map(), stuck: new Map(), errs: new Map(), reviewed: new Set(),
   saving: false, saveTimer: null, busy: false, iq: "" };
 
@@ -741,6 +741,14 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장 못 해도 화면은 그대로 */ } },
 };
 function won(v) { const n = Number(String(v).replace(/,/g, "")); return isFinite(n) ? n.toLocaleString("ko-KR") : v; }
+function amountBlank(r) { return String(r.vat ?? "").trim() === "" && String(r.supply ?? "").trim() === ""; }
+function amountNum(v) { const n = Number(String(v ?? "").replace(/,/g, "")); return isFinite(n) ? n : 0; }
+// 전표 검토 상세 — 공급가액 · 세액 · 비과세(공제 판단용, 담당자 2026-12-20). 옛 전표 검토(합계만)는 안내 한 줄
+function amountLine(r) {
+  // 옛 전표 검토(합계만)이거나, 수임처 하나만 다시 처리해 옛 칸에서 옮겨 온 행(금액 칸이 빈칸) — '세액 없음'이 아니라 아직 모름
+  if (!S.hasAmounts || amountBlank(r)) return el("span", { class: "meta", text: "공급가액 · 세액은 '처리하기'를 다시 하면 보입니다" });
+  return el("span", { class: "meta amounts", text: `공급가액 ${won(r.supply || 0)} · 세액 ${amountNum(r.vat) ? won(r.vat) : "없음"} · 비과세 ${won(r.service || 0)}` });
+}
 // 받침에 맞춘 조사 — josa("갈비왕", "을/를") → "을", josa("세무회계", "으로/로") → "로"(ㄹ 받침도 '로'). 숫자는 읽는 소리로(811 → 은). 한글 · 숫자가 아니면 예전처럼 '을(를)'
 function josa(word, pair) {
   const [a, b] = pair.split("/"), ch = String(word ?? "").replace(/[\s'"’”)\]}»」』]+$/, "").slice(-1), n = ch.charCodeAt(0) - 0xAC00;
@@ -5223,7 +5231,7 @@ async function viewDapji() {
   if (S.flushDetail) S.flushDetail();               // 쓰는 중이던 메모 등 — 다시 읽기 전에 먼저 넣는다(옛 줄에 늦게 쓰이지 않게)
   const d = await api("/api/state");
   await pgRefresh(true);
-  Object.assign(S, { rows: d.rows, accounts: d.accounts, types: d.types, clients: d.clients, sheet: d.sheet, hasType: d.has_type, legacy: d.legacy,
+  Object.assign(S, { rows: d.rows, accounts: d.accounts, types: d.types, clients: d.clients, sheet: d.sheet, hasType: d.has_type, hasAmounts: !!d.has_amounts, legacy: d.legacy,
     codes: d.codes || {}, clientCodes: d.client_codes || {}, typeCodes: d.type_codes || {}, reference: d.reference || [] });
   S.reviewed = loadReviewed();
   // 아직 저장하지 못한 고침(보내는 중 · 틀려서 남은 것)은 새로 읽은 줄에도 입힌다 — 화면이 옛 값으로 돌아가 보이지 않게
@@ -5480,6 +5488,7 @@ const SORT_KEYS = {
   client: { dir: 1, v: (r) => r.client || "" },
   vendor: { dir: 1, v: (r) => r.vendor || "" },
   amount: { dir: -1, v: (r) => Number(String(r.total || "0").replace(/,/g, "")) || 0 },
+  vat: { dir: -1, v: (r) => Number(String(r.vat || "0").replace(/,/g, "")) || 0 },
   ind: { dir: 1, v: (r) => [r["업태"], r["종목"]].filter(Boolean).join(" · ") },
   item: { dir: 1, v: (r) => r["품명"] || "" },
   suggested: { dir: 1, v: (r) => r.suggested || "" },
@@ -5724,12 +5733,13 @@ function gridPane() {
     sortTh("날짜", "date"), S.client ? null : sortTh("수임처", "client"),
     sortTh("거래처", "vendor"), sortTh("품명", "item", { title: "카드 자료의 품명 — 대개 비어 있다(—). 길면 줄여 보이고 마우스를 올리면 전체" }),
     sortTh("합계", "amount", { style: "text-align:right" }),
+    S.hasAmounts ? sortTh("세액", "vat", { style: "text-align:right", title: "세액이 없으면(—) 간이과세자 등 — 공제할 세액이 없습니다. 공급가액 · 비과세는 건을 누르면 오른쪽에" }) : null,
     sortTh("업종", "ind", { class: "col-ind" }), sortTh("추천", "suggested"),
     sortTh("확신", "conf"), sortTh("확정 계정", "chosen", { style: "min-width:170px" }),
     S.hasType ? el("th", { scope: "col", style: "width:86px" }, "확정 유형 ", tip(TYPE_HELP)) : null,
     el("th", { scope: "col", style: "text-align:center", text: "업로드 제외" })));
   const tbody = el("tbody", {});
-  if (!rows.length) tbody.append(el("tr", {}, el("td", { colspan: 12, style: "padding:28px;text-align:center;color:var(--fg3)", text: "이 보기에는 건이 없습니다." })));
+  if (!rows.length) tbody.append(el("tr", {}, el("td", { colspan: 13, style: "padding:28px;text-align:center;color:var(--fg3)", text: "이 보기에는 건이 없습니다." })));
   rows.forEach((r, i) => tbody.append(rowEl(r, i)));
   return el("section", { class: "grid card", "aria-label": "전표 검토 표" }, head, bulkBar(rows), el("div", { class: "scroll" }, el("table", { class: "wgrid" }, thead, tbody)));
 }
@@ -5808,6 +5818,8 @@ function rowEl(r, idx) {
     el("td", { class: "vend", title: r.vendor, text: r.vendor }),
     itemCell(r["품명"]),
     el("td", { class: "num r", text: won(r.total) }),
+    S.hasAmounts ? (amountBlank(r) ? el("td", { class: "num r", style: "color:var(--fg3)", title: "옛 전표 검토에서 옮겨 온 건 — 처리하기를 다시 하면 보입니다", text: "?" })
+      : el("td", { class: "num r", style: amountNum(r.vat) ? "" : "color:var(--fg3)", text: amountNum(r.vat) ? won(r.vat) : "—" })) : null,
     el("td", { class: "ind col-ind", text: [r["업태"], r["종목"]].filter(Boolean).join(" · ") }),
     el("td", {}, el("div", { class: "reco" }, el("span", { class: SRC[r.source] || "badge b-mute", text: SRC_SHORT[r.source] || r.source, title: (CONF_NA[r.source] || [])[1] || "" }), r.suggested ? el("span", { style: "font-size:.92em", text: r.suggested }) : null)),
     el("td", {}, confCell(r)),
@@ -5855,6 +5867,7 @@ function detailPane() {
   box.append(...[
     el("div", { style: "display:flex;flex-direction:column;gap:4px" }, el("span", { style: "align-self:flex-start" }, tag),
       el("span", { class: "v", text: r.vendor }), el("span", { class: "meta", text: `${r.date} · ${won(r.total)}원` }),
+      amountLine(r),
       el("span", { class: "meta", text: "업종: " + ([r["업태"], r["종목"]].filter(Boolean).join(" · ") || "없음") + (r["품명"] ? ` / 품명: ${r["품명"]}` : "") }),
       S.client ? null : el("span", { class: "meta", text: "수임처: " + r.client })),
     pgBox(r),

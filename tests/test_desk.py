@@ -79,7 +79,9 @@ def test_prepare_writes_sheet_and_claude_files(base):
     wb, ws, _, rows = _sheet(base)
     assert {r["거래처"] for r in rows} == {"가나다인쇄소", "라마바약국"}     # 처리된 행은 안 나온다
     assert all(r["수임처"] == "고객A" and r["파일"] == "고객A/3월.xlsx" for r in rows)
-    assert ws.column_dimensions["P"].hidden and ws.column_dimensions["Q"].hidden
+    from openpyxl.utils import get_column_letter
+    from kafa.desk import COLUMNS
+    assert all(ws.column_dimensions[get_column_letter(COLUMNS.index(n) + 1)].hidden for n in ("파일", "행"))
     assert "계정목록" in wb.sheetnames and ws.data_validations.dataValidation
     # 클로드 파일: 질문지(이름·사업자번호·금액 없음)와 붙여넣을 말
     q = (base / CLAUDE / QUESTION_FILE).read_text(encoding="utf-8")
@@ -477,3 +479,24 @@ def test_upload_names_always_carry_the_client(base):
     out = base / "4_업로드본" / "고객A" / "2026-03"
     names = sorted(p.name for p in out.glob("*.xls"))
     assert names == ["고객A_3월_upload.xls", "고객A_고객A_3월_upload.xls"]
+
+
+
+def test_sheet_shows_supply_vat_service_and_keeps_them_when_rewritten(base):
+    """공급가액 · 세액 · 비과세가 전표 검토에 보인다(담당자 2026-12-20 — 공제 판단용). 다시 읽어 옮겨 적어도 남고, 화면 API 도 준다."""
+    from decimal import Decimal
+
+    from kafa.desk import read_sheet_rows, write_sheet
+    from kafa.screen.server import Ctx, sheet_state
+    prepare(base)
+    _, _, head, rows = _sheet(base)
+    assert head.index("공급가액") < head.index("세액") < head.index("비과세") < head.index("합계")
+    for r in rows:
+        assert Decimal(str(r["공급가액"])) + Decimal(str(r["세액"])) + Decimal(str(r["비과세"] or 0)) == Decimal(str(r["합계"]))
+    path = base / "3_전표검토" / "전표검토.xlsx"
+    before = {(x.file, x.row): (x.supply, x.vat, x.service) for x in read_sheet_rows(path)}
+    write_sheet(path, read_sheet_rows(path), ["(판)소모품비"])          # 수임처 하나만 다시 쓸 때처럼 옮겨 적기
+    after = {(x.file, x.row): (x.supply, x.vat, x.service) for x in read_sheet_rows(path)}
+    assert before == after and all(v[0] != "" for v in after.values())
+    st = sheet_state(Ctx(base=base))
+    assert st["has_amounts"] and all({"supply", "vat", "service"} <= set(r) for r in st["rows"])
