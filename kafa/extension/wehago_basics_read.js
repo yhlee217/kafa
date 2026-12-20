@@ -60,11 +60,44 @@
           else if (v && typeof v === 'object') { add(v); try { Object.values(v).forEach(add); } catch (e) {} }
         }
       } catch (e) {}
-      if (typeof G.getGridInstance === 'function') {
-        try { for (const c of w.document.querySelectorAll('.realgrid_z, [id*="GRID"], [id*="Grid"]')) { try { add(G.getGridInstance(c)); } catch (e) {} } } catch (e) {}
+    }
+    for (const w of wins) fromBoxes(w, add);
+    return out;
+  }
+  // 표 그릇(Lgrid · R_Top_grid …)에서 그 표 부품을 찾는다 — 2026-12-20 실화면 진단: 계정과목 화면은 옛 RealGridJS 라 꾸러미에 '지금 쓰는 표'(적요)만 있고
+  // 왼쪽 계정 목록(Lgrid)은 꾸러미로 안 나온다. ① RealGrid.getGridInstance(그릇 · id) ② 그릇 · 그 안 요소에 붙은 값 ③ 화면 부품(React) 안에 둔 값.
+  function fromBoxes(w, add) {
+    let boxes = [];
+    try { boxes = [...w.document.querySelectorAll('.realgrid_z, [id*="grid" i]')].filter((e) => e.getBoundingClientRect().width > 50); } catch (e) {}
+    const look = (v, how) => { if (v && typeof v === 'object') { add(v, how); try { if (v.current) add(v.current, how); } catch (e) {} } };
+    for (const box of boxes.slice(0, 20)) {
+      const tag = '#' + (box.id || box.className.split(' ')[0]);
+      for (const k of ['RealGrid', 'Grids', 'RealGridJS']) {
+        const G = w[k];
+        if (!G || typeof G.getGridInstance !== 'function') continue;
+        try { add(G.getGridInstance(box), k + '.getGridInstance(' + tag + ')'); } catch (e) {}
+        if (box.id) { try { add(G.getGridInstance(box.id), k + '.getGridInstance(id ' + tag + ')'); } catch (e) {} }
+      }
+      const els = [box, box.parentElement].concat([...box.querySelectorAll('*')].slice(0, 40)).filter(Boolean);
+      for (const el of els) {
+        let keys = [];
+        try { keys = Object.keys(el); } catch (e) {}
+        for (const key of keys) {
+          let v = null;
+          try { v = el[key]; } catch (e) { continue; }
+          if (/^__react(Fiber|InternalInstance)\$/.test(key)) {
+            let f = v;
+            for (let d = 0; f && d < 25; d++, f = f.return) {
+              const sn = f.stateNode;
+              if (sn && typeof sn === 'object' && !(sn instanceof w.Node)) { look(sn, 'react ' + tag); try { for (const x of Object.values(sn)) look(x, 'react ' + tag); } catch (e) {} }
+              try { for (const x of Object.values(f.memoizedProps || {})) look(x, 'react props ' + tag); } catch (e) {}
+              let s = f.memoizedState;
+              for (let n = 0; s && typeof s === 'object' && n < 30; n++, s = s.next) look(s.memoizedState, 'react state ' + tag);
+            }
+          } else look(v, 'el.' + key + ' ' + tag);
+        }
       }
     }
-    return out;
   }
   function value(dp, i, f) { try { const v = dp.getValue(i, f); return v == null ? '' : String(v); } catch (e) { return ''; } }
 

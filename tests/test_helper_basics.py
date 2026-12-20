@@ -35,10 +35,11 @@ if (__TREE__) {                       // 접고 펴는 표 — getRowCount 는 �
 }
 const MEMO = mk([['c', 'Code'], ['t', '적요내용'], ['b', '비고']], [{c: '1', t: '가상 적요', b: ''}]);
 let act = null;
-window.Grids = {getActiveGrid: () => act, _list: [MEMO, ACCT]};      // 실제 위하고 Grids 꾸러미 안의 모양은 모름 — 꾸러미를 훑는 길을 시험
+window.Grids = __REGISTRY__ ? {getActiveGrid: () => act, _list: [MEMO, ACCT]} : {getActiveGrid: () => act};   // 실화면(2026-12-20 진단): 꾸러미엔 지금 쓰는 표만
 const NO_POKE = __NOPOKE__;          // 계정과목 표 그릇은 눌러도 '지금 쓰는 표'가 안 된다(누른 표에 기대지 않고 찾는지)
 const box = (id, g) => { const d = document.createElement('div'); d.className = 'realgrid_z'; d.id = id; d.style.cssText = 'width:600px;height:200px';
   d.innerHTML = '<canvas width="600" height="200"></canvas>';
+  if (!__REGISTRY__) d['__reactFiber$k1'] = {stateNode: d, memoizedProps: {}, return: {stateNode: {grid: g}, memoizedProps: {}, return: null}};   // 그릇의 화면 부품 안에
   d.addEventListener('mousedown', (e) => { if (TRUSTED_ONLY && !e.isTrusted) return; if (NO_POKE && (g === ACCT || g === MEMO)) { act = MEMO; return; } act = g; window.pokes = (window.pokes || 0) + 1; }); return d; };
 document.getElementById('m1').onclick = (e) => { e.preventDefault(); const sub = document.getElementById('sub');   // 누를 때마다 펼침 · 접힘(실화면처럼)
   sub.style.display = sub.style.display === 'none' ? '' : 'none'; };
@@ -58,10 +59,10 @@ if (HASH !== 'no') {
 </script></body></html>"""
 
 
-def _routes(h, *, name="고객A", regno="987-65-43210", title="고객A", trusted_only=False, keep_act=False, acc_label="계정과목및적요등록(회계)", hash_route=False, tree=False, no_poke=False):
+def _routes(h, *, name="고객A", regno="987-65-43210", title="고객A", trusted_only=False, keep_act=False, acc_label="계정과목및적요등록(회계)", hash_route=False, tree=False, no_poke=False, registry=True):
     h.bc.route("https://www.wehago.com/**", lambda r: r.fulfill(status=200, body=LIST.replace("__EXTRA__", ""), content_type="text/html; charset=utf-8"))
     body = (ACC.replace("__NAME__", name).replace("__REGNO__", regno).replace("__TITLE__", title)
-            .replace("__TRUSTED__", "true" if trusted_only else "false").replace("__KEEP__", "true" if keep_act else "false").replace("__ACCLABEL__", acc_label).replace("__TREE__", "true" if tree else "false").replace("__NOPOKE__", "true" if no_poke else "false").replace("__HASH__", hash_route if isinstance(hash_route, str) else ("hash" if hash_route else "no")))
+            .replace("__TRUSTED__", "true" if trusted_only else "false").replace("__KEEP__", "true" if keep_act else "false").replace("__ACCLABEL__", acc_label).replace("__TREE__", "true" if tree else "false").replace("__NOPOKE__", "true" if no_poke else "false").replace("__REGISTRY__", "true" if registry else "false").replace("__HASH__", hash_route if isinstance(hash_route, str) else ("hash" if hash_route else "no")))
     h.bc.route("https://smarta.wehago.com/**", lambda r: r.fulfill(status=200, body=body, content_type="text/html; charset=utf-8"))
 
 
@@ -372,7 +373,7 @@ def test_accounts_tree_and_grid_not_taken_by_click_still_read_in_full(helper, mo
     """2026-12-20 실화면: 계정이 10개만 읽힘 · 콘솔 스크립트가 오른쪽 적요 표를 잡음 — 접고 펴는 표는 자손까지 읽고,
     눌러도 계정 목록 표가 '지금 쓰는 표'가 안 되면 화면의 표 부품을 훑어 머리글이 맞는 것을 읽는다."""
     _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
-    _routes(helper, tree=True, no_poke=True)
+    _routes(helper, tree=True, no_poke=True, registry=False)          # 꾸러미에 없고 눌러도 안 됨 — 그릇의 화면 부품에서 찾는다
     k = helper.kafa()
     k.wait_for_timeout(300)
     _run(k, "['계정과목']")

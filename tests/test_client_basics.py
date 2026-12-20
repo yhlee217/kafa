@@ -418,3 +418,39 @@ def test_hand_added_cards_are_not_counted_as_missing_from_wehago():
     assert r["missing"] == 0 and r["prev"] == 1
     r = cards.upsert_many("가상상사", [])
     assert r["missing"] == 1                                                              # 위하고에서 가져왔던 카드는 센다
+
+
+@pytest.mark.parametrize("how", ["fiber", "poke"])
+def test_account_script_finds_the_left_list_not_in_the_grid_registry(how):
+    """2026-12-20 실화면 진단: 표 그릇 Lgrid · R_Top_grid · R_Down_grid, 꾸러미(Grids)에는 '지금 쓰는 표'(적요)만 —
+    계정 목록은 그릇의 화면 부품(React)에서 찾거나, 그릇을 눌러 '지금 쓰는 표'로 만들어 읽는다."""
+    from pathlib import Path
+
+    from tests.test_console_bridge import _browser
+    js = (Path(__file__).resolve().parents[1] / "kafa" / "fetch" / "wehago_accounts.js").read_text(encoding="utf-8")
+    pw, b = _browser()
+    try:
+        pg = b.new_page()
+        pg.set_content("""<body><div id="Lgrid" class="realgrid_z" style="width:300px;height:200px"><canvas width="300" height="200"></canvas></div>
+<div id="R_Top_grid" class="realgrid_z" style="width:300px;height:100px"></div><script>
+  const rows = [{CD: '81100', NM: '복리후생비'}, {CD: '81300', NM: '접대비'}];
+  const g = {getColumns: () => [{fieldName: 'CD', header: {text: 'Code'}}, {fieldName: 'NM', header: {text: '계정과목'}}],
+             getDataSource: () => ({getRowCount: () => rows.length, getValue: (r, f) => rows[r][f]})};
+  const memo = {getColumns: () => [{fieldName: 'C', header: {text: 'Code'}}, {fieldName: 'T', header: {text: '적요내용'}}],
+                getDataSource: () => ({getRowCount: () => 1, getValue: () => '1'})};
+  let act = memo;
+  window.Grids = {getActiveGrid: () => act};
+  const box = document.getElementById('Lgrid');
+  if ('__HOW__' === 'fiber') box['__reactFiber$x1'] = {stateNode: box, memoizedProps: {}, return: {stateNode: {gridView: g}, memoizedProps: {}, return: null}};
+  else box.addEventListener('mousedown', () => { act = g; });
+  window.got = null;
+  URL.createObjectURL = (blob) => { blob.text().then((t) => { window.got = t; }); return 'blob:x'; };
+  HTMLAnchorElement.prototype.click = function () {};
+</script></body>""".replace("__HOW__", how))
+        pg.evaluate(js)
+        pg.wait_for_function("window.got !== null", timeout=5000)
+        text = pg.evaluate("window.got")
+    finally:
+        b.close()
+        pw.stop()
+    assert "811,복리후생비" in text and "813,접대비" in text
