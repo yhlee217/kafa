@@ -2734,6 +2734,8 @@ async function viewWork() {
   header(d.name, [d.client_type === "corporate" ? "법인" : "개인", d.has_employees ? "직원 있음" : "직원 없음"].join(" · ")
       + (period ? ` · ${ym(period)} 할 일` : "") + (d.registered ? "" : " · 조사표 없음"),
     el("button", { class: "btn btn-sec", type: "button", text: "상세 정보", onclick: () => openClient(d.name) }),
+    el("button", { class: "btn btn-sec", type: "button", text: "위하고에서 열기", title: `평소 Edge 의 위하고에서 ${d.name}을(를) 열고 회계 › 신용카드 화면까지 갑니다(kafa 도우미 — 저장 · 전송은 누르지 않음)`,
+      onclick: (e) => openWehagoClient(d.name, e.currentTarget) }),
     el("button", { class: "btn btn-sec", type: "button", text: "폴더 열기", onclick: () => openFolder("client", d.name) }));
   // 그 달 것만 — 진행표(me)는 달마다 센다(전표 검토 행 · 업로드본 · 표시). 넣은 파일은 이번 차례 달에만 보인다
   const current = !prog || prog.period === prog.current;
@@ -2951,6 +2953,8 @@ async function viewSettings() {
     el("p", { class: "note", style: "margin:0", text: "위하고 신용카드 화면의 표를 읽기만 해서 kafa 로 넘깁니다(결제 카드 · 고칠 목록 · 대조표). 위하고 자료는 바꾸지 않습니다. kafa 도우미를 한 번 설치해 두면 됩니다(도우미를 쓸 수 없을 때만 즐겨찾기 단추)." }),
     el("h4", { style: "margin:4px 0 0", text: "① kafa 도우미(Edge 확장) — 권장" }),
     el("p", { class: EXT.ready ? "note" : "warnbox", style: "margin:0", text: EXT.ready ? `이 창에 연결되어 있습니다(판 ${EXT.version}). kafa 의 '위하고 표 읽기'를 누르면 열린 위하고 신용카드 화면에서 바로 읽어 옵니다 — 내려받기 파일도 남지 않습니다.`
+      + (verAtLeast(EXT.version, EXT_OPEN) ? " 수임처 작업 화면의 '위하고에서 열기'로 그 수임처의 신용카드 화면까지 열어 줍니다(저장 · 전송은 누르지 않음)."
+        : ` '위하고에서 열기'는 새 판(${EXT_OPEN})부터입니다 — edge://extensions 에서 kafa 도우미의 '다시 로드'(↻)를 눌러 주세요.`)
       : location.port !== "8765" ? `도우미는 kafa 의 평소 주소(127.0.0.1:8765)에서만 붙습니다 — 지금 kafa 는 다른 주소(${location.port})로 켜졌습니다. kafa 를 껐다 다시 켜 보세요.`
       : "이 창에서 도우미를 찾지 못했습니다(설치하지 않았거나, 설치한 뒤 kafa 창을 다시 열지 않음) — 아래 순서로 한 번 설치해 주세요." }),
     helper && helper.exists ? el("ol", { style: "margin:0;padding-left:1.4em" },
@@ -3685,6 +3689,38 @@ async function readGrid(client, period, purpose, where) {
     "즐겨찾기 막대의 'kafa 표 읽기'를 누릅니다(단추가 없으면 관리 › 설정 › '위하고 표 읽기'에서 만듭니다).",
     copied ? "단추 대신 콘솔로 하려면: F12 › 콘솔에 붙여 넣고 Enter(스크립트를 복사해 두었습니다)." : "",
     client ? `읽은 표는 ${word} 넣습니다(앞으로 몇 시간 동안 이 수임처를 읽으면). 안 가져가면 ${where}` : `안 가져가면 ${where}`].filter(Boolean));
+}
+// 위하고에서 그 수임처 열기 — kafa 도우미가 평소 Edge 의 위하고 탭에서 목록 › 그 수임처 '회계' › 신용카드 화면까지(2026-12-20 사용자)
+const EXT_OPEN = "0.2.0";                                       // 이 판부터 '위하고에서 열기'를 안다
+function verAtLeast(v, need) { const a = String(v).split(".").map(Number), b = need.split(".").map(Number);
+  for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); } return true; }
+async function openWehagoClient(client, btn) {
+  if (!EXT.ready || !verAtLeast(EXT.version, EXT_OPEN)) {
+    banner("info", EXT.ready ? "kafa 도우미가 옛 판이라 위하고에서 열지 못합니다" : "위하고에서 열려면 kafa 도우미(Edge 확장)가 필요합니다", EXT.ready
+      ? ["Edge 주소창에 edge://extensions 를 열고 kafa 도우미의 '다시 로드'(↻)를 누른 뒤 이 화면을 새로 고쳐 주세요."]
+      : ["관리 › 설정 › '위하고 표 읽기'의 kafa 도우미 설치 안내를 따라 주세요.", `그 전에는 평소 Edge 에서 위하고 › ${client} › 회계 › 신용카드를 직접 열어 주세요.`]);
+    return;
+  }
+  const run = async () => {
+    let out;
+    try {
+      const cfg = await api("/api/wehago-open-cfg?client=" + encodeURIComponent(client));
+      out = await extAsk("open", { cfg }, 30000);
+    } catch (x) { banner("bad", x.message); return; }
+    if (!out.ok) { banner("bad", out.error || "위하고에서 열지 못했습니다."); return; }
+    banner("info", `위하고에서 ${client}을(를) 여는 중입니다 — Edge 의 위하고 탭을 보세요.`,
+      [out.how === "new" ? "위하고 수임처 목록을 새 탭으로 열었습니다. 로그인이 안 되어 있으면 로그인하세요 — 로그인하면 이어서 엽니다." : "열려 있는 위하고 수임처 목록에서 엽니다.",
+       "도우미는 목록에서 이름을 찾아 그 줄의 '회계'를 누르고, 신용카드 화면까지 갑니다. 저장 · 전송은 누르지 않습니다."]);
+  };
+  return btn ? busy(btn, "여는 중…", run) : run();
+}
+function navNews(out) {
+  // 도우미가 알려 온 위하고에서 열기 진행 · 끝
+  if (!out) return;
+  if (out.note) { banner("info", String(out.text || "")); return; }
+  if (!out.ok) { banner("bad", `위하고에서 ${out.client || "수임처"}을(를) 열지 못했습니다`, [String(out.error || "")]); return; }
+  banner(out.warn ? "bad" : "info", out.warn ? "위하고 신용카드 화면을 열었습니다 — 확인할 것이 있습니다" : `위하고에서 ${out.client || ""} 신용카드 화면을 열었습니다`,
+    [out.warn || "기간을 확인하고 조회한 뒤, kafa 의 '위하고 표 읽기'로 표를 가져올 수 있습니다."]);
 }
 async function pushGrid(text, client) {
   // 도우미가 읽어 온 표 → kafa(내려받기 파일과 같은 길 — 파일은 남지 않는다). 알림은 여기서 보이고 gridNews 가 다시 보이지 않게
@@ -6757,6 +6793,7 @@ window.addEventListener("message", async (e) => {
     return;
   }
   if (m.op === "reply") { const f = EXT.wait.get(m.id); if (f) { EXT.wait.delete(m.id); f(m.out); } return; }
+  if (m.op === "nav") { navNews(m.out); return; }
   const answer = (out) => extPost({ op: "answer", id: m.id, out });
   if (m.op === "cfg") {                                   // 위하고 화면의 도우미 단추 — 어디에 넣을지는 kafa 의 읽기 요청(없으면 결제 카드)
     try { answer({ ok: true, cfg: await api("/api/wehago-read-cfg?purpose=button", undefined, { bg: true }) }); }

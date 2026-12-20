@@ -27,6 +27,12 @@
     if (!m || m.kafaTo !== 'ext' || typeof m.op !== 'string') return;
     if (m.op === 'hello') return hello();
     if (m.op === 'answer') { const f = pending.get(m.id); if (f) { pending.delete(m.id); f(m.out || {}); } return; }
+    if (m.op === 'open') {                                    // kafa 가 '위하고에서 열기'를 눌렀다 — 위하고에서 그 수임처를 열고 신용카드 화면까지
+      chrome.runtime.sendMessage({op: 'open', cfg: m.cfg})
+        .then((out) => toPage({op: 'reply', id: m.id, out}))
+        .catch(() => toPage({op: 'reply', id: m.id, out: {ok: false, error: 'kafa 도우미가 답하지 않습니다 — Edge 를 다시 켜 주세요'}}));
+      return;
+    }
     if (m.op === 'read') {                                    // kafa 가 '위하고 표 읽기'를 눌렀다 — 열린 위하고 탭에서 읽어 온다
       chrome.runtime.sendMessage({op: 'read', cfg: m.cfg, client: m.client || ''})
         .then((out) => toPage({op: 'reply', id: m.id, out}))
@@ -38,6 +44,7 @@
     if (sender.id !== chrome.runtime.id || !isKafa || !m || typeof m !== 'object') return;
     if (m.op === 'cfg') { ask('cfg', {}, 15000).then(reply); return true; }                         // 도구 막대 단추 — 칸 이름 · 판
     if (m.op === 'push') { ask('push', {text: m.text, client: m.client || ''}, 60000).then(reply); return true; }   // 읽은 표를 kafa 로
+    if (m.op === 'nav') { toPage({op: 'nav', out: m}); reply({ok: true}); return; }                 // 위하고에서 열기 — 진행 · 끝
     if (m.op === 'ping') { reply({ok: true}); }
   });
 

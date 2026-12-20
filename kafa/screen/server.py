@@ -531,6 +531,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/grid-events": lambda: __import__("kafa.screen.grid_inbox", fromlist=["events"]).events(ctx, int(q.get("after", "0") or 0)),
             "/api/wehago-read-script": lambda: a.wehago_read_script(ctx, q.get("client", ""), q.get("period", ""), q.get("purpose", "compare")),
             "/api/wehago-read-cfg": lambda: a.wehago_read_cfg(ctx, q.get("period", ""), q.get("purpose", "compare"), "ext", q.get("client", "")),
+            "/api/wehago-open-cfg": lambda: a.wehago_open_cfg(ctx, q.get("client", "")),
             "/api/bookmarklet": lambda: a.wehago_bookmarklet(ctx),
             "/api/payroll-journal-script": lambda: a.payroll_journal_script(ctx),
             "/api/wehago-accounts-script": lambda: {"script": (Path(a.__file__).resolve().parents[1] / "fetch" / "wehago_accounts.js").read_text(encoding="utf-8")},
