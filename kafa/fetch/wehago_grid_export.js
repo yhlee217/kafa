@@ -4,17 +4,45 @@
 // (메일 · 메신저 · AI 대화창에 올리지 않는다). 콘솔에는 칸 이름 · 줄 수 · 파일 이름만 찍는다. 위하고 자료는 바꾸지 않는다.
 (() => {
   const say = (...a) => console.log('%c[kafa]', 'color:#0e6a62;font-weight:bold', ...a);
-  function findGrid() {
+  // 표 찾기: ① 지금 누른 표(getActiveGrid) ② 없으면 창 · 틀(iframe)에 있는 표를 모두 찾아 줄이 가장 많은 것.
+  // 화면마다 표 부품이 달라(계정별원장 등) ①만으로는 못 찾는 일이 있어 ②를 둔다 — 값은 보지 않고 줄 수 · 칸 수만 비교한다.
+  const isGrid = (o) => { try { return !!o && typeof o === 'object' && typeof o.getDataSource === 'function' && typeof o.getColumns === 'function'; } catch (e) { return false; } };
+  const rowsOf = (g) => { try { return g.getDataSource().getRowCount() || 0; } catch (e) { return -1; } };
+  function windows() {
     const wins = [];
     const walk = (w) => { wins.push(w); try { for (let i = 0; i < w.frames.length; i++) { try { void w.frames[i].document; walk(w.frames[i]); } catch (e) {} } } catch (e) {} };
     walk(window);
+    return wins;
+  }
+  function findGrid() {
+    const wins = windows();
     for (const w of wins) for (const k of ['Grids', 'RealGridJS', 'RealGrid']) {
-      try { const g = w[k] && w[k].getActiveGrid && w[k].getActiveGrid(); if (g) return { g, w }; } catch (e) {}
+      try { const g = w[k] && w[k].getActiveGrid && w[k].getActiveGrid(); if (isGrid(g)) return { g, w, how: '누른 표' }; } catch (e) {}
     }
-    return null;
+    const cands = []; const seenG = new Set();
+    const take = (o, w) => { if (isGrid(o) && !seenG.has(o)) { seenG.add(o); cands.push({ g: o, w }); } };
+    for (const w of wins) {
+      let keys = []; try { keys = Object.keys(w); } catch (e) {}
+      for (const k of keys) {
+        let v; try { v = w[k]; } catch (e) { continue; }
+        take(v, w);
+        if (v && typeof v === 'object' && /grid/i.test(k)) { try { for (const x of Object.values(v)) { take(x, w); if (Array.isArray(x)) x.forEach((y) => take(y, w)); } } catch (e) {} }
+      }
+    }
+    if (!cands.length) return null;
+    cands.sort((a, b) => rowsOf(b.g) - rowsOf(a.g));
+    say(`누른 표가 없어 화면의 표 ${cands.length}개 중 줄이 가장 많은 표(줄 ${rowsOf(cands[0].g)}개)를 내보냅니다.`);
+    return { ...cands[0], how: '줄이 가장 많은 표' };
   }
   const found = findGrid();
-  if (!found) { console.warn('[kafa] 표를 찾지 못했습니다 — 표의 줄을 한 번 누른 뒤 다시 붙여 넣어 주세요.'); return; }
+  if (!found) {
+    // 무엇이 있는지 이름만(값 없음) — 이 줄을 알려 주시면 이 화면용으로 고칩니다.
+    const names = new Set();
+    for (const w of windows()) { try { Object.keys(w).filter((k) => /grid|spread|sheet|ledger/i.test(k)).slice(0, 30).forEach((k) => names.add(k)); } catch (e) {} }
+    console.warn('[kafa] 표를 찾지 못했습니다 — 표의 줄을 한 번 누른 뒤 다시 붙여 넣어 주세요. 그래도 안 되면 아래 줄을 알려 주세요.');
+    say('화면에 있는 표 부품 이름:', names.size ? [...names].join(', ') : '(없음)', `· 틀 ${windows().length}개`);
+    return;
+  }
   const { g, w } = found;
   const dp = g.getDataSource();
   // 칸: 자료 칸 전부(숨은 칸 포함) + 보이는 머리글 글자
