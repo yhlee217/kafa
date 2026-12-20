@@ -306,3 +306,30 @@ def test_grid_export_walks_react_fibers_above_the_grid_box():
         b.close()
         pw.stop()
     assert got["rows"] == [{"mn_cha": 5}, {"mn_cha": 6}]
+
+
+def test_grid_export_follows_old_react15_owner_chain():
+    """옛 React(15판) — 연결이 화면 부품이고(_currentElement · _hostParent), 표는 _owner._instance(만든 부품) 안에 있다."""
+    from tests.test_console_bridge import _browser
+    js = (Path(__file__).resolve().parents[1] / "kafa" / "fetch" / "wehago_grid_export.js").read_text(encoding="utf-8")
+    pw, b = _browser()
+    try:
+        pg = b.new_page()
+        pg.set_content("""<body><div id='host'><div class='rg-root rg-grid'></div></div><script>
+  const mk = (rows) => ({getDataSource: () => ({getRowCount: () => rows.length, getValue: (r, f) => rows[r][f], getFields: () => []}),
+                         getColumns: () => [{fieldName: 'mn_cha', header: {text: '차변'}}]});
+  function OBTDataGrid() {}
+  const owner = {_instance: {state: {grid: {gridView: mk([{mn_cha: 9}])}}}, _currentElement: {type: OBTDataGrid, _owner: null}};
+  document.getElementById('host')['__reactInternalInstance$xyz'] = {_currentElement: {type: 'div', _owner: owner}, _hostParent: null, _hostNode: null};
+  window.Grids = {getActiveGrid: () => null};
+  window.got = null;
+  URL.createObjectURL = (blob) => { blob.text().then((t) => { window.got = t; }); return 'blob:x'; };
+  HTMLAnchorElement.prototype.click = function () {};
+</script></body>""")
+        pg.evaluate(js)
+        pg.wait_for_function("window.got !== null")
+        got = json.loads(pg.evaluate("window.got"))
+    finally:
+        b.close()
+        pw.stop()
+    assert got["rows"] == [{"mn_cha": 9}]

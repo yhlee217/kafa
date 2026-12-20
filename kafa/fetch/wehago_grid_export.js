@@ -14,10 +14,10 @@
     walk(window);
     return wins;
   }
-  const stats = { roots: 0, hits: 0, fiber: 0, walked: 0, comps: new Set() };
+  const stats = { roots: 0, hits: 0, fiber: 0, walked: 0, comps: new Set(), keys: new Set() };
   function findGrid() {
     const wins = windows();
-    const cands = []; const seenG = new Set(); const seenO = new Set(); stats.roots = 0; stats.hits = 0; stats.fiber = 0; stats.walked = 0; stats.comps = new Set();
+    const cands = []; const seenG = new Set(); const seenO = new Set(); stats.roots = 0; stats.hits = 0; stats.fiber = 0; stats.walked = 0; stats.comps = new Set(); stats.keys = new Set();
     const take = (o, w, active) => { if (isGrid(o) && !seenG.has(o)) { seenG.add(o); cands.push({ g: o, w, active: !!active }); } };
     for (const w of wins) for (const k of ['Grids', 'RealGridJS', 'RealGrid']) {
       try { take(w[k] && w[k].getActiveGrid && w[k].getActiveGrid(), w, true); } catch (e) {}
@@ -83,6 +83,25 @@
         if (!fk) continue;
         stats.fiber++;
         let f = host[fk];
+        // 옛 React(15판): 연결이 화면 부품(_currentElement · _hostParent)이고, 만든 부품은 _owner 의 _instance 에 있다
+        try {
+          if (f && !('return' in f) && ('_currentElement' in f || '_hostParent' in f)) {
+            try { if (!stats.keys.size) Object.getOwnPropertyNames(f).slice(0, 40).forEach((k) => stats.keys.add(k)); } catch (e) {}
+            const seenOwn = new Set();
+            let hp = f;
+            for (let i = 0; i < 30 && hp; i++, hp = hp._hostParent) {
+              let own = hp._currentElement && hp._currentElement._owner;
+              for (let j = 0; j < 30 && own && !seenOwn.has(own); j++) {
+                seenOwn.add(own); stats.walked++;
+                try { dig(own._instance, w, 3); } catch (e) {}
+                try { const n = own._currentElement && own._currentElement.type; const nm = n && (n.displayName || n.name); if (nm && stats.comps.size < 30) stats.comps.add(nm); } catch (e) {}
+                own = own._currentElement && own._currentElement._owner;
+              }
+            }
+            continue;
+          }
+        } catch (e) {}
+        try { if (f && !stats.keys.size) Object.getOwnPropertyNames(f).slice(0, 40).forEach((k) => stats.keys.add(k)); } catch (e) {}
         for (let i = 0; i < 40 && f; i++, f = f.return) {
           stats.walked++;
           try { if (f.stateNode && !(f.stateNode instanceof w.Node)) dig(f.stateNode, w, 3); } catch (e) {}
@@ -122,6 +141,7 @@
     console.warn('[kafa] 표를 찾지 못했습니다 — 표의 줄을 한 번 누른 뒤 다시 붙여 넣어 주세요. 그래도 안 되면 아래 줄을 알려 주세요.');
     say('화면에 있는 표 부품 이름:', names.size ? [...names].join(', ') : '(없음)', `· 틀 ${windows().length}개 · 표 상자(.rg-root) ${stats.roots}개 · getGridInstance 응답 ${stats.hits}번 · React 연결 ${stats.fiber}개(${stats.walked}단계)`);
     if (stats.comps.size) say('표 상자 위 부품 이름:', [...stats.comps].slice(0, 30).join(', '));
+    if (stats.keys.size) say('React 연결 안(이름만):', [...stats.keys].join(', '));
     inside.forEach((t) => say('부품 안(이름:종류만):', t));
     return;
   }
