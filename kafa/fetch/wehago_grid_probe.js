@@ -5,7 +5,7 @@
 // 거래처 이름 · 번호 같은 값은 찍지 않는다(2026-12-20 '계정 10개만 읽힘' · '적요 표를 잡음' 진단용).
 (async () => {
   const norm = (s) => String(s == null ? '' : s).replace(/\s/g, '');
-  const label = (c) => { const h = c && c.header; return String(h && (h.text != null ? h.text : h) || ''); };
+  const label = (c) => { const h = c && c.header; if (h && typeof h === 'object') return String(h.text != null ? h.text : (h.title || '')); return String(h || ''); };
   const columns = (g) => { const flat = []; const walk = (cs) => { for (const c of cs || []) { if (c && c.columns) walk(c.columns); else if (c) flat.push(c); } };
     try { walk(g.getColumns()); } catch (e) {} return flat; };
   const out = [];

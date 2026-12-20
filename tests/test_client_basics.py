@@ -454,3 +454,17 @@ def test_account_script_finds_the_left_list_not_in_the_grid_registry(how):
         b.close()
         pw.stop()
     assert "811,복리후생비" in text and "813,접대비" in text
+
+
+def test_wehago_use_column_zero_is_not_unused(tmp_path):
+    """2026-12-20 실화면 진단: 위하고 계정과목 표의 '사용' 칸이 839줄 모두 0 — '0 = 미사용'으로 빼면 계정이 거의 다 빠졌다(한 수임처 10개만).
+    0 · 1 은 미사용으로 보지 않고, 미사용 글자만 뺀다. 모든 줄이 미사용 글자면 그 칸은 믿지 않는다."""
+    ctx = _ctx(tmp_path)
+    heads = ["Code", "계정과목", "구분", "사용", "관계"]
+    rows = [[str(c * 100), f"가상계정{c}", "경비", "0" if c % 7 else "1", ""] for c in range(801, 841)]
+    r = a.basics_push(ctx, "가상상사", [{"name": "계정과목", "heads": heads, "rows": rows}], {"name": "가상상사"})
+    line = r["report"][0]
+    assert line["read"] == 40 and "skipped" not in line and line["grid_rows"] == 40
+    from kafa.io_wehago.account_sheet import parse_chart
+    f = _xlsx(tmp_path / "계정.xlsx", [["코드", "계정과목명", "사용여부"], [811, "복리후생비", "미사용"], [813, "접대비", "미사용"]], title="계정과목")
+    assert len(parse_chart(f)["accounts"]) == 2                                   # 모두 미사용이면 그 칸은 믿지 않는다
