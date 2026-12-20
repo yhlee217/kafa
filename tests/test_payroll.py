@@ -229,7 +229,7 @@ def test_screen_actions(ctx):
     r = a.payroll_recon_save(ctx, "가나상사", "2026-11", PAY)
     assert r["status"] == "ok" and r["months"][0]["status"] == "ok"
     g = a.payroll_recon(ctx, "가나상사", "2026-11")
-    assert g["values"]["bank"]["net"] == 2636100 and [s["key"] for s in g["sources"]] == ["payroll", "notice", "withholding", "bank", "journal"]
+    assert g["values"]["bank"]["net"] == 2636100 and [s["key"] for s in g["sources"]] == ["payroll", "notice", "withholding", "bank", "journal", "bill", "office"]
     assert a.payroll_recon_period(ctx, "가나상사", "2026-07", "2026-12")["months"] == ["2026-11"]
     assert a.payroll_person_remove(ctx, "가나상사", "1001")["people"] == []
 
