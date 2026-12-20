@@ -13,7 +13,13 @@ function change(key, fn) {
 }
 function remember(key, id) { return change(key, (v) => [id, ...v.filter((x) => x !== id)].slice(0, 20)); }   // 가장 최근에 알린 탭이 먼저
 function forget(key, id) { return change(key, (v) => v.filter((x) => x !== id)); }
-chrome.tabs.onRemoved.addListener((id) => { forget('wehagoTabs', id); forget('kafaTabs', id); forget('navTabs', id); });
+chrome.tabs.onRemoved.addListener((id) => {
+  forget('wehagoTabs', id); forget('kafaTabs', id); forget('navTabs', id);
+  // 여는 중 · 읽는 중인 위하고 탭이 닫혔다 — kafa 가 기다리지 않게 바로 알린다(반박 검토)
+  chrome.storage.session.get('navPlan').then(({navPlan: p}) => {
+    if (p && (p.ledgerTab === id || (p.listTab === id && (p.stage === 'list' || p.stage === 'list-run')))) navEnd(p.id, {ok: false, error: '위하고 탭이 닫혀 멈췄습니다'});
+  }).catch(() => {});
+});
 
 async function send(key, id, msg) {
   try { return await chrome.tabs.sendMessage(id, msg); }
@@ -53,7 +59,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.op === 'clients') { readClients(m.keys).then(reply); return true; }               // kafa 창에서 — 위하고 수임처관리 목록 읽기
   if (m.op === 'open') { openClient(m.cfg).then(reply); return true; }                     // kafa 창에서 — 위하고에서 그 수임처 열기
   if (m.op === 'nav-clicking') { navClicking(tab, m.plan).then(reply); return true; }      // 목록 탭이 '회계'를 누르기 직전
-  if (m.op === 'nav-note') { navNote(m.plan, String(m.text || '')); return; }
+  if (m.op === 'nav-note') { navNote(m.plan, String(m.text || ''), !!m.urgent); return; }
   if (m.op === 'nav-open-url') { navOpenUrl(tab, m.plan, String(m.url || '')); return; }   // 팝업 차단에 막힌 회계 주소 — 도우미가 새 탭으로
   if (m.op === 'nav-list-done') { navListDone(tab, m.plan, m.out || {}); return; }         // 목록 탭이 끝남(못 찾음 · 로그인 시간 지남 …)
   if (m.op === 'nav-same-tab') { navSameTab(tab, m.plan); return; }                        // 누른 지 20초 — 새 탭이 없으면 이 탭에서
@@ -123,9 +129,9 @@ const mine = (p, plan) => !!p && !!plan && p.id === plan;
 async function focus(id) {
   try { const t = await chrome.tabs.update(id, {active: true}); await chrome.windows.update(t.windowId, {focused: true}); } catch (e) {}
 }
-async function navNote(plan, text) {
+async function navNote(plan, text, urgent) {                  // 진행 — kafa 진행 창에(urgent: 사람이 위하고에서 할 일)
   const p = (await chrome.storage.session.get('navPlan')).navPlan;
-  if (mine(p, plan)) await toKafa({op: 'nav', ok: true, note: true, text});
+  if (mine(p, plan)) await toKafa({op: 'nav', ok: true, note: true, text, urgent: !!urgent, client: p.cfg.client, goal: p.cfg.goal || ''});
 }
 async function navEnd(plan, out) {                            // 이 열기가 아직 지금 것일 때만 끝내고 kafa 에 알린다(목적 goal 을 함께 — 기초정보 / 신용카드)
   const who = await navChange((p) => (mine(p, plan) ? [null, {client: p.cfg.client, goal: p.cfg.goal || ''}] : [p, null]));
@@ -229,7 +235,8 @@ async function readClients(keys) {
     if (!best || out.reason !== 'nolist') best = out;
   }
   if (!best || best.reason === 'nolist') {
-    return {ok: false, reason: 'notab', error: "Edge 에 열린 위하고 '수임처정보 : 수임처관리' 화면이 없습니다 — 위하고에서 그 화면을 열어 수임처 목록이 보이게 한 뒤 다시"};
+    return {ok: false, reason: 'notab', error: "Edge 에 열린 위하고 '수임처정보 : 수임처관리' 화면이 없습니다 — 위하고에서 그 화면을 열어 수임처 목록이 보이게 한 뒤 다시"
+      + "(도우미를 다시 로드했다면 위하고 탭을 새로 고쳐 주세요)"};
   }
   return best;
 }

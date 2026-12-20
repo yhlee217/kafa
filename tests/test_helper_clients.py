@@ -50,3 +50,27 @@ def test_helper_says_where_to_go_when_no_list_screen_is_open(helper):  # noqa: F
     k.evaluate("() => wehagoClientsDialog()")
     k.get_by_role("button", name="kafa 도우미로 읽기").click()
     k.wait_for_function("() => /수임처관리' 화면이 없습니다/.test(document.body.innerText)", timeout=20000)
+
+
+def test_home_knows_the_helper_version_on_this_pc(tmp_path):
+    """Edge 는 kafa 가 업데이트돼도 도우미를 저절로 다시 읽지 않는다 — 홈이 이 PC 의 도우미 판과 Edge 가 쓰는 판을 비교해 '다시 로드' 할 일을 띄운다."""
+    import json
+
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    Paths(tmp_path / "kafa").ensure()
+    ov = a.overview(Ctx(base=tmp_path / "kafa"))
+    m = json.loads((ROOT / "kafa" / "extension" / "manifest.json").read_text(encoding="utf-8"))
+    assert ov["helper_version"] == m["version"]
+    src = (ROOT / "kafa" / "screen" / "app.html").read_text(encoding="utf-8")
+    assert "kafa 도우미를 다시 로드해 주세요" in src and "verAtLeast(EXT.version, ov.helper_version)" in src
+
+
+def test_old_helper_in_this_window_says_why_instead_of_doing_nothing(helper):  # noqa: F811
+    """'여러번 눌렀더니 반응이 없네'(2026-12-20) — 이 창이 아는 도우미가 옛 판이면 단추가 막혀 아무 일도 없었다. 이제 까닭을 보인다."""
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => { EXT.version = '0.1.0'; wehagoClientsDialog(); }")
+    k.get_by_role("button", name="kafa 도우미로 읽기").click()
+    k.wait_for_function("() => /새로 고쳐\\(F5\\)/.test(document.body.innerText)", timeout=10000)
