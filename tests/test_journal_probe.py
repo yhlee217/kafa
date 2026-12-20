@@ -211,6 +211,7 @@ def test_grid_export_keeps_the_other_grids_when_one_is_clicked():
   const list = mk([{nm_acctit: '보험료'}, {nm_acctit: '세금과공과금'}, {nm_acctit: '미지급금'}], ['nm_acctit']);
   window.Grids = {getActiveGrid: () => list};
   document.getElementById('ledger').gridView = mk([{mn_cha: 1000}], ['mn_cha']);
+  window.emptyGrid = {getDataSource: () => null, getColumns: () => []};
   window.got = null;
   URL.createObjectURL = (blob) => { blob.text().then((t) => { window.got = t; }); return 'blob:x'; };
   HTMLAnchorElement.prototype.click = function () {};

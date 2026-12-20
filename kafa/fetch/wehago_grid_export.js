@@ -56,6 +56,9 @@
         for (const k of ks) { let v; try { v = el[k]; } catch (e) { continue; } dig(v, w, 1); }
       }
     }
+    // 자료가 붙지 않은 빈 표(getDataSource() 가 비어 있음)는 뺀다
+    const live = cands.filter((c) => { try { const dp = c.g.getDataSource(); return !!dp && typeof dp.getRowCount === 'function'; } catch (e) { return false; } });
+    cands.length = 0; cands.push(...live);
     if (!cands.length) return null;
     // 첫째 = 누른 표, 없으면 줄이 가장 많은 표. 나머지 표도 함께 담는다(계정별원장처럼 왼쪽 목록을 누르면 오른쪽 원장이 따로 있는 화면).
     cands.sort((a, b) => (b.active - a.active) || (rowsOf(b.g) - rowsOf(a.g)));
@@ -104,7 +107,8 @@
     }
     return { fields: fields.map((f) => ({ field: f, header: heads[f] || '', visible: visible.has(f) })), rows };
   }
-  const dumps = found.map((c) => ({ ...dump(c.g), active: c.active }));
+  const dumps = found.map((c) => { try { return { ...dump(c.g), active: c.active }; } catch (e) { return null; } }).filter(Boolean);
+  if (!dumps.length) { console.warn('[kafa] 표는 있지만 읽을 수 있는 줄이 없습니다 — 조회를 누른 뒤 다시 붙여 넣어 주세요.'); return; }
   const w = found[0].w;
   const screen = (() => { try { const t = String((w.document && w.document.title) || document.title || ''); return t.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40); } catch (e) { return ''; } })();
   const now = new Date(); const pad = (x) => String(x).padStart(2, '0');
