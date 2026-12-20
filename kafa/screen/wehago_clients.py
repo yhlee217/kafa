@@ -78,8 +78,8 @@ def load_links() -> dict[str, dict]:
 def save_links(updates: dict[str, dict]) -> None:
     data = load_links()
     for name, ids in updates.items():
-        if ids:
-            data[str(name)] = {str(k): str(v) for k, v in ids.items() if str(v).strip()}
+        if ids:                                    # 있던 것에 더한다 — 이번에 없는 번호(cno …)는 지우지 않는다(반박 검토 2026-12-20)
+            data[str(name)] = {**data.get(str(name), {}), **{str(k): str(v) for k, v in ids.items() if str(v).strip()}}
     write_links(data)
 
 

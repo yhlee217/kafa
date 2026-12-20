@@ -332,3 +332,18 @@ def test_batch_says_when_everything_was_already_converted(tmp_path):
     assert convert(p, tmp_path / "o1", dup_store=dup)["ok"]
     again = convert(p, tmp_path / "o2", dup_store=dup)
     assert again["files"][0]["dup_skipped"] == 1 and "이미 변환한 거래" in again["guidance"]
+
+
+def test_no_module_defines_one_top_level_function_twice():
+    """같은 파일에 같은 이름의 함수가 둘이면 뒤의 것이 앞의 것을 덮는다 — 2026-12-20 이름 가림(_known_names)이 다른 일의 같은 이름 함수에
+    덮일 뻔했다(시험이 잡음). kafa 의 모든 파이썬 파일에서 막는다."""
+    import ast
+    import collections
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "kafa"
+    bad = []
+    for p in root.rglob("*.py"):
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        c = collections.Counter(n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
+        bad += [f"{p.relative_to(root)}: {k}" for k, v in c.items() if v > 1]
+    assert not bad, bad

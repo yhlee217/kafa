@@ -71,7 +71,8 @@ kafa/
   client_accounts.py  수임처별 계정과목 — ~/.kafa/accounts/<수임처>.yaml(SmartA 추출본 · 업로드 양식 가져오기 · 직접 추가).
                       config_loader.using_client(수임처) 안에서 load_account_codes · load_credit_side_codes 가 기본표에 겹친다
   client_basics.py    위하고 기초정보 가져오기 — 회계 › 기초정보 엑셀(거래처등록 일반 · 금융 · 카드, 회사등록, 계정과목)을 수임처마다 한꺼번에.
-                      시트마다 알아봄(칸 이름 config/fetch/wehago_basics.yaml + 카드번호 · 사업자번호 값 모양). ~/.kafa/wehago_basics.yaml(0600).
+                      시트마다 알아봄(칸 이름 config/fetch/wehago_basics.yaml + 카드번호 · 사업자번호 값 모양). ~/.kafa/wehago_basics.json(0600 · 파일이 그대로면 다시 읽지 않음 — 옛 yaml 은 옮기고 .bak).
+                      수임처 계정표가 바뀌면 그 수임처 전표 검토를 다시 맞춘다(actions.rematch_after_chart — 고친 칸은 그대로, 새 자료가 있으면 알리기만)
                       카드 → cards.yaml(신용 · 체크 — 대행사 조회가 결제 쪽에 맞는 카드부터), 일반 → 이름 없는 건의 이름, 회사등록 → 기본 정보 빈 칸
   collect.py          위하고 자동 받기(자료 넣기 화면 버튼, 자동화 창 기본 끔 — 끄면 엑셀 직접 넣기) — 위하고 창은 WehagoWindow 하나(왼쪽 막대 '위하고' · 자동 받기 · 기록이 함께, 떠 있으면 이어서) — 사람이 로그인(이메일 인증까지), 프로그램은 수임처마다 '회계'를 열고(cno) 화면 확인 뒤
                       fetch/basics_script.py 순서(기초정보관리 › 거래처등록 일반 · 금융 · 카드 우클릭 '엑셀변환' · 계정과목및적요등록 표 읽기,
@@ -89,6 +90,8 @@ kafa/
                       거래처등록 일반 · 금융 · 카드 · 계정과목 표, extension/wehago_basics_read.js, 설정 wehago_basics_flow.yaml helper) → /api/basics-push(화면 회사 확인 뒤 등록)
                       화면: '기초정보 수집' 창(고른 곳 · 고른 것) → 진행 창(단계 · 표 누르기 안내 · 곳마다 건수) → 보는 화면 바로 새로 그림. 계정과목은 탭 주소 화면번호 SABC0108 로
                       도우미 0.3.3: 표 하나 읽을 때마다 넘기고 ✓, 칸 색(새 파랑 · 그대로 검정 · 줄면 빨강), 계정 목록 표는 머리글로 찾고 트리는 자손까지.
+                      도우미 0.3.4: 표 줄 수가 멈출 때까지 기다렸다 읽고 못 읽으면 다시(설정 helper.settle_ms · read_retries), 위하고 목록 이름 앞 번호를 떼고 맞추고
+                      수임처관리 가져오기 때 남긴 위하고 이름(wehago_links.yaml name)으로 찾음(합친 수임처)
                       진단 콘솔 스크립트 fetch/wehago_grid_probe.js(값 없이 칸 이름 · 줄 수 — 수임처 상세 › 계정과목 '표 진단 스크립트 복사')
                       위하고 반영 0단계 시험: fetch/grid_try.py — `collect try-type` 신용카드 화면 첫째 줄 유형을 읽고 바꿔 보고 되돌림
                       (사람처럼 번호+Tab / 표 기능, 다른 칸은 지문으로만 비교, 설정 config/fetch/wehago_fix.yaml, 안내 docs/위하고_반영_0단계_시험.md)

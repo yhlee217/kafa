@@ -173,9 +173,9 @@ def clients_overview(ctx) -> list[dict]:
     from kafa.screen.cleanup import groups as cleanup_groups
     infos = load_info()
     from kafa import client_accounts
-    from kafa.client_basics import load_all as load_basics
+    from kafa.client_basics import counts as basics_counts
     try:
-        basics = load_basics()                        # 위하고 기초정보 건수(목록 '기초정보' 칸 — 수집한 것이 바로 보이게, 2026-12-20 사용자)
+        basics = basics_counts()                      # 위하고 기초정보 건수(목록 '기초정보' 칸) — 파일이 그대로면 기억해 둔 것으로(2026-12-20 로딩 최적화)
     except Exception:  # noqa: BLE001 — 못 읽으면 칸만 빈다
         basics = {}
     out = []
@@ -192,7 +192,7 @@ def clients_overview(ctx) -> list[dict]:
                     "bizno": (infos.get(name) or {}).get("bizno", ""), "ceo": str((infos.get(name) or {}).get("ceo") or ""), "engaged": (infos.get(name) or {}).get("engaged", ""),
                     "waiting": len(_waiting(paths.inbox / name)), "cards": cards.get(name, 0),
                     "folder": name in folders,
-                    "basics": {"일반": len((basics.get(name) or {}).get("일반") or []), "금융": len((basics.get(name) or {}).get("금융") or []),
+                    "basics": {"일반": (basics.get(name) or {}).get("일반", 0), "금융": (basics.get(name) or {}).get("금융", 0),
                                "계정": len(((client_accounts.load(name) or {}).get("accounts")) or {})},
                     "final": final_filing(infos.get(name) or {}, prof.get("client_type") == "corporate", config_dir=ctx.config_dir)})
     together = cleanup_groups(out, infos, config_dir=ctx.config_dir)    # 같은 대표 · 같은 이름 줄기(1호점 · 2호점)
@@ -1495,8 +1495,8 @@ def wehago_clients_import(ctx, filename: str, data_b64: str, *, add_new: bool = 
                 failed.append(f"{e.match}: 개인 · 법인을 넣지 못함({err})")
         elif e.kind and cur != e.kind:
             differ.append(e.match)
-        if e.links:
-            links[e.match] = e.links
+        if e.links or e.raw_name:                               # 위하고 목록 이름 그대로도 — 도우미가 그 이름으로 찾는다(합친 수임처 · '[(109)] 갈비왕')
+            links[e.match] = {**e.links, **({"name": e.raw_name} if e.raw_name else {})}
         annual(e.match, e)
     if add_new:
         for e in p.new:
@@ -1510,8 +1510,8 @@ def wehago_clients_import(ctx, filename: str, data_b64: str, *, add_new: bool = 
                 continue
             if e.fields:
                 save(e.wehago_name, e.fields)
-            if e.links:
-                links[e.wehago_name] = e.links
+            if e.links or e.raw_name:
+                links[e.wehago_name] = {**e.links, **({"name": e.raw_name} if e.raw_name else {})}
             annual(e.wehago_name, e)
             _undo_added(undo, [e.wehago_name])
             added += 1
@@ -3631,6 +3631,48 @@ def client_accounts_summary(ctx, name: str) -> dict | None:
     return client_accounts.summary(name, _base_account_codes(ctx.config_dir))
 
 
+def rematch_after_chart(ctx, name: str) -> dict:
+    """수임처 계정표가 바뀌면(가져오기 · 직접 추가 · 삭제 · 되돌리기 · 기초정보 수집) 그 수임처 전표 검토를 새 계정표로 다시 맞춘다 —
+    처리하기를 그 수임처만 다시(담당자가 고친 칸 · 유형 · 올리지 않음 · 메모는 그대로). 2026-12-20 사용자: 수임처 계정표에 134 주주임원단기대여금이
+    있는데도 전에 처리한 신용카드 건에 '계정표에 없습니다' 근거가 남고 공제 판정도 그때 것 — "자동으로 맞춰지게".
+    아직 처리하지 않은 새 자료가 있으면 그것까지 처리하게 되므로 하지 않고 알린다(처리하기를 누르면 새 계정표로 맞춰진다)."""
+    from kafa.desk import prepare
+    from kafa.screen.server import _only, sheet_state
+    name = str(name or "").strip()
+    try:
+        files = {str(r.get("file") or "") for r in sheet_state(ctx)["rows"] if r.get("client") in (name, _client_dir_name(name))}
+    except Exception:  # noqa: BLE001 — 전표 검토를 못 읽으면 맞추지 않는다(계정표 바꾸기는 그대로)
+        return {"rematched": 0}
+    if not files:
+        return {"rematched": 0}
+    paths = _paths(ctx)
+    folder = paths.inbox / _client_dir_name(name)
+
+    def fresh() -> list[str]:                                       # 처리하기가 아직 읽지 않았거나 읽은 뒤 바뀐 파일(처리 기록 기준 — 전표 검토에 행이 없던 파일도 '처리함')
+        done = processed_files(paths) | files
+        return [f.name for f in (_waiting(folder) if folder.is_dir() else []) if f.suffix.lower() == ".xlsx" and f"{folder.name}/{f.name}" not in done]
+    if fresh():
+        return {"rematched": 0, "pending": len(fresh())}
+    lock = getattr(ctx, "lock", None)
+    got = lock.acquire(timeout=60) if lock is not None else True       # 처리하기 · 저장과 겹치지 않게
+    if not got:
+        return {"rematched": 0, "busy": True}
+    try:
+        if fresh():                                                     # 기다리는 사이 새 자료가 들어왔다
+            return {"rematched": 0, "pending": len(fresh())}
+        before = {r["key"]: (r.get("suggested"), r.get("type_suggested")) for r in sheet_state(ctx)["rows"]}
+        rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=_only(name))
+        after = {r["key"]: (r.get("suggested"), r.get("type_suggested")) for r in sheet_state(ctx)["rows"]}
+    except Exception as e:  # noqa: BLE001
+        return {"rematched": 0, "error": str(e)[:200]}
+    finally:
+        if lock is not None and got:
+            lock.release()
+    # 추천 계정 · 유형이 바뀐 건 — 화면의 '확정' 표시를 거둔다(담당자가 본 값이 아니다, 반박 검토)
+    changed = sorted(k for k, v in after.items() if k in before and before[k] != v)
+    return {"rematched": rep.rows, "kept": rep.kept, "changed_keys": changed}
+
+
 def client_accounts_import(ctx, name: str, filename: str, data_b64: str) -> dict:
     """그 수임처의 계정표 파일(SmartA '계정과목 및 적요 추출' · 업로드 양식)을 가져온다."""
     from kafa import client_accounts
@@ -3660,7 +3702,7 @@ def client_accounts_import(ctx, name: str, filename: str, data_b64: str) -> dict
         except OSError:
             pass
     return {"ok": True, "count": len(data["accounts"]), "kind": data["kind"],
-            "accounts": client_accounts_summary(ctx, name)}
+            "accounts": client_accounts_summary(ctx, name), **rematch_after_chart(ctx, name)}
 
 
 def client_accounts_add(ctx, name: str, account: str, code, force: bool = False) -> dict:
@@ -3690,13 +3732,13 @@ def client_accounts_add(ctx, name: str, account: str, code, force: bool = False)
         raise ActionError(str(e) if isinstance(e, ValueError) and "invalid literal" not in str(e)
                           else "계정 코드는 세 자리 숫자입니다(예: 810)") from e
     added = next(n for n, c in data["custom"].items() if c == num)       # 원가구분 접두가 붙은 이름
-    return {"ok": True, "name": added, "code": num, "accounts": client_accounts_summary(ctx, name)}
+    return {"ok": True, "name": added, "code": num, "accounts": client_accounts_summary(ctx, name), **rematch_after_chart(ctx, client)}
 
 
 def client_accounts_remove_custom(ctx, name: str, account: str) -> dict:
     from kafa import client_accounts
     client_accounts.remove_custom(str(name or "").strip(), str(account or ""))
-    return {"ok": True, "accounts": client_accounts_summary(ctx, name)}
+    return {"ok": True, "accounts": client_accounts_summary(ctx, name), **rematch_after_chart(ctx, name)}
 
 
 def client_accounts_reset(ctx, name: str) -> dict:
@@ -3710,7 +3752,7 @@ def client_accounts_reset(ctx, name: str) -> dict:
         raise ActionError("이 수임처는 기본 계정표를 쓰고 있습니다.")
     keep = _trash(ctx, "계정과목") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{_client_dir_name(name)}.yaml"
     keep.write_text(yaml.safe_dump({name: chart}, allow_unicode=True), encoding="utf-8")
-    return {"ok": True, "accounts": None}
+    return {"ok": True, "accounts": None, **rematch_after_chart(ctx, name)}
 
 
 def _known_elsewhere(ctx, name: str) -> bool:
@@ -4424,7 +4466,10 @@ def _register_basics(ctx, name: str, paths: list) -> dict:
     kinds = [x.get("kind") for x in report if x.get("kind") and not x.get("error")]
     bad = sum(1 for x in report if x.get("error"))
     note = " · ".join(dict.fromkeys(kinds)) + (f" (못 읽은 것 {bad})" if bad else "")
-    return {"report": report, "note": note}
+    out = {"report": report, "note": note}
+    if any(x.get("kind") == "계정과목" and not x.get("error") for x in report):
+        out.update(rematch_after_chart(ctx, name))                # 새 계정표로 그 수임처 전표 검토를 다시 맞춘다(2026-12-20 사용자)
+    return out
 
 
 def _collect_targets(ctx, names=None) -> list[dict]:
@@ -4872,8 +4917,17 @@ def wehago_open_cfg(ctx, client: str) -> dict:
     if not search or not ready:
         raise ActionError("설정(config/fetch/wehago.yaml)에 수임처 검색 칸 · 신용카드 조회 단추 위치가 없습니다.")
     pop = cfg.get("popups") or {}
+    from kafa.clients import strip_code_prefix
+    link = load_links().get(name) or {}
+    wname = str(link.get("name") or "").strip()                 # 위하고 목록의 이름 그대로(수임처관리 가져오기 때 남김)
+    exact, loose = _wehago_names(ctx, name)
+    acc = str(link.get("acc_url") or "")
+    if not _acc_url_current(acc, str(link.get("acc_url_year") or "")) or not _acc_url_ok(acc, str(link.get("cno") or "")):
+        acc = ""                                                  # 기수가 지난 주소 · 수임처코드가 다른 주소는 쓰지 않는다 — 목록 길로
     return {
-        "client": name, "cno": str((load_links().get(name) or {}).get("cno") or ""),
+        "client": name, "cno": str(link.get("cno") or ""), "acc_url": acc,
+        # 검색 칸에는 앞 번호 표시를 뗀 위하고 이름(없으면 kafa 이름). 줄은 수임처코드 → 이름 그대로 → (안전할 때만) 앞 번호를 뗀 이름 순으로
+        "search": strip_code_prefix(wname or name), "names": exact, "loose": loose,
         "dashboard_url": str(cfg.get("dashboard_url") or ""), "dashboard_host": str(ho.get("dashboard_host") or "www.wehago.com"),
         "search_input": search, "open_button": label, "ledger_ready": ready,
         "ledger_menu": [str(x) for x in (ho.get("ledger_menu_texts") or []) if str(x).strip()],
@@ -4884,6 +4938,43 @@ def wehago_open_cfg(ctx, client: str) -> dict:
         "wait": {k: int(ho.get(k) or d) for k, d in (("login_wait_ms", 600000), ("row_wait_ms", 20000), ("ledger_wait_ms", 30000),
                                                      ("ledger_quick_ms", 6000), ("plan_ttl_ms", 900000))},
     }
+
+
+_ACC_URL = re.compile(r"^https://smarta\.wehago\.com/[^\s]*[?&]cno=(\d+)(?:&|$)")
+
+
+def _acc_url_ok(url: str, cno: str) -> bool:
+    """도우미가 기억해 둔 회계 탭 주소를 바로 열어도 되는지 — 위하고 회계 주소이고, 수임처코드를 알면 주소의 것과 같아야."""
+    m = _ACC_URL.match(str(url or ""))
+    return bool(m) and (not cno or m.group(1) == cno)
+
+
+def _acc_url_current(url: str, year: str) -> bool:
+    """기억한 회계 주소가 지금 기수의 것인가 — 주소의 조회 기간 searchData=YYYYMMDDYYYYMMDD(실화면 주소, 기수 기간) 안에 오늘이 들면.
+    결산월이 12월이 아닌 법인도 맞게(반박 검토 2026-12-20). 기간이 없으면 기억한 해와 올해가 같을 때만."""
+    today = datetime.now().strftime("%Y%m%d")
+    m = re.search(r"[?&]searchData=(\d{8})(\d{8})(?:&|$)", str(url or ""))
+    if m:
+        return m.group(1) <= today <= m.group(2)
+    return bool(year) and year == today[:4]
+
+
+def wehago_acc_url_save(ctx, client: str, url: str) -> dict:
+    """도우미가 그 수임처 회계 탭을 연 주소(수임처코드 · 회사 · 기수가 다 들어 있다)를 이 PC 에 기억 — 다음엔 목록 검색 없이 바로 연다
+    (2026-12-20 사용자: '해당 수임처 url 로 바로 넘어가게'). 그해에만 쓴다(기수가 바뀌면 지난 장부가 열리지 않게). 값은 wehago_links.yaml(0600)."""
+    from kafa.screen import wehago_clients
+    name = str(client or "").strip()
+    if not name or name not in {c["name"] for c in clients_overview(ctx)}:
+        raise ActionError("수임처를 골라 주세요.")
+    url = str(url or "").strip()[:2000]
+    cno = str((wehago_clients.load_links().get(name) or {}).get("cno") or "")
+    if not _acc_url_ok(url, cno):
+        return {"ok": False, "saved": False}
+    ids = {"acc_url": url, "acc_url_year": datetime.now().strftime("%Y")}
+    if not cno:
+        ids["cno"] = _ACC_URL.match(url).group(1)
+    wehago_clients.save_links({name: ids})
+    return {"ok": True, "saved": True}
 
 
 def _basics_flow_cfg(ctx) -> dict:
@@ -4920,7 +5011,8 @@ def wehago_basics_cfg(ctx, client: str, kinds=None) -> dict:
             "account_heads": [[h] + alias.get(h, []) for h in acc_heads],
             "containers": [str(x) for x in (flow.get("grid_containers") or [])], "row_offset": int(flow.get("grid_first_row_offset") or 45),
             "screen_wait_ms": int(hp.get("screen_wait_ms") or 20000), "tab_wait_ms": int(hp.get("tab_wait_ms") or 2000),
-            "arm_ms": int(hp.get("arm_ms") or 120000),
+            "arm_ms": int(hp.get("arm_ms") or 120000), "settle_ms": int(hp.get("settle_ms") or 8000),
+            "read_retries": int(hp.get("read_retries") or 3), "retry_wait_ms": int(hp.get("retry_wait_ms") or 1500),
             "header_company": bridge.get("header_company") or {}, "title_company": str(hp.get("title_company") or ""),
         },
     })
@@ -4934,6 +5026,23 @@ def wehago_basics_cfg(ctx, client: str, kinds=None) -> dict:
     if "계정과목" not in want:
         bs.update({"accounts_screen": "", "accounts_alt": [], "accounts_code": ""})
     return cfg
+
+
+def _wehago_names(ctx, name: str) -> tuple[list[str], list[str]]:
+    """그 수임처를 위하고에서 알아볼 이름들 — (그대로 맞출 이름, 앞 코드 표시를 떼고 맞춰도 되는 이름).
+    그대로: kafa 이름 · 위하고 목록 이름(수임처관리 가져오기 때 남김 — 합친 수임처는 kafa 이름과 다르다).
+    뗀 이름('[(109)] 갈비왕' → '갈비왕')은 kafa 에 같은 뗀 이름의 다른 수임처가 없고, kafa 이름 자체가 앞 표시를 달고 있지 않을 때만
+    (위하고엔 앞 번호만 다른 서로 다른 사업자가 있을 수 있다 — 그래서 kafa 가 앞 번호를 남긴 이름이면 그대로만. 반박 검토 2026-12-20)."""
+    from kafa.clients import strip_code_prefix
+    from kafa.screen.wehago_clients import load_links
+    w = str((load_links().get(name) or {}).get("name") or "").strip()
+    exact = list(dict.fromkeys(x for x in (name, w) if x))
+    key = lambda t: re.sub(r"\s+", "", strip_code_prefix(t))            # noqa: E731
+    mine = key(w or name)
+    others = {key(c["name"]) for c in clients_overview(ctx) if c["name"] != name}
+    safe = name == strip_code_prefix(name) and mine and mine not in others
+    loose = list(dict.fromkeys(x for x in (strip_code_prefix(w), strip_code_prefix(name)) if x)) if safe else []
+    return exact, loose
 
 
 def _same_company(a: str, b: str) -> bool:
@@ -4972,7 +5081,7 @@ def _basics_push(ctx, client: str, sheets: list, company: dict | None = None) ->
     if mine and len(seen_no) == 10:
         if mine != seen_no:
             raise ActionError(f"위하고 화면의 회사 등록번호가 {name}와(과) 달라 넣지 않았습니다 — 위하고에서 {name}을(를) 연 상태였는지 보세요.")
-    elif not any(_same_company(name, n) for n in names):
+    elif not any(_same_company(k, n) for k in sum(_wehago_names(ctx, name), []) for n in names):
         raise ActionError(f"위하고 화면의 회사가 {name}인지 확인하지 못해 넣지 않았습니다"
                           + (f"(화면: {names[0][:30]})" if names else "(화면에서 회사 이름 · 등록번호를 못 읽음)") + ".")
     folder = _paths(ctx).base / BASICS_FOLDER / _client_dir_name(name)
@@ -4980,11 +5089,17 @@ def _basics_push(ctx, client: str, sheets: list, company: dict | None = None) ->
     files = []
     grid_rows = None
     shrunk = None
+    empty: list[dict] = []
     for sh in sheets or []:
         kind = str((sh or {}).get("name") or "").strip()
         heads = [str(x) for x in ((sh or {}).get("heads") or [])]
         body = [[str(x) for x in r] for r in ((sh or {}).get("rows") or []) if isinstance(r, list)]
         if not kind or not heads:
+            continue
+        if kind in ("일반", "금융", "카드") and not any(any(str(x).strip() for x in r) for r in body):
+            # 도우미가 기다리고 다시 읽어도 빈 표 — 그 수임처에 그 등록이 없는 것(2026-12-20 실화면: 통장 없는 개인 등). 오류가 아니라 0, 있던 것은 그대로
+            empty.append({"file": "", "sheet": kind, "kind": kind, "read": 0, "added": [] if kind == "카드" else 0, "updated": 0,
+                          "missing": 0, "empty": True})
             continue
         if kind == "계정과목":                      # 위하고 계정 코드는 5자리(×100) — 콘솔 계정과목 읽기와 같이 3자리로(2026-12-19 실화면)
             grid_rows = len(body)                   # 위하고 표에서 읽은 줄(코드 없는 줄을 빼기 전) — 계정 수와 견주어 보이려고(2026-12-20 '10개만')
@@ -5013,6 +5128,8 @@ def _basics_push(ctx, client: str, sheets: list, company: dict | None = None) ->
     if not files:
         if shrunk:
             raise ActionError("계정과목: " + shrunk["error"])
+        if empty:
+            return {"ok": True, "client": name, "files": [], "report": empty, "note": ""}
         raise ActionError("읽은 표가 없습니다.")
     from kafa import client_basics
     from kafa.lookup.cards import CardError
@@ -5020,8 +5137,8 @@ def _basics_push(ctx, client: str, sheets: list, company: dict | None = None) ->
         reg = _register_basics(ctx, name, files)
     except (client_basics.BasicsError, CardError) as e:
         raise ActionError(str(e)) from e
-    if shrunk:
-        reg["report"] = list(reg.get("report") or []) + [shrunk]
+    if shrunk or empty:
+        reg["report"] = list(reg.get("report") or []) + ([shrunk] if shrunk else []) + empty
     for line in reg.get("report") or []:
         if line.get("kind") == "계정과목" and grid_rows is not None and not line.get("error"):
             line["grid_rows"] = grid_rows

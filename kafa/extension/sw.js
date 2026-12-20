@@ -55,7 +55,8 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   const tab = sender.tab.id;
   if (m.op === 'hello-wehago') { remember('wehagoTabs', tab); return; }
   if (m.op === 'hello-kafa') { remember('kafaTabs', tab); return; }
-  if (m.op === 'hello-nav') { remember('navTabs', tab); navHello(sender.tab); return; }
+  if (m.op === 'hello-nav') { remember('navTabs', tab); navHello(sender.tab, String(m.href || '')); return; }
+  if (m.op === 'nav-check') { navCheck().then(reply); return true; }                     // kafa 창에서 — 바로 연 탭이 끝내 인사하지 않았는지(일꾼이 잠들어 타이머를 잃었을 때)
   if (m.op === 'clients') { readClients(m.keys).then(reply); return true; }               // kafa 창에서 — 위하고 수임처관리 목록 읽기
   if (m.op === 'open') { openClient(m.cfg).then(reply); return true; }                     // kafa 창에서 — 위하고에서 그 수임처 열기
   if (m.op === 'nav-clicking') { navClicking(tab, m.plan).then(reply); return true; }      // 목록 탭이 '회계'를 누르기 직전
@@ -130,8 +131,10 @@ const mine = (p, plan) => !!p && !!plan && p.id === plan;
 async function focus(id) {
   try { const t = await chrome.tabs.update(id, {active: true}); await chrome.windows.update(t.windowId, {focused: true}); } catch (e) {}
 }
+// 진행 소식이 오면 여는 중의 시간을 다시 센다(다시 해 보기 · 사람 누르기를 기다리느라 오래 걸려도 15분에 끊기지 않게 — 반박 검토 2026-12-20)
+const touch = (plan) => navChange((p) => (mine(p, plan) ? [Object.assign({}, p, {at: Date.now()}), p] : [p, null]));
 async function navNote(plan, text, urgent) {                  // 진행 — kafa 진행 창에(urgent: 사람이 위하고에서 할 일)
-  const p = (await chrome.storage.session.get('navPlan')).navPlan;
+  const p = await touch(plan);
   if (mine(p, plan)) await toKafa({op: 'nav', ok: true, note: true, text, urgent: !!urgent, client: p.cfg.client, goal: p.cfg.goal || ''});
 }
 async function navEnd(plan, out) {                            // 이 열기가 아직 지금 것일 때만 끝내고 kafa 에 알린다(목적 goal 을 함께 — 기초정보 / 신용카드)
@@ -145,6 +148,14 @@ async function openClient(cfg) {
   const old = await navChange((p) => [{cfg, id: plan, stage: 'list', at: Date.now()}, p]);
   if (old) await toKafa({op: 'nav', ok: false, client: old.cfg.client, goal: old.cfg.goal || '',    // 앞 열기는 멈춤 — kafa 가 기다리지 않게
                          error: '다른 수임처 열기가 시작되어 멈췄습니다'});
+  // 전에 연 그 수임처 회계 주소가 있으면(kafa 가 기억 — 같은 해만) 목록 검색 없이 바로 연다. 위하고 목록이 '담당 수임처'로 좁혀져 있거나
+  // 이름 앞에 번호가 붙어도 상관없다(2026-12-20 사용자). 못 열면(인사가 없거나 표를 하나도 못 넘김) 목록 길로 다시(direct 를 뺀 cfg).
+  if (/^https:\/\/smarta\.wehago\.com\//.test(cfg.acc_url || '')) {
+    const t = await chrome.tabs.create({url: cfg.acc_url, active: true});
+    await navChange((x) => [mine(x, plan) ? Object.assign(x, {stage: 'ledger', ledgerAt: Date.now(), ledgerTab: t.id, direct: true, parts: 0}) : x, null]);
+    setTimeout(() => directCheck(plan, cfg), LEDGER_MS);
+    return {ok: true, how: 'direct'};
+  }
   for (const id of await tabs('navTabs')) {                   // 열려 있는 수임처 목록 탭부터(로그인한 것)
     const p = await send('navTabs', id, {op: 'nav-probe', cfg});
     if (p && p.list) {
@@ -157,6 +168,21 @@ async function openClient(cfg) {
   const t = await chrome.tabs.create({url: cfg.dashboard_url, active: true});   // 새 탭 — 열리면 도우미가 인사하고(navHello) 이어서 한다
   await navChange((x) => [mine(x, plan) ? Object.assign(x, {newTab: t.id}) : x, null]);
   return {ok: true, how: 'new'};
+}
+async function directCheck(plan, cfg) {                       // 바로 연 탭이 끝내 인사하지 않았다 — 목록 길로(표를 하나도 안 넘겼을 때만)
+  const p = (await chrome.storage.session.get('navPlan')).navPlan;
+  if (mine(p, plan) && p.direct && p.stage === 'ledger' && !p.parts && Date.now() - (p.ledgerAt || 0) >= LEDGER_MS - 1000) await viaList(p, cfg);
+}
+async function navCheck() {                                   // kafa 가 100초 뒤에 묻는다 — MV3 일꾼은 30초 쉬면 잠들어 타이머가 사라진다(반박 검토)
+  const p = (await chrome.storage.session.get('navPlan')).navPlan;
+  if (p && p.direct) await directCheck(p.id, p.cfg);
+  return {ok: true};
+}
+async function viaList(p, cfg) {                              // 바로 열기를 그만두고 목록 검색으로 다시(그 탭은 닫는다 — 도우미가 연 것)
+  await navChange((x) => [mine(x, p.id) ? null : x, null]);           // 먼저 이 열기를 지운다 — 탭을 닫아도 '탭이 닫혀 멈춤'으로 끝내지 않게
+  if (p.ledgerTab) { try { await chrome.tabs.remove(p.ledgerTab); } catch (e) {} }
+  await toKafa({op: 'nav', ok: true, note: true, client: cfg.client, goal: cfg.goal || '', text: cfg.client + ' — 바로 열지 못해 수임처 목록에서 찾습니다'});
+  return openClient(Object.assign({}, cfg, {acc_url: ''}));
 }
 async function startList(id, plan) {                          // 목록 탭에 시작만 알린다(끝은 nav-list-done)
   const p = (await chrome.storage.session.get('navPlan')).navPlan;
@@ -175,7 +201,7 @@ async function navClicking(tab, plan) {
   return navChange((p) => (mine(p, plan) && p.listTab === tab && p.stage === 'list-run'
     ? [Object.assign(p, {stage: 'ledger', ledgerAt: Date.now()}), {ok: true}] : [p, {ok: false, error: 'kafa 에서 다시 눌러 주세요(다른 열기가 시작되었거나 끝났습니다)'}]));
 }
-async function navHello(t) {
+async function navHello(t, href) {
   await navQueue;                                             // 새 탭 번호를 적는 중이면 그 뒤에 본다
   let plan = (await chrome.storage.session.get('navPlan')).navPlan;
   if (!plan) return;
@@ -185,14 +211,31 @@ async function navHello(t) {
     if (!plan) return;
   }
   const id = plan.id;
+  if (plan.stage === 'list-run' && t.id === plan.listTab && plan.fromDirect && /^https:\/\/smarta\.wehago\.com\//.test(href)) {
+    // 바로 열다 로그인으로 넘어간 탭이 로그인 뒤 원래 회계 화면으로 돌아왔다 — 그 탭에서 회계 일을 이어 한다(목록을 찾지 않고, 반박 검토)
+    const go = await navChange((p) => (mine(p, id) ? [Object.assign(p, {stage: 'ledger-run', ledgerTab: t.id, listTab: undefined}), true] : [p, false]));
+    if (go) await startLedger(t.id, id);
+    return;
+  }
   if ((plan.stage === 'list' && t.id === plan.newTab) || (plan.stage === 'list-run' && t.id === plan.listTab)) {
     // 새로 연 목록 탭(또는 그 탭이 로그인 뒤 새로 읽힘)에서만 시작 — 다른 위하고 탭이 새로 읽혀도 끼어들지 않게
     const go = await navChange((p) => (mine(p, id) ? [Object.assign(p, {stage: 'list-run', listTab: t.id}), true] : [p, false]));
     if (go) await startList(t.id, id);
     return;
   }
-  if (plan.stage === 'ledger' && Date.now() - (plan.ledgerAt || 0) < LEDGER_MS
-      && (t.id === plan.listTab || t.openerTabId === plan.listTab || t.id === plan.ledgerTab)) {
+  if (plan.direct && t.id === plan.ledgerTab && !/^https:\/\/smarta\.wehago\.com\//.test(href)) {
+    // 바로 연 회계 주소가 로그인 · 목록 화면으로 갔다(로그인이 풀림 등) — 그 탭에서 목록 길로(로그인을 기다렸다 이어서 연다, 반박 검토)
+    const go = await navChange((p) => (mine(p, id) ? [Object.assign(p, {stage: 'list-run', listTab: t.id, ledgerTab: undefined, direct: false, fromDirect: true}), true] : [p, false]));
+    if (go) await startList(t.id, id);
+    return;
+  }
+  if (plan.direct && plan.stage === 'ledger-run' && t.id === plan.ledgerTab && !plan.parts) {
+    await startLedger(t.id, id);                               // 바로 연 회계 탭이 새로 읽혔다(로그인 뒤 돌아옴 등) — 아무것도 안 넘겼으면 그 탭에서 다시
+    return;
+  }
+  // 목록 탭이 연 탭으로 보는 것은 목록 탭이 있을 때만 — 바로 열기엔 목록 탭이 없어 '여는 탭 없음 = 없음'이 맞아 아무 탭이나 잡을 뻔했다(반박 검토)
+  const fromList = plan.listTab !== undefined && (t.id === plan.listTab || t.openerTabId === plan.listTab);
+  if (plan.stage === 'ledger' && ((Date.now() - (plan.ledgerAt || 0) < LEDGER_MS && fromList) || (plan.ledgerTab !== undefined && t.id === plan.ledgerTab))) {
     // '회계'를 누른 뒤 그 목록 탭이 연 탭(또는 목록 탭이 바뀜 · 도우미가 대신 연 탭)만
     const go = await navChange((p) => (mine(p, id) && p.stage === 'ledger' ? [Object.assign(p, {stage: 'ledger-run', ledgerTab: t.id}), true] : [p, false]));
     if (go) await startLedger(t.id, id);
@@ -217,7 +260,8 @@ async function startLedger(tab, plan) {
 let partQ = Promise.resolve();                                // 표 하나씩 보낸 것 — 순서대로, 끝 알림보다 먼저 가게
 function navPart(plan, sheets, company) {
   partQ = partQ.then(async () => {
-    const p = (await chrome.storage.session.get('navPlan')).navPlan;
+    const p = await touch(plan);
+    if (mine(p, plan)) await navChange((x) => [mine(x, plan) ? Object.assign({}, x, {parts: (x.parts || 0) + 1}) : x, null]);
     if (mine(p, plan)) await toKafa({op: 'nav', goal: 'basics', partial: true, part: true, ok: true, client: p.cfg.client, sheets, company});
   }).catch(() => {});
 }
@@ -226,6 +270,7 @@ async function navLedgerDone(plan, out, tab) {
   const p = (await chrome.storage.session.get('navPlan')).navPlan;
   if (!mine(p, plan)) return;
   if (out.partial && out.next_url) return navAgain(p, out, tab);
+  if (p.direct && !out.ok && !p.parts) return viaList(p, p.cfg);   // 바로 연 화면에서 아무것도 못 넘겼으면 목록 길로 한 번 더
   // 기초정보를 다 읽어 넘겼으면 도우미가 연 회계 탭을 닫는다(2026-12-20 사용자: 여러 곳 수집하면 탭이 너무 많아진다).
   // 목록 탭과 같은 탭이면(같은 탭에서 열렸으면) 두고, 실패한 곳은 무엇이 잘못됐는지 보이게 둔다
   const close = out.ok && !out.accounts_error && p.cfg.goal === 'basics' && p.ledgerTab && p.ledgerTab !== p.listTab ? p.ledgerTab : null;   // 계정과목을 못 읽었으면 두어 볼 수 있게

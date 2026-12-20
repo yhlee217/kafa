@@ -60,10 +60,26 @@
   }
   // 목록에서 그 수임처 줄의 '회계' 단추 — 이름 링크(a#tooltip_<수임처코드>)에서 위로 올라가며 처음 만나는 단추(다른 줄을 누르지 않게).
   // 이름 링크를 누르면 수임처 정보로 가 버린다(2026-08-30). 수임처코드가 있으면 그것으로, 없으면 이름이 **하나만** 맞을 때.
+  // 이름 앞의 코드 표시('[(109)] 갈비왕' · '(109) 갈비왕')는 떼고 맞춘다(kafa clients.strip_code_prefix 와 같은 규칙 — 2026-12-20 '갈비왕' 같은 곳이 안 열림)
+  const PREFIX = /^\s*(?:\[[^\]]*\]|【[^】]*】|\(\s*[0-9A-Za-z\-]+\s*\))\s*/;
+  const stripCode = (t) => { let s = String(t || '').replace(/\s+/g, ' ').trim(); for (;;) { const n = s.replace(PREFIX, ''); if (n === s || !n.trim()) return s; s = n; } };
+  // 찾는 순서: 수임처코드 → 이름 그대로(kafa 이름 · 위하고 목록 이름) → 앞 번호를 뗀 이름(kafa 가 안전하다고 보낸 것만 — 위하고엔 앞 번호만 다른
+  // 서로 다른 사업자가 있을 수 있다). 뗀 이름으로 하나만 맞으면 목록이 다 그려지도록 잠깐 뒤 다시 보고 같은 줄일 때만(반박 검토 2026-12-20)
+  let looseSeen = null;
   function rowButton(cfg) {
     let a = cfg.cno ? document.getElementById('tooltip_' + cfg.cno) : null;
     if (!a) {
-      const hits = [...document.querySelectorAll('a[id^="tooltip_"]')].filter((x) => norm(x.textContent) === norm(cfg.client));
+      const all = [...document.querySelectorAll('a[id^="tooltip_"]')];
+      const exact = new Set([cfg.client].concat(cfg.names || []).map(norm));
+      let hits = all.filter((x) => exact.has(norm(x.textContent)));
+      if (!hits.length && (cfg.loose || []).length) {
+        const want = new Set(cfg.loose.map((x) => norm(stripCode(x))));
+        hits = all.filter((x) => want.has(norm(stripCode(x.textContent))));
+        if (hits.length === 1) {
+          if (!looseSeen || looseSeen.el !== hits[0]) { looseSeen = {el: hits[0], at: Date.now()}; return null; }
+          if (Date.now() - looseSeen.at < 1200) return null;
+        }
+      }
       if (hits.length > 1) return {err: 'same'};
       a = hits[0] || null;
     }
@@ -106,6 +122,66 @@
   }
   const say = (m) => chrome.runtime.sendMessage(m).catch(() => {});
 
+  // 목록에서 그 줄 찾기 — 이름을 넣고 기다림 → 안 나오면 Enter(검색 칸에서 Enter 는 찾기일 뿐) → 그래도 없으면 목록을 아래로 내리며.
+  // 2026-12-20 실화면: 목록 위쪽(가나다 앞쪽) 수임처만 열리고 그 아래는 줄줄이 못 찾음 — 검색이 안 걸러지고 목록이 보이는 줄만 그리는 것으로 보임
+  async function findRow(cfg, input, ms) {
+    const end = Date.now() + ms;
+    // 검색이 걸렀는지 — 보이는 줄 대부분이 찾는 이름과 다르면 안 걸러진 것(그때 이름으로 찾았으면 끝까지 보고 하나뿐인지 확인)
+    const filtered = () => { const all = [...document.querySelectorAll('a[id^="tooltip_"]')]; const want = norm(stripCode(cfg.search || cfg.client));
+      return all.filter((x) => !norm(stripCode(x.textContent)).includes(want)).length <= 3; };
+    let got = await waitFor(() => rowButton(cfg), Math.min(4000, ms));
+    if (got && (cfg.cno || got.err || filtered())) return got;
+    if (got) return scan();
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+      try { input.dispatchEvent(new KeyboardEvent(type, {key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true})); } catch (e) {}
+    }
+    got = await waitFor(() => rowButton(cfg), Math.min(4000, Math.max(500, end - Date.now())));
+    if (got && (cfg.cno || got.err || filtered())) return got;
+    return scan();
+  async function scan() {
+    const end = Date.now() + Math.max(ms, 120000);              // 긴 목록도 끝까지 볼 수 있게(한 화면 0.25초)
+    let got = null;
+    const first0 = document.querySelector('a[id^="tooltip_"]');
+    let box = first0 ? first0.parentElement : null;
+    while (box && box !== document.body && !(box.scrollHeight > box.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    const scroller = box && box !== document.body ? box : (document.scrollingElement || document.documentElement);
+    // 보이는 줄만 그리는 목록 — 한 화면씩 끝까지 내리며 맞는 줄을 모은다. 수임처코드가 있으면 그 줄을 만나면 바로, 이름으로 찾을 때는
+    // 끝까지 보고 하나뿐일 때만(아래쪽에 같은 이름의 다른 사업자가 있을 수 있다 — 반박 검토 2026-12-20)
+    const cnoHit = () => (cfg.cno ? rowButton(cfg) : null);
+    const exactSet = new Set([cfg.client].concat(cfg.names || []).map(norm));
+    const looseSet = new Set((cfg.loose || []).map((x) => norm(stripCode(x))));
+    const exactAt = new Map(), looseAt = new Map();            // 줄 id → 그 줄이 보이던 스크롤 위치
+    const collect = () => {
+      for (const x of document.querySelectorAll('a[id^="tooltip_"]')) {
+        if (exactSet.has(norm(x.textContent))) { if (!exactAt.has(x.id)) exactAt.set(x.id, scroller.scrollTop); }
+        else if (looseSet.size && looseSet.has(norm(stripCode(x.textContent))) && !looseAt.has(x.id)) looseAt.set(x.id, scroller.scrollTop);
+      }
+    };
+    scroller.scrollTop = 0;
+    await sleep(250);
+    collect();
+    let bottom = false;
+    for (let i = 0; i < 2000 && Date.now() < end; i++) {
+      got = cnoHit();
+      if (got) return got;
+      const before = scroller.scrollTop;
+      scroller.scrollTop = before + Math.max(200, scroller.clientHeight * 0.8);
+      await sleep(250);
+      collect();
+      if (scroller.scrollTop === before) { bottom = true; break; }   // 끝까지 내렸다
+    }
+    got = cnoHit();
+    if (got || cfg.cno) return got;
+    if (!bottom) return {err: 'unseen'};                        // 끝까지 못 봤다 — 아래쪽에 같은 이름이 있을 수 있어 이름으로는 열지 않는다(반박 검토)
+    const pickFrom = exactAt.size ? exactAt : looseAt;
+    if (pickFrom.size > 1) return {err: 'same'};
+    if (pickFrom.size !== 1) return null;
+    const [id, top] = [...pickFrom.entries()][0];
+    scroller.scrollTop = top;
+    await sleep(300);
+    return rowButton(Object.assign({}, cfg, {cno: id.replace(/^tooltip_/, '')}));
+  }
+  }
   // ① 수임처 목록에서 그 수임처를 열기 — 로그인 전이면 로그인할 때까지 기다린다(이 탭 안에서 화면이 바뀌어도)
   async function openFromList(cfg, plan) {
     const w = cfg.wait || {};
@@ -116,10 +192,11 @@
       input = await waitFor(() => first(cfg.search_input), w.login_wait_ms || 600000);
       if (!input) return {ok: false, error: '로그인을 기다리다 멈췄습니다 — 로그인한 뒤 kafa 에서 다시 눌러 주세요'};
     }
-    type(input, cfg.client);
-    const got = await waitFor(() => rowButton(cfg), w.row_wait_ms || 20000);
+    type(input, cfg.search || cfg.client);
+    const got = await findRow(cfg, input, w.row_wait_ms || 20000);
     if (!got) return {ok: false, error: '수임처 목록에서 ' + cfg.client + ' 줄의 \'' + cfg.open_button + '\' 단추를 찾지 못했습니다 — 위하고 수임처 이름이 kafa 와 같은지 보세요'};
     if (got.err === 'same') return {ok: false, error: '위하고 목록에 ' + cfg.client + ' 와 같은 이름이 둘 이상입니다 — 관리 › 수임처에서 위하고 수임처코드를 가져와 주세요'};
+    if (got.err === 'unseen') return {ok: false, error: '위하고 목록을 끝까지 보지 못해 ' + cfg.client + ' 를 이름으로 열지 않았습니다(같은 이름이 더 있을 수 있음) — 관리 › 수임처에서 위하고 수임처관리 목록을 가져와 수임처코드를 남겨 주세요'};
     const ok = await chrome.runtime.sendMessage({op: 'nav-clicking', plan}).catch(() => null);   // 이제 회계 탭이 열린다 — 서비스 워커가 그 탭을 기다린다
     if (!ok || !ok.ok) return {ok: false, error: (ok && ok.error) || '여는 중이 취소되었습니다'};
     // 새 탭으로 여는 단추면 Edge 팝업 차단이 막을 수 있다(도우미의 누름은 사람의 누름이 아니다) — 막히면 그 주소를 도우미가 새 탭으로 연다
@@ -152,9 +229,10 @@
     if (!ready) return {ok: false, error: '신용카드 화면을 열지 못했습니다 — 위하고에서 회계 › 신용카드를 눌러 주세요'};
     const seen = seenName(cfg);
     // 정확히 같을 때만(앞뒤에 글자 아닌 것 — 숫자 · 괄호 — 만 더 있는 것은 같다고 본다). '고객A' 와 '고객A지점'은 다르다(반박 검토)
-    const a = company(cfg.client), b = company(seen);
-    const rest = a && b.includes(a) ? b.replace(a, '') : null;
-    if (!a || rest === null || /[가-힣A-Za-z]/.test(rest)) {
+    const b = company(seen);
+    const sameCo = (n) => { const a = company(stripCode(n)); const rest = a && b.includes(a) ? b.replace(a, '') : null; return !!a && rest !== null && !/[가-힣A-Za-z]/.test(rest); };
+    const sameExact = (n) => { const a = company(n); const rest = a && b.includes(a) ? b.replace(a, '') : null; return !!a && rest !== null && !/[가-힣A-Za-z]/.test(rest); };
+    if (![cfg.client].concat(cfg.names || []).some(sameExact) && !(cfg.loose || []).some(sameCo)) {   // 이름 그대로, 또는 안전한 뗀 이름과 같으면
       toast('kafa: 신용카드 화면을 열었지만 화면의 회사가 ' + cfg.client + ' 로 보이지 않습니다 — 위쪽 회사 이름을 확인하세요', true);
       return {ok: true, warn: '신용카드 화면을 열었지만 화면의 회사가 ' + cfg.client + ' 로 보이지 않습니다 — 위하고 위쪽 회사 이름을 확인하세요'};
     }
@@ -220,12 +298,20 @@
   }
   async function grab(b, what, req, note) {
     note(what + ' 표 읽는 중…');
-    let r = await engine(Object.assign({activate: true, containers: b.containers, offset: b.row_offset}, req));
-    if (r.ok) return r;
+    req = Object.assign({settle_ms: b.settle_ms || 8000}, req);
+    let r = null;
+    const tries = Math.max(1, b.read_retries || 3);
+    for (let i = 0; i < tries; i++) {                          // 못 읽으면 잠깐 쉬고 다시(위하고가 늦게 그릴 때) — 그래도 안 되면 사람에게
+      if (i) { note(what + ' 표를 다시 읽는 중(' + (i + 1) + '/' + tries + ')…'); await sleep(b.retry_wait_ms || 1500); }
+      r = await engine(Object.assign({activate: true, containers: b.containers, offset: b.row_offset}, req), 90000);
+      if (r.ok && !(r.rows || []).length && i < Math.min(1, tries - 1)) continue;   // 빈 표는 덜 불러온 것일 수 있어 한 번 더 — 그래도 비면 빈 탭(반박 검토 · 로딩 최적화)
+      if (r.ok) return r;
+      if (r.reason === 'stale') break;                           // 앞 탭 표가 그대로 — 도우미 누름이 안 먹는 것. 다시 해도 같으니 바로 사람에게(로딩 최적화)
+    }
     toast('kafa: ' + what + ' 표의 줄을 한 번 눌러 주세요 — 누르면 읽어 kafa 로 넘깁니다(' + Math.round((b.arm_ms || 120000) / 60000) + '분 안)');
     note('위하고 화면에서 ' + what + ' 표의 줄을 한 번 눌러 주세요(' + Math.round((b.arm_ms || 120000) / 60000) + '분 안)', true);
     if (!(await waitClick(b.arm_ms || 120000, b.containers))) return {ok: false, error: what + ' 표를 읽지 못했습니다(표의 줄을 누르지 않아 멈춤)'};
-    r = await engine(Object.assign({}, req, {activate: false, fresh: false}));
+    r = await engine(Object.assign({}, req, {activate: false, fresh: false}), 90000);
     return r.ok ? r : {ok: false, error: what + ' 표를 읽지 못했습니다 — 앞 탭과 같은 표이거나 다른 표를 누른 것 같습니다. kafa 에서 다시 눌러 주세요'};
   }
   async function toBasics(cfg, plan) {
@@ -233,13 +319,23 @@
     const note = (text, urgent) => say({op: 'nav-note', plan, text: cfg.client + ' — ' + text, urgent: !!urgent});   // kafa 진행 창에
     const w = b.screen_wait_ms || 20000;
     for (let i = 0; i < 4 && closePopups(cfg); i++) await sleep(600);
-    const seen = seenName(cfg);                                 // 회계 화면 위쪽 회사 이름 — kafa 가 수임처와 맞춰 본다
-    const c1 = await engine({op: 'company', header_company: b.header_company, title_company: b.title_company}, 5000);
-    const company0 = Object.assign({seen}, (c1 && c1.company) || {});
+    // 회계 화면 위쪽 회사(이름 · 등록번호 · 탭 제목) — kafa 가 수임처와 맞춰 본다. 화면이 다 뜨기 전이면 탭 제목이 'WEHAGO' 뿐이라
+    // (2026-12-20 실화면: '화면: WEHAGO' 로 못 넣음) 알아볼 수 있을 때까지 기다리고, 표를 넘길 때마다 등록번호가 없으면 다시 읽는다
+    const companyNow = async () => {
+      const c = await engine({op: 'company', header_company: b.header_company, title_company: b.title_company}, 5000);
+      return Object.assign({seen: seenName(cfg)}, (c && c.company) || {});
+    };
+    const known = (c) => !!(c.bizno || c.name || c.title || (c.seen && !/^\s*wehago\s*$/i.test(c.seen)));
+    let company0 = await companyNow();
+    for (const end = Date.now() + Math.min(w, 15000); !known(company0) && Date.now() < end;) { await sleep(700); company0 = await companyNow(); }
     // 하나 읽으면 바로 kafa 에 넣는다(2026-12-20 사용자: "하나 하면 하나 체크") — 표마다 따로 보내고, 끝에는 남은 것만
     const sheets = [];
     let sent = 0;
-    const put = (sheet) => { sent++; return say({op: 'nav-part', plan, sheets: [sheet], company: company0}); };
+    const put = async (sheet) => {
+      sent++;
+      if (!company0.bizno) { const c = await companyNow(); if (known(c)) company0 = c; }
+      return say({op: 'nav-part', plan, sheets: [sheet], company: company0});
+    };
     const tabs = b.tabs || [];
     if (tabs.length) {                                          // 거래처등록 탭을 하나라도 골랐을 때만
       note('거래처등록 화면으로');
@@ -255,7 +351,7 @@
       const r = await grab(b, '거래처등록 › ' + tab, {want: 'all', need: b.need_heads, fresh: true, avoid: last}, note);
       if (!r.ok) return {ok: false, error: r.error};
       last = r.sig || '';
-      put({name: tab, heads: r.heads, rows: r.rows});
+      await put({name: tab, heads: r.heads, rows: r.rows});
     }
     let acct = null;
     // 계정과목 화면(2026-12-20 실화면: 메뉴 글자로 못 찾음 · 사용자가 준 주소의 화면번호 SABC0108).
@@ -272,7 +368,7 @@
     const readAcc = async () => {
       await sleep(1000);
       const r = await grab(b, '계정과목', {want: 'pick', heads: b.account_heads, fresh: true}, note);
-      if (r.ok) { put({name: '계정과목', heads: r.heads, rows: r.rows}); acct = true; }
+      if (r.ok) { await put({name: '계정과목', heads: r.heads, rows: r.rows}); acct = true; }
       else acct = r.error;
     };
     if (b.accounts_code || b.accounts_screen) note('계정과목 화면으로');
@@ -297,17 +393,14 @@
         const near = nearTexts(b.accounts_screen);
         why.push('메뉴 \'' + b.accounts_screen + '\' 를 찾지 못함' + (near.length ? '(화면에 보이는 비슷한 글자: ' + near.join(' / ') + ')' : ''));
         if (accUrl && !b.no_reload) {                             // ③ 읽은 것은 먼저 넘기고 이 탭을 계정과목 주소로 다시 연다
-          const c0 = await engine({op: 'company', header_company: b.header_company, title_company: b.title_company}, 5000);
           note('계정과목 화면을 주소로 다시 여는 중…');
-          return {ok: true, goal: 'basics', partial: true, next_url: accUrl, sheets, company: Object.assign({seen}, (c0 && c0.company) || {})};
+          return {ok: true, goal: 'basics', partial: true, next_url: accUrl, sheets, company: company0};
         }
         acct = '계정과목 화면을 찾지 못했습니다 — ' + why.join(' · ');
       }
     }
-    const c = await engine({op: 'company', header_company: b.header_company, title_company: b.title_company}, 5000);
-    const company = Object.assign({seen}, (c && c.company) || {});
     toast('kafa: ' + cfg.client + ' 기초정보 ' + sent + '가지를 읽어 kafa 로 넘겼습니다(위하고 자료는 바꾸지 않음)');
-    return {ok: true, goal: 'basics', sheets, company, accounts_error: acct === true ? '' : (acct || '')};
+    return {ok: true, goal: 'basics', sheets, company: company0, accounts_error: acct === true ? '' : (acct || '')};
   }
 
   chrome.runtime.onMessage.addListener((m, sender, reply) => {
@@ -339,11 +432,13 @@
     }
     if (m.op === 'nav-ledger') {
       reply({ok: true});
+      // 이 회계 탭 주소(수임처코드 · 회사 · 기수가 다 들어 있다) — kafa 가 이 PC 에 기억해 다음엔 목록 검색 없이 바로 연다(2026-12-20 사용자)
+      const ledgerUrl = /^https:\/\/smarta\.wehago\.com\//.test(location.href) ? location.href : '';
       const job = m.cfg && m.cfg.goal === 'basics' ? toBasics(m.cfg, m.plan) : toLedger(m.cfg);   // 목적지 — 신용카드 화면 / 기초정보 읽기
       job.catch(() => ({ok: false, error: '위하고 화면에서 멈췄습니다 — 새로 고친 뒤 kafa 에서 다시'}))
-        .then((out) => say({op: 'nav-ledger-done', plan: m.plan, out: Object.assign({}, out, {goal: (m.cfg && m.cfg.goal) || ''})}));
+        .then((out) => say({op: 'nav-ledger-done', plan: m.plan, out: Object.assign({}, out, {goal: (m.cfg && m.cfg.goal) || '', ledger_url: ledgerUrl})}));
       return;
     }
   });
-  chrome.runtime.sendMessage({op: 'hello-nav'}).catch(() => {});
+  chrome.runtime.sendMessage({op: 'hello-nav', href: location.href}).catch(() => {});
 })();
