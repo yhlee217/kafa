@@ -277,3 +277,31 @@ def test_grid_export_finds_a_realgrid2_box_inside_another_frame():
         b.close()
         pw.stop()
     assert got["rows"] == [{"mn_cha": 7}]
+
+
+def test_grid_export_walks_react_fibers_above_the_grid_box():
+    """위하고 OBT 그리드(React)처럼 표 객체가 부품 안에만 있을 때 — 표 상자의 React 연결을 따라 올라가 찾는다."""
+    from tests.test_console_bridge import _browser
+    js = (Path(__file__).resolve().parents[1] / "kafa" / "fetch" / "wehago_grid_export.js").read_text(encoding="utf-8")
+    pw, b = _browser()
+    try:
+        pg = b.new_page()
+        pg.set_content("""<body><div><div class='rg-root rg-grid' id='r'></div></div><script>
+  const mk = (rows) => ({getDataSource: () => ({getRowCount: () => rows.length, getValue: (r, f) => rows[r][f], getFields: () => []}),
+                         getColumns: () => [{fieldName: 'mn_cha', header: {text: '차변'}}]});
+  const gridIface = {_gridView: mk([{mn_cha: 5}, {mn_cha: 6}])};
+  const topF = {type: {name: 'OBTDataGrid'}, memoizedProps: {interface: gridIface}, stateNode: {}, return: null};
+  const mid = {type: 'div', memoizedProps: {className: 'x'}, stateNode: document.body, return: topF};
+  document.getElementById('r')['__reactFiber$abc'] = {type: 'div', memoizedProps: {}, stateNode: document.getElementById('r'), return: mid};
+  window.Grids = {getActiveGrid: () => null};
+  window.got = null;
+  URL.createObjectURL = (blob) => { blob.text().then((t) => { window.got = t; }); return 'blob:x'; };
+  HTMLAnchorElement.prototype.click = function () {};
+</script></body>""")
+        pg.evaluate(js)
+        pg.wait_for_function("window.got !== null")
+        got = json.loads(pg.evaluate("window.got"))
+    finally:
+        b.close()
+        pw.stop()
+    assert got["rows"] == [{"mn_cha": 5}, {"mn_cha": 6}]

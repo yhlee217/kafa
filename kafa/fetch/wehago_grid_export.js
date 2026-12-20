@@ -14,10 +14,10 @@
     walk(window);
     return wins;
   }
-  const stats = { roots: 0, hits: 0 };
+  const stats = { roots: 0, hits: 0, fiber: 0, walked: 0, comps: new Set() };
   function findGrid() {
     const wins = windows();
-    const cands = []; const seenG = new Set(); const seenO = new Set(); stats.roots = 0; stats.hits = 0;
+    const cands = []; const seenG = new Set(); const seenO = new Set(); stats.roots = 0; stats.hits = 0; stats.fiber = 0; stats.walked = 0; stats.comps = new Set();
     const take = (o, w, active) => { if (isGrid(o) && !seenG.has(o)) { seenG.add(o); cands.push({ g: o, w, active: !!active }); } };
     for (const w of wins) for (const k of ['Grids', 'RealGridJS', 'RealGrid']) {
       try { take(w[k] && w[k].getActiveGrid && w[k].getActiveGrid(), w, true); } catch (e) {}
@@ -71,6 +71,21 @@
           }
         }
       }
+      // ⓔ React 부품(위하고 OBT 그리드)이 감싼 표: 표 상자의 React 연결(__reactFiber…)을 따라 올라가며
+      //    부품의 props · 상태 · 인스턴스 안에서 표 객체를 찾는다(값은 보지 않는다).
+      for (const r of roots) {
+        let fk = null; try { fk = Object.keys(r).find((k) => /^__react(Fiber|InternalInstance)\$/.test(k)); } catch (e) {}
+        if (!fk) continue;
+        stats.fiber++;
+        let f = r[fk];
+        for (let i = 0; i < 40 && f; i++, f = f.return) {
+          stats.walked++;
+          try { if (f.stateNode && !(f.stateNode instanceof w.Node)) dig(f.stateNode, w, 3); } catch (e) {}
+          try { dig(f.memoizedProps, w, 3); } catch (e) {}
+          try { let h = f.memoizedState; for (let j = 0; j < 30 && h; j++, h = h.next) dig(h.memoizedState, w, 2); } catch (e) {}
+          if (i < 12) { try { const n = (f.type && (f.type.displayName || f.type.name)) || ''; if (n) stats.comps.add(n); } catch (e) {} }
+        }
+      }
       for (const el of els) {
         let ks = []; try { ks = Object.getOwnPropertyNames(el); } catch (e) {}
         for (const k of ks) { let v; try { v = el[k]; } catch (e) { continue; } dig(v, w, 1); }
@@ -100,7 +115,8 @@
       }
     });
     console.warn('[kafa] 표를 찾지 못했습니다 — 표의 줄을 한 번 누른 뒤 다시 붙여 넣어 주세요. 그래도 안 되면 아래 줄을 알려 주세요.');
-    say('화면에 있는 표 부품 이름:', names.size ? [...names].join(', ') : '(없음)', `· 틀 ${windows().length}개 · 표 상자(.rg-root) ${stats.roots}개 · getGridInstance 응답 ${stats.hits}번`);
+    say('화면에 있는 표 부품 이름:', names.size ? [...names].join(', ') : '(없음)', `· 틀 ${windows().length}개 · 표 상자(.rg-root) ${stats.roots}개 · getGridInstance 응답 ${stats.hits}번 · React 연결 ${stats.fiber}개(${stats.walked}단계)`);
+    if (stats.comps.size) say('표 상자 위 부품 이름:', [...stats.comps].slice(0, 30).join(', '));
     inside.forEach((t) => say('부품 안(이름:종류만):', t));
     return;
   }
