@@ -3705,7 +3705,7 @@ async function readGrid(client, period, purpose, where) {
 }
 // 위하고에서 그 수임처 열기 — kafa 도우미가 평소 Edge 의 위하고 탭에서 목록 › 그 수임처 '회계' › 신용카드 화면까지(2026-12-20 사용자)
 const EXT_OPEN = "0.2.0";                                       // 이 판부터 '위하고에서 열기'를 안다
-const EXT_CLIENTS = "0.3.1";                                    // 이 판부터 수임처관리 목록 · 기초정보 읽기(계정과목 주소 이동 · 진행 알림)를 안다
+const EXT_CLIENTS = "0.3.2";                                    // 이 판부터 수임처관리 목록 · 기초정보 읽기(계정과목 주소 이동 · 진행 알림)를 안다
 function verAtLeast(v, need) { const a = String(v).split(".").map(Number), b = need.split(".").map(Number);
   for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); } return true; }
 async function openWehagoClient(client, btn, goal, kinds) {
@@ -3750,6 +3750,7 @@ function basicsHelperGuide() {
 const BASICS_PICK = [["일반", "거래처(일반)"], ["금융", "통장(금융)"], ["카드", "카드"], ["계정과목", "계정과목"]];
 async function basicsOne(client, kinds) {
   // 한 수임처 — 도우미로 열고 읽어 kafa 에 넣기까지 → 결과(넣었으면 등록 보고 포함)
+  if (S.basicsPart) delete S.basicsPart[client];             // 앞서 끝나지 않은 열기의 남은 것이 섞이지 않게
   const wait = waitNav(client, 15 * 60 * 1000);
   const start = await openWehagoClient(client, null, "basics", kinds);
   if (!start || !start.ok) { const f = NAV_WAIT.get(client); if (f) f(start || { ok: false }); return start || { ok: false, error: "위하고에서 열지 못했습니다" }; }   // 기다림도 끝낸다
@@ -3768,10 +3769,39 @@ function basicsLine(r) {
   }
   return parts.join(" · ") || "넣은 것 없음";
 }
+function basicsCell(c) {
+  // 수임처 관리 목록의 '기초정보' 칸 — 거래처 · 통장 · 계정 건수(방금 수집한 곳은 표시)
+  const b = c.basics || {};
+  const parts = [b["일반"] ? `거래처 ${b["일반"]}` : "", b["금융"] ? `통장 ${b["금융"]}` : "", b["계정"] ? `계정 ${b["계정"]}` : ""].filter(Boolean);
+  return el("td", { style: "white-space:nowrap;font-size:.92em" }, parts.length ? parts.join(" · ") : el("span", { class: "note", text: "—" }),
+    (S.basicsJust || new Set()).has(c.name) ? el("span", { class: "badge b-ok", style: "margin-left:6px", text: "방금 넣음" }) : null);
+}
+function basicsCells(r, kinds) {
+  // 결과 표의 한 줄 — 거래처 · 통장 · 카드 · 계정 · 결과(고르지 않은 것은 '—')
+  const want = (k) => !kinds || kinds.includes(k);
+  const out = { 일반: want("일반") ? "" : "—", 금융: want("금융") ? "" : "—", 카드: want("카드") ? "" : "—", 계정: want("계정과목") ? "" : "—", 결과: "" };
+  if (!r.ok) { out.결과 = "✕ " + (r.error || "못 함"); return out; }
+  for (const x of (r.report || [])) {
+    if (x.error) continue;
+    if (x.kind === "일반") out.일반 = `${x.read}건(새 ${x.added})`;
+    else if (x.kind === "금융") out.금융 = `${x.read}개(새 ${x.added})`;
+    else if (x.kind === "카드") out.카드 = `${x.read}장(새 ${x.added.length})` + (x.unusable ? ` · 가려짐 ${x.unusable}` : "");
+    else if (x.kind === "계정과목") out.계정 = `${x.read}개`;
+  }
+  const errs = (r.report || []).filter((x) => x.error).map((x) => x.error);
+  const notes = [r.vendor_error ? "거래처등록 못 넣음: " + r.vendor_error : "", r.accounts_error ? "계정과목 못 읽음: " + r.accounts_error : "",
+    errs.length ? "일부 못 읽음: " + errs.join(" · ") : ""].filter(Boolean);
+  out.결과 = notes.length ? notes.join(" / ") : "✓ 넣음";
+  return out;
+}
 function basicsRefresh(client) {
   // 넣은 뒤 — 보고 있는 화면을 바로 새로 그린다(수임처 상세 · 수임처 관리 · 홈 건수)
+  if (client) (S.basicsJust = S.basicsJust || new Set()).add(client);
   refreshOverview();
-  if (document.querySelector(".veil.cl-veil") && S.cSel === client) viewClient().catch(() => {});
+  if (document.querySelector(".veil.cl-veil") && S.cSel === client) {
+    if (!S.clTab || S.clTab.client !== client || S.clTab.tab === "home") S.clTab = { client, tab: "general" };   // 넣은 것이 보이는 거래처 칸으로
+    viewClient().catch(() => {});
+  }
   else if (S.route === "clients" && !document.querySelector(".veil.cl-veil")) viewClients().catch(() => {});
 }
 function basicsDialog(names, all) {
@@ -3802,7 +3832,18 @@ async function runBasics(names, kinds) {
   S.basicsStop = false;
   const head = el("p", { style: "margin:0;font-weight:600" });
   const step = el("p", { class: "note", role: "status", style: "margin:0;min-height:1.6em" });
-  const list = el("div", { style: "display:flex;flex-direction:column;gap:4px;max-height:40vh;overflow:auto" });
+  // 결과는 표로(2026-12-20 사용자: 텍스트로 쭉 뽑지 말고 그리드로) — 수임처마다 한 줄
+  const tbody = el("tbody", {});
+  const table = el("table", { class: "wgrid basics-grid" }, el("thead", {}, el("tr", {},
+    ...["수임처", "거래처", "통장", "카드", "계정", "결과"].map((h) => el("th", { scope: "col", text: h })))), tbody);
+  const list = el("div", { class: "scroll", style: "max-height:44vh;overflow:auto" }, table);
+  const rows = names.map((n) => {
+    const tr = el("tr", { "data-client": n }, el("td", { class: "vend", text: n }), ...[0, 1, 2, 3].map(() => el("td", { class: "num", text: "" })),
+      el("td", { class: "note", text: "기다림" }));
+    tbody.append(tr);
+    return tr;
+  });
+  S.basicsLast = [];
   let current = "";
   const stopBtn = el("button", { class: "btn btn-sec", type: "button", text: "멈추기", onclick: () => {
     S.basicsStop = true; stopBtn.disabled = true; stopBtn.textContent = "멈추는 중…";
@@ -3820,10 +3861,15 @@ async function runBasics(names, kinds) {
       head.textContent = `${i + 1} / ${names.length}곳 — ${names[i]}`;
       current = names[i];
       S.basicsUI.step("위하고에서 여는 중…");
+      rows[i].lastChild.textContent = "읽는 중…";
+      rows[i].scrollIntoView({ block: "nearest" });
       const r = await basicsOne(names[i], kinds);
-      const line = r.ok ? `✓ ${names[i]}: ${basicsLine(r)}${r.accounts_error ? ` · 계정과목은 못 읽음(${r.accounts_error})` : ""}` : `✕ ${names[i]}: ${r.error || "못 함"}`;
-      list.append(el("p", { style: "margin:0;" + (r.ok ? "" : "color:var(--bad)"), text: line }));
-      list.scrollTop = list.scrollHeight;
+      const c = basicsCells(r, kinds);
+      [...rows[i].children].slice(1).forEach((td, j) => { td.textContent = [c.일반, c.금융, c.카드, c.계정, c.결과][j]; });
+      const clean = r.ok && c.결과 === "✓ 넣음";
+      rows[i].lastChild.className = clean ? "" : "bad-t";
+      rows[i].lastChild.style.color = clean ? "var(--ok)" : "var(--bad)";
+      S.basicsLast.push(Object.assign({ client: names[i] }, c));
       if (r.ok) { good++; basicsRefresh(names[i]); } else bad++;
     }
   } finally {
@@ -3834,6 +3880,16 @@ async function runBasics(names, kinds) {
     step.className = "note";
     stopBtn.style.display = "none"; closeBtn.style.display = ""; delete v.dataset.sticky;
     closeBtn.focus();
+    for (const tr of rows) if (tr.lastChild.textContent === "기다림") tr.lastChild.textContent = "안 함(멈춤)";
+    if (good && !bad && !S.basicsStop) {                      // 다 넣었으면 진행 창을 닫고 바로 보이게 — 결과 표는 알림의 '결과 표 보기'로
+      v.remove();
+      banner("info", `위하고 기초정보 수집 — ${good}곳 넣음`, S.basicsLast.some((x) => x.결과 !== "✓ 넣음") ? ["확인할 것이 있습니다 — 결과 표를 보세요."] : []);
+      const bw = document.querySelector("#banner-wrap .banner");
+      if (bw) bw.append(el("div", { class: "acts", style: "margin-top:8px" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "결과 표 보기",
+        onclick: () => { const t = veil(el("h2", { text: "위하고 기초정보 수집 결과" }), el("div", { class: "scroll", style: "max-height:60vh;overflow:auto" }, table),
+          el("div", { class: "row" }, el("button", { class: "btn btn-pri", type: "button", text: "닫기", onclick: () => t.remove() }))); } })));
+      basicsRefresh(names.length === 1 ? names[0] : "");
+    }
   }
 }
 function readBasics(client) { return basicsDialog([client]); }
@@ -3859,8 +3915,26 @@ async function navNews(out) {
     if (out.goal === "basics" && S.basicsUI) { S.basicsUI.step(String(out.text || ""), !!out.urgent); return; }   // 수집 진행 창에
     banner(out.urgent ? "warn" : "info", String(out.text || "")); return;
   }
+  if (out.goal === "basics" && out.partial) {               // 거래처등록은 먼저 넣고, 도우미가 계정과목 화면을 주소로 다시 연다
+    const had = (out.sheets || []).length > 0;
+    const job = had ? navBasics(out) : Promise.resolve({ ok: true, report: [] });
+    (S.basicsPart = S.basicsPart || {})[out.client] = job.then((r) => Object.assign(r, { had }));   // 끝 결과가 먼저 와도 이것을 기다린다
+    const r = await job;
+    if (S.basicsUI) S.basicsUI.step(`${out.client} — ${!had ? "" : r.ok ? "거래처등록을 넣었습니다. " : `거래처등록은 넣지 못했습니다(${r.error || ""}). `}계정과목 화면을 주소로 다시 여는 중…`);
+    if (had && r.ok) basicsRefresh(out.client);
+    return;
+  }
   if (out.goal === "basics") {                               // 기초정보 읽기의 끝(성공이면 넣고, 실패 · 멈춤이면 까닭) — 도우미가 목적을 붙여 보낸다
-    const r = out.ok ? await navBasics(out) : out;
+    let r = out.ok ? await navBasics(out) : out;
+    const pending = (S.basicsPart || {})[out.client];
+    if (pending) {                                           // 앞서 넣은 거래처등록과 합친다(계정과목만 따로 왔다)
+      delete S.basicsPart[out.client];
+      const part = await pending;
+      const accErr = r.ok ? (r.accounts_error || "") : String(r.error || "계정과목을 읽지 못했습니다");
+      r = { ok: part.ok || r.ok, report: (part.ok ? part.report || [] : []).concat(r.ok ? (r.report || []) : []),
+            accounts_error: accErr, vendor_error: part.had && !part.ok ? String(part.error || "못 넣음") : "",
+            error: !part.ok && !r.ok ? [part.had ? "거래처등록: " + (part.error || "") : "", "계정과목: " + accErr].filter(Boolean).join(" · ") : "" };
+    }
     const waiter = NAV_WAIT.get(out.client);
     if (waiter) waiter(r); else basicsDone(out.client || "", r);
     return;
@@ -4282,7 +4356,7 @@ async function viewClients() {
       shown = [...shown].sort((a, b) => ceoOf(a).localeCompare(ceoOf(b), "ko") || a.name.localeCompare(b.name, "ko"));
     }
     head.replaceChildren(el("th", { class: "c", style: "width:36px" }, allBox),
-      ...[grouped ? "대표" : null, "수임처", "사업자등록번호", "구분", "직원", "카드", "처리 전 파일", "수임", ""].filter((h) => h !== null).map((h) => el("th", { text: h })));
+      ...[grouped ? "대표" : null, "수임처", "사업자등록번호", "구분", "직원", "카드", "기초정보", "처리 전 파일", "수임", ""].filter((h) => h !== null).map((h) => el("th", { text: h })));
     shownNow = shown;
     allBox.checked = shown.length > 0 && shown.every((c) => picked.has(c.name));
     allBox.indeterminate = !allBox.checked && shown.some((c) => picked.has(c.name));
@@ -4298,12 +4372,13 @@ async function viewClients() {
       el("td", {}, el("span", { class: "badge b-mute", text: c.kind })), el("td", { text: c.employees }),
       el("td", { class: "num" }, c.cards ? `${c.cards}장` : el("button", { class: "link", type: "button", text: "등록", title: "사업용 카드 등록 — 대행사 조회에 씁니다",
         onclick: (e) => { e.stopPropagation(); cardsDialog({ name: c.name }, () => viewClients()); } })),
+      basicsCell(c),
       el("td", { class: "num", text: c.waiting ? `${c.waiting}개` : "—" }),
       el("td", {}, c.engaged ? el("span", { class: c.engaged === "해지" ? "badge b-mute" : "badge b-ok", text: c.engaged }) : el("span", { class: "note", text: c.registered ? "" : "조사표 없음" })),
       el("td", { style: "text-align:right;white-space:nowrap" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "상세 정보", onclick: (e) => { e.stopPropagation(); openClient(c.name); } }), " ",
         el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad)", text: "삭제", title: `${c.name} 삭제`,
           onclick: (e) => { e.stopPropagation(); removeClientsDialog([c.name]); } }))))
-      : [el("tr", {}, el("td", { colspan: grouped ? 10 : 9, class: "note", style: "padding:24px;text-align:center",
+      : [el("tr", {}, el("td", { colspan: grouped ? 11 : 10, class: "note", style: "padding:24px;text-align:center",
         text: clients.length ? "찾는 수임처가 없습니다." : "수임처가 없습니다. '새 수임처'나 '조사표 가져오기'로 넣으세요." }))]));
   }
   drawChips();

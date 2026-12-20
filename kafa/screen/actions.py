@@ -171,6 +171,12 @@ def clients_overview(ctx) -> list[dict]:
     from kafa.screen.cleanup import final_filing
     from kafa.screen.cleanup import groups as cleanup_groups
     infos = load_info()
+    from kafa import client_accounts
+    from kafa.client_basics import load_all as load_basics
+    try:
+        basics = load_basics()                        # 위하고 기초정보 건수(목록 '기초정보' 칸 — 수집한 것이 바로 보이게, 2026-12-20 사용자)
+    except Exception:  # noqa: BLE001 — 못 읽으면 칸만 빈다
+        basics = {}
     out = []
     active = registered | folders | set(infos)
     removed = _removed_clients(ctx)
@@ -185,6 +191,8 @@ def clients_overview(ctx) -> list[dict]:
                     "bizno": (infos.get(name) or {}).get("bizno", ""), "ceo": str((infos.get(name) or {}).get("ceo") or ""), "engaged": (infos.get(name) or {}).get("engaged", ""),
                     "waiting": len(_waiting(paths.inbox / name)), "cards": cards.get(name, 0),
                     "folder": name in folders,
+                    "basics": {"일반": len((basics.get(name) or {}).get("일반") or []), "금융": len((basics.get(name) or {}).get("금융") or []),
+                               "계정": len(((client_accounts.load(name) or {}).get("accounts")) or {})},
                     "final": final_filing(infos.get(name) or {}, prof.get("client_type") == "corporate", config_dir=ctx.config_dir)})
     together = cleanup_groups(out, infos, config_dir=ctx.config_dir)    # 같은 대표 · 같은 이름 줄기(1호점 · 2호점)
     for c in out:
