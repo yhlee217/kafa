@@ -42,3 +42,74 @@ def test_probe_prints_payroll_line_shapes_without_amounts_or_names():
     assert ("25400", "대변", "갑근세(예수)") in got and ("10300", "대변", "○ ○") in got and ("80200", "차변", "○ #○ ○") in got
     for secret in ("3000000", "3,000,000", "2815000", "가상일", "가상식당", "복리후생비"):
         assert secret not in out
+
+
+def test_month_probe_groups_payroll_related_vouchers_by_shape():
+    """그달 전표 모양 보기(kafa/fetch/wehago_journal_month.js) — 급여 · 지급 · 납부 전표를 모양으로 묶는다. 금액 · 이름 · 급여 밖 전표는 찍지 않는다."""
+    from tests.test_console_bridge import _browser
+    js = (Path(__file__).resolve().parents[1] / "kafa" / "fetch" / "wehago_journal_month.js").read_text(encoding="utf-8")
+    F = ["day", "no_acct", "ty_gubn", "cd_acctit", "nm_acctit", "nm_remark", "mn_bungae1", "mn_bungae2"]
+    rows = [["30", 3, "3", "50400", "급여", "가상일 급여", 3_000_000, 0], ["30", 3, "3", "50400", "급여", "가상이 급여", 2_500_000, 0],
+            ["30", 3, "4", "26200", "미지급비용", "급여가상일", 0, 2_700_000], ["30", 3, "4", "26200", "미지급비용", "급여가상이", 0, 2_260_000],
+            ["30", 3, "4", "25400", "예수금", "갑근세예수", 0, 540_000],
+            ["10", 1, "3", "25400", "예수금", "갑근세예수", 220_000, 0], ["10", 1, "4", "10300", "보통예금", "원천세 납부", 0, 220_000],
+            ["10", 2, "3", "25400", "예수금", "국민연금예수", 135_000, 0], ["10", 2, "3", "81700", "세금과공과", "국민연금 회사분", 135_000, 0],
+            ["10", 2, "4", "10300", "보통예금", "", 0, 270_000],
+            ["12", 4, "3", "81100", "복리후생비", "가상식당", 30_000, 0], ["12", 4, "4", "10300", "보통예금", "", 0, 30_000]]
+    data = [dict(zip(F, r)) for r in rows]
+    pw, b = _browser()
+    try:
+        pg = b.new_page()
+        logs = []
+        pg.on("console", lambda m: logs.append(m.text))
+        pg.set_content(f"""<body><script>
+  const rows = {json.dumps(data, ensure_ascii=False)};
+  const dp = {{getRowCount: () => rows.length, getValue: (r, f) => rows[r][f]}};
+  window.Grids = {{getActiveGrid: () => ({{getDataSource: () => dp}})}};
+  console.table = (t) => console.log('TABLE ' + JSON.stringify(t));
+</script></body>""")
+        pg.evaluate(js)
+    finally:
+        b.close()
+        pw.stop()
+    out = "\n".join(logs)
+    assert "표 전표 4개" in out and "든 전표 3개" in out and "전표 모양 3" in out
+    for secret in ("가상일", "가상이", "가상식당", "복리후생비", "3000000", "2700000", "220000"):
+        assert secret not in out
+    tables = [json.loads(x[6:]) for x in logs if x.startswith("TABLE ")]
+    flat = {(t["쪽"], t["계정이름"], t["적요_가림"], t["줄"]) for tb in tables for t in tb}
+    assert ("차변", "급여", "○ ○", "2줄(사람마다 등)") in flat and ("대변", "미지급비용", "○", "2줄(사람마다 등)") in flat
+    assert ("차변", "세금과공과", "국민연금 ○", "1줄") in flat or ("차변", "세금과공과", "○", "1줄") in flat
+    assert ("대변", "보통예금", "원천세 납부", "1줄") in flat
+
+
+def test_grid_export_downloads_every_field_and_row_but_prints_only_names_and_counts():
+    """표 통째로 내보내기(kafa/fetch/wehago_grid_export.js) — 모든 칸 · 줄을 json 으로 내려받고, 콘솔에는 칸 이름 · 줄 수만."""
+    from tests.test_console_bridge import _browser
+    js = (Path(__file__).resolve().parents[1] / "kafa" / "fetch" / "wehago_grid_export.js").read_text(encoding="utf-8")
+    pw, b = _browser()
+    try:
+        pg = b.new_page()
+        logs = []
+        pg.on("console", lambda m: logs.append(m.text))
+        pg.set_content("""<title>일반전표입력</title><body><script>
+  const rows = [{day: '30', nm_acctit: '급여', nm_trade: '가상일', mn_bungae1: 3000000, HID: 'x'}, {day: '30', nm_acctit: '예수금', mn_bungae2: 1000}];
+  const dp = {getRowCount: () => rows.length, getValue: (r, f) => rows[r][f], getFields: () => [{fieldName: 'HID'}]};
+  const g = {getDataSource: () => dp, getColumns: () => [{fieldName: 'day', header: {text: '일'}}, {fieldName: 'nm_acctit', header: {text: '계정과목'}},
+             {fieldName: 'nm_trade', header: {text: '거래처'}}, {fieldName: 'mn_bungae1', header: {text: '차변(출금)'}}, {fieldName: 'mn_bungae2', header: {text: '대변(입금)'}}]};
+  window.Grids = {getActiveGrid: () => g};
+  window.got = null;
+  URL.createObjectURL = (blob) => { blob.text().then((t) => { window.got = t; }); return 'blob:x'; };
+  HTMLAnchorElement.prototype.click = function () { window.fname = this.download; };
+</script></body>""")
+        pg.evaluate(js)
+        pg.wait_for_function("window.got !== null")
+        got, fname = json.loads(pg.evaluate("window.got")), pg.evaluate("window.fname")
+    finally:
+        b.close()
+        pw.stop()
+    assert fname.startswith("kafa_표내보내기_일반전표입력_") and fname.endswith(".json")
+    assert got["kafa"] == "grid-export" and len(got["rows"]) == 2 and got["rows"][0]["nm_trade"] == "가상일" and got["rows"][0]["HID"] == "x"
+    assert {"field": "nm_trade", "header": "거래처", "visible": True} in got["fields"]
+    out = "\n".join(logs)
+    assert "칸 6개 · 줄 2개" in out and "가상일" not in out and "3000000" not in out
