@@ -13,7 +13,8 @@ from pathlib import Path
 from kafa.agent.recon import VendorBaseline
 from kafa.config_loader import load_credit_side_codes
 from kafa.dup_guard import SKIP_REASON, DupGuard, make_key
-from kafa.rules.deductibility import apply_account_rule, apply_no_vat_rule
+from kafa.rules.deductibility import (apply_account_rule, apply_no_employee_welfare, apply_no_vat_rule,
+                                      apply_restaurant_checks)
 from kafa.recommend.host_picks import is_hint
 from kafa.recommend.recommender import Recommender, SeedRecommender
 from kafa.recommend.seed import SeedIndex, build_seed_from_inputrows
@@ -22,15 +23,6 @@ from kafa.rules.models import InputRow, Verdict
 from kafa.rules.type_policy import apply_type_policy
 from kafa.config_loader import desk_marks, reference_statuses
 from kafa.store.db import REFERENCE_REASON, RULE_REFERENCE
-
-
-def _needs_welfare_review(profile: dict | None, code, config_dir) -> bool:
-    """직원 없는 수임처에 복리후생비가 추천됐는가. 대상 계정은 config 에서 읽는다."""
-    if profile is None or profile.get("has_employees", True) or code is None:
-        return False
-    from kafa.config_loader import load_rules
-    cfg = (load_rules(config_dir).get("client_profile_checks", {}) or {})
-    return int(code) in set(cfg.get("welfare_account_codes", []) or [])
 
 
 RULE_CLIENT_MEAL = "CLIENT-MEAL"
@@ -199,11 +191,6 @@ def classify_rows(rows: list[InputRow], *,
                 c.add_rule("RECO-001")
                 if meal is not None:
                     c.add_rule(RULE_CLIENT_MEAL)
-                if _needs_welfare_review(profile, code, config_dir):
-                    c.needs_review = True
-                    c.review_reasons.append(
-                        "직원이 없는 수임처인데 복리후생비로 추천됨 → 확인 필요"
-                        " (docs/domain_notes.md)")
                 _settle_agent_review(c, rec.confidence, config_dir)
             elif is_hint(rec.basis):
                 c.추천근거 = rec.basis          # Claude 가 판단 불가 · 낮은 확신 — 담당자 참고용
@@ -218,6 +205,10 @@ def classify_rows(rows: list[InputRow], *,
         # 세액이 없는 카과 행 → 불공제 · 유형 일반(간이과세자 등 — 담당자 확인). 위의 유형이 다 정해진 뒤에 —
         # 근거 문장도 이력 다음에 붙어 마지막 말이 최종 유형이 된다.
         apply_no_vat_rule(c, profile, config_dir=config_dir)
+        # 직원 없는 수임처의 복리후생비(추천 · 위하고가 채운 것 모두) → 확인, 공제였으면 불공제 · 일반(DED-009)
+        apply_no_employee_welfare(c, profile, config_dir=config_dir)
+        # 음식점 — 과세 · 면세 섞인 결제 확인 표시(VAT-MIX), 카면 의제 후보(수임처 속성으로) — 유형이 다 정해진 뒤에
+        apply_restaurant_checks(c, profile, config_dir=config_dir)
         finalize_reversal(c)
         classified.append(c)
 

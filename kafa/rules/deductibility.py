@@ -24,6 +24,9 @@ RULE_SERVICE_CHARGE = "DED-005"  # 봉사료(접대성) → 불공제 (담당자
 RULE_FROM_TYPE = "DED-006"     # 담당자가 정한 유형을 따름 (담당자 확인 2026-11)
 RULE_BY_ACCOUNT = "DED-007"    # 계정이 공제 여부를 정함 (접대비 → 불공제, 부가세법)
 RULE_NO_VAT = "DED-008"        # 세액 없음 → 불공제 (간이과세자 등, 담당자 확인 2026-11-26)
+RULE_NO_EMPLOYEE = "DED-009"   # 직원 없는 수임처의 복리후생비 → 불공제 (담당자 2026-11-26 · 12-20)
+RULE_MIXED_EXEMPT = "VAT-MIX"  # 음식점 결제의 과세 · 면세 섞임 의심 → 확인 표시만 (담당자 2026-12-20)
+RULE_TAXED_EXEMPT = "VAT-058"  # 세액이 있는 카면 → 확인 표시 · 면세매입액은 면세분만
 
 _NTS_NON = {"불공제", "불공", "0"}
 _NTS_DEDUCT = {"공제", "1"}
@@ -252,3 +255,113 @@ def apply_no_vat_rule(c, profile: dict | None = None, *, config_dir: str | None 
         c.needs_review = True
         c.review_reasons.append("세액 없음 — 면세 식재료면 유형을 카면(의제매입)으로")
     return True
+
+
+NO_EMPLOYEE_NOTE = "직원 없는 수임처의 복리후생비 — 공제하지 않음(유형 일반). 접대비 · 개인 건인지 확인"
+NO_EMPLOYEE_ASK = "직원 없는 수임처의 복리후생비 — 공제로 두지 마세요. 접대비 · 개인 건인지 확인"
+
+
+def apply_no_employee_welfare(c, profile: dict | None = None, *, config_dir: str | None = None) -> bool:
+    """직원 없는 수임처(수임처 속성 has_employees: false)의 복리후생비 행 — 확인 표시, 공제였으면 불공제 · 유형 일반.
+
+    직원이 없으면 밥값 등은 카과(공제)로 가면 안 된다(담당자 2026-11-26 · 12-20 — docs/domain_notes.md).
+    위하고가 채운 복리후생비도 본다(위하고 자동 분류는 커피 등도 복리후생비로 넣는다). 계정은 바꾸지 않는다 —
+    접대비인지 개인 건인지는 담당자가 고른다. 담당자가 정한 행(전표확정 · 전표 검토)은 그대로.
+    대상 계정 config `client_profile_checks.welfare_account_codes`, 불공제로 바꾸는지 `no_employee_welfare.non_deductible`.
+    공제 여부를 바꿨으면 True(표시만 했으면 False).
+    """
+    from kafa.config_loader import as_shown_statuses
+
+    if not profile or profile.get("has_employees", True) or c.skipped or c.source is None:
+        return False
+    cfg = load_rules(config_dir).get("client_profile_checks") or {}
+    code = c.대변계정코드 if c.reversal_applied else c.차변계정코드
+    if code is None or int(code) not in {int(x) for x in (cfg.get("welfare_account_codes") or [])}:
+        return False
+    if (c.source.전표상태 or "").strip() in as_shown_statuses(config_dir):
+        return False
+    c.needs_review = True
+    changed = False
+    # 공제 · 검토(의심 업종 — 유형이 카과면 업로드에 '공제'로 나간다) 모두 불공제로
+    if (cfg.get("no_employee_welfare") or {}).get("non_deductible") and c.공제여부 in (Deduct.DEDUCTIBLE, Deduct.REVIEW):
+        vat_codes = load_rules(config_dir).get("vat_type_codes") or {}
+        c.공제여부 = Deduct.NON_DEDUCTIBLE
+        c.유형코드 = vat_codes.get("일반")
+        c.의제대상여부 = False
+        c.면세매입액 = Decimal(0)
+        c.add_rule(RULE_NO_EMPLOYEE)
+        changed = True
+    note = NO_EMPLOYEE_NOTE if c.공제여부 == Deduct.NON_DEDUCTIBLE else NO_EMPLOYEE_ASK   # 문구는 실제 결과대로
+    if note not in c.review_reasons:
+        c.review_reasons.append(note)
+    return changed
+
+
+def exempt_part(공급가액, 세액, *, min_won=100, min_share=0.02) -> Decimal | None:
+    """세액이 있는 결제 안의 면세분 추정 — 공급가액 − 세액 × 10. 반올림 잔돈(원 단위 버림)은 섞임으로 치지 않는다:
+    min_won 원 이하이거나 공급가액의 min_share 보다 작으면 None. 세액이 없거나 공급가액 · 세액 부호가 다르면 None.
+    환불 · 취소(둘 다 음수)는 같은 크기의 음수 — 원래 결제와 서로 지워지게."""
+    supply, tax = _dec(공급가액), _dec(세액)
+    if tax == 0 or supply == 0 or (tax > 0) != (supply > 0):
+        return None
+    sign = 1 if supply > 0 else -1
+    supply, tax = abs(supply), abs(tax)
+    part = supply - tax * 10
+    if part <= _dec(min_won) or part < supply * _dec(min_share):
+        return None
+    return part * sign
+
+
+def _won(v: Decimal) -> str:
+    return f"{int(v):,}"
+
+
+def apply_restaurant_checks(c, profile: dict | None = None, *, config_dir: str | None = None) -> None:
+    """유형이 다 정해진 뒤 — 의제매입 · 섞임 표시(config `restaurant_deemed_credit`). 금액 · 유형은 바꾸지 않는다.
+
+    1. 음식점 수임처(수임처 속성 restaurant)의 세액 있는 결제에 면세분이 섞였으면(세액 × 10 < 공급가액) 확인 표시 —
+       담당자가 과세분은 카과, 면세분은 카면(의제매입)으로 나눈다(2026-12-20). 나누기는 아직 하지 않는다(업로드 1행 = 1건).
+    2. 카면 행 — 음식점 수임처면 의제 후보로 정한다(엔진은 수임처를 몰라 '음식점인지 아직 정하지 않아'를 붙인다).
+       세액이 있는 카면은 섞인 결제일 수 있어 확인 표시, 의제 면세매입액은 면세분만.
+    담당자가 정한 행(전표확정 · 전표 검토)은 그대로.
+    """
+    from kafa.config_loader import as_shown_statuses
+    from kafa.rules.deemed_credit import CODE_카면, RULE_FLAG, RULE_PENDING
+
+    if c.skipped or c.source is None or (c.source.전표상태 or "").strip() in as_shown_statuses(config_dir):
+        return
+    cfg = load_rules(config_dir).get("restaurant_deemed_credit") or {}
+    mix = cfg.get("mixed") or {}
+    restaurant = bool((profile or {}).get("restaurant"))
+    r = c.source
+    vat_codes = load_rules(config_dir).get("vat_type_codes") or {}
+    if c.유형코드 == CODE_카면:
+        part = exempt_part(r.공급가액, r.세액, min_won=mix.get("min_won", 100), min_share=mix.get("min_share", 0.02))
+        if _dec(r.세액) != 0:
+            c.needs_review = True
+            c.review_reasons.append("세액이 있는 카면 — 섞인 결제면 과세분은 카과, 면세분만 카면으로")
+            c.add_rule(RULE_TAXED_EXEMPT)
+        if restaurant and RULE_PENDING in c.판정근거:            # 엔진이 '아직 모름'으로 둔 것 — 이 수임처는 음식점이다
+            c.판정근거 = [x for x in c.판정근거 if x != RULE_PENDING]
+            c.review_reasons = [x for x in c.review_reasons if "음식점인지 아직 정하지 않아" not in x]
+            c.needs_review = bool(c.review_reasons)
+            c.add_rule(RULE_FLAG)
+            c.의제대상여부 = True
+        if c.의제대상여부 and _dec(r.세액) != 0:
+            c.면세매입액 = part if part is not None else Decimal(0)
+        return
+    if not restaurant or not mix.get("enabled"):
+        return
+    if c.유형코드 not in {vat_codes.get(str(t)) for t in (mix.get("types") or [])} - {None}:
+        return
+    if any(rid in c.판정근거 for rid in (RULE_AUTO_NON, RULE_REVIEW, RULE_SERVICE_CHARGE, RULE_BY_ACCOUNT, RULE_NO_EMPLOYEE)) \
+            or NO_EMPLOYEE_NOTE in c.review_reasons or NO_EMPLOYEE_ASK in c.review_reasons:
+        return                                                    # 접대비 · 봉사료 · 의심 업종 · 직원 없는 곳 복리후생비 — 카과로 나누지 않는다
+    part = exempt_part(r.공급가액, r.세액, min_won=mix.get("min_won", 100), min_share=mix.get("min_share", 0.02))
+    if part is None:
+        return
+    taxed = _dec(r.세액) * 11
+    c.needs_review = True
+    c.review_reasons.append(f"과세 약 {_won(taxed)}원 · 면세 약 {_won(part)}원 섞인 결제로 보임 — "
+                            "나누면 과세분은 카과, 면세분은 카면(의제매입)")
+    c.add_rule(RULE_MIXED_EXEMPT)

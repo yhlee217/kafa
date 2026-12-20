@@ -266,7 +266,9 @@ def _kafa_own(path: Path, head) -> dict | None:
     if head and head[0][:len(OUTPUT_HEADERS)] == OUTPUT_HEADERS:
         return {"kind": "upload_xls", "label": "kafa 가 만든 업로드본", "targets": [],
                 "guide": "위하고 '신용카드 매입 엑셀 업로드'에 올리는 파일입니다 — 올리기는 위하고에서 직접 합니다."}
-    if _has_head(head[:1], ("확정 계정", "파일", "행", "추천 계정"), 4) or _has_head(head[:1], SHEET_COLUMNS, 8):
+    from kafa.io_wehago.schema import INPUT_COLUMNS
+    own = [c for c in SHEET_COLUMNS if c not in INPUT_COLUMNS]   # 위하고 다운로드본과 같은 칸(공급가액 · 세액 …)은 빼고 센다
+    if _has_head(head[:1], ("확정 계정", "파일", "행", "추천 계정"), 4) or _has_head(head[:1], own, 6):
         return {"kind": "kafa_sheet", "label": "kafa 전표 검토 엑셀", "targets": [],
                 "guide": "kafa 가 만든 전표 검토 파일입니다 — 고치기는 '전표 검토' 화면에서 합니다(다시 넣지 않습니다)."}
     return None

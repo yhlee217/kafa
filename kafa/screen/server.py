@@ -137,7 +137,7 @@ def sheet_state(ctx: Ctx) -> dict:
     paths = _paths(ctx)
     sheet = find_sheet(paths)
     out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES),
-           "clients": [], "has_type": False, "legacy": False, "reference": _reference_rows(paths)}
+           "clients": [], "has_type": False, "has_amounts": False, "legacy": False, "reference": _reference_rows(paths)}
     if sheet is None:
         return out
     cells = _cells(sheet)
@@ -147,6 +147,7 @@ def sheet_state(ctx: Ctx) -> dict:
         return out
     head = {_txt(h): i for i, h in enumerate(cells[0]) if _txt(h)}
     out["has_type"] = "확정 유형" in head
+    out["has_amounts"] = "세액" in head                       # 옛 전표 검토(합계만) — 처리하기를 다시 하면 생긴다
 
     def get(row, name):
         i = head.get(name)
@@ -166,6 +167,7 @@ def sheet_state(ctx: Ctx) -> dict:
         out["rows"].append({
             "key": f"{f}#{ri}", "file": f, "row": ri, "sheet_row": n, "client": get(row, "수임처"),
             "date": get(row, "거래일자"), "vendor": _vendor(get(row, "거래처")), "total": get(row, "합계"),
+            "supply": get(row, "공급가액"), "vat": get(row, "세액"), "service": get(row, "비과세"),
             "업태": get(row, "업태"), "종목": get(row, "종목"), "품명": get(row, "품명"),
             "suggested": suggested, "basis": tidy_basis(basis), "conf": get(row, "확신"),
             "source": _source_of(basis, suggested, get(row, "확신")),

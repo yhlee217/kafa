@@ -47,10 +47,11 @@ PROMPT_FILE = "AI에게_붙여넣을_말.txt"
 SHEET = "전표검토"
 ACCOUNT_SHEET = "계정목록"
 HOWTO_SHEET = "작성방법"
-COLUMNS = ["수임처", "거래일자", "거래처", "합계", "업태", "종목", "품명",
+COLUMNS = ["수임처", "거래일자", "거래처", "공급가액", "세액", "비과세", "합계", "업태", "종목", "품명",
            "추천 계정", "근거", "확신", "확정 계정", "추천 유형", "확정 유형", "올리지 않음", "메모",
            "파일", "행"]
 MINE = ("확정 계정", "확정 유형", "올리지 않음", "메모")   # 아버님이 고치는 칸
+AMOUNTS = ("공급가액", "세액", "비과세", "합계")              # 숫자 칸(보이기만 — 금액은 원본 그대로 올라간다)
 TYPE_CHOICES = ("카과", "일반", "카면")                     # 전표 검토 목록(그 밖의 유형 이름도 받는다)
 EXCLUDE_MARK = "예"
 _EXCLUDE_WORDS = {"예", "y", "yes", "o", "○", "v", "✓", "1", "true", "제외", "뺌"}
@@ -295,6 +296,9 @@ class SheetRow:
     file: str
     row: int
     type_chosen: str = ""   # 확정 유형 — 처음엔 추천 유형과 같다
+    supply: str = ""        # 공급가액 · 세액 · 비과세 — 공제 판단용으로 보이기만(담당자 2026-12-20). 고치지 않는다
+    vat: str = ""
+    service: str = ""
 
     @property
     def key(self) -> tuple[str, int]:
@@ -355,7 +359,8 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
         total=str(r.합계), 업태=r.업태 or "", 종목=r.종목 or "", 품명=r.품명 or "",
         유형=vat, suggested=suggested, basis=plain(" / ".join(parts)), conf=conf,
         chosen=suggested, exclude="", memo="", file=file_rel, row=int(r.raw_index),
-        type_chosen=vat)
+        type_chosen=vat, supply=str(getattr(r, "공급가액", "")), vat=str(getattr(r, "세액", "")),
+        service=str(getattr(r, "비과세", "")))
 
 
 def _type_labels(config_dir=None) -> dict[int, str]:
@@ -457,6 +462,17 @@ def _day(v) -> str:
     return _txt(v)
 
 
+def _amount(v):
+    """엑셀에 숫자로 — 정수면 int, 소수면 float, 빈칸 · 숫자 아님은 글자 그대로(옛 전표 검토에서 옮겨 온 빈 금액 칸)."""
+    try:
+        d = Decimal(str(v))
+        if not d.is_finite():
+            return v
+        return int(d) if d == d.to_integral() else float(d)
+    except (InvalidOperation, ValueError):
+        return v
+
+
 def read_sheet_rows(path: Path) -> list[SheetRow]:
     """전표 검토 → 칸을 모두 살린 SheetRow — 수임처 하나만 다시 쓸 때 다른 수임처 행을 그대로 옮겨 적으려고."""
     cells = _cells(path)
@@ -483,7 +499,8 @@ def read_sheet_rows(path: Path) -> list[SheetRow]:
                             total=get(row, "합계"), 업태=get(row, "업태"), 종목=get(row, "종목"), 품명=get(row, "품명"),
                             유형=get(row, "추천 유형"), suggested=get(row, "추천 계정"), basis=get(row, "근거"),
                             conf=get(row, "확신"), chosen=get(row, "확정 계정"), exclude=get(row, "올리지 않음"),
-                            memo=get(row, "메모"), file=f, row=ri, type_chosen=get(row, "확정 유형")))
+                            memo=get(row, "메모"), file=f, row=ri, type_chosen=get(row, "확정 유형"),
+                            supply=get(row, "공급가액"), vat=get(row, "세액"), service=get(row, "비과세")))
     return out
 
 
@@ -567,18 +584,15 @@ def write_sheet(path: Path, rows: list[SheetRow], accounts: list[str]) -> Path:
         cell.fill = mine if COLUMNS[c - 1] in MINE else head
         cell.alignment = Alignment(horizontal="center")
     for r in rows:
-        try:
-            total = int(Decimal(r.total)) if Decimal(r.total) == Decimal(r.total).to_integral() \
-                else float(r.total)
-        except (InvalidOperation, ValueError):
-            total = r.total
-        ws.append([r.client, r.date, r.vendor, total, r.업태, r.종목, r.품명,
+        ws.append([r.client, r.date, r.vendor, _amount(r.supply), _amount(r.vat), _amount(r.service),
+                   _amount(r.total), r.업태, r.종목, r.품명,
                    r.suggested, r.basis, r.conf, r.chosen, r.유형, r.type_chosen or r.유형,
                    r.exclude, r.memo, r.file, r.row])
     last = max(len(rows) + 1, 2)
     col = {name: openpyxl.utils.get_column_letter(i + 1) for i, name in enumerate(COLUMNS)}
     for row in ws.iter_rows(min_row=2, max_row=last):
-        row[COLUMNS.index("합계")].number_format = "#,##0"
+        for name in AMOUNTS:
+            row[COLUMNS.index(name)].number_format = "#,##0"
         for name in MINE:
             row[COLUMNS.index(name)].fill = mine
 
@@ -599,7 +613,8 @@ def write_sheet(path: Path, rows: list[SheetRow], accounts: list[str]) -> Path:
     ex.add(f"{col['올리지 않음']}2:{col['올리지 않음']}{last}")
     tv.add(f"{col['확정 유형']}2:{col['확정 유형']}{last}")
 
-    widths = {"수임처": 18, "거래일자": 11, "거래처": 24, "합계": 11, "업태": 14, "종목": 16,
+    widths = {"수임처": 18, "거래일자": 11, "거래처": 24, "공급가액": 11, "세액": 9, "비과세": 8, "합계": 11,
+              "업태": 14, "종목": 16,
               "품명": 14, "추천 계정": 22, "근거": 40, "확신": 6, "확정 계정": 26,
               "추천 유형": 8, "확정 유형": 8,
               "올리지 않음": 11, "메모": 20, "파일": 10, "행": 6}
