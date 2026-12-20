@@ -19,14 +19,41 @@
     for (const w of wins) for (const k of ['Grids', 'RealGridJS', 'RealGrid']) {
       try { const g = w[k] && w[k].getActiveGrid && w[k].getActiveGrid(); if (isGrid(g)) return { g, w, how: '누른 표' }; } catch (e) {}
     }
-    const cands = []; const seenG = new Set();
+    const cands = []; const seenG = new Set(); const seenO = new Set();
     const take = (o, w) => { if (isGrid(o) && !seenG.has(o)) { seenG.add(o); cands.push({ g: o, w }); } };
+    // 안을 얕게 훑기(깊이 2) — 배열 · Map · 보통 객체 속에 든 표. 값은 보지 않고 표인지만 본다.
+    const dig = (v, w, depth) => {
+      if (!v || (typeof v !== 'object' && typeof v !== 'function') || seenO.has(v)) return; seenO.add(v);
+      take(v, w); if (isGrid(v) || depth <= 0) return;
+      let vals = [];
+      try { if (v instanceof Map) vals = [...v.values()]; else if (Array.isArray(v)) vals = v; else vals = Object.getOwnPropertyNames(v).map((k) => { try { return v[k]; } catch (e) { return null; } }); } catch (e) {}
+      vals.slice(0, 500).forEach((x) => dig(x, w, depth - 1));
+    };
+    const LIBS = ['Grids', 'RealGridJS', 'RealGrid'];
     for (const w of wins) {
+      // ⓐ 표 부품 안의 목록(Grids 등) — 표 목록을 돌려주는 인자 없는 함수도 불러 본다
+      for (const k of LIBS) {
+        let lib; try { lib = w[k]; } catch (e) { continue; }
+        if (!lib) continue;
+        dig(lib, w, 2);
+        let names = []; try { let o = lib; while (o && o !== Object.prototype) { names.push(...Object.getOwnPropertyNames(o)); o = Object.getPrototypeOf(o); } } catch (e) {}
+        for (const m of new Set(names)) {
+          if (!/^(get)?(all)?(grid|grids|gridlist|gridviews|instances|gridinstances)$/i.test(m)) continue;
+          try { if (typeof lib[m] === 'function' && lib[m].length === 0) dig(lib[m](), w, 2); } catch (e) {}
+        }
+      }
+      // ⓑ 창 이름에 걸린 표
       let keys = []; try { keys = Object.keys(w); } catch (e) {}
       for (const k of keys) {
         let v; try { v = w[k]; } catch (e) { continue; }
         take(v, w);
-        if (v && typeof v === 'object' && /grid/i.test(k)) { try { for (const x of Object.values(v)) { take(x, w); if (Array.isArray(x)) x.forEach((y) => take(y, w)); } } catch (e) {} }
+        if (v && typeof v === 'object' && /grid/i.test(k)) dig(v, w, 1);
+      }
+      // ⓒ 화면 요소에 붙은 표(표를 그리는 상자에 프로그램이 걸어 둔 것)
+      let els = []; try { els = [...w.document.querySelectorAll('div,section,canvas')].filter((e) => /grid|rg-/i.test(String(e.className || '') + ' ' + (e.id || ''))).slice(0, 400); } catch (e) {}
+      for (const el of els) {
+        let ks = []; try { ks = Object.getOwnPropertyNames(el); } catch (e) {}
+        for (const k of ks) { let v; try { v = el[k]; } catch (e) { continue; } dig(v, w, 1); }
       }
     }
     if (!cands.length) return null;
@@ -37,10 +64,21 @@
   const found = findGrid();
   if (!found) {
     // 무엇이 있는지 이름만(값 없음) — 이 줄을 알려 주시면 이 화면용으로 고칩니다.
-    const names = new Set();
-    for (const w of windows()) { try { Object.keys(w).filter((k) => /grid|spread|sheet|ledger/i.test(k)).slice(0, 30).forEach((k) => names.add(k)); } catch (e) {} }
+    const names = new Set(); const inside = [];
+    windows().forEach((w, i) => {
+      try { Object.keys(w).filter((k) => /grid|spread|sheet|ledger/i.test(k)).slice(0, 30).forEach((k) => names.add(k)); } catch (e) {}
+      for (const k of ['Grids', 'RealGridJS', 'RealGrid']) {
+        let lib; try { lib = w[k]; } catch (e) { continue; }
+        if (!lib) continue;
+        let ns = []; try { let o = lib; while (o && o !== Object.prototype && o !== Function.prototype) { ns.push(...Object.getOwnPropertyNames(o)); o = Object.getPrototypeOf(o); } } catch (e) {}
+        const kinds = [...new Set(ns)].filter((n) => !/^(length|name|prototype|caller|arguments|constructor)$/.test(n)).slice(0, 60)
+          .map((n) => { let t = '?'; try { const v = lib[n]; t = typeof v === 'function' ? 'fn' : (v && v.constructor && v.constructor.name) || typeof v; } catch (e) {} return `${n}:${t}`; });
+        inside.push(`틀${i} ${k} = ${kinds.join(', ')}`);
+      }
+    });
     console.warn('[kafa] 표를 찾지 못했습니다 — 표의 줄을 한 번 누른 뒤 다시 붙여 넣어 주세요. 그래도 안 되면 아래 줄을 알려 주세요.');
     say('화면에 있는 표 부품 이름:', names.size ? [...names].join(', ') : '(없음)', `· 틀 ${windows().length}개`);
+    inside.forEach((t) => say('부품 안(이름:종류만):', t));
     return;
   }
   const { g, w } = found;

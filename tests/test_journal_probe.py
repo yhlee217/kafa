@@ -152,3 +152,47 @@ def test_grid_export_finds_a_grid_without_an_active_one_and_names_parts_when_non
     finally:
         b.close()
         pw.stop()
+
+
+def test_grid_export_digs_into_the_grid_registry_and_page_elements():
+    """누른 표도 창 이름도 없을 때 — Grids 안의 목록(Map) · 표 상자에 붙은 표를 찾는다. 못 찾으면 부품 안 이름:종류만(값 없음)."""
+    from tests.test_console_bridge import _browser
+    js = (Path(__file__).resolve().parents[1] / "kafa" / "fetch" / "wehago_grid_export.js").read_text(encoding="utf-8")
+    mk = """
+  const mk = (rows) => ({getDataSource: () => ({getRowCount: () => rows.length, getValue: (r, f) => rows[r][f], getFields: () => []}),
+                         getColumns: () => [{fieldName: 'nm_acctit', header: {text: '계정과목'}}]});
+  window.got = null;
+  URL.createObjectURL = (blob) => { blob.text().then((t) => { window.got = t; }); return 'blob:x'; };
+  HTMLAnchorElement.prototype.click = function () {};
+"""
+    pw, b = _browser()
+    try:
+        # ⓐ Grids 안의 Map
+        pg = b.new_page()
+        pg.set_content("<body><script>" + mk + """
+  const reg = new Map([['g1', mk([{nm_acctit: '보험료'}, {nm_acctit: '보험료'}])]]);
+  window.Grids = {getActiveGrid: () => null, _map: reg};
+</script></body>""")
+        pg.evaluate(js)
+        pg.wait_for_function("window.got !== null")
+        assert len(json.loads(pg.evaluate("window.got"))["rows"]) == 2
+        # ⓒ 표 상자(div.rg-root)에 붙은 표
+        pg2 = b.new_page()
+        pg2.set_content("<body><div class='rg-root' id='box'></div><script>" + mk + """
+  window.Grids = {getActiveGrid: () => null};
+  document.getElementById('box').gridView = mk([{nm_acctit: '세금과공과'}]);
+</script></body>""")
+        pg2.evaluate(js)
+        pg2.wait_for_function("window.got !== null")
+        assert json.loads(pg2.evaluate("window.got"))["rows"][0]["nm_acctit"] == "세금과공과"
+        # 못 찾으면 부품 안 이름:종류만
+        pg3 = b.new_page()
+        logs = []
+        pg3.on("console", lambda m: logs.append(m.text))
+        pg3.set_content("<body><script>window.Grids = {getActiveGrid: () => null, secretName: '가상일'};</script></body>")
+        pg3.evaluate(js)
+        out = "\n".join(logs)
+        assert "getActiveGrid:fn" in out and "secretName:String" in out and "가상일" not in out
+    finally:
+        b.close()
+        pw.stop()
