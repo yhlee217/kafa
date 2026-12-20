@@ -4813,7 +4813,7 @@ async function reconDialog(d, after, month) {
       const won0 = (n) => (n ? won(n) : "");
       const blocks = r.results.map((m) => el("section", { class: "recon-src", "data-emp-month": m.month },
         el("h4", { text: `${ym(m.month)} — ${m.month.slice(5).replace(/^0/, "")}월 ${m.day}일 전표 ${m.vouchers.length}개` }),
-        el("table", { class: "grid emp-grid" },
+        el("table", { class: "recon-t emp-grid" },
           el("thead", {}, el("tr", {}, ...["전표", "구분", "계정", "거래처", "적요", "차변", "대변"].map((t) => el("th", { text: t })))),
           el("tbody", {}, ...m.vouchers.flatMap((v, n) => v.lines.map((x, j) => el("tr", { class: j === 0 ? "emp-first" : "" },
             el("td", { text: j === 0 ? `${n + 1} ${v.label}` : "" }), el("td", { text: x.side }),
