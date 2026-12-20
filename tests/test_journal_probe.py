@@ -250,3 +250,30 @@ def test_grid_export_asks_realgrid2_for_the_grid_in_each_rg_root_box():
         b.close()
         pw.stop()
     assert got["rows"] == [{"mn_cha": 1}, {"mn_cha": 2}]
+
+
+def test_grid_export_finds_a_realgrid2_box_inside_another_frame():
+    """원장 표가 다른 틀(iframe)에 있고 RealGrid 는 바깥 창에만 있을 때 — 바깥 RealGrid.getGridInstance 에 틀 안의 상자를 넘겨 찾는다."""
+    from tests.test_console_bridge import _browser
+    js = (Path(__file__).resolve().parents[1] / "kafa" / "fetch" / "wehago_grid_export.js").read_text(encoding="utf-8")
+    pw, b = _browser()
+    try:
+        pg = b.new_page()
+        pg.set_content("""<body><iframe id='f' srcdoc="<div id='outer'><div><div class='rg-root rg-grid'></div></div></div>"></iframe><script>
+  const mk = (rows) => ({getDataSource: () => ({getRowCount: () => rows.length, getValue: (r, f) => rows[r][f], getFields: () => []}),
+                         getColumns: () => [{fieldName: 'mn_cha', header: {text: '차변'}}]});
+  const ledger = mk([{mn_cha: 7}]);
+  window.Grids = {getActiveGrid: () => null};
+  window.RealGrid = {getGridInstance: (box) => (box && box.id === 'outer' ? ledger : null)};
+  window.got = null;
+  URL.createObjectURL = (blob) => { blob.text().then((t) => { window.got = t; }); return 'blob:x'; };
+  HTMLAnchorElement.prototype.click = function () {};
+</script></body>""")
+        pg.wait_for_function("document.getElementById('f').contentDocument && document.getElementById('f').contentDocument.querySelector('.rg-root')")
+        pg.evaluate(js)
+        pg.wait_for_function("window.got !== null")
+        got = json.loads(pg.evaluate("window.got"))
+    finally:
+        b.close()
+        pw.stop()
+    assert got["rows"] == [{"mn_cha": 7}]

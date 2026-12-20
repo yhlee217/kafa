@@ -14,9 +14,10 @@
     walk(window);
     return wins;
   }
+  const stats = { roots: 0, hits: 0 };
   function findGrid() {
     const wins = windows();
-    const cands = []; const seenG = new Set(); const seenO = new Set();
+    const cands = []; const seenG = new Set(); const seenO = new Set(); stats.roots = 0; stats.hits = 0;
     const take = (o, w, active) => { if (isGrid(o) && !seenG.has(o)) { seenG.add(o); cands.push({ g: o, w, active: !!active }); } };
     for (const w of wins) for (const k of ['Grids', 'RealGridJS', 'RealGrid']) {
       try { take(w[k] && w[k].getActiveGrid && w[k].getActiveGrid(), w, true); } catch (e) {}
@@ -51,15 +52,21 @@
       }
       // ⓒ 화면 요소에 붙은 표(표를 그리는 상자에 프로그램이 걸어 둔 것)
       let els = []; try { els = [...w.document.querySelectorAll('div,section,canvas')].filter((e) => /grid|rg-/i.test(String(e.className || '') + ' ' + (e.id || ''))).slice(0, 400); } catch (e) {}
-      // ⓓ RealGrid2: 표를 그린 상자(.rg-root)의 바깥 상자로 표 객체를 돌려주는 함수(getGridInstance 등)가 있으면 불러 본다
+      // ⓓ RealGrid2: 표를 그린 상자(.rg-root)와 그 바깥 상자들을 getGridInstance 등에 넘겨 표 객체를 받는다.
+      //    표 상자와 RealGrid 가 서로 다른 틀(iframe)에 있을 수 있어 모든 틀의 RealGrid 에 모두 물어본다.
       let roots = []; try { roots = [...w.document.querySelectorAll('.rg-root')]; } catch (e) {}
+      stats.roots += roots.length;
       for (const r of roots) {
-        for (const box of [r.parentElement, r, r.parentElement && r.parentElement.parentElement]) {
-          if (!box) continue;
-          for (const k of LIBS) {
-            let lib; try { lib = w[k]; } catch (e) { continue; }
+        const boxes = []; let x = r; for (let i = 0; i < 6 && x; i++) { boxes.push(x); x = x.parentElement; }
+        for (const box of boxes) {
+          for (const lw of wins) for (const k of LIBS) {
+            let lib; try { lib = lw[k]; } catch (e) { continue; }
             for (const fn of ['getGridInstance', 'getGridView', 'getInstance']) {
-              try { if (lib && typeof lib[fn] === 'function') { take(lib[fn](box), w); if (box.id) take(lib[fn](box.id), w); } } catch (e) {}
+              let f; try { f = lib && lib[fn]; } catch (e) { continue; }
+              if (typeof f !== 'function') continue;
+              for (const arg of [box, box.id].filter(Boolean)) {
+                try { const g = f.call(lib, arg); if (g) stats.hits++; take(g, w); } catch (e) {}
+              }
             }
           }
         }
@@ -93,7 +100,7 @@
       }
     });
     console.warn('[kafa] 표를 찾지 못했습니다 — 표의 줄을 한 번 누른 뒤 다시 붙여 넣어 주세요. 그래도 안 되면 아래 줄을 알려 주세요.');
-    say('화면에 있는 표 부품 이름:', names.size ? [...names].join(', ') : '(없음)', `· 틀 ${windows().length}개`);
+    say('화면에 있는 표 부품 이름:', names.size ? [...names].join(', ') : '(없음)', `· 틀 ${windows().length}개 · 표 상자(.rg-root) ${stats.roots}개 · getGridInstance 응답 ${stats.hits}번`);
     inside.forEach((t) => say('부품 안(이름:종류만):', t));
     return;
   }
