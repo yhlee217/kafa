@@ -74,10 +74,15 @@
       // ⓔ React 부품(위하고 OBT 그리드)이 감싼 표: 표 상자의 React 연결(__reactFiber…)을 따라 올라가며
       //    부품의 props · 상태 · 인스턴스 안에서 표 객체를 찾는다(값은 보지 않는다).
       for (const r of roots) {
-        let fk = null; try { fk = Object.keys(r).find((k) => /^__react(Fiber|InternalInstance)\$/.test(k)); } catch (e) {}
+        // 표 상자는 RealGrid 가 만든 것이라 React 연결이 없다 — 바깥 상자로 올라가며 처음 React 연결이 붙은 곳을 찾는다
+        let host = r; let fk = null;
+        for (let i = 0; i < 15 && host && !fk; i++) {
+          try { fk = Object.keys(host).find((k) => /^__react(Fiber|InternalInstance)\$/.test(k)) || null; } catch (e) {}
+          if (!fk) host = host.parentElement;
+        }
         if (!fk) continue;
         stats.fiber++;
-        let f = r[fk];
+        let f = host[fk];
         for (let i = 0; i < 40 && f; i++, f = f.return) {
           stats.walked++;
           try { if (f.stateNode && !(f.stateNode instanceof w.Node)) dig(f.stateNode, w, 3); } catch (e) {}

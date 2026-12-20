@@ -286,13 +286,14 @@ def test_grid_export_walks_react_fibers_above_the_grid_box():
     pw, b = _browser()
     try:
         pg = b.new_page()
-        pg.set_content("""<body><div><div class='rg-root rg-grid' id='r'></div></div><script>
+        pg.set_content("""<body><div id='host'><div><div class='rg-root rg-grid' id='r'></div></div></div><script>
   const mk = (rows) => ({getDataSource: () => ({getRowCount: () => rows.length, getValue: (r, f) => rows[r][f], getFields: () => []}),
                          getColumns: () => [{fieldName: 'mn_cha', header: {text: '차변'}}]});
   const gridIface = {_gridView: mk([{mn_cha: 5}, {mn_cha: 6}])};
   const topF = {type: {name: 'OBTDataGrid'}, memoizedProps: {interface: gridIface}, stateNode: {}, return: null};
   const mid = {type: 'div', memoizedProps: {className: 'x'}, stateNode: document.body, return: topF};
-  document.getElementById('r')['__reactFiber$abc'] = {type: 'div', memoizedProps: {}, stateNode: document.getElementById('r'), return: mid};
+  // React 연결은 RealGrid 가 만든 표 상자가 아니라 바깥 상자(host)에만 붙는다
+  document.getElementById('host')['__reactFiber$abc'] = {type: 'div', memoizedProps: {}, stateNode: document.getElementById('host'), return: mid};
   window.Grids = {getActiveGrid: () => null};
   window.got = null;
   URL.createObjectURL = (blob) => { blob.text().then((t) => { window.got = t; }); return 'blob:x'; };
