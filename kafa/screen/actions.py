@@ -4879,7 +4879,10 @@ def _basics_flow_cfg(ctx) -> dict:
         return {}
 
 
-def wehago_basics_cfg(ctx, client: str) -> dict:
+BASICS_KINDS = ("일반", "금융", "카드", "계정과목")          # 고를 수 있는 기초정보(거래처등록 탭 셋 + 계정과목)
+
+
+def wehago_basics_cfg(ctx, client: str, kinds=None) -> dict:
     """kafa 도우미가 그 수임처를 열고 기초정보(거래처등록 일반 · 금융 · 카드, 계정과목)를 읽을 때 쓸 것 — '위하고에서 열기'와 같은 데이터 +
     기초정보 화면 글자 · 표 그릇(config/fetch/wehago_basics_flow.yaml, 실화면 2026-12-14 · 15) + 화면 회사 알아보기(wehago_fix.yaml bridge)."""
     cfg = wehago_open_cfg(ctx, client)
@@ -4907,6 +4910,13 @@ def wehago_basics_cfg(ctx, client: str) -> dict:
     })
     if not (cfg["basics"]["menu"] and cfg["basics"]["vendor_screen"] and cfg["basics"]["tabs"]):
         raise ActionError("설정(config/fetch/wehago_basics_flow.yaml)에 기초정보 메뉴 · 화면 글자가 없습니다.")
+    want = [k for k in (kinds or BASICS_KINDS) if k in BASICS_KINDS]          # 고른 것만 읽는다(2026-12-20 사용자: 무엇을 수집할지 고르게)
+    if not want:
+        raise ActionError("수집할 기초정보를 하나 이상 골라 주세요.")
+    bs = cfg["basics"]
+    bs["tabs"] = [t for t in bs["tabs"] if t in want]
+    if "계정과목" not in want:
+        bs.update({"accounts_screen": "", "accounts_alt": [], "accounts_code": ""})
     return cfg
 
 

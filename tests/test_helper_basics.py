@@ -53,9 +53,21 @@ def _routes(h, *, name="고객A", regno="987-65-43210", title="고객A", trusted
     h.bc.route("https://smarta.wehago.com/**", lambda r: r.fulfill(status=200, body=body, content_type="text/html; charset=utf-8"))
 
 
-def _basics(h):
-    from kafa import client_basics
-    return client_basics.summary("고객A") if hasattr(client_basics, "summary") else None
+ALL = "['일반', '금융', '카드', '계정과목']"
+
+
+def _run(k, kinds=ALL):
+    """수집 시작(끝을 기다리지 않는다) — 진행 창에 결과가 쌓인다."""
+    k.evaluate(f"() => {{ runBasics(['고객A'], {kinds}); }}")
+
+
+def _veil(k):
+    return k.evaluate("() => (document.querySelector('.basics-veil') || {}).innerText || ''")
+
+
+def _wait_done(k, ms=60000):
+    k.wait_for_function("() => /수집 — /.test((document.querySelector('.basics-veil') || {}).innerText || '')", timeout=ms)
+    return _veil(k)
 
 
 def test_helper_reads_vendor_tabs_and_accounts_into_kafa(helper, monkeypatch):  # noqa: F811
@@ -64,10 +76,9 @@ def test_helper_reads_vendor_tabs_and_accounts_into_kafa(helper, monkeypatch):  
     _routes(helper)
     k = helper.kafa()
     k.wait_for_timeout(300)
-    k.evaluate("() => readBasics('고객A')")
-    k.wait_for_function("() => /기초정보를 가져왔습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=60000)
-    text = _banner(k)
-    assert "카드 1장" in text and "계정 2개" in text
+    _run(k)
+    text = _wait_done(k)
+    assert "1곳 넣음" in text and "거래처 1건" in text and "통장 1개" in text and "카드 1장" in text and "계정 2개" in text
     folder = helper.ctx.base / "6_기초정보" / "고객A"
     names = sorted(p.name for p in folder.glob("*.xlsx"))
     assert names == ["고객A_거래처등록_금융.xlsx", "고객A_거래처등록_일반.xlsx", "고객A_거래처등록_카드.xlsx", "고객A_계정과목및적요등록.xlsx"]
@@ -86,9 +97,9 @@ def test_another_company_on_screen_is_not_put_in(helper, monkeypatch):  # noqa: 
     _routes(helper, regno="111-11-11119")
     k = helper.kafa()
     k.wait_for_timeout(300)
-    k.evaluate("() => readBasics('고객A')")
-    k.wait_for_function("() => /가져오지 못했습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=60000)
-    assert "등록번호가" in _banner(k)
+    _run(k)
+    text = _wait_done(k)
+    assert "1곳 못 함" in text and "등록번호가" in text
     assert not list((helper.ctx.base / "6_기초정보").glob("고객A/*.xlsx"))
 
 
@@ -98,8 +109,9 @@ def test_when_the_helper_cannot_pick_the_table_a_person_clicks_once(helper, monk
     _routes(helper, trusted_only=True, keep_act=True)                                # 누름은 안 먹고, 앞 탭 표가 남는다
     k = helper.kafa()
     k.wait_for_timeout(300)
-    k.evaluate("() => { readBasics('고객A'); }")                                     # 끝을 기다리지 않는다 — 그사이 사람이 누른다
+    _run(k)                                                                       # 끝을 기다리지 않는다 — 그사이 사람이 누른다
     import time
+    asked = False
     end = time.time() + 60
     done = False
     while time.time() < end and not done:
@@ -109,9 +121,10 @@ def test_when_the_helper_cannot_pick_the_table_a_person_clicks_once(helper, monk
             led.locator(target).click(position={"x": 50, "y": 40})
             clicks = locals().get("clicks", 0) + 1
             led.wait_for_timeout(600)
-        done = "기초정보를 가져왔습니다" in _banner(k) or "가져오지 못했습니다" in _banner(k)
+        asked = asked or "표의 줄을 한 번 눌러" in _veil(k)                     # kafa 진행 창에도 같은 안내
+        done = "수집 — " in _veil(k)
         k.wait_for_timeout(300)
-    assert "기초정보를 가져왔습니다" in _banner(k)
+    assert "1곳 넣음" in _veil(k) and asked
     import openpyxl                                                               # 탭마다 그 탭의 표(앞 탭 표를 다시 받지 않았다)
     folder = helper.ctx.base / "6_기초정보" / "고객A"
     heads = {t: [c.value for c in openpyxl.load_workbook(folder / f"고객A_거래처등록_{t}.xlsx").active[1]] for t in ("일반", "금융", "카드")}
@@ -164,9 +177,9 @@ def test_accounts_menu_found_when_its_label_differs_a_little(helper, monkeypatch
     _routes(helper, acc_label=label)
     k = helper.kafa()
     k.wait_for_timeout(300)
-    k.evaluate("() => { readBasics('고객A'); }")
-    k.wait_for_function("() => /기초정보를 가져왔습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=60000)
-    assert "계정 2개" in _banner(k) and "읽지 못했습니다" not in _banner(k)
+    _run(k)
+    text = _wait_done(k)
+    assert "계정 2개" in text and "못 읽음" not in text
 
 
 def test_accounts_menu_not_found_shows_similar_menu_words(helper, monkeypatch):  # noqa: F811
@@ -175,9 +188,9 @@ def test_accounts_menu_not_found_shows_similar_menu_words(helper, monkeypatch): 
     _routes(helper, acc_label="계정과목 등록하기")
     k = helper.kafa()
     k.wait_for_timeout(300)
-    k.evaluate("() => { readBasics('고객A'); }")
-    k.wait_for_function("() => /계정과목은 읽지 못했습니다/.test(document.body.innerText)", timeout=90000)
-    assert "비슷한 글자: 계정과목 등록하기" in k.inner_text("body")
+    _run(k)
+    text = _wait_done(k, 90000)
+    assert "계정과목은 못 읽음" in text and "비슷한 글자: 계정과목 등록하기" in text and "거래처 1건" in text
 
 
 
@@ -188,8 +201,76 @@ def test_accounts_screen_by_swapping_the_screen_code_in_this_tab_address(helper,
     _routes(helper, acc_label="찾을수없는메뉴", hash_route=True)
     k = helper.kafa()
     k.wait_for_timeout(300)
-    k.evaluate("() => { readBasics('고객A'); }")
-    k.wait_for_function("() => /기초정보를 가져왔습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=60000)
-    assert "계정 2개" in _banner(k) and "읽지 못했습니다" not in _banner(k)
+    _run(k)
+    text = _wait_done(k)
+    assert "계정 2개" in text and "못 읽음" not in text
     led = _page(helper, "https://smarta.wehago.com")
     assert led.evaluate("location.hash") == "#/smarta/account/SABC0108?sao&cno=101&cd_com=x1&gisu=15"   # 뒤의 값은 그대로
+
+
+
+def test_pick_what_to_collect_only_reads_those(helper, monkeypatch):  # noqa: F811
+    """수집할 것을 고르면 그것만(카드만 — 거래처등록 카드 탭만 읽고 계정과목 화면은 가지 않는다)."""
+    _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
+    _routes(helper)
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    _run(k, "['카드']")
+    text = _wait_done(k)
+    line = next(x for x in text.splitlines() if x.startswith("✓ 고객A:"))
+    assert "카드 1장" in line and "거래처" not in line and "통장" not in line and "계정" not in line
+    names = sorted(p.name for p in (helper.ctx.base / "6_기초정보" / "고객A").glob("*.xlsx"))
+    assert names == ["고객A_거래처등록_카드.xlsx"]
+
+
+def test_dialog_lets_you_choose_and_the_open_detail_is_redrawn(helper, monkeypatch):  # noqa: F811
+    """'위하고에서 읽기' → 무엇을 수집할지 고르는 창 → 진행 창(끝날 때까지 닫히지 않음) → 끝나면 열린 수임처 상세를 바로 새로 그린다."""
+    _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
+    _routes(helper)
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    # 열린 수임처 상세(그 창이 있고 고른 수임처가 고객A) — 다시 그리기만 센다
+    k.evaluate("() => { window.vc = 0; S.cSel = '고객A'; const d = veil(el('p', {text: '상세'})); d.classList.add('cl-veil'); viewClient = async () => { window.vc++; }; }")
+    k.evaluate("() => readBasics('고객A')")
+    k.get_by_role("checkbox", name="계정과목").uncheck()
+    k.get_by_role("button", name="1곳 수집").click()
+    k.wait_for_selector(".basics-veil")
+    k.keyboard.press("Escape")                                                     # 수집하는 동안은 닫히지 않는다
+    assert k.locator(".basics-veil").count() == 1
+    text = _wait_done(k)
+    line = next(x for x in text.splitlines() if x.startswith("✓ 고객A:"))
+    assert "1곳 넣음" in text and "계정" not in line and "거래처 1건" in line
+    assert k.evaluate("window.vc") >= 1                                            # 넣은 뒤 열린 상세를 다시 그렸다
+
+
+
+def test_accounts_only_says_why_when_it_cannot_be_read(helper, monkeypatch):  # noqa: F811
+    """계정과목만 골랐는데 못 찾으면 '읽은 표가 없습니다'가 아니라 진짜 까닭(비슷한 메뉴 글자)을."""
+    _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
+    _routes(helper, acc_label="계정과목 등록하기")
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    _run(k, "['계정과목']")
+    text = _wait_done(k, 90000)
+    assert "계정과목을 읽지 못했습니다" in text and "비슷한 글자" in text
+
+
+def test_stop_ends_the_current_wait_and_a_closed_tab_is_reported(helper, monkeypatch):  # noqa: F811
+    """멈추기는 지금 기다림도 바로 끝낸다 — 위하고에서 표를 눌러 달라고 기다리는 중이어도 kafa 가 묶이지 않는다."""
+    _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
+    _routes(helper, trusted_only=True)                                             # 도우미 누름이 안 먹어 사람을 기다린다
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    _run(k)
+    k.wait_for_function("() => /표의 줄을 한 번 눌러/.test((document.querySelector('.basics-veil') || {}).innerText || '')", timeout=60000)
+    k.get_by_role("button", name="멈추기").click()
+    text = _wait_done(k, 10000)
+    assert "멈춤" in text and "1곳 못 함" in text
+
+
+def test_late_result_without_the_progress_window_is_shown(helper):  # noqa: F811
+    """진행 창 없이 늦게 온 결과(kafa 창을 새로 고친 뒤 등)도 알림으로 보인다(오류 없이)."""
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => navNews({op: 'nav', goal: 'basics', ok: false, client: '고객A', error: '위하고 탭이 닫혀 멈췄습니다'})")
+    k.wait_for_function("() => /고객A: 위하고 기초정보를 가져오지 못했습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=5000)

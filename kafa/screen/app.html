@@ -313,6 +313,7 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .ld-spin { flex-shrink: 0; animation: ld-spin 1s linear infinite; }
 .ld-card.long .ld-spin { width: 34px; height: 34px; }
 @keyframes ld-spin { to { transform: rotate(360deg); } }
+.spin { display: inline-block; width: 18px; height: 18px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: ld-spin 1s linear infinite; vertical-align: -3px; }
 /* 대조표(위하고 반영 1단계) — 전표 검토와 같은 촘촘한 표, kafa 와 같으면 녹색 · 다르면 노란색 */
 .wgrid.cmp-t tbody tr.cmp-ok td { background: #e3f3e8; } .wgrid.cmp-t tbody tr.cmp-diff td { background: #fff4cc; }
 .wgrid.cmp-t tbody tr.cmp-skip td { background: #f1f3f2; color: var(--fg3); }
@@ -3704,10 +3705,10 @@ async function readGrid(client, period, purpose, where) {
 }
 // 위하고에서 그 수임처 열기 — kafa 도우미가 평소 Edge 의 위하고 탭에서 목록 › 그 수임처 '회계' › 신용카드 화면까지(2026-12-20 사용자)
 const EXT_OPEN = "0.2.0";                                       // 이 판부터 '위하고에서 열기'를 안다
-const EXT_CLIENTS = "0.3.0";                                    // 이 판부터 수임처관리 목록 읽기 · 기초정보 읽기를 안다
+const EXT_CLIENTS = "0.3.1";                                    // 이 판부터 수임처관리 목록 · 기초정보 읽기(계정과목 주소 이동 · 진행 알림)를 안다
 function verAtLeast(v, need) { const a = String(v).split(".").map(Number), b = need.split(".").map(Number);
   for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); } return true; }
-async function openWehagoClient(client, btn, goal) {
+async function openWehagoClient(client, btn, goal, kinds) {
   if (goal !== "basics" && S.basicsRunning) { banner("info", "위하고 기초정보 가져오기가 도는 중입니다 — 끝난 뒤(또는 '멈추기' 뒤) 다시 눌러 주세요."); return; }
   if (!EXT.ready || !verAtLeast(EXT.version, EXT_OPEN)) {
     banner("info", EXT.ready ? "kafa 도우미가 옛 판이라 위하고에서 열지 못합니다" : "위하고에서 열려면 kafa 도우미(Edge 확장)가 필요합니다", EXT.ready
@@ -3718,10 +3719,11 @@ async function openWehagoClient(client, btn, goal) {
   const run = async () => {
     let out;
     try {
-      const cfg = await api((goal === "basics" ? "/api/wehago-basics-cfg?client=" : "/api/wehago-open-cfg?client=") + encodeURIComponent(client));
+      const cfg = await api(goal === "basics" ? `/api/wehago-basics-cfg?client=${encodeURIComponent(client)}&kinds=${encodeURIComponent((kinds || []).join(","))}`
+        : "/api/wehago-open-cfg?client=" + encodeURIComponent(client));
       out = await extAsk("open", { cfg }, 30000);
-    } catch (x) { banner("bad", x.message); return { ok: false, error: x.message }; }
-    if (!out.ok) { banner("bad", out.error || "위하고에서 열지 못했습니다."); return out; }
+    } catch (x) { if (goal !== "basics") banner("bad", x.message); return { ok: false, error: x.message }; }   // 기초정보는 진행 창의 그 줄에
+    if (!out.ok) { if (goal !== "basics") banner("bad", out.error || "위하고에서 열지 못했습니다."); return out; }
     if (goal === "basics") return out;                          // 기초정보 — 알림은 부른 쪽이(한 곳 · 여러 곳)
     banner("info", `위하고에서 ${client}을(를) 여는 중입니다 — Edge 의 위하고 탭을 보세요.`,
       [out.how === "new" ? "위하고 수임처 목록을 새 탭으로 열었습니다. 로그인이 안 되어 있으면 로그인하세요 — 로그인하면 이어서 엽니다." : "열려 있는 위하고 수임처 목록에서 엽니다.",
@@ -3744,54 +3746,106 @@ function basicsHelperGuide() {
     ? [`Edge 주소창에 edge://extensions 를 열고 kafa 도우미의 '다시 로드'(↻)를 누른 뒤 이 화면을 새로 고쳐 주세요(필요한 판 ${EXT_CLIENTS}, 지금 ${EXT.version}).`]
     : ["관리 › 설정 › '위하고 표 읽기'의 kafa 도우미 설치 안내를 따라 주세요.", "그 전에는 위하고에서 거래처등록 · 계정과목 엑셀을 받아 '가져오기'로 넣을 수 있습니다."]);
 }
-async function basicsOne(client) {
+const BASICS_PICK = [["일반", "거래처(일반)"], ["금융", "통장(금융)"], ["카드", "카드"], ["계정과목", "계정과목"]];
+async function basicsOne(client, kinds) {
   // 한 수임처 — 도우미로 열고 읽어 kafa 에 넣기까지 → 결과(넣었으면 등록 보고 포함)
   const wait = waitNav(client, 15 * 60 * 1000);
-  const start = await openWehagoClient(client, null, "basics");
+  const start = await openWehagoClient(client, null, "basics", kinds);
   if (!start || !start.ok) { const f = NAV_WAIT.get(client); if (f) f(start || { ok: false }); return start || { ok: false, error: "위하고에서 열지 못했습니다" }; }   // 기다림도 끝낸다
   return wait;
 }
-function basicsDone(client, r) {
-  if (!r.ok) { banner("bad", `${client}: 위하고 기초정보를 가져오지 못했습니다`, [String(r.error || "")]); return; }
-  basicsReport(client, r);
-  if (r.accounts_error) banner("warn", `${client}: 계정과목은 읽지 못했습니다`, [r.accounts_error]);
+function basicsLine(r) {
+  // 넣은 결과를 한 줄로 — 무엇이 몇 건(2026-12-20 사용자: 들어온지 안 들어온지 알 수가 없다)
+  const parts = [];
+  for (const x of (r.report || [])) {
+    if (x.error) { parts.push(`${x.sheet || x.file}: ${x.error}`); continue; }
+    if (x.kind === "일반") parts.push(`거래처 ${x.read}건(새로 ${x.added})`);
+    else if (x.kind === "금융") parts.push(`통장 ${x.read}개(새로 ${x.added})`);
+    else if (x.kind === "카드") parts.push(`카드 ${x.read}장(새로 ${x.added.length}${x.unusable ? ` · 번호가 가려져 못 쓴 ${x.unusable}` : ""})`);
+    else if (x.kind === "계정과목") parts.push(`계정 ${x.read}개`);
+    else if (x.kind === "회사") parts.push("회사 기본 정보");
+  }
+  return parts.join(" · ") || "넣은 것 없음";
 }
-async function readBasics(client, btn) {
-  if (!EXT.ready || !verAtLeast(EXT.version, EXT_CLIENTS)) return basicsHelperGuide();
-  if (S.basicsRunning) { banner("info", "위하고 기초정보 가져오기가 이미 도는 중입니다 — 끝난 뒤 다시 눌러 주세요."); return; }
-  S.basicsRunning = true;
-  const run = async () => {
-    banner("info", `위하고에서 ${client} 기초정보를 읽는 중입니다 — Edge 의 위하고 탭을 보세요.`,
-      ["도우미가 그 수임처의 회계 › 기초정보관리 › 거래처등록(일반 · 금융 · 카드) · 계정과목및적요등록 표를 읽습니다(위하고 자료는 바꾸지 않음).",
-       "표를 도우미가 고르지 못하면 위하고 화면에 '표의 줄을 한 번 눌러 주세요'가 뜹니다 — 그 표의 아무 줄이나 한 번 누르면 됩니다."]);
-    try { basicsDone(client, await basicsOne(client)); } finally { S.basicsRunning = false; }
-  };
-  if (!btn) return run();
-  btn.disabled = true;                                           // 전체 busy 는 잡지 않는다(사람이 위하고에서 표를 누르는 동안 kafa 다른 일은 된다)
-  try { await run(); } finally { btn.disabled = false; }
+function basicsRefresh(client) {
+  // 넣은 뒤 — 보고 있는 화면을 바로 새로 그린다(수임처 상세 · 수임처 관리 · 홈 건수)
+  refreshOverview();
+  if (document.querySelector(".veil.cl-veil") && S.cSel === client) viewClient().catch(() => {});
+  else if (S.route === "clients" && !document.querySelector(".veil.cl-veil")) viewClients().catch(() => {});
 }
-async function readBasicsMany(names) {
-  // 여러 수임처 차례로 — 한 곳씩 열고 읽어 넣는다. '멈추기'를 누르면 지금 것을 끝낸 뒤 멈춘다
+function basicsDialog(names, all) {
+  // 무엇을 수집할지 고르기 → 수집(2026-12-20 사용자: 여러 곳을 체크해 차례로 · 어떤 기초정보를 수집할지 고르게)
   if (!EXT.ready || !verAtLeast(EXT.version, EXT_CLIENTS)) return basicsHelperGuide();
-  if (S.basicsRunning) { banner("info", "위하고 기초정보 가져오기가 이미 도는 중입니다 — 끝난 뒤 다시 눌러 주세요."); return; }
+  if (S.basicsRunning) { banner("info", "위하고 기초정보 수집이 이미 도는 중입니다 — 끝난 뒤 다시 눌러 주세요."); return; }
+  if (!names.length) { banner("info", "수집할 수임처가 없습니다."); return; }
+  const saved = store.get("kafa-basics-kinds", BASICS_PICK.map((x) => x[0]));
+  const boxes = BASICS_PICK.map(([k, label]) => [k, el("input", { type: "checkbox", checked: saved.includes(k) }), label]);
+  const go1 = el("button", { class: "btn btn-pri", type: "button", text: `${names.length}곳 수집`, onclick: () => {
+    const kinds = boxes.filter((b) => b[1].checked).map((b) => b[0]);
+    if (!kinds.length) { need.textContent = "수집할 것을 하나 이상 골라 주세요."; need.style.display = ""; return; }
+    store.set("kafa-basics-kinds", kinds);
+    v.remove();
+    runBasics(names, kinds);
+  } });
+  const need = el("p", { class: "warnbox", role: "alert", style: "display:none;margin:0" });
+  const v = veil(el("h2", { text: "위하고 기초정보 수집" }),
+    el("p", { text: names.length === 1 ? `${names[0]}` : all ? `수임 중인 ${names.length}곳 전부(목록에서 체크하면 그곳만)` : `고른 ${names.length}곳: ${names.slice(0, 6).join(", ")}${names.length > 6 ? " …" : ""}` }),
+    el("fieldset", { style: "border:1px solid var(--line);border-radius:10px;padding:10px 14px" }, el("legend", { text: "수집할 것" }),
+      ...boxes.map(([k, b, label]) => el("label", { style: "display:flex;align-items:center;gap:8px;margin:4px 0" }, b, label))),
+    el("p", { class: "note", text: "kafa 도우미가 평소 Edge 의 위하고에서 수임처마다 회계 › 기초정보 표를 읽어 넣습니다(위하고 자료는 바꾸지 않음). 위하고에 로그인해 두세요. 화면의 회사가 그 수임처와 다르면 넣지 않습니다." }),
+    need, el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() }), go1));
+}
+async function runBasics(names, kinds) {
+  // 수집하는 동안 kafa 는 진행 창(2026-12-20 사용자: 끝날 때까지 로딩 창) — 몇 번째 · 도우미가 지금 하는 일 · 위하고에서 할 일 · 끝난 곳 결과
   S.basicsRunning = true;
   S.basicsStop = false;
-  const done = [], bad = [];
+  const head = el("p", { style: "margin:0;font-weight:600" });
+  const step = el("p", { class: "note", role: "status", style: "margin:0;min-height:1.6em" });
+  const list = el("div", { style: "display:flex;flex-direction:column;gap:4px;max-height:40vh;overflow:auto" });
+  let current = "";
+  const stopBtn = el("button", { class: "btn btn-sec", type: "button", text: "멈추기", onclick: () => {
+    S.basicsStop = true; stopBtn.disabled = true; stopBtn.textContent = "멈추는 중…";
+    const f = NAV_WAIT.get(current); if (f) f({ ok: false, error: "멈춤(위하고에서 하던 것은 그만 기다림)" });   // 지금 기다림도 바로 끝낸다
+  } });
+  const closeBtn = el("button", { class: "btn btn-pri", type: "button", text: "닫기", style: "display:none", onclick: () => v.remove() });
+  const spin = el("span", { class: "spin", "aria-hidden": "true" });
+  const v = veil(el("h2", {}, spin, " 위하고 기초정보 수집 중"), head, step, list, el("div", { class: "row" }, stopBtn, closeBtn));
+  v.classList.add("basics-veil");
+  v.dataset.sticky = "1";                                         // 수집하는 동안은 Esc 로 닫히지 않는다(끝나면 닫기)
+  S.basicsUI = { step: (t, urgent) => { step.textContent = t; step.className = urgent ? "warnbox" : "note"; } };
+  let good = 0, bad = 0;
   try {
-  for (let i = 0; i < names.length && !S.basicsStop; i++) {
-    banner("info", `위하고 기초정보 가져오는 중 — ${i + 1} / ${names.length}곳: ${names[i]}`, ["Edge 의 위하고 탭을 보세요. 표의 줄을 눌러 달라는 안내가 뜨면 한 번 눌러 주세요."]);
-    const b = document.querySelector("#banner-wrap .banner");
-    if (b) b.append(el("div", { class: "acts", style: "margin-top:8px" }, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "멈추기(이번 수임처까지)", onclick: (e) => { S.basicsStop = true; e.currentTarget.disabled = true; } })));
-    const r = await basicsOne(names[i]);
-    if (r.ok) done.push(`${names[i]}: ${r.note || "넣음"}`); else bad.push(`${names[i]}: ${r.error || "못 함"}`);
+    for (let i = 0; i < names.length && !S.basicsStop; i++) {
+      head.textContent = `${i + 1} / ${names.length}곳 — ${names[i]}`;
+      current = names[i];
+      S.basicsUI.step("위하고에서 여는 중…");
+      const r = await basicsOne(names[i], kinds);
+      const line = r.ok ? `✓ ${names[i]}: ${basicsLine(r)}${r.accounts_error ? ` · 계정과목은 못 읽음(${r.accounts_error})` : ""}` : `✕ ${names[i]}: ${r.error || "못 함"}`;
+      list.append(el("p", { style: "margin:0;" + (r.ok ? "" : "color:var(--bad)"), text: line }));
+      list.scrollTop = list.scrollHeight;
+      if (r.ok) { good++; basicsRefresh(names[i]); } else bad++;
+    }
+  } finally {
+    S.basicsRunning = false; S.basicsUI = null;
+    spin.remove();
+    v.querySelector("h2").lastChild.textContent = ` 위하고 기초정보 수집 — ${good}곳 넣음${bad ? ` · ${bad}곳 못 함` : ""}${S.basicsStop ? " · 멈춤" : ""}`;
+    head.textContent = ""; step.textContent = good ? "넣은 것은 수임처 상세 › 기초정보(거래처 · 통장 · 카드) · 계정과목에서 볼 수 있습니다." : "";
+    step.className = "note";
+    stopBtn.style.display = "none"; closeBtn.style.display = ""; delete v.dataset.sticky;
+    closeBtn.focus();
   }
-  } finally { S.basicsRunning = false; }
-  banner(bad.length ? "warn" : "info", `위하고 기초정보 — ${done.length}곳 가져옴${bad.length ? ` · ${bad.length}곳 못 함` : ""}${S.basicsStop ? " · 멈춤" : ""}`, [...bad, ...done]);
-  refreshOverview();
+}
+function readBasics(client) { return basicsDialog([client]); }
+function basicsDone(client, r) {
+  // 진행 창 없이 도착한 결과(창을 새로 고친 뒤 · 기다림이 끝난 뒤 늦게 온 것) — 알림으로 보이고 화면을 새로 그린다
+  if (!r.ok) { banner("bad", `${client}: 위하고 기초정보를 가져오지 못했습니다`, [String(r.error || "")]); return; }
+  banner("info", `${client}: 위하고 기초정보 — ${basicsLine(r)}`, r.accounts_error ? ["계정과목은 못 읽음: " + r.accounts_error] : []);
+  basicsRefresh(client);
 }
 async function navBasics(out) {
   // 도우미가 읽어 온 기초정보 표 → kafa 에(화면 회사를 수임처와 맞춰 본 뒤 — 서버)
   if (!out.ok) return out;
+  if (!(out.sheets || []).length) return { ok: false, error: out.accounts_error ? "계정과목을 읽지 못했습니다 — " + out.accounts_error : "읽은 표가 없습니다" };
   try {
     const r = await api("/api/basics-push", { client: out.client, sheets: out.sheets || [], company: out.company || {} });
     return Object.assign(r, { ok: true, accounts_error: out.accounts_error || "" });
@@ -3800,7 +3854,10 @@ async function navBasics(out) {
 async function navNews(out) {
   // 도우미가 알려 온 위하고에서 열기 진행 · 끝
   if (!out) return;
-  if (out.note) { banner("info", String(out.text || "")); return; }
+  if (out.note) {
+    if (out.goal === "basics" && S.basicsUI) { S.basicsUI.step(String(out.text || ""), !!out.urgent); return; }   // 수집 진행 창에
+    banner(out.urgent ? "warn" : "info", String(out.text || "")); return;
+  }
   if (out.goal === "basics") {                               // 기초정보 읽기의 끝(성공이면 넣고, 실패 · 멈춤이면 까닭) — 도우미가 목적을 붙여 보낸다
     const r = out.ok ? await navBasics(out) : out;
     const waiter = NAV_WAIT.get(out.client);
@@ -4182,16 +4239,11 @@ async function viewClients() {
   const undoBtn = undo ? el("button", { class: "btn btn-sec", type: "button", text: "가져오기 되돌리기",
     title: `${undo.at} ${undo.kind} 가져오기를 되돌립니다`, onclick: () => importUndoDialog(undo) }) : null;
   // 위하고 기초정보 한꺼번에(도우미) — 수임 중인 곳을 차례로 열고 거래처등록 · 계정과목 표를 읽어 넣는다(2026-12-20 사용자)
-  const basicsAll = el("button", { class: "btn btn-sec", type: "button", text: "기초정보 한꺼번에",
-    title: "kafa 도우미가 위하고에서 수임처마다 거래처등록(일반 · 금융 · 카드) · 계정과목 표를 읽어 넣습니다(위하고 자료는 바꾸지 않음)",
+  const basicsAll = el("button", { class: "btn btn-sec", type: "button", text: "기초정보 수집",
+    title: "kafa 도우미가 위하고에서 수임처마다 거래처등록(일반 · 금융 · 카드) · 계정과목 표를 읽어 넣습니다 — 목록에서 체크한 곳만(없으면 수임 중인 곳 전부)",
     onclick: () => {
-      const names = clients.filter((c) => c.engaged !== "해지").map((c) => c.name);
-      if (!names.length) { banner("info", "가져올 수임처가 없습니다."); return; }
-      const v = veil(el("h2", { text: "위하고 기초정보 한꺼번에 가져오기" }),
-        el("p", { text: `수임 중인 ${names.length}곳을 차례로 엽니다 — 한 곳에 1분 안팎(표의 줄을 눌러 달라는 안내가 뜨면 한 번 눌러 주세요).` }),
-        el("p", { class: "note", text: "평소 Edge 에서 위하고에 로그인해 두세요. 위하고 자료는 바꾸지 않습니다(읽기만). 화면의 회사가 그 수임처와 다르면 넣지 않습니다. 중간에 '멈추기'로 멈출 수 있습니다." }),
-        el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() }),
-          el("button", { class: "btn btn-pri", type: "button", text: `${names.length}곳 가져오기`, onclick: () => { v.remove(); readBasicsMany(names); } })));
+      const chosen = [...picked];
+      basicsDialog(chosen.length ? chosen : clients.filter((c) => c.engaged !== "해지").map((c) => c.name), !chosen.length);
     } });
   header("수임처 관리", "수임처를 누르면 상세 화면에서 속성 · AI 지시 · 카드 · 이번 달 파일을 봅니다", input, pick, wehago, EXT.ready ? basicsAll : null, undoBtn, add);
   const q = el("input", { type: "search", placeholder: "수임처 찾기", value: S.cq || "", "aria-label": "수임처 찾기", style: "padding:9px 12px;border:1px solid var(--input);border-radius:10px;background:var(--white);min-width:260px",
@@ -4627,7 +4679,7 @@ function clientPanel(tab, d, card, small, refresh) {
       } catch (x) { banner("bad", x.message); }
     } });
     return el("span", { style: "display:flex;gap:6px" },
-      EXT.ready ? small("위하고에서 읽기", (e) => readBasics(d.name, e.currentTarget)) : null, small("가져오기", () => f.click()), f);
+      EXT.ready ? small("위하고에서 읽기", () => readBasics(d.name)) : null, small("가져오기", () => f.click()), f);
   };
   const panel = (...kids) => el("div", { class: "cl-panel", "data-panel": tab }, ...kids);
   if (tab === "general") {

@@ -112,7 +112,7 @@
     let input = first(cfg.search_input);
     if (!input) {
       toast('kafa: 위하고에 로그인해 주세요 — 로그인하면 ' + cfg.client + ' 를 이어서 엽니다');
-      say({op: 'nav-note', plan, text: '위하고에 로그인해 주세요 — 로그인하면 이어서 엽니다(위하고 탭을 보세요).'});
+      say({op: 'nav-note', plan, urgent: true, text: '위하고에 로그인해 주세요 — 로그인하면 이어서 엽니다(위하고 탭을 보세요).'});
       input = await waitFor(() => first(cfg.search_input), w.login_wait_ms || 600000);
       if (!input) return {ok: false, error: '로그인을 기다리다 멈췄습니다 — 로그인한 뒤 kafa 에서 다시 눌러 주세요'};
     }
@@ -218,29 +218,36 @@
       document.addEventListener('pointerup', on, true);
     });
   }
-  async function grab(b, what, req) {
+  async function grab(b, what, req, note) {
+    note(what + ' 표 읽는 중…');
     let r = await engine(Object.assign({activate: true, containers: b.containers, offset: b.row_offset}, req));
     if (r.ok) return r;
     toast('kafa: ' + what + ' 표의 줄을 한 번 눌러 주세요 — 누르면 읽어 kafa 로 넘깁니다(' + Math.round((b.arm_ms || 120000) / 60000) + '분 안)');
+    note('위하고 화면에서 ' + what + ' 표의 줄을 한 번 눌러 주세요(' + Math.round((b.arm_ms || 120000) / 60000) + '분 안)', true);
     if (!(await waitClick(b.arm_ms || 120000, b.containers))) return {ok: false, error: what + ' 표를 읽지 못했습니다(표의 줄을 누르지 않아 멈춤)'};
     r = await engine(Object.assign({}, req, {activate: false, fresh: false}));
     return r.ok ? r : {ok: false, error: what + ' 표를 읽지 못했습니다 — 앞 탭과 같은 표이거나 다른 표를 누른 것 같습니다. kafa 에서 다시 눌러 주세요'};
   }
-  async function toBasics(cfg) {
+  async function toBasics(cfg, plan) {
     const b = cfg.basics || {};
+    const note = (text, urgent) => say({op: 'nav-note', plan, text: cfg.client + ' — ' + text, urgent: !!urgent});   // kafa 진행 창에
     const w = b.screen_wait_ms || 20000;
     for (let i = 0; i < 4 && closePopups(cfg); i++) await sleep(600);
     const seen = seenName(cfg);                                 // 회계 화면 위쪽 회사 이름 — kafa 가 수임처와 맞춰 본다
     const sheets = [];
-    if (!(await go(cfg, b.menu, w))) return {ok: false, error: '\'' + b.menu + '\' 메뉴를 찾지 못했습니다 — 회계 화면이 열렸는지 보세요'};
-    await sleep(800);
-    if (!(await go(cfg, b.vendor_screen, w))) return {ok: false, error: '\'' + b.vendor_screen + '\' 를 찾지 못했습니다'};
-    await sleep(1500);
+    const tabs = b.tabs || [];
+    if (tabs.length) {                                          // 거래처등록 탭을 하나라도 골랐을 때만
+      note('거래처등록 화면으로');
+      if (!(await go(cfg, b.menu, w))) return {ok: false, error: '\'' + b.menu + '\' 메뉴를 찾지 못했습니다 — 회계 화면이 열렸는지 보세요'};
+      await sleep(800);
+      if (!(await go(cfg, b.vendor_screen, w))) return {ok: false, error: '\'' + b.vendor_screen + '\' 를 찾지 못했습니다'};
+      await sleep(1500);
+    }
     let last = '';                                              // 바로 앞에 읽은 탭 표의 지문 — 같은 표를 다시 받지 않는다
-    for (const tab of b.tabs || []) {
+    for (const tab of tabs) {
       if (!(await go(cfg, tab, w))) return {ok: false, error: '거래처등록의 \'' + tab + '\' 탭을 찾지 못했습니다'};
       await sleep(b.tab_wait_ms || 2000);
-      const r = await grab(b, '거래처등록 › ' + tab, {want: 'all', need: b.need_heads, fresh: true, avoid: last});
+      const r = await grab(b, '거래처등록 › ' + tab, {want: 'all', need: b.need_heads, fresh: true, avoid: last}, note);
       if (!r.ok) return {ok: false, error: r.error};
       last = r.sig || '';
       sheets.push({name: tab, heads: r.heads, rows: r.rows});
@@ -248,6 +255,7 @@
     let acct = null;
     // 계정과목 화면 — 먼저 주소로: 지금 회계 탭 주소의 화면번호만 바꾼다(뒤의 수임처 값은 이 탭 것 그대로, 2026-12-20 사용자 실화면 주소)
     let routed = false;
+    if (b.accounts_code || b.accounts_screen) note('계정과목 화면으로');
     if (b.accounts_code && /^[A-Za-z0-9]+$/.test(b.accounts_code)) {
       const m = String(location.hash || '').match(/^(#\/smarta\/account\/)([A-Za-z0-9]+)(\?.*)$/);
       if (m && m[2] !== b.accounts_code) {
@@ -258,7 +266,7 @@
     }
     if (routed) {
       await sleep(1000);
-      const r = await grab(b, '계정과목', {want: 'pick', heads: b.account_heads, fresh: true});
+      const r = await grab(b, '계정과목', {want: 'pick', heads: b.account_heads, fresh: true}, note);
       if (r.ok) { sheets.push({name: '계정과목', heads: r.heads, rows: r.rows}); acct = true; }
       else acct = r.error;
     }
@@ -270,7 +278,7 @@
       const el = await waitFor(accEl, w);
       if (el && press(cfg, el)) {
         await sleep(1500);
-        const r = await grab(b, '계정과목', {want: 'pick', heads: b.account_heads, fresh: true});
+        const r = await grab(b, '계정과목', {want: 'pick', heads: b.account_heads, fresh: true}, note);
         if (r.ok) { sheets.push({name: '계정과목', heads: r.heads, rows: r.rows}); acct = true; }
         else acct = r.error;
       } else {
@@ -313,7 +321,7 @@
     }
     if (m.op === 'nav-ledger') {
       reply({ok: true});
-      const job = m.cfg && m.cfg.goal === 'basics' ? toBasics(m.cfg) : toLedger(m.cfg);   // 목적지 — 신용카드 화면 / 기초정보 읽기
+      const job = m.cfg && m.cfg.goal === 'basics' ? toBasics(m.cfg, m.plan) : toLedger(m.cfg);   // 목적지 — 신용카드 화면 / 기초정보 읽기
       job.catch(() => ({ok: false, error: '위하고 화면에서 멈췄습니다 — 새로 고친 뒤 kafa 에서 다시'}))
         .then((out) => say({op: 'nav-ledger-done', plan: m.plan, out: Object.assign({}, out, {goal: (m.cfg && m.cfg.goal) || ''})}));
       return;

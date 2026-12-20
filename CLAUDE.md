@@ -87,6 +87,7 @@ kafa/
                       도우미 0.2.0 '위하고에서 열기'(wehago_nav.js): 평소 Edge 위하고 탭 안에서 목록 › 그 수임처 '회계' › 신용카드 화면까지(설정 wehago.yaml helper_open)
                       도우미 0.3.0: 수임처관리 목록 읽기(엔진 screen/wehago_export.js = extension/wehago_clients_read.js) · 기초정보 읽기(goal basics —
                       거래처등록 일반 · 금융 · 카드 · 계정과목 표, extension/wehago_basics_read.js, 설정 wehago_basics_flow.yaml helper) → /api/basics-push(화면 회사 확인 뒤 등록)
+                      화면: '기초정보 수집' 창(고른 곳 · 고른 것) → 진행 창(단계 · 표 누르기 안내 · 곳마다 건수) → 보는 화면 바로 새로 그림. 계정과목은 탭 주소 화면번호 SABC0108 로
                       위하고 반영 0단계 시험: fetch/grid_try.py — `collect try-type` 신용카드 화면 첫째 줄 유형을 읽고 바꿔 보고 되돌림
                       (사람처럼 번호+Tab / 표 기능, 다른 칸은 지문으로만 비교, 설정 config/fetch/wehago_fix.yaml, 안내 docs/위하고_반영_0단계_시험.md)
   client_info.py      수임처 기본 정보(사업자번호 · 대표자 · 주민번호 · 주소 · 연락처 · 세무서 · 수임 여부) — ~/.kafa/client_info.yaml(0600).
