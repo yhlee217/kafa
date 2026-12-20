@@ -36,7 +36,9 @@ def _site_marker(client: str, config_dir: str | None) -> str:
     site = {m for m in marks if m and m != "(판)"}
     if len(site) > 1:
         raise PayrollError("사원의 계정이 제조 · 공사로 섞여 있어 현장 몫을 어느 계정에 넣을지 정할 수 없습니다 — 담당자께 확인해 주세요.")
-    return site.pop() if site else ""
+    if site:
+        return site.pop()
+    return "(판)" if "(판)" in marks else ""          # 사원이 모두 판관이면 회사분도 모두 (판) 계정
 
 
 def _code(client: str, names, marker: str, config_dir: str | None) -> tuple[int, str]:
@@ -115,8 +117,10 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
             skipped.append({"kind": kind, "label": label, "why": f"판관 몫({off:,})이 회사분({company:,})보다 크거나 음수입니다"})
             continue
         if company - off and not site:
-            skipped.append({"kind": kind, "label": label, "why": "현장(공사 · 제조) 사원이 계정표에 없어 판관 몫 밖의 회사분을 넣을 계정을 정하지 못했습니다"})
+            skipped.append({"kind": kind, "label": label, "why": "사원별 급여 계정표(수임처 상세 › 급여)가 비어 있어 회사분을 넣을 계정(판관 · 현장)을 정하지 못했습니다"})
             continue
+        if site == "(판)":                             # 모두 판관 — 판관 몫 칸과 상관없이 회사분 전체를 (판) 한 줄로
+            off = 0
         try:
             exp_names = spec.get("account") or ["보험료"]
             exp_off = _code(client, exp_names, "(판)", config_dir) if off else None

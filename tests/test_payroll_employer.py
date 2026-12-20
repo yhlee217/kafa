@@ -108,3 +108,20 @@ def test_months_between_limits():
     assert em.months_between("2027-02", "2026-11")[0] == "2026-11"
     with pytest.raises(PayrollError):
         em.months_between("2020-01", "2026-01")
+
+
+def test_all_office_staff_puts_the_whole_company_share_in_office_accounts():
+    pp.save_person("다라상사", "1", "가", "802")
+    rc.save_month("다라상사", "2026-01", {"bill": BILL, "journal": JOURNAL})
+    r = em.build("다라상사", "2026-01")
+    v = {x["kind"]: x for x in r["vouchers"]}
+    assert len(v) == 4 and not r["skipped"]
+    assert _lines(v["health"])[:2] == [("차변", 254, 565000), ("차변", 821, 565000)]
+    assert _lines(v["pension"])[:2] == [("차변", 254, 600000), ("차변", 817, 600000)]
+
+
+def test_empty_people_table_says_so():
+    rc.save_month("마바상사", "2026-01", {"bill": {"accident": "90,000"}})
+    r = em.build("마바상사", "2026-01")
+    why = {x["kind"]: x["why"] for x in r["skipped"]}
+    assert not r["vouchers"] and "급여 계정표" in why["accident"]
