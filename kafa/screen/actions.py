@@ -1010,6 +1010,9 @@ def open_folder(ctx, what: str, client: str = "", period: str = "") -> dict:
         if not target.is_dir() or paths.uploads.resolve() not in target.resolve().parents:
             target = paths.uploads
         target.mkdir(parents=True, exist_ok=True)
+    elif what == "payroll_dir":                   # 그 수임처 급여 전표(4대보험 회사분 등) 폴더
+        target = paths.base / PAYROLL_FOLDER / _client_dir_name(client)
+        target.mkdir(parents=True, exist_ok=True)
     elif what in folders:
         target = folders[what]
         target.mkdir(parents=True, exist_ok=True)
@@ -3023,6 +3026,44 @@ def payroll_period_save(ctx, client: str, start, end, values: dict) -> dict:
         raise ActionError(str(e)) from None
     return {"ok": True, "client": client, **got, "sources": _recon_sources(ctx),
             "period_sources": reconcile.period_sources(ctx.config_dir)}
+
+
+PAYROLL_FOLDER = "7_급여전표"           # 수임처마다 — 4대보험 회사분 월말 전표 등(확인용 표)
+
+
+def payroll_employer(ctx, client: str, start, end="") -> dict:
+    """4대보험 회사분 월말 전표(G5) — start~end 달마다(고지(전체)를 넣은 달만) 보험마다 전표 하나를 만들어 확인용 엑셀로.
+    한 달이라도 만들었으면 파일을 쓴다. 못 만든 달 · 보험은 이유와 함께 돌려준다(값은 이 PC 에만)."""
+    from kafa.payroll import employer, reconcile, store
+    from kafa.payroll.people import PayrollError
+    client = _payroll_client(ctx, client)
+    try:
+        ms = employer.months_between(start, end or start)
+    except PayrollError as e:
+        raise ActionError(str(e)) from None
+    have = store.load(client)["recon"]
+    from kafa import client_basics
+    trades = [{"code": v.get("code"), "name": v.get("name")} for v in (client_basics.get(client).get("일반") or [])]   # 공단 코드만 찾는다
+    results, missing, failed = [], [], []
+    for m in ms:
+        if not (have.get(m) or {}).get("bill"):
+            missing.append(m)
+            continue
+        try:
+            r = employer.build(client, m, ctx.config_dir, trades)
+        except PayrollError as e:
+            failed.append({"month": m, "why": str(e)})
+            continue
+        (results if r["vouchers"] else failed).append(r if r["vouchers"] else
+                                                      {"month": m, "why": " · ".join(f"{x['label']}: {x['why']}" for x in r["skipped"]) or "만들 전표가 없습니다"})
+    path = None
+    if results:
+        a, b = results[0]["month"], results[-1]["month"]
+        name = f"4대보험회사분_{a}{'' if a == b else '~' + b}.xlsx"
+        path = employer.write_xlsx(results, _paths(ctx).base / PAYROLL_FOLDER / _client_dir_name(client) / name)
+    return {"ok": True, "client": client, "results": results, "missing": missing, "failed": failed,
+            "file": str(path) if path else "", "file_name": path.name if path else "",
+            "months": reconcile.months(client, ctx.config_dir)}
 
 
 def _basics_summary(name: str) -> dict:

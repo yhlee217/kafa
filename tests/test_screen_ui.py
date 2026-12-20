@@ -2858,3 +2858,40 @@ def test_payroll_journal_paste_fills_the_journal_box(screen):
     dlg.get_by_role("button", name="저장하고 맞춰 보기").click()
     expect(dlg.locator(".recon-t tr[data-key=j_gross]").first).to_contain_text("✓ 맞음")
     assert not screen.errors, screen.errors
+
+
+def test_payroll_employer_vouchers_from_recon_dialog(screen):
+    """급여 맞추기 › 4대보험 회사분 월말 전표 만들기 — 고지(전체) · 일반전표 예수금을 넣고 만들면 보험마다 전표가 보이고 파일이 생긴다(합성 값)."""
+    _prepare(screen)
+    _open(screen, "clients")
+    p = screen.page
+    p.evaluate("""async () => {
+      for (const [code, acc] of [['1', '802'], ['2', '603']])
+        await fetch('/api/payroll-person-save', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Kafa': '1'},
+          body: JSON.stringify({client: '가나상사', code, name: '', account: acc})});
+    }""")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p.locator(".cl-veil .cl-tabs [data-tab=recon]").click()
+    p.locator(".cl-veil [data-panel=recon]").get_by_role("button", name="맞추기 열기").click()
+    dlg = p.locator(".veil").last
+    dlg.get_by_label("귀속월").fill("2026-11")
+    dlg.get_by_label("귀속월").dispatch_event("change")
+    p.wait_for_function("() => document.querySelector('.recon-f').dataset.month === '2026-11' && !window.__reconLoading")
+    bill = "4대보험 고지(전체 — 근로자분 + 회사분)"
+    for label, v in [("국민연금", "1200000"), ("건강보험", "1000000"), ("장기요양보험", "130000"), ("고용보험", "250000"), ("산재보험", "90000")]:
+        dlg.get_by_label(f"{bill} {label}", exact=True).fill(v)
+    for label, v in [("국민연금 예수", "600000"), ("의료(건강)보험 예수", "500000"), ("장기요양보험 예수", "65000"), ("고용보험 예수", "110000")]:
+        dlg.get_by_label(f"일반전표(급여 전표) {label}", exact=True).fill(v)
+    dlg.locator("details.recon-employer summary").click()
+    dlg.get_by_role("button", name="회사분 전표 만들기").click()
+    p.get_by_role("button", name="저장하고 만들기").click()                 # 넣은 숫자를 먼저 저장
+    out = dlg.locator(".emp-out")
+    expect(out).to_contain_text("4대보험회사분_2026-11.xlsx")
+    expect(out.locator("tr.emp-first")).to_have_count(4)                    # 보험마다 전표 하나
+    expect(out).to_contain_text("621")
+    dlg.get_by_label("귀속월").fill("2026-12")                              # 달을 바꾸면 회사분 전표 달도 따라간다
+    dlg.get_by_label("귀속월").dispatch_event("change")
+    p.wait_for_function("() => document.querySelector('.recon-f').dataset.month === '2026-12' && !window.__reconLoading")
+    expect(dlg.get_by_label("회사분 전표 시작 달")).to_have_value("2026-12")
+    expect(dlg.get_by_label("회사분 전표 끝 달")).to_have_value("2026-12")
+    assert not screen.errors, screen.errors

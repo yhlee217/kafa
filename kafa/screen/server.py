@@ -590,6 +590,7 @@ def _post_routes(ctx: Ctx, body: dict):
                                                                       body.get("name", ""), body.get("account"),
                                                                       body.get("note", ""), body.get("old_code")),
              "/api/payroll-person-remove": lambda: a.payroll_person_remove(ctx, body.get("client", ""), body.get("code", "")),
+             "/api/payroll-employer": lambda: a.payroll_employer(ctx, body.get("client", ""), body.get("start", ""), body.get("end", "")),
              "/api/payroll-journal-read": lambda: a.payroll_journal_read(ctx, body.get("client", ""), body.get("month", ""), body.get("text", "")),
              "/api/payroll-recon-save": lambda: a.payroll_recon_save(ctx, body.get("client", ""), body.get("month", ""),
                                                                     body.get("values") or {}),

@@ -53,6 +53,62 @@ sources:
       income_tax: 갑근세 예수
       local_tax: 주민세 예수
       net: 차인지급(미지급비용 등)
+  # 4대보험 회사분 월말 전표(G5, 2026-12-20 — 2025년 담당자 전표 모양: docs/domain_notes.md '정리 — 4대보험 회사분 월말 전표')
+  bill:
+    label: 4대보험 고지(전체 — 근로자분 + 회사분)
+    hint: 고지서의 보험마다 낸(낼) 금액 — 회사분 월말 전표의 대변(미지급금)
+    items:
+      pension: 국민연금
+      health: 건강보험
+      care: 장기요양보험
+      employ: 고용보험
+      accident: 산재보험
+  office:
+    label: 판관 쪽 사람의 회사분(821 · 817 로 갈 몫)
+    hint: 대표 등 판관(8xx) 사원 몫만 — 고지서 사람별 내역. 없으면 비워 두기(전부 현장 계정으로)
+    items:
+      pension: 국민연금
+      health: 건강보험(장기요양 포함)
+      employ: 고용보험
+      accident: 산재보험
+
+# 4대보험 회사분 월말 전표(G5). 보험마다 전표 하나 — 대변 미지급금(고지액, bill 항목마다 한 줄) /
+# 차변 예수금(근로자분 = employee 항목 합) + 회사분(고지액 − 근로자분, 판관 몫은 (판) 계정 · 나머지는 현장 계정).
+# 계정 · 공단 이름은 그 수임처 계정표 · 기초정보(거래처등록 일반)에서 이름이 완전히 같은 것만 쓴다.
+employer:
+  employee_from: [journal, payroll]        # 근로자분 — 급여 전표 예수금이 먼저(그 금액을 지워야 하므로)
+  names:
+    payable: [미지급금]
+    withheld: [예수금]
+  kinds:
+    health:
+      label: 건강보험
+      memo: 건강보험료
+      bill: [health, care]                 # 대변 두 줄(건강 · 장기요양)
+      employee: [health, care]             # 차변 예수금 한 줄(합쳐서)
+      account: [보험료]
+      trade: [국민건강보험공단]
+    pension:
+      label: 국민연금
+      memo: 국민연금
+      bill: [pension]
+      employee: [pension]
+      account: [세금과공과금, 세금과공과]
+      trade: [국민연금관리공단, 국민연금공단]
+    employ:
+      label: 고용보험
+      memo: 고용보험
+      bill: [employ]
+      employee: [employ]
+      account: [보험료]
+      trade: [근로복지공단]
+    accident:
+      label: 산재보험
+      memo: 산재보험
+      bill: [accident]
+      employee: []                         # 산재는 전부 회사분
+      account: [보험료]
+      trade: [근로복지공단]
 
 # 일반전표 급여 전표 읽기(급여 2단계 — 2026-12-19 실화면: 그달 전표 하나 · 차변 사람마다 급여 계정 · 대변 사람마다 미지급비용 ·
 # 예수금 계정 하나에 적요로 항목마다 한 줄). 칸 이름은 위하고 일반전표입력 표의 자료 칸(실화면 값).
