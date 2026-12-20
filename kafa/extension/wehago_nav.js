@@ -180,13 +180,30 @@
       window.dispatchEvent(new CustomEvent('kafa-basics-read', {detail: JSON.stringify(Object.assign({id}, req))}));
     });
   }
-  function textEl(word) {                                       // 그 글자인 가장 안쪽 요소(메뉴 · 링크 · 탭)
+  function textEl(word, loose) {                                // 그 글자인 가장 안쪽 요소(메뉴 · 링크 · 탭). loose 면 그 글자로 시작하는 것도(짧은 것부터)
     const w = norm(word);
-    const hits = [...document.querySelectorAll('a,button,[role=menuitem],[role=tab],li,span,div')].filter(vis).filter((x) => norm(x.innerText) === w);
-    return hits.find((x) => !hits.some((o) => o !== x && x.contains(o))) || null;
+    if (!w) return null;
+    const all = [...document.querySelectorAll('a,button,[role=menuitem],[role=tab],li,span,div')].filter(vis);
+    const inner = (hits) => hits.find((x) => !hits.some((o) => o !== x && x.contains(o))) || null;
+    const exact = inner(all.filter((x) => norm(x.innerText) === w));
+    if (exact || !loose) return exact;
+    const pre = all.filter((x) => { const t = norm(x.innerText); return t.startsWith(w) && t.length <= w.length + 8; })
+      .sort((p, q) => norm(p.innerText).length - norm(q.innerText).length);
+    return inner(pre);
   }
-  async function go(cfg, word, ms) {
-    const el = await waitFor(() => textEl(word), ms);
+  function nearTexts(word) {                                    // 못 찾았을 때 — 화면에 보이는 비슷한 메뉴 글자(짧은 것만, 값 아님)
+    const key = norm(word).slice(0, 2);
+    const seen = new Set();
+    for (const x of document.querySelectorAll('a,button,[role=menuitem],li,span')) {
+      if (!vis(x) || x.childElementCount > 2) continue;
+      const t = String(x.innerText || '').replace(/\s+/g, ' ').trim();
+      if (t && t.length <= 24 && norm(t).includes(key)) seen.add(t);
+      if (seen.size >= 8) break;
+    }
+    return [...seen];
+  }
+  async function go(cfg, word, ms, loose) {
+    const el = await waitFor(() => textEl(word, loose), ms);
     if (!el) return false;
     return press(cfg, el);
   }
@@ -229,14 +246,37 @@
       sheets.push({name: tab, heads: r.heads, rows: r.rows});
     }
     let acct = null;
-    if (b.accounts_screen) {
-      if (!textEl(b.accounts_screen)) await go(cfg, b.menu, 3000);     // 메뉴가 접혔으면 다시 펼친다
-      if (await go(cfg, b.accounts_screen, w)) {
+    // 계정과목 화면 — 먼저 주소로: 지금 회계 탭 주소의 화면번호만 바꾼다(뒤의 수임처 값은 이 탭 것 그대로, 2026-12-20 사용자 실화면 주소)
+    let routed = false;
+    if (b.accounts_code && /^[A-Za-z0-9]+$/.test(b.accounts_code)) {
+      const m = String(location.hash || '').match(/^(#\/smarta\/account\/)([A-Za-z0-9]+)(\?.*)$/);
+      if (m && m[2] !== b.accounts_code) {
+        const before = first(b.accounts_ready);                   // 앞 화면에 같은 그릇이 있었으면 새로 그려진 것만 친다
+        location.hash = m[1] + b.accounts_code + m[3];
+        routed = !!(await waitFor(() => { const e = first(b.accounts_ready); return e && e !== before ? e : null; }, b.route_wait_ms || 10000));
+      } else if (m) routed = !!first(b.accounts_ready);
+    }
+    if (routed) {
+      await sleep(1000);
+      const r = await grab(b, '계정과목', {want: 'pick', heads: b.account_heads, fresh: true});
+      if (r.ok) { sheets.push({name: '계정과목', heads: r.heads, rows: r.rows}); acct = true; }
+      else acct = r.error;
+    }
+    const accWords = routed ? [] : [b.accounts_screen].concat(b.accounts_alt || []).filter(Boolean);
+    const accEl = () => { for (const x of accWords) { const e = textEl(x, true); if (e) return e; } return null; };
+    if (accWords.length) {
+      // 메뉴가 접혔을 때만 다시 펼친다 — 펼쳐져 있는데 누르면 접힌다(2026-12-20 실화면: 계정과목 메뉴를 못 찾음)
+      if (!accEl() && !textEl(b.vendor_screen)) await go(cfg, b.menu, 3000);
+      const el = await waitFor(accEl, w);
+      if (el && press(cfg, el)) {
         await sleep(1500);
         const r = await grab(b, '계정과목', {want: 'pick', heads: b.account_heads, fresh: true});
         if (r.ok) { sheets.push({name: '계정과목', heads: r.heads, rows: r.rows}); acct = true; }
         else acct = r.error;
-      } else acct = '\'' + b.accounts_screen + '\' 를 찾지 못했습니다';
+      } else {
+        const near = nearTexts(b.accounts_screen);
+        acct = '\'' + b.accounts_screen + '\' 를 찾지 못했습니다' + (near.length ? ' — 화면에 보이는 비슷한 글자: ' + near.join(' / ') : '');
+      }
     }
     const c = await engine({op: 'company', header_company: b.header_company, title_company: b.title_company}, 5000);
     const company = Object.assign({seen}, (c && c.company) || {});

@@ -11,7 +11,7 @@ ACC = """<!doctype html><html><head><meta charset="utf-8"><title>신용카드(15
 <button class="btn_new_space">__NAME__</button>
 <div id="smartASpace"><div class="spacewrap_top"><dl><dt>등록번호</dt><dd>__REGNO__</dd></dl></div></div>
 <nav id="side"><a href="#" id="m1">기초정보관리 / 데이터관리</a><div id="sub" style="display:none"><ul>
-  <li><a href="#" id="l1">거래처등록</a></li><li><a href="#" id="l2">계정과목및적요등록(회계)</a></li></ul></div></nav>
+  <li><a href="#" id="l1">거래처등록</a></li><li><a href="#" id="l2">__ACCLABEL__</a></li></ul></div></nav>
 <div id="screen"></div>
 <script>
 const TRUSTED_ONLY = __TRUSTED__;
@@ -31,19 +31,25 @@ window.Grids = {getActiveGrid: () => act};
 const box = (id, g) => { const d = document.createElement('div'); d.className = 'realgrid_z'; d.id = id; d.style.cssText = 'width:600px;height:200px';
   d.innerHTML = '<canvas width="600" height="200"></canvas>';
   d.addEventListener('mousedown', (e) => { if (TRUSTED_ONLY && !e.isTrusted) return; act = g; window.pokes = (window.pokes || 0) + 1; }); return d; };
-document.getElementById('m1').onclick = (e) => { e.preventDefault(); document.getElementById('sub').style.display = ''; };
+document.getElementById('m1').onclick = (e) => { e.preventDefault(); const sub = document.getElementById('sub');   // 누를 때마다 펼침 · 접힘(실화면처럼)
+  sub.style.display = sub.style.display === 'none' ? '' : 'none'; };
 document.getElementById('l1').onclick = (e) => { e.preventDefault(); act = null; const s = document.getElementById('screen'); s.innerHTML = '';
   for (const t of Object.keys(TABS)) { const b = document.createElement('button'); b.textContent = t; b.setAttribute('role', 'tab');
     b.onclick = () => { if (!KEEP_ACT) act = null; const old = document.getElementById('LeftGrid0'); if (old) old.remove(); s.appendChild(box('LeftGrid0', TABS[t])); }; s.appendChild(b); } };
-document.getElementById('l2').onclick = (e) => { e.preventDefault(); act = null; const s = document.getElementById('screen'); s.innerHTML = '';
+const showAccounts = () => { act = null; const s = document.getElementById('screen'); s.innerHTML = '';
   s.appendChild(box('GRID_MEMO', MEMO)); s.appendChild(box('GRID_TOP', ACCT)); };
+document.getElementById('l2').onclick = (e) => { e.preventDefault(); showAccounts(); };
+if (__HASH__) {                                    // 실화면처럼 회계 화면 주소 '#/smarta/account/<화면번호>?…' — 화면번호가 SABC0108 이면 계정과목
+  if (!location.hash) location.hash = '#/smarta/account/SABC0101?sao&cno=101&cd_com=x1&gisu=15';
+  window.addEventListener('hashchange', () => { window.lastHash = location.hash; if (/\/SABC0108\?/.test(location.hash)) showAccounts(); });
+}
 </script></body></html>"""
 
 
-def _routes(h, *, name="고객A", regno="987-65-43210", title="고객A", trusted_only=False, keep_act=False):
+def _routes(h, *, name="고객A", regno="987-65-43210", title="고객A", trusted_only=False, keep_act=False, acc_label="계정과목및적요등록(회계)", hash_route=False):
     h.bc.route("https://www.wehago.com/**", lambda r: r.fulfill(status=200, body=LIST.replace("__EXTRA__", ""), content_type="text/html; charset=utf-8"))
     body = (ACC.replace("__NAME__", name).replace("__REGNO__", regno).replace("__TITLE__", title)
-            .replace("__TRUSTED__", "true" if trusted_only else "false").replace("__KEEP__", "true" if keep_act else "false"))
+            .replace("__TRUSTED__", "true" if trusted_only else "false").replace("__KEEP__", "true" if keep_act else "false").replace("__ACCLABEL__", acc_label).replace("__HASH__", "true" if hash_route else "false"))
     h.bc.route("https://smarta.wehago.com/**", lambda r: r.fulfill(status=200, body=body, content_type="text/html; charset=utf-8"))
 
 
@@ -147,3 +153,43 @@ def test_account_codes_are_converted_row_by_row_and_blank_codes_dropped(tmp_path
     import openpyxl
     ws = openpyxl.load_workbook(b / "6_기초정보" / "고객C" / "고객C_계정과목및적요등록.xlsx").active
     assert [str(c.value) for c in ws["A"]] == ["코드", "811", "1010"]
+
+
+
+@pytest.mark.parametrize("label", ["계정과목및적요등록", "계정과목및적요등록 (회계)"])
+def test_accounts_menu_found_when_its_label_differs_a_little(helper, monkeypatch, label):  # noqa: F811
+    """2026-12-20 실화면 첫 실행: 거래처등록은 읽혔는데 '계정과목및적요등록(회계)' 를 찾지 못함 — 글자가 조금 달라도(괄호 없음 · 띄어쓰기) 찾고,
+    펼쳐진 메뉴를 다시 눌러 접지 않는다."""
+    _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
+    _routes(helper, acc_label=label)
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => { readBasics('고객A'); }")
+    k.wait_for_function("() => /기초정보를 가져왔습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=60000)
+    assert "계정 2개" in _banner(k) and "읽지 못했습니다" not in _banner(k)
+
+
+def test_accounts_menu_not_found_shows_similar_menu_words(helper, monkeypatch):  # noqa: F811
+    """그래도 못 찾으면 화면의 비슷한 메뉴 글자를 알림에 — 그 글자를 설정에 더하면 된다(거래처등록은 그대로 넣는다)."""
+    _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
+    _routes(helper, acc_label="계정과목 등록하기")
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => { readBasics('고객A'); }")
+    k.wait_for_function("() => /계정과목은 읽지 못했습니다/.test(document.body.innerText)", timeout=90000)
+    assert "비슷한 글자: 계정과목 등록하기" in k.inner_text("body")
+
+
+
+def test_accounts_screen_by_swapping_the_screen_code_in_this_tab_address(helper, monkeypatch):  # noqa: F811
+    """2026-12-20 사용자(실화면 주소): 계정과목 화면은 회계 탭 주소의 화면번호 SABC0108 — 메뉴 글자를 못 찾아도 지금 탭 주소의 수임처 값은 그대로 두고
+    화면번호만 바꿔 들어간다."""
+    _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
+    _routes(helper, acc_label="찾을수없는메뉴", hash_route=True)
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => { readBasics('고객A'); }")
+    k.wait_for_function("() => /기초정보를 가져왔습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=60000)
+    assert "계정 2개" in _banner(k) and "읽지 못했습니다" not in _banner(k)
+    led = _page(helper, "https://smarta.wehago.com")
+    assert led.evaluate("location.hash") == "#/smarta/account/SABC0108?sao&cno=101&cd_com=x1&gisu=15"   # 뒤의 값은 그대로

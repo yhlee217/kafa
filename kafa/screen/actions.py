@@ -4894,6 +4894,9 @@ def wehago_basics_cfg(ctx, client: str) -> dict:
         "basics": {
             "menu": str(flow.get("menu_text") or ""), "vendor_screen": str(vendor.get("screen_text") or ""),
             "tabs": [str(x) for x in (vendor.get("tabs") or [])], "accounts_screen": str(acc.get("screen_text") or ""),
+            "accounts_alt": [str(x) for x in (hp.get("accounts_screen_alt") or [])],
+            "accounts_code": str(hp.get("accounts_screen_code") or ""), "accounts_ready": [str(x) for x in (hp.get("accounts_ready") or [])],
+            "route_wait_ms": int(hp.get("route_wait_ms") or 10000),
             "need_heads": [str(x) for x in (hp.get("need_heads") or ["Code"])],
             "account_heads": [[h] + alias.get(h, []) for h in acc_heads],
             "containers": [str(x) for x in (flow.get("grid_containers") or [])], "row_offset": int(flow.get("grid_first_row_offset") or 45),
