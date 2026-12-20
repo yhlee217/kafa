@@ -63,7 +63,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.op === 'nav-open-url') { navOpenUrl(tab, m.plan, String(m.url || '')); return; }   // 팝업 차단에 막힌 회계 주소 — 도우미가 새 탭으로
   if (m.op === 'nav-list-done') { navListDone(tab, m.plan, m.out || {}); return; }         // 목록 탭이 끝남(못 찾음 · 로그인 시간 지남 …)
   if (m.op === 'nav-same-tab') { navSameTab(tab, m.plan); return; }                        // 누른 지 20초 — 새 탭이 없으면 이 탭에서
-  if (m.op === 'nav-ledger-done') { navLedgerDone(m.plan, m.out || {}); return; }         // 회계 탭이 신용카드 화면까지 끝남
+  if (m.op === 'nav-ledger-done') { navLedgerDone(m.plan, m.out || {}, tab); return; }         // 회계 탭이 신용카드 화면까지 끝남
   if (m.op === 'read') {                                      // kafa 창에서 — 위하고 탭에서 읽어 결과를 그대로
     readWehago(m.cfg, m.client).then(reply);
     return true;
@@ -213,7 +213,36 @@ async function startLedger(tab, plan) {
   const r = await send('navTabs', tab, {op: 'nav-ledger', cfg: p.cfg, plan});
   if (!r) await navEnd(plan, {ok: false, error: '회계 탭이 닫혔습니다'});
 }
-async function navLedgerDone(plan, out) { await navEnd(plan, out); }
+async function navLedgerDone(plan, out, tab) {
+  const p = (await chrome.storage.session.get('navPlan')).navPlan;
+  if (!mine(p, plan)) return;
+  if (out.partial && out.next_url) return navAgain(p, out, tab);
+  // 기초정보를 다 읽어 넘겼으면 도우미가 연 회계 탭을 닫는다(2026-12-20 사용자: 여러 곳 수집하면 탭이 너무 많아진다).
+  // 목록 탭과 같은 탭이면(같은 탭에서 열렸으면) 두고, 실패한 곳은 무엇이 잘못됐는지 보이게 둔다
+  const close = out.ok && !out.accounts_error && p.cfg.goal === 'basics' && p.ledgerTab && p.ledgerTab !== p.listTab ? p.ledgerTab : null;   // 계정과목을 못 읽었으면 두어 볼 수 있게
+  await navEnd(plan, out);
+  if (close) { try { await chrome.tabs.remove(close); } catch (e) {} }
+}
+async function navAgain(p, out, tab) {
+  // 계정과목 화면을 주소로 못 바꿨다 — 읽은 거래처는 먼저 kafa 에 넘기고, 이 탭을 그 주소로 다시 연다(같은 위하고 · https 만, 한 번만)
+  let ok = false;
+  try { const u = new URL(out.next_url); ok = u.protocol === 'https:' && (u.hostname === 'wehago.com' || u.hostname.endsWith('.wehago.com')); } catch (e) {}
+  if (!ok || p.cfg.basics.no_reload) return navEnd(p.id, {ok: true, goal: 'basics', sheets: out.sheets, company: out.company, accounts_error: '계정과목 화면 주소가 위하고가 아님'});
+  await toKafa({op: 'nav', goal: 'basics', partial: true, ok: true, client: p.cfg.client, sheets: out.sheets, company: out.company});
+  await navChange((x) => {
+    if (!mine(x, p.id)) return [x, null];
+    x.cfg.basics.tabs = [];                                     // 다시 열린 탭에서는 계정과목만
+    x.cfg.basics.no_reload = true;
+    return [Object.assign(x, {stage: 'ledger', ledgerAt: Date.now(), ledgerTab: tab}), null];
+  });
+  // 주소의 화면번호는 이미 바뀌어 있을 수 있다(같은 주소로 바꾸면 다시 읽지 않는다) — 빈 페이지를 한 번 거쳐 그 주소를 새로 연다
+  // (자동화 창 때 실화면에서 쓰던 방식: 해시만 다른 주소는 위하고가 화면을 다시 그리지 않음 — config wehago.yaml hard_navigate)
+  try {
+    await chrome.tabs.update(tab, {url: 'about:blank'});
+    await new Promise((r) => setTimeout(r, 400));
+    await chrome.tabs.update(tab, {url: out.next_url});
+  } catch (e) { await navEnd(p.id, {ok: false, error: '계정과목 화면을 다시 열지 못했습니다'}); }
+}
 async function navOpenUrl(tab, plan, url) {
   // 위하고 주소만(https · *.wehago.com) — 그 목록 탭이 막 '회계'를 누른 때만. 연 탭은 회계 탭으로 받는다
   let ok = false;

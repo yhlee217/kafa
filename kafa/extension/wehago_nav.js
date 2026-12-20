@@ -253,37 +253,50 @@
       sheets.push({name: tab, heads: r.heads, rows: r.rows});
     }
     let acct = null;
-    // 계정과목 화면 — 먼저 주소로: 지금 회계 탭 주소의 화면번호만 바꾼다(뒤의 수임처 값은 이 탭 것 그대로, 2026-12-20 사용자 실화면 주소)
+    // 계정과목 화면(2026-12-20 실화면: 메뉴 글자로 못 찾음 · 사용자가 준 주소의 화면번호 SABC0108).
+    // ① 지금 회계 탭 주소의 화면번호만 바꾼다(뒤의 수임처 값은 이 탭 것 그대로) → 새 표가 보이면 읽는다
+    // ② 안 되면 메뉴 글자로 ③ 그래도 안 되면 읽은 거래처는 먼저 넘기고 이 탭을 그 주소로 **통째로 다시 연다**(사람이 주소를 친 것처럼 — 서비스 워커가 이어서)
+    // 못 하면 까닭(탭 주소의 화면 부분 · 표가 보였는지 — 수임처 값은 넣지 않는다)을 남긴다
+    const why = [];
+    const grids = () => [...document.querySelectorAll('.realgrid_z,#GRID_TOP,canvas')].filter(vis);
+    const pathOf = () => String(location.hash || '').split('?')[0].slice(0, 48);
+    const hm = String(location.hash || '').match(/^(#\/smarta\/account\/)([A-Za-z0-9]+)(\?.*)$/);
+    const codeOk = b.accounts_code && /^[A-Za-z0-9]+$/.test(b.accounts_code);
+    const accUrl = codeOk && hm ? location.href.split('#')[0] + hm[1] + b.accounts_code + hm[3] : '';
     let routed = false;
-    if (b.accounts_code || b.accounts_screen) note('계정과목 화면으로');
-    if (b.accounts_code && /^[A-Za-z0-9]+$/.test(b.accounts_code)) {
-      const m = String(location.hash || '').match(/^(#\/smarta\/account\/)([A-Za-z0-9]+)(\?.*)$/);
-      if (m && m[2] !== b.accounts_code) {
-        const before = first(b.accounts_ready);                   // 앞 화면에 같은 그릇이 있었으면 새로 그려진 것만 친다
-        location.hash = m[1] + b.accounts_code + m[3];
-        routed = !!(await waitFor(() => { const e = first(b.accounts_ready); return e && e !== before ? e : null; }, b.route_wait_ms || 10000));
-      } else if (m) routed = !!first(b.accounts_ready);
-    }
-    if (routed) {
+    const readAcc = async () => {
       await sleep(1000);
       const r = await grab(b, '계정과목', {want: 'pick', heads: b.account_heads, fresh: true}, note);
       if (r.ok) { sheets.push({name: '계정과목', heads: r.heads, rows: r.rows}); acct = true; }
       else acct = r.error;
+    };
+    if (b.accounts_code || b.accounts_screen) note('계정과목 화면으로');
+    if (codeOk) {
+      if (!hm) why.push('탭 주소가 예상한 모양이 아님(' + pathOf() + ')');
+      else {
+        const before = new Set(grids());
+        if (hm[2] !== b.accounts_code) location.hash = hm[1] + b.accounts_code + hm[3];
+        routed = !!(await waitFor(() => (grids().some((e) => !before.has(e)) || (hm[2] === b.accounts_code && grids().length) ? true : null), b.route_wait_ms || 10000));
+        if (!routed) why.push('주소의 화면번호를 ' + b.accounts_code + ' 로 바꿨지만 새 표가 보이지 않음(지금 ' + pathOf() + ', 보이는 표 ' + grids().length + '개)');
+      }
     }
+    if (routed) await readAcc();
     const accWords = routed ? [] : [b.accounts_screen].concat(b.accounts_alt || []).filter(Boolean);
     const accEl = () => { for (const x of accWords) { const e = textEl(x, true); if (e) return e; } return null; };
     if (accWords.length) {
-      // 메뉴가 접혔을 때만 다시 펼친다 — 펼쳐져 있는데 누르면 접힌다(2026-12-20 실화면: 계정과목 메뉴를 못 찾음)
+      // 메뉴가 접혔을 때만 다시 펼친다 — 펼쳐져 있는데 누르면 접힌다
       if (!accEl() && !textEl(b.vendor_screen)) await go(cfg, b.menu, 3000);
-      const el = await waitFor(accEl, w);
-      if (el && press(cfg, el)) {
-        await sleep(1500);
-        const r = await grab(b, '계정과목', {want: 'pick', heads: b.account_heads, fresh: true}, note);
-        if (r.ok) { sheets.push({name: '계정과목', heads: r.heads, rows: r.rows}); acct = true; }
-        else acct = r.error;
-      } else {
+      const el = await waitFor(accEl, Math.min(w, 8000));
+      if (el && press(cfg, el)) await readAcc();
+      else {
         const near = nearTexts(b.accounts_screen);
-        acct = '\'' + b.accounts_screen + '\' 를 찾지 못했습니다' + (near.length ? ' — 화면에 보이는 비슷한 글자: ' + near.join(' / ') : '');
+        why.push('메뉴 \'' + b.accounts_screen + '\' 를 찾지 못함' + (near.length ? '(화면에 보이는 비슷한 글자: ' + near.join(' / ') + ')' : ''));
+        if (accUrl && !b.no_reload) {                             // ③ 읽은 것은 먼저 넘기고 이 탭을 계정과목 주소로 다시 연다
+          const c0 = await engine({op: 'company', header_company: b.header_company, title_company: b.title_company}, 5000);
+          note('계정과목 화면을 주소로 다시 여는 중…');
+          return {ok: true, goal: 'basics', partial: true, next_url: accUrl, sheets, company: Object.assign({seen}, (c0 && c0.company) || {})};
+        }
+        acct = '계정과목 화면을 찾지 못했습니다 — ' + why.join(' · ');
       }
     }
     const c = await engine({op: 'company', header_company: b.header_company, title_company: b.title_company}, 5000);

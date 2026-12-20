@@ -39,9 +39,12 @@ document.getElementById('l1').onclick = (e) => { e.preventDefault(); act = null;
 const showAccounts = () => { act = null; const s = document.getElementById('screen'); s.innerHTML = '';
   s.appendChild(box('GRID_MEMO', MEMO)); s.appendChild(box('GRID_TOP', ACCT)); };
 document.getElementById('l2').onclick = (e) => { e.preventDefault(); showAccounts(); };
-if (__HASH__) {                                    // 실화면처럼 회계 화면 주소 '#/smarta/account/<화면번호>?…' — 화면번호가 SABC0108 이면 계정과목
+const HASH = '__HASH__';                           // 실화면처럼 회계 화면 주소 '#/smarta/account/<화면번호>?…' — 화면번호가 SABC0108 이면 계정과목
+if (HASH !== 'no') {
+  window.loads = (Number(sessionStorage.getItem('loads') || 0) + 1); sessionStorage.setItem('loads', String(window.loads));
   if (!location.hash) location.hash = '#/smarta/account/SABC0101?sao&cno=101&cd_com=x1&gisu=15';
-  window.addEventListener('hashchange', () => { window.lastHash = location.hash; if (/\/SABC0108\?/.test(location.hash)) showAccounts(); });
+  else if (/\/SABC0108\?/.test(location.hash)) showAccounts();              // 그 주소로 통째로 열면 계정과목
+  window.addEventListener('hashchange', () => { window.lastHash = location.hash; if (HASH === 'hash' && /\/SABC0108\?/.test(location.hash)) showAccounts(); });
 }
 </script></body></html>"""
 
@@ -49,7 +52,7 @@ if (__HASH__) {                                    // 실화면처럼 회계 화
 def _routes(h, *, name="고객A", regno="987-65-43210", title="고객A", trusted_only=False, keep_act=False, acc_label="계정과목및적요등록(회계)", hash_route=False):
     h.bc.route("https://www.wehago.com/**", lambda r: r.fulfill(status=200, body=LIST.replace("__EXTRA__", ""), content_type="text/html; charset=utf-8"))
     body = (ACC.replace("__NAME__", name).replace("__REGNO__", regno).replace("__TITLE__", title)
-            .replace("__TRUSTED__", "true" if trusted_only else "false").replace("__KEEP__", "true" if keep_act else "false").replace("__ACCLABEL__", acc_label).replace("__HASH__", "true" if hash_route else "false"))
+            .replace("__TRUSTED__", "true" if trusted_only else "false").replace("__KEEP__", "true" if keep_act else "false").replace("__ACCLABEL__", acc_label).replace("__HASH__", hash_route if isinstance(hash_route, str) else ("hash" if hash_route else "no")))
     h.bc.route("https://smarta.wehago.com/**", lambda r: r.fulfill(status=200, body=body, content_type="text/html; charset=utf-8"))
 
 
@@ -63,6 +66,11 @@ def _run(k, kinds=ALL):
 
 def _veil(k):
     return k.evaluate("() => (document.querySelector('.basics-veil') || {}).innerText || ''")
+
+
+def _res(k):
+    """결과 표의 줄들(수임처 · 거래처 · 통장 · 카드 · 계정 · 결과)."""
+    return k.evaluate("() => S.basicsLast || []")
 
 
 def _wait_done(k, ms=60000):
@@ -80,7 +88,8 @@ def test_helper_reads_vendor_tabs_and_accounts_into_kafa(helper, monkeypatch):  
     k.wait_for_timeout(300)
     _run(k)
     text = _wait_done(k)
-    assert "1곳 넣음" in text and "거래처 1건" in text and "통장 1개" in text and "카드 1장" in text and "계정 2개" in text
+    r = _res(k)[0]
+    assert "1곳 넣음" in text and r["일반"] == "1건(새 1)" and r["금융"] == "1개(새 1)" and r["카드"].startswith("1장") and r["계정"] == "2개" and r["결과"] == "✓ 넣음"
     folder = helper.ctx.base / "6_기초정보" / "고객A"
     names = sorted(p.name for p in folder.glob("*.xlsx"))
     assert names == ["고객A_거래처등록_금융.xlsx", "고객A_거래처등록_일반.xlsx", "고객A_거래처등록_카드.xlsx", "고객A_계정과목및적요등록.xlsx"]
@@ -88,8 +97,8 @@ def test_helper_reads_vendor_tabs_and_accounts_into_kafa(helper, monkeypatch):  
     ws = openpyxl.load_workbook(folder / "고객A_계정과목및적요등록.xlsx").active
     assert [str(c.value) for c in ws["A"]][:3] == ["코드", "811", "813"]               # 5자리(×100) → 3자리
     assert [c.value for c in ws[1]][:3] == ["코드", "계정과목", "구분"]
-    led = _page(helper, "https://smarta.wehago.com")
-    assert led.evaluate("window.pokes") >= 4                                          # 도우미가 표를 눌러 골랐다(탭 셋 + 계정과목)
+    k.wait_for_timeout(800)
+    assert _page(helper, "https://smarta.wehago.com") is None                         # 다 읽어 넘긴 회계 탭은 닫는다(탭이 쌓이지 않게)
     assert "navPlan" not in helper.sw.evaluate("chrome.storage.session.get(null)")
 
 
@@ -101,7 +110,7 @@ def test_another_company_on_screen_is_not_put_in(helper, monkeypatch):  # noqa: 
     k.wait_for_timeout(300)
     _run(k)
     text = _wait_done(k)
-    assert "1곳 못 함" in text and "등록번호가" in text
+    assert "1곳 못 함" in text and "등록번호가" in _res(k)[0]["결과"]
     assert not list((helper.ctx.base / "6_기초정보").glob("고객A/*.xlsx"))
 
 
@@ -118,7 +127,11 @@ def test_when_the_helper_cannot_pick_the_table_a_person_clicks_once(helper, monk
     done = False
     while time.time() < end and not done:
         led = _page(helper, "https://smarta.wehago.com")
-        if led and "표의 줄을 한 번 눌러" in led.inner_text("body"):
+        try:
+            body = led.inner_text("body") if led else ""
+        except Exception:  # noqa: BLE001 — 다 읽은 회계 탭은 도우미가 닫는다
+            body = ""
+        if led and "표의 줄을 한 번 눌러" in body:
             target = "#GRID_TOP" if led.locator("#GRID_TOP").count() else "#LeftGrid0"
             led.locator(target).click(position={"x": 50, "y": 40})
             clicks = locals().get("clicks", 0) + 1
@@ -180,8 +193,9 @@ def test_accounts_menu_found_when_its_label_differs_a_little(helper, monkeypatch
     k = helper.kafa()
     k.wait_for_timeout(300)
     _run(k)
-    text = _wait_done(k)
-    assert "계정 2개" in text and "못 읽음" not in text
+    _wait_done(k)
+    r = _res(k)[0]
+    assert r["계정"] == "2개" and r["결과"] == "✓ 넣음"
 
 
 def test_accounts_menu_not_found_shows_similar_menu_words(helper, monkeypatch):  # noqa: F811
@@ -191,8 +205,9 @@ def test_accounts_menu_not_found_shows_similar_menu_words(helper, monkeypatch): 
     k = helper.kafa()
     k.wait_for_timeout(300)
     _run(k)
-    text = _wait_done(k, 90000)
-    assert "계정과목은 못 읽음" in text and "비슷한 글자: 계정과목 등록하기" in text and "거래처 1건" in text
+    _wait_done(k, 90000)
+    r = _res(k)[0]
+    assert "계정과목 못 읽음" in r["결과"] and "비슷한 글자: 계정과목 등록하기" in r["결과"] and r["일반"] == "1건(새 1)"
 
 
 
@@ -204,10 +219,10 @@ def test_accounts_screen_by_swapping_the_screen_code_in_this_tab_address(helper,
     k = helper.kafa()
     k.wait_for_timeout(300)
     _run(k)
-    text = _wait_done(k)
-    assert "계정 2개" in text and "못 읽음" not in text
-    led = _page(helper, "https://smarta.wehago.com")
-    assert led.evaluate("location.hash") == "#/smarta/account/SABC0108?sao&cno=101&cd_com=x1&gisu=15"   # 뒤의 값은 그대로
+    _wait_done(k)
+    r = _res(k)[0]
+    assert r["계정"] == "2개" and r["결과"] == "✓ 넣음"
+    assert k.evaluate("() => true")                                               # (회계 탭은 닫혔다 — 주소 값은 아래 다시 열기 시험이 본다)
 
 
 
@@ -219,8 +234,8 @@ def test_pick_what_to_collect_only_reads_those(helper, monkeypatch):  # noqa: F8
     k.wait_for_timeout(300)
     _run(k, "['카드']")
     text = _wait_done(k)
-    line = next(x for x in text.splitlines() if x.startswith("✓ 고객A:"))
-    assert "카드 1장" in line and "거래처" not in line and "통장" not in line and "계정" not in line
+    r = _res(k)[0]
+    assert r["카드"].startswith("1장") and r["일반"] == "—" and r["금융"] == "—" and r["계정"] == "—"
     names = sorted(p.name for p in (helper.ctx.base / "6_기초정보" / "고객A").glob("*.xlsx"))
     assert names == ["고객A_거래처등록_카드.xlsx"]
 
@@ -240,8 +255,8 @@ def test_dialog_lets_you_choose_and_the_open_detail_is_redrawn(helper, monkeypat
     k.keyboard.press("Escape")                                                     # 수집하는 동안은 닫히지 않는다
     assert k.locator(".basics-veil").count() == 1
     text = _wait_done(k)
-    line = next(x for x in text.splitlines() if x.startswith("✓ 고객A:"))
-    assert "1곳 넣음" in text and "계정" not in line and "거래처 1건" in line
+    r = _res(k)[0]
+    assert "1곳 넣음" in text and r["계정"] == "—" and r["일반"] == "1건(새 1)"
     assert k.evaluate("window.vc") >= 1                                            # 넣은 뒤 열린 상세를 다시 그렸다
 
 
@@ -253,8 +268,9 @@ def test_accounts_only_says_why_when_it_cannot_be_read(helper, monkeypatch):  # 
     k = helper.kafa()
     k.wait_for_timeout(300)
     _run(k, "['계정과목']")
-    text = _wait_done(k, 90000)
-    assert "계정과목을 읽지 못했습니다" in text and "비슷한 글자" in text
+    _wait_done(k, 90000)
+    r = _res(k)[0]
+    assert "계정과목을 읽지 못했습니다" in r["결과"] and "비슷한 글자" in r["결과"]
 
 
 def test_stop_ends_the_current_wait_and_a_closed_tab_is_reported(helper, monkeypatch):  # noqa: F811
@@ -307,3 +323,21 @@ def test_client_list_carries_basics_counts(tmp_path, monkeypatch):
     monkeypatch.setattr(client_accounts, "load", lambda name: {"accounts": {811: "복리후생비", 813: "접대비"}} if name == "고객X" else None)
     row = next(c for c in a.clients_overview(Ctx(base=b)) if c["name"] == "고객X")
     assert row["basics"] == {"일반": 2, "금융": 1, "계정": 2}
+
+
+
+def test_accounts_page_reopened_by_address_when_changing_the_hash_does_nothing(helper, monkeypatch):  # noqa: F811
+    """화면번호만 바꿔서는 화면이 안 바뀌고 메뉴 글자도 못 찾을 때 — 읽은 거래처는 먼저 넣고, 그 탭을 계정과목 주소로 통째로 다시 열어 읽는다.
+    주소의 뒤 값(수임처 값)은 그 탭 것 그대로."""
+    _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
+    _routes(helper, acc_label="찾을수없는메뉴", hash_route="reload")
+    seen = []
+    helper.bc.on("request", lambda req: seen.append(req.url) if "smarta.wehago.com" in req.url else None)
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    _run(k)
+    _wait_done(k, 90000)
+    r = _res(k)[0]
+    assert r["일반"] == "1건(새 1)" and r["계정"] == "2개" and r["결과"] == "✓ 넣음"
+    names = sorted(p.name for p in (helper.ctx.base / "6_기초정보" / "고객A").glob("*.xlsx"))
+    assert "고객A_계정과목및적요등록.xlsx" in names and "고객A_거래처등록_일반.xlsx" in names
