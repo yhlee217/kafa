@@ -74,8 +74,14 @@ def _save_all(data: dict[str, dict]) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     head = ("# 위하고 기초정보(거래처등록 일반 · 금융) — 거래처 실명 · 사업자번호 · 계좌번호가 들어 있다. 이 PC 에만 둔다.\n"
             "# git · 메일 · 클로드에 올리지 않는다. kafa 처리하기 · 클로드 묻기는 이 파일을 읽지 않는다.\n")
-    p.write_text(head + yaml.safe_dump({"clients": {k: v for k, v in data.items() if v}}, allow_unicode=True, sort_keys=True),
-                 encoding="utf-8")
+    tmp = p.with_name(p.name + ".tmp")                   # 쓰다 끊겨도 반쪽 파일이 남지 않게(읽는 쪽이 깨진 파일을 보지 않게)
+    tmp.write_text(head + yaml.safe_dump({"clients": {k: v for k, v in data.items() if v}}, allow_unicode=True, sort_keys=True),
+                   encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, p)
     try:
         os.chmod(p, 0o600)
     except OSError:
@@ -431,6 +437,9 @@ def upsert(client: str, tab: str, items: list[dict]) -> dict:
     data = load_all()
     rec = data.setdefault(client, {})
     cur = list(rec.get(tab) or [])
+    prev = len(cur)
+    new_keys = {k for it in items for k in _keys(tab, it)}
+    missing = sum(1 for x in cur if not any(k in new_keys for k in _keys(tab, x)))   # 전에 있었는데 이번 읽은 표에 없는 것(지우지는 않는다 — 알리기만)
     have = {k: i for i, x in enumerate(cur) for k in _keys(tab, x)}
     added = updated = 0
     for it in items:
@@ -449,7 +458,7 @@ def upsert(client: str, tab: str, items: list[dict]) -> dict:
     rec[tab] = cur
     rec.setdefault("imported", {})[tab] = datetime.now().strftime("%Y-%m-%d %H:%M")
     _save_all(data)
-    return {"added": added, "updated": updated}
+    return {"added": added, "updated": updated, "prev": prev, "missing": missing}
 
 
 def import_files(client: str, files: list[tuple[str, Path]], *, config_dir: str | None = None,
@@ -513,8 +522,12 @@ def import_files(client: str, files: list[tuple[str, Path]], *, config_dir: str 
                     wb.save(tmpname)
                     src = Path(tmpname)
                 try:
+                    before = set(((client_accounts.load(client) or {}).get("accounts") or {}))
                     chart = client_accounts.import_file(client, src, fname)
-                    line.update(read=len(chart["accounts"]), chart_kind=chart["kind"])
+                    now = set(chart["accounts"])
+                    line.update(read=len(chart["accounts"]), chart_kind=chart["kind"], prev=len(before),
+                                added=len(now - before) if before else len(now), missing=len(before - now),
+                                **{k: chart[k] for k in ("rows", "skipped") if chart.get(k)})
                 except ValueError as e:
                     line["error"] = str(e) if re.search(r"[가-힣]", str(e)) else "계정과목 표를 읽지 못했습니다."
                 except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일

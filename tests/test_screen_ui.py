@@ -1323,6 +1323,13 @@ def test_client_detail_top_buttons_show_grids(screen, tmp_path):
     expect(p.locator(".veil")).to_have_count(1)
     _settled(screen)
     mine = p.locator(".cl-veil [data-panel=accounts] table.wgrid tbody tr", has_text="촬영비")
+    expect(mine).to_have_class(re.compile(r"\bacc-own\b"))                      # 기본과 다른 줄은 색이 다르고 무엇이 다른지(2026-12-20 사용자)
+    expect(mine).to_contain_text("직접 추가")
+    sec = p.locator(".cl-veil [data-panel=accounts]")
+    expect(sec.locator(".acc-legend")).to_contain_text("직접 추가 1")
+    sec.locator(".acc-legend").get_by_label("기본과 다른 것만").check()
+    expect(sec.locator("table.wgrid tbody tr")).to_have_count(1)
+    sec.locator(".acc-legend").get_by_label("기본과 다른 것만").uncheck()
     mine.get_by_role("button", name="삭제").click()                                # 직접 추가한 계정은 하나씩 뺄 수 있다
     p.locator(".veil").last.get_by_role("button", name="삭제").click()
     expect(p.locator(".cl-veil [data-panel=accounts] table.wgrid tbody tr", has_text="촬영비")).to_have_count(0)

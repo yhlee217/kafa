@@ -38,6 +38,9 @@ def _norm(v) -> str:
     return "" if s.lower() == "nan" else _WS.sub("", s)
 
 
+UNUSED_MARKS = ("미사용", "N", "n", "아니오", "X", "x")     # 계정표 '사용' 칸에서 미사용으로 보는 글자('0' 은 넣지 않는다 — 아래 parse_chart)
+
+
 def _to_code(v):
     try:
         return int(float(str(v).replace(",", "").strip()))
@@ -179,19 +182,31 @@ def parse_chart(path: str | Path) -> dict:
             continue
         side_col = next((j for j, h in enumerate(heads) if "차대" in h), None)
         use_col = next((j for j, h in enumerate(heads) if "사용" in h), None)
+        skipped = {"no_code": 0, "unused": 0, "same_code": 0}       # 뺀 줄 — 읽은 줄 수와 계정 수가 다를 때 까닭을 보이려고(값은 담지 않음)
+        # 미사용 표시는 글자로만('0' 은 아님) — 2026-12-20 실화면 진단: 위하고 계정과목 표의 '사용' 칸(yn_acisuse)이 839줄 모두 0 이라
+        # '0 = 미사용'으로 빼면 계정이 거의 다 빠졌다(한 수임처 계정 10개만). 그래도 모든 줄이 미사용이면 그 칸은 믿지 않는다.
+        if use_col is not None:
+            vals = [_norm(raw.iloc[k].iloc[use_col]) for k in range(i + 1, len(raw)) if _to_code(raw.iloc[k].iloc[code_col]) is not None]
+            if vals and all(v in UNUSED_MARKS for v in vals):
+                use_col = None
         for k in range(i + 1, len(raw)):
             row = raw.iloc[k]
             code, name = _to_code(row.iloc[code_col]), _norm(row.iloc[name_col])
             if code is None or not name or "회사설정" in name:
+                skipped["no_code"] += 1
                 continue
-            if use_col is not None and _norm(row.iloc[use_col]) in ("미사용", "N", "n", "아니오", "X", "x", "0"):
+            if use_col is not None and _norm(row.iloc[use_col]) in UNUSED_MARKS:
+                skipped["unused"] += 1
                 continue
+            if code in accounts:
+                skipped["same_code"] += 1
             accounts.setdefault(code, _with_marker(code, name))
             if side_col is not None and _norm(row.iloc[side_col]).startswith("대"):
                 credit.append(code)
         if accounts:
             return {"kind": "smarta" if side_col is not None else "simple", "accounts": accounts,
-                    "credit": sorted(set(credit))}
+                    "credit": sorted(set(credit)), "rows": len(raw) - i - 1,
+                    "skipped": {k: v for k, v in skipped.items() if v}}
     raise ValueError("계정과목 표를 찾지 못했습니다(코드 · 계정과목 머리글이 있는 엑셀인지 확인해 주세요)")
 
 

@@ -203,7 +203,10 @@ def test_account_chart_for_code_help(tmp_path):
     ca.add_custom("고객A", "드론촬영비", 959)
     rows = {r["code"]: r for r in a.account_chart(Ctx(base=b), "고객A")["rows"]}
     assert rows[262]["side"] == "대변" and rows[811]["source"] == "기본"
-    assert rows[845] == {"code": 845, "name": "(판)거래처접대비", "side": "차변", "source": "수임처 이름", "used": 0}
+    assert rows[845] == {"code": 845, "name": "(판)거래처접대비", "side": "차변", "source": "수임처 이름", "used": 0, "base_name": "(판)인적용역료"}
     assert rows[810]["source"] == "수임처 표" and rows[959]["source"] == "직접 추가"
+    imported = set(ca.load("고객A")["accounts"])
+    gone = [c for c, r in rows.items() if r["source"] == "수임처 표에 없음"]       # 기본에만 있고 가져온 수임처 표에는 없는 것
+    assert gone and not (set(gone) & imported) and 959 not in gone
     base = {r["code"]: r for r in a.account_chart(Ctx(base=b))["rows"]}
     assert 810 not in base and base[845]["name"] == "(판)인적용역료"

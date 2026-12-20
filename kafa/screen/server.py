@@ -536,6 +536,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/bookmarklet": lambda: a.wehago_bookmarklet(ctx),
             "/api/payroll-journal-script": lambda: a.payroll_journal_script(ctx),
             "/api/wehago-accounts-script": lambda: {"script": (Path(a.__file__).resolve().parents[1] / "fetch" / "wehago_accounts.js").read_text(encoding="utf-8")},
+            "/api/wehago-probe-script": lambda: {"script": (Path(a.__file__).resolve().parents[1] / "fetch" / "wehago_grid_probe.js").read_text(encoding="utf-8")},
             "/api/helper-info": lambda: a.helper_info(ctx),
             "/api/pg-one": lambda: a.pg_one_state(ctx),
             "/api/cards": lambda: a.cards_of(ctx, q.get("client", "")),

@@ -25,12 +25,22 @@ const TABS = {
 };
 const ACCT = mk([['c', 'Code'], ['n', '계정과목'], ['g1', '구분', false], ['g2', '구분'], ['u', '사용'], ['r', '관계']],
                 [{c: '81100', n: '복리후생비', g1: 'x', g2: '경비', u: '여', r: ''}, {c: '81300', n: '접대비(기업업무추진비)', g1: 'x', g2: '경비', u: '여', r: ''}]);
+if (__TREE__) {                       // 접고 펴는 표 — getRowCount 는 맨 윗단만(실화면 계정 10개만 읽힌 경우를 흉내), 자식은 getChildren 으로
+  const rows = [{c: '80000', n: '판매관리비', g1: 'x', g2: '경비', u: '여', r: ''},
+                {c: '81100', n: '복리후생비', g1: 'x', g2: '경비', u: '여', r: ''}, {c: '81300', n: '접대비(기업업무추진비)', g1: 'x', g2: '경비', u: '여', r: ''}];
+  const base = ACCT.getColumns;
+  ACCT.getDataSource = () => ({getRowCount: () => 1, getValue: (i, f) => rows[i][f],
+    getChildren: (p) => (p === -1 ? [0] : p === 0 ? [1, 2] : [])});
+  ACCT.getColumns = base;
+}
 const MEMO = mk([['c', 'Code'], ['t', '적요내용'], ['b', '비고']], [{c: '1', t: '가상 적요', b: ''}]);
 let act = null;
-window.Grids = {getActiveGrid: () => act};
+window.Grids = __REGISTRY__ ? {getActiveGrid: () => act, _list: [MEMO, ACCT]} : {getActiveGrid: () => act};   // 실화면(2026-12-20 진단): 꾸러미엔 지금 쓰는 표만
+const NO_POKE = __NOPOKE__;          // 계정과목 표 그릇은 눌러도 '지금 쓰는 표'가 안 된다(누른 표에 기대지 않고 찾는지)
 const box = (id, g) => { const d = document.createElement('div'); d.className = 'realgrid_z'; d.id = id; d.style.cssText = 'width:600px;height:200px';
   d.innerHTML = '<canvas width="600" height="200"></canvas>';
-  d.addEventListener('mousedown', (e) => { if (TRUSTED_ONLY && !e.isTrusted) return; act = g; window.pokes = (window.pokes || 0) + 1; }); return d; };
+  if (!__REGISTRY__) d['__reactFiber$k1'] = {stateNode: d, memoizedProps: {}, return: {stateNode: {grid: g}, memoizedProps: {}, return: null}};   // 그릇의 화면 부품 안에
+  d.addEventListener('mousedown', (e) => { if (TRUSTED_ONLY && !e.isTrusted) return; if (NO_POKE && (g === ACCT || g === MEMO)) { act = MEMO; return; } act = g; window.pokes = (window.pokes || 0) + 1; }); return d; };
 document.getElementById('m1').onclick = (e) => { e.preventDefault(); const sub = document.getElementById('sub');   // 누를 때마다 펼침 · 접힘(실화면처럼)
   sub.style.display = sub.style.display === 'none' ? '' : 'none'; };
 document.getElementById('l1').onclick = (e) => { e.preventDefault(); act = null; const s = document.getElementById('screen'); s.innerHTML = '';
@@ -49,10 +59,10 @@ if (HASH !== 'no') {
 </script></body></html>"""
 
 
-def _routes(h, *, name="고객A", regno="987-65-43210", title="고객A", trusted_only=False, keep_act=False, acc_label="계정과목및적요등록(회계)", hash_route=False):
+def _routes(h, *, name="고객A", regno="987-65-43210", title="고객A", trusted_only=False, keep_act=False, acc_label="계정과목및적요등록(회계)", hash_route=False, tree=False, no_poke=False, registry=True):
     h.bc.route("https://www.wehago.com/**", lambda r: r.fulfill(status=200, body=LIST.replace("__EXTRA__", ""), content_type="text/html; charset=utf-8"))
     body = (ACC.replace("__NAME__", name).replace("__REGNO__", regno).replace("__TITLE__", title)
-            .replace("__TRUSTED__", "true" if trusted_only else "false").replace("__KEEP__", "true" if keep_act else "false").replace("__ACCLABEL__", acc_label).replace("__HASH__", hash_route if isinstance(hash_route, str) else ("hash" if hash_route else "no")))
+            .replace("__TRUSTED__", "true" if trusted_only else "false").replace("__KEEP__", "true" if keep_act else "false").replace("__ACCLABEL__", acc_label).replace("__TREE__", "true" if tree else "false").replace("__NOPOKE__", "true" if no_poke else "false").replace("__REGISTRY__", "true" if registry else "false").replace("__HASH__", hash_route if isinstance(hash_route, str) else ("hash" if hash_route else "no")))
     h.bc.route("https://smarta.wehago.com/**", lambda r: r.fulfill(status=200, body=body, content_type="text/html; charset=utf-8"))
 
 
@@ -89,7 +99,16 @@ def test_helper_reads_vendor_tabs_and_accounts_into_kafa(helper, monkeypatch):  
     _run(k)
     text = _wait_done(k)
     r = _res(k)[0]
-    assert "1곳 넣음" in text and r["일반"] == "1건(새 1)" and r["금융"] == "1개(새 1)" and r["카드"].startswith("1장") and r["계정"] == "2개" and r["결과"] == "✓ 넣음"
+    assert "1곳 넣음" in text and r["일반"] == "1건" and r["tone"]["일반"] == "new" and r["금융"] == "1개" and r["카드"].startswith("1장") and r["계정"] == "2개" and r["결과"] == "✓ 넣음"
+    # 색: 새 것이 있으면 파랑 · 그대로면 검정 · 줄었으면 빨강, 마우스를 올리면 새 · 빠진 수(2026-12-20 사용자)
+    td = k.evaluate("() => { const td = document.createElement('td'); basicsPaint(td, '3건', 'less', '새로 들어옴 0'); return [td.textContent, td.className, td.title]; }")
+    assert td == ["✓ 3건", "num tone-less", "새로 들어옴 0"]
+    c = k.evaluate("""() => basicsCells({ok: true, report: [{kind: '일반', read: 3, added: 0, missing: 2, prev: 5},
+        {kind: '금융', read: 2, added: 0, missing: 0, prev: 2}, {kind: '카드', read: 2, added: ['1234-56**-****-0001'], missing: 1, prev: 2},
+        {kind: '계정과목', read: 300, added: 0, missing: 0, prev: 300, rows: 320, skipped: {unused: 20}}]})""")
+    assert c["일반"] == "3건" and c["tone"] == {"일반": "less", "금융": "same", "카드": "new", "계정": "same"}
+    assert "새로 들어옴 0" in c["tip"]["일반"] and "빠짐 2" in c["tip"]["일반"] and "지우지 않았습니다" in c["tip"]["일반"]
+    assert "읽은 줄 320" in c["tip"]["계정"] and "미사용 20" in c["tip"]["계정"]
     folder = helper.ctx.base / "6_기초정보" / "고객A"
     names = sorted(p.name for p in folder.glob("*.xlsx"))
     assert names == ["고객A_거래처등록_금융.xlsx", "고객A_거래처등록_일반.xlsx", "고객A_거래처등록_카드.xlsx", "고객A_계정과목및적요등록.xlsx"]
@@ -136,6 +155,10 @@ def test_when_the_helper_cannot_pick_the_table_a_person_clicks_once(helper, monk
             led.locator(target).click(position={"x": 50, "y": 40})
             clicks = locals().get("clicks", 0) + 1
             led.wait_for_timeout(600)
+        if not asked and "금융 표의 줄을 한 번 눌러" in _veil(k):                 # 일반은 이미 넣고 ✓ — 하나 하면 하나 체크(2026-12-20 사용자)
+            ticked = k.evaluate("() => (document.querySelector('.basics-grid tr[data-client=\"고객A\"]').children[1] || {}).textContent || ''")
+            assert ticked.startswith("✓ 1건"), ticked
+            assert (helper.ctx.base / "6_기초정보" / "고객A" / "고객A_거래처등록_일반.xlsx").exists()
         asked = asked or "표의 줄을 한 번 눌러" in _veil(k)                     # kafa 진행 창에도 같은 안내
         done = "수집 — " in (_veil(k) + _banner(k))
         k.wait_for_timeout(300)
@@ -207,7 +230,7 @@ def test_accounts_menu_not_found_shows_similar_menu_words(helper, monkeypatch): 
     _run(k)
     _wait_done(k, 90000)
     r = _res(k)[0]
-    assert "계정과목 못 읽음" in r["결과"] and "비슷한 글자: 계정과목 등록하기" in r["결과"] and r["일반"] == "1건(새 1)"
+    assert "계정과목 못 읽음" in r["결과"] and "비슷한 글자: 계정과목 등록하기" in r["결과"] and r["일반"] == "1건" and r["tone"]["일반"] == "new"
 
 
 
@@ -256,7 +279,7 @@ def test_dialog_lets_you_choose_and_the_open_detail_is_redrawn(helper, monkeypat
     assert k.locator(".basics-veil").count() == 1
     text = _wait_done(k)
     r = _res(k)[0]
-    assert "1곳 넣음" in text and r["계정"] == "—" and r["일반"] == "1건(새 1)"
+    assert "1곳 넣음" in text and r["계정"] == "—" and r["일반"] == "1건" and r["tone"]["일반"] == "new"
     assert k.evaluate("window.vc") >= 1                                            # 넣은 뒤 열린 상세를 다시 그렸다
 
 
@@ -281,9 +304,12 @@ def test_stop_ends_the_current_wait_and_a_closed_tab_is_reported(helper, monkeyp
     k.wait_for_timeout(300)
     _run(k)
     k.wait_for_function("() => /표의 줄을 한 번 눌러/.test((document.querySelector('.basics-veil') || {}).innerText || '')", timeout=60000)
+    k.evaluate("() => S.basicsUI.part('고객A', {ok: true, report: [{kind: '일반', read: 2, added: 2, missing: 0, prev: 0}]}, ['일반'])")   # 이미 넣은 표 하나
     k.get_by_role("button", name="멈추기").click()
     text = _wait_done(k, 10000)
     assert "멈춤" in text and "1곳 못 함" in text
+    cell = k.evaluate("() => document.querySelector('.basics-grid tr[data-client=\"고객A\"]').children[1].textContent")
+    assert cell == "✓ 2건"                                                         # 멈춰도 이미 넣은 표의 ✓ 는 남는다(반박 검토)
 
 
 def test_late_result_without_the_progress_window_is_shown(helper):  # noqa: F811
@@ -338,6 +364,22 @@ def test_accounts_page_reopened_by_address_when_changing_the_hash_does_nothing(h
     _run(k)
     _wait_done(k, 90000)
     r = _res(k)[0]
-    assert r["일반"] == "1건(새 1)" and r["계정"] == "2개" and r["결과"] == "✓ 넣음"
+    assert r["일반"] == "1건" and r["tone"]["일반"] == "new" and r["계정"] == "2개" and r["결과"] == "✓ 넣음"
     names = sorted(p.name for p in (helper.ctx.base / "6_기초정보" / "고객A").glob("*.xlsx"))
     assert "고객A_계정과목및적요등록.xlsx" in names and "고객A_거래처등록_일반.xlsx" in names
+
+
+def test_accounts_tree_and_grid_not_taken_by_click_still_read_in_full(helper, monkeypatch):  # noqa: F811
+    """2026-12-20 실화면: 계정이 10개만 읽힘 · 콘솔 스크립트가 오른쪽 적요 표를 잡음 — 접고 펴는 표는 자손까지 읽고,
+    눌러도 계정 목록 표가 '지금 쓰는 표'가 안 되면 화면의 표 부품을 훑어 머리글이 맞는 것을 읽는다."""
+    _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
+    _routes(helper, tree=True, no_poke=True, registry=False)          # 꾸러미에 없고 눌러도 안 됨 — 그릇의 화면 부품에서 찾는다
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    _run(k, "['계정과목']")
+    _wait_done(k, 90000)
+    r = _res(k)[0]
+    assert r["계정"] == "3개" and r["결과"] == "✓ 넣음", r
+    import openpyxl
+    ws = openpyxl.load_workbook(helper.ctx.base / "6_기초정보" / "고객A" / "고객A_계정과목및적요등록.xlsx").active
+    assert [row[0] for row in ws.iter_rows(min_row=2, values_only=True)] == ["800", "811", "813"]

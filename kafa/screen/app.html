@@ -20,6 +20,7 @@
   --ok: #1d6b40; --ok-bg: #e6f2ea; --ok-line: #9fcdb0;
   --warn: #8a4b06; --warn-bg: #fbf0dc; --warn-line: #e6bf80;
   --bad: #a5281c; --bad-bg: #fbe9e6; --bad-line: #e7a49b;
+  --new: #1d55b3;
   --ai: #4b4597; --ai-bg: #edecf8; --ai-line: #b8b3e6;
   --mute: #4a5752; --mute-bg: #eef1ef; --mute-line: #cfd7d3;
   --sans: "Pretendard", "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
@@ -638,6 +639,12 @@ body.asst-drag { cursor: ew-resize; user-select: none; }
 /* 전표 검토 표 — 위하고형 촘촘(2026-12-16 사용자가 고른 시안 A): 줄 28px · 글자 12px · 칸마다 세로 선 · 한 줄씩 옅은 바탕.
    확정 계정 · 유형은 평소엔 글자만, 고른 줄 · 누른 칸에서 입력 상자. 계정이 빈 칸은 옅은 주황. '글자 크기'를 누르면 조금 크게. */
 .wgrid { font-size: 12px; border-collapse: separate; border-spacing: 0; }
+.basics-grid td.tone-new { color: var(--new); font-weight: 600; } .basics-grid td.tone-less { color: var(--bad); font-weight: 600; }
+.basics-grid td.tone-same { color: var(--fg); }
+.wgrid tbody tr.acc-new td { background: #e6eefb; } .wgrid tbody tr.acc-name td { background: #fff4cc; }
+.wgrid tbody tr.acc-own td { background: #edecf8; } .wgrid tbody tr.acc-gone td { color: var(--fg3); background: #f3f4f3; }
+.acc-key { padding: 1px 8px; border-radius: 4px; border: 1px solid var(--line); }
+.acc-key.acc-new { background: #e6eefb; } .acc-key.acc-name { background: #fff4cc; } .acc-key.acc-own { background: #edecf8; } .acc-key.acc-gone { background: #f3f4f3; color: var(--fg3); }
 :root.big .wgrid { font-size: 15.5px; }
 :root.big .wgrid th, :root.big .wgrid td { height: 33px; padding: 0 8px; }
 :root.big .wgrid .badge { font-size: 14px; padding: 1px 7px; }
@@ -1561,9 +1568,9 @@ window.addEventListener("hashchange", () => { if (S.skipHash) { S.skipHash = fal
 loadApp(); });
 
 // ── 공통 작업: 처리하기 · 업로드본 만들기 ──
-function modalGrid({ cols, rows, find, empty, height, placeholder, onRow, isOn }) {
+function modalGrid({ cols, rows, find, empty, height, placeholder, onRow, isOn, rowCls }) {
   // 모달 안의 목록을 위하고형 표(.wgrid)로 + 찾기 칸. cols: [{h, text(r) → 글(찾기에도 쓰임) | cell(r) → 칸 안의 것, cls, w}]
-  // find(r): 찾을 글(없으면 text 를 이어 붙인 것). onRow(r): 줄을 누르면. isOn(r): 골라진 줄(색칠). set(rows) 로 다시 그린다
+  // find(r): 찾을 글(없으면 text 를 이어 붙인 것). onRow(r): 줄을 누르면. isOn(r): 골라진 줄(색칠). rowCls(r): 줄 색 이름. set(rows) 로 다시 그린다
   const q = el("input", { type: "search", class: "mg-q", placeholder: placeholder || "찾기", "aria-label": placeholder || "찾기" });
   const count = el("span", { class: "note", style: "font-size:.85em;white-space:nowrap" });
   const body = el("tbody", {});
@@ -1574,7 +1581,7 @@ function modalGrid({ cols, rows, find, empty, height, placeholder, onRow, isOn }
     const ws = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     shown = data.filter((r) => { const t = words(r); return ws.every((w) => t.includes(w)); });
     count.textContent = ws.length ? `${shown.length} / ${data.length}건` : `${data.length}건`;
-    body.replaceChildren(...(shown.length ? shown.map((r) => el("tr", { class: [onRow ? "pick" : "", isOn && isOn(r) ? "on" : ""].join(" ").trim() || null,
+    body.replaceChildren(...(shown.length ? shown.map((r) => el("tr", { class: [onRow ? "pick" : "", isOn && isOn(r) ? "on" : "", rowCls ? rowCls(r) || "" : ""].join(" ").trim() || null,
         onclick: onRow ? (e) => { if (!e.target.closest("button,input,a,select")) onRow(r); } : null },
       cols.map((c) => { const v = c.cell ? c.cell(r) : c.text(r); return el("td", { class: c.cls || null }, v === null || v === undefined ? "" : v); })))
       : [el("tr", {}, el("td", { colspan: cols.length, class: "note", style: "padding:14px;text-align:center", text: data.length ? "찾는 것이 없습니다." : (empty || "없습니다.") }))]));
@@ -3705,7 +3712,7 @@ async function readGrid(client, period, purpose, where) {
 }
 // 위하고에서 그 수임처 열기 — kafa 도우미가 평소 Edge 의 위하고 탭에서 목록 › 그 수임처 '회계' › 신용카드 화면까지(2026-12-20 사용자)
 const EXT_OPEN = "0.2.0";                                       // 이 판부터 '위하고에서 열기'를 안다
-const EXT_CLIENTS = "0.3.2";                                    // 이 판부터 수임처관리 목록 · 기초정보 읽기(계정과목 주소 이동 · 진행 알림)를 안다
+const EXT_CLIENTS = "0.3.3";                                    // 이 판부터 수임처관리 목록 · 기초정보 읽기(계정과목 주소 이동 · 진행 알림)를 안다
 function verAtLeast(v, need) { const a = String(v).split(".").map(Number), b = need.split(".").map(Number);
   for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); } return true; }
 async function openWehagoClient(client, btn, goal, kinds) {
@@ -3777,22 +3784,46 @@ function basicsCell(c) {
     (S.basicsJust || new Set()).has(c.name) ? el("span", { class: "badge b-ok", style: "margin-left:6px", text: "방금 넣음" }) : null);
 }
 function basicsCells(r, kinds) {
-  // 결과 표의 한 줄 — 거래처 · 통장 · 카드 · 계정 · 결과(고르지 않은 것은 '—')
+  // 결과 표의 한 줄 — 거래처 · 통장 · 카드 · 계정 · 결과(고르지 않은 것은 '—').
+  // 건수만 적고 늘고 준 것은 색으로(2026-12-20 사용자: 새 것이 있으면 파랑 · 그대로면 검정 · 줄었으면 빨강, 마우스를 올리면 새 · 빠진 수)
   const want = (k) => !kinds || kinds.includes(k);
-  const out = { 일반: want("일반") ? "" : "—", 금융: want("금융") ? "" : "—", 카드: want("카드") ? "" : "—", 계정: want("계정과목") ? "" : "—", 결과: "" };
+  const out = { 일반: want("일반") ? "" : "—", 금융: want("금융") ? "" : "—", 카드: want("카드") ? "" : "—", 계정: want("계정과목") ? "" : "—", 결과: "",
+    tone: {}, tip: {} };
   if (!r.ok) { out.결과 = "✕ " + (r.error || "못 함"); return out; }
+  const KEY = { 일반: "일반", 금융: "금융", 카드: "카드", 계정과목: "계정" };
+  const UNIT = { 일반: "건", 금융: "개", 카드: "장", 계정과목: "개" };
   for (const x of (r.report || [])) {
-    if (x.error) continue;
-    if (x.kind === "일반") out.일반 = `${x.read}건(새 ${x.added})`;
-    else if (x.kind === "금융") out.금융 = `${x.read}개(새 ${x.added})`;
-    else if (x.kind === "카드") out.카드 = `${x.read}장(새 ${x.added.length})` + (x.unusable ? ` · 가려짐 ${x.unusable}` : "");
-    else if (x.kind === "계정과목") out.계정 = `${x.read}개`;
+    if (x.error || !KEY[x.kind]) continue;
+    const k = KEY[x.kind];
+    const added = Array.isArray(x.added) ? x.added.length : Number(x.added || 0);
+    const missing = Number(x.missing || 0), prev = x.prev == null ? null : Number(x.prev);
+    out[k] = `${x.read}${UNIT[x.kind]}` + (x.kind === "카드" && x.unusable ? ` · 가려짐 ${x.unusable}` : "");
+    out.tone[k] = missing && (!added || (prev != null && x.read < prev)) ? "less" : added ? "new" : "same";
+    const tip = [`새로 들어옴 ${added}`, x.kind === "계정과목" ? `위하고 표에 없어 계정표에서 빠짐 ${missing}` : `kafa 에는 있는데 위하고에서 빠짐 ${missing}`];
+    if (prev != null) tip.push(`전에 ${prev}${UNIT[x.kind]}`);
+    if (x.kind === "계정과목" && (x.grid_rows != null || x.rows != null)) {
+      tip.push(`위하고 표에서 읽은 줄 ${x.grid_rows != null ? x.grid_rows : x.rows}`);
+      const sk = x.skipped || {};
+      const why = [sk.no_code ? `코드 · 이름 없음 ${sk.no_code}` : "", sk.unused ? `미사용 ${sk.unused}` : "", sk.same_code ? `같은 코드 ${sk.same_code}` : ""].filter(Boolean);
+      if (why.length) tip.push("뺀 줄: " + why.join(" · "));
+    }
+    if (missing && x.kind !== "계정과목") tip.push("(빠진 것은 kafa 에서 지우지 않았습니다)");   // 계정과목은 표를 통째로 바꾼다(직접 추가한 계정은 남음)
+    out.tip[k] = tip.join("\n");
   }
   const errs = (r.report || []).filter((x) => x.error).map((x) => x.error);
-  const notes = [r.vendor_error ? "거래처등록 못 넣음: " + r.vendor_error : "", r.accounts_error ? "계정과목 못 읽음: " + r.accounts_error : "",
+  const notes = [r.vendor_error ? "못 넣은 표: " + r.vendor_error : "", r.accounts_error ? "계정과목 못 읽음: " + r.accounts_error : "",
+    r.stop_error ? "중간에 멈춤(앞의 것은 넣음): " + r.stop_error : "",
     errs.length ? "일부 못 읽음: " + errs.join(" · ") : ""].filter(Boolean);
   out.결과 = notes.length ? notes.join(" / ") : "✓ 넣음";
   return out;
+}
+function basicsPaint(td, val, tone, tip) {
+  // 결과 칸 하나 — 넣은 칸은 ✓ + 건수, 색은 늘고 준 것(파랑 새 것 · 검정 그대로 · 빨강 줄어듦), 마우스를 올리면 새 · 빠진 수
+  const done = val && val !== "—";
+  td.textContent = done ? "✓ " + val : (val || "");
+  td.className = "num" + (done ? " tone-" + (tone || "same") : "");
+  td.style.color = "";
+  td.title = done ? (tip || "") : "";
 }
 function basicsRefresh(client) {
   // 넣은 뒤 — 보고 있는 화면을 바로 새로 그린다(수임처 상세 · 수임처 관리 · 홈 건수)
@@ -3854,7 +3885,20 @@ async function runBasics(names, kinds) {
   const v = veil(el("h2", {}, spin, " 위하고 기초정보 수집 중"), head, step, list, el("div", { class: "row" }, stopBtn, closeBtn));
   v.classList.add("basics-veil");
   v.dataset.sticky = "1";                                         // 수집하는 동안은 Esc 로 닫히지 않는다(끝나면 닫기)
-  S.basicsUI = { step: (t, urgent) => { step.textContent = t; step.className = urgent ? "warnbox" : "note"; } };
+  const COL = { 일반: 1, 금융: 2, 카드: 3, 계정과목: 4 };
+  S.basicsUI = { step: (t, urgent) => { step.textContent = t; step.className = urgent ? "warnbox" : "note"; },
+    part: (client, r, names) => {                                // 표 하나 넣을 때마다 그 칸에 ✓(또는 ✕)
+      const tr = rows.find((x) => x.dataset.client === client);
+      if (!tr) return;
+      const c = basicsCells(r, null);
+      for (const n of names) {
+        const td = tr.children[COL[n]];
+        if (!td) continue;
+        const k = { 일반: "일반", 금융: "금융", 카드: "카드", 계정과목: "계정" }[n];
+        if (r.ok) basicsPaint(td, c[k], c.tone[k], c.tip[k]);
+        else { td.textContent = "✕"; td.className = "num"; td.style.color = "var(--bad)"; td.title = String(r.error || ""); }
+      }
+    } };
   let good = 0, bad = 0;
   try {
     for (let i = 0; i < names.length && !S.basicsStop; i++) {
@@ -3865,11 +3909,16 @@ async function runBasics(names, kinds) {
       rows[i].scrollIntoView({ block: "nearest" });
       const r = await basicsOne(names[i], kinds);
       const c = basicsCells(r, kinds);
-      [...rows[i].children].slice(1).forEach((td, j) => { td.textContent = [c.일반, c.금융, c.카드, c.계정, c.결과][j]; });
+      ["일반", "금융", "카드", "계정"].forEach((k, j) => {
+        const td = rows[i].children[j + 1];
+        if (!r.ok && td.textContent.startsWith("✓")) return;          // 멈춤 · 실패여도 이미 넣은 표의 ✓ 는 그대로(반박 검토)
+        basicsPaint(td, c[k], c.tone[k], c.tip[k]);                    // 들어간 칸은 ✓
+      });
+      rows[i].lastChild.textContent = c.결과;
       const clean = r.ok && c.결과 === "✓ 넣음";
       rows[i].lastChild.className = clean ? "" : "bad-t";
       rows[i].lastChild.style.color = clean ? "var(--ok)" : "var(--bad)";
-      S.basicsLast.push(Object.assign({ client: names[i] }, c));
+      S.basicsLast.push({ client: names[i], 일반: c.일반, 금융: c.금융, 카드: c.카드, 계정: c.계정, 결과: c.결과, tone: c.tone, tip: c.tip });
       if (r.ok) { good++; basicsRefresh(names[i]); } else bad++;
     }
   } finally {
@@ -3915,26 +3964,29 @@ async function navNews(out) {
     if (out.goal === "basics" && S.basicsUI) { S.basicsUI.step(String(out.text || ""), !!out.urgent); return; }   // 수집 진행 창에
     banner(out.urgent ? "warn" : "info", String(out.text || "")); return;
   }
-  if (out.goal === "basics" && out.partial) {               // 거래처등록은 먼저 넣고, 도우미가 계정과목 화면을 주소로 다시 연다
+  if (out.goal === "basics" && out.partial) {               // 표 하나(또는 다시 열기 전의 것) — 바로 넣고 그 칸에 ✓(2026-12-20 사용자: 하나 하면 하나 체크)
     const had = (out.sheets || []).length > 0;
     const job = had ? navBasics(out) : Promise.resolve({ ok: true, report: [] });
-    (S.basicsPart = S.basicsPart || {})[out.client] = job.then((r) => Object.assign(r, { had }));   // 끝 결과가 먼저 와도 이것을 기다린다
+    ((S.basicsPart = S.basicsPart || {})[out.client] = S.basicsPart[out.client] || []).push(job.then((r) => Object.assign(r, { had })));   // 끝 결과가 먼저 와도 기다린다
     const r = await job;
-    if (S.basicsUI) S.basicsUI.step(`${out.client} — ${!had ? "" : r.ok ? "거래처등록을 넣었습니다. " : `거래처등록은 넣지 못했습니다(${r.error || ""}). `}계정과목 화면을 주소로 다시 여는 중…`);
+    if (had && S.basicsUI && S.basicsUI.part) S.basicsUI.part(out.client, r, (out.sheets || []).map((x) => x.name));
+    if (!out.part && S.basicsUI) S.basicsUI.step(`${out.client} — 계정과목 화면을 주소로 다시 여는 중…`);
     if (had && r.ok) basicsRefresh(out.client);
     return;
   }
-  if (out.goal === "basics") {                               // 기초정보 읽기의 끝(성공이면 넣고, 실패 · 멈춤이면 까닭) — 도우미가 목적을 붙여 보낸다
-    let r = out.ok ? await navBasics(out) : out;
-    const pending = (S.basicsPart || {})[out.client];
-    if (pending) {                                           // 앞서 넣은 거래처등록과 합친다(계정과목만 따로 왔다)
-      delete S.basicsPart[out.client];
-      const part = await pending;
-      const accErr = r.ok ? (r.accounts_error || "") : String(r.error || "계정과목을 읽지 못했습니다");
-      r = { ok: part.ok || r.ok, report: (part.ok ? part.report || [] : []).concat(r.ok ? (r.report || []) : []),
-            accounts_error: accErr, vendor_error: part.had && !part.ok ? String(part.error || "못 넣음") : "",
-            error: !part.ok && !r.ok ? [part.had ? "거래처등록: " + (part.error || "") : "", "계정과목: " + accErr].filter(Boolean).join(" · ") : "" };
-    }
+  if (out.goal === "basics") {                               // 기초정보 읽기의 끝 — 표마다 넣은 것(parts)과 남은 것을 합친다
+    const parts = await Promise.all(((S.basicsPart || {})[out.client]) || []);
+    if (S.basicsPart) delete S.basicsPart[out.client];
+    let r = !out.ok ? out : (out.sheets || []).length ? await navBasics(out) : { ok: true, report: [], accounts_error: out.accounts_error || "" };
+    if (parts.length) {
+      const good = parts.filter((x) => x.ok && (x.report || []).length);
+      const bad = parts.filter((x) => !x.ok && x.had);
+      const report = good.flatMap((x) => x.report || []).concat(r.ok ? (r.report || []) : []);
+      r = { ok: report.length > 0, report, accounts_error: r.ok ? (r.accounts_error || "") : "",
+            vendor_error: bad.map((x) => x.error || "못 넣음").join(" · "), stop_error: r.ok ? "" : String(r.error || ""),
+            error: report.length ? "" : [...bad.map((x) => x.error), r.ok ? (r.accounts_error ? "계정과목을 읽지 못했습니다 — " + r.accounts_error : "") : r.error]
+              .filter(Boolean).join(" · ") || "넣은 것이 없습니다" };
+    } else if (r.ok && !(r.report || []).length) r = { ok: false, error: r.accounts_error ? "계정과목을 읽지 못했습니다 — " + r.accounts_error : "읽은 표가 없습니다" };
     const waiter = NAV_WAIT.get(out.client);
     if (waiter) waiter(r); else basicsDone(out.client || "", r);
     return;
@@ -4786,21 +4838,35 @@ function clientPanel(tab, d, card, small, refresh) {
   }
   if (tab === "accounts") {
     const a = d.accounts;
-    const grid = modalGrid({ rows: [], height: "54vh", placeholder: "계정 찾기 — 코드 · 이름", empty: "읽는 중…",
+    // 기본 계정과목과 다른 줄은 색을 달리하고 무엇이 다른지 적는다(2026-12-20 사용자)
+    const grid = modalGrid({ rows: [], height: "54vh", placeholder: "계정 찾기 — 코드 · 이름 · 다른 점", empty: "읽는 중…",
+      rowCls: (r) => ACC_DIFF[r.source] ? ACC_DIFF[r.source][0] : "",
       cols: [{ h: "코드", text: (r) => String(r.code), cls: "num", w: "70px" }, { h: "계정과목", text: (r) => r.name, cls: "l" },
         { h: "차대", text: (r) => r.side, w: "60px", cell: (r) => el("span", { class: r.side === "대변" ? "badge b-mute" : "badge b-ok", text: r.side }) },
-        { h: "출처", text: (r) => r.source === "기본" ? "" : r.source, w: "120px",
-          cell: (r) => r.source === "기본" ? "" : el("span", { class: r.source === "직접 추가" ? "badge b-ai" : "badge b-warn", text: r.source }) },
+        { h: "기본과 다른 점", text: (r) => r.source === "기본" ? "" : `${r.source} ${r.base_name || ""}`, w: "230px", cls: "l",
+          cell: (r) => !ACC_DIFF[r.source] ? "" : el("span", {}, el("span", { class: "badge " + ACC_DIFF[r.source][1], text: ACC_DIFF[r.source][2] }),
+            r.base_name ? el("span", { class: "note", text: ` 기본: ${r.base_name}` }) : "") },
         { h: "쓴 건수", text: (r) => r.used ? `${r.used}건` : "", cls: "num", w: "80px" },
         { h: "", w: "64px", cell: (r) => r.source !== "직접 추가" ? "" : small("삭제", async () => {   // 직접 추가한 계정만 하나씩 뺀다
           if (!await askOk("계정 삭제", `${d.name}에 직접 추가한 계정 ${r.code} ${r.name}을(를) 뺍니다.`, "삭제", true)) return;
           try { await api("/api/client-accounts-remove", { client: d.name, name: r.name }); refresh(); } catch (e) { banner("bad", e.message); } }, true) }] });
-    api("/api/account-chart?client=" + encodeURIComponent(d.name)).then((r) => grid.set(r.rows || []))
-      .catch((e) => grid.replaceWith(el("p", { class: "warnbox", style: "margin:0", text: "계정표를 읽지 못했습니다 — " + e.message })));
+    const legend = el("div", { class: "acc-legend", style: "display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:.9em" });
+    const onlyDiff = el("input", { type: "checkbox", checked: store.get("kafa-acc-diff-only", false) });
+    let all = [];
+    const show = () => { grid.set(onlyDiff.checked ? all.filter((r) => r.source !== "기본") : all); };
+    onlyDiff.addEventListener("change", () => { store.set("kafa-acc-diff-only", onlyDiff.checked); show(); });
+    api("/api/account-chart?client=" + encodeURIComponent(d.name)).then((r) => {
+      all = r.rows || [];
+      const n = (k) => all.filter((x) => x.source === k).length;
+      legend.replaceChildren(...Object.entries(ACC_DIFF).filter(([k]) => n(k)).map(([k, [rc, , t]]) => el("span", { class: "acc-key " + rc, text: `${t} ${n(k)}` })),
+        el("label", { style: "display:flex;gap:4px;align-items:center;margin-left:auto" }, onlyDiff, "기본과 다른 것만"));
+      if (!Object.keys(ACC_DIFF).some((k) => n(k))) legend.prepend(el("span", { class: "note", text: "기본 계정과목과 다른 것이 없습니다." }));
+      show();
+    }).catch((e) => grid.replaceWith(el("p", { class: "warnbox", style: "margin:0", text: "계정표를 읽지 못했습니다 — " + e.message })));
     return panel(card("계정과목", accountsActions(d, small, refresh),
       a && a.count ? el("p", { style: "margin:0" }, `가져온 계정표 · ${CHART_KIND[a.kind] || "계정표"} · 계정 ${a.count}개`, el("span", { class: "note", text: ` (${a.source}${a.imported_at ? " · " + a.imported_at : ""})` }))
         : a ? note(`직접 추가한 계정 ${(a.custom || []).length}개 · 나머지는 기본 계정표`) : note("기본 계정표를 씁니다. 이 수임처가 계정과목명을 고쳐 쓰거나 따로 만든 계정이 있으면 가져오거나 추가하세요."),
-      grid, note("기본 계정표에 이 수임처의 가져온 계정표 · 직접 추가한 계정을 겹쳐 보여 줍니다. 출처가 빈 줄은 기본 계정표 그대로입니다.")));
+      legend, grid, note("기본 계정표에 이 수임처의 가져온 계정표 · 직접 추가한 계정을 겹쳐 보여 줍니다. 색이 없는 줄은 기본 계정표 그대로입니다.")));
   }
   if (tab === "people") {
     const pay = d.payroll || { people: [] };
@@ -4871,13 +4937,25 @@ async function acctScriptCopy(d) {               // 위하고 계정과목및적
       const r = await api("/api/wehago-accounts-script");
       await navigator.clipboard.writeText(r.script);
       banner("info", "계정과목 읽기 스크립트를 복사했습니다.", [
-        `위하고 › ${d.name} › 회계 › 기초정보관리 › '계정과목및적요등록(회계)' 화면에서 왼쪽 계정 목록 표의 줄을 한 번 누릅니다.`,
+        `위하고 › ${d.name} › 회계 › 기초정보관리 › '계정과목및적요등록(회계)' 화면을 엽니다(표는 누르지 않아도 됩니다).`,
         "F12 › 콘솔에 붙여 넣고(Ctrl+V) Enter — 처음이면 allow pasting 을 먼저 칩니다.",
         "내려받기 폴더에 생긴 계정과목및적요등록_….csv 를 수임처 상세 › 계정과목의 '가져오기'로 넣습니다."]);
     } catch (x) { banner("bad", "복사하지 못했습니다 — " + x.message); }
 }
+async function probeScriptCopy() {                 // 위하고 표 진단(읽기만 · 값 없이 칸 이름 · 줄 수만) — 계정이 덜 읽히거나 표를 못 찾을 때
+    try {
+      const r = await api("/api/wehago-probe-script");
+      await navigator.clipboard.writeText(r.script);
+      banner("info", "표 진단 스크립트를 복사했습니다.", [
+        "위하고에서 안 읽히는 화면(예: 계정과목및적요등록)을 연 채 F12 › 콘솔에 붙여 넣고 Enter.",
+        "콘솔에 찍힌 [kafa 진단] 글이 저절로 복사됩니다 — 그대로 개발자에게 보내 주세요(거래처 이름 · 번호 같은 값은 없습니다)."]);
+    } catch (x) { banner("bad", "복사하지 못했습니다 — " + x.message); }
+}
 // 수임처 계정과목 — 같은 코드라도 수임처마다 이름이 다르거나(SmartA 에서 고쳐 씀) 따로 만든 계정(회사설정 칸)이 있다
 const CHART_KIND = { smarta: "SmartA 계정과목 추출", template: "업로드 양식", simple: "계정표" };
+// 기본 계정과목과 다른 줄 — [줄 색, 표시 색, 표시 글]
+const ACC_DIFF = { "수임처 표": ["acc-new", "b-ai", "기본에 없는 계정"], "수임처 이름": ["acc-name", "b-warn", "이름이 다름"],
+  "직접 추가": ["acc-own", "b-ai", "직접 추가"], "수임처 표에 없음": ["acc-gone", "b-mute", "수임처 표에 없음"] };
 // ── 급여 — 사원별 급여 계정표 · 급여 맞추기(kafa/payroll/, 계획 docs/proposals/급여_일반전표_자동화_계획.md) ──
 const PAY_STATE = { ok: ["b-ok", "✓ 맞음"], diff: ["b-bad", "차이 있음"], wait: ["b-mute", "자료 기다림"], empty: ["b-mute", "아직 넣지 않음"], broken: ["b-bad", "파일을 읽지 못함"] };
 function payrollWork(d, period, small, refresh, me) {
@@ -5175,7 +5253,7 @@ function accountsActions(d, small, refresh) {
       refresh();
     } catch (x) { banner("bad", x.message); }
   } });
-  return el("span", { style: "display:flex;gap:6px;flex-wrap:wrap" }, small("위하고 계정 읽기 스크립트 복사", () => acctScriptCopy(d)),
+  return el("span", { style: "display:flex;gap:6px;flex-wrap:wrap" }, small("위하고 계정 읽기 스크립트 복사", () => acctScriptCopy(d)), small("표 진단 스크립트 복사", () => probeScriptCopy()),
     small("가져오기", () => pickFile.click()), pickFile,
     small("계정 추가", () => addAccountDialog(d, refresh)),
     a ? small("기본으로", async () => {

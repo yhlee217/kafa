@@ -213,4 +213,4 @@ def test_merge_keeps_the_reviewer_row_of_the_same_transaction(ctx):
 def test_upsert_counts_an_upgraded_card_once():
     cards.add_card("가상상사", "941012******1111")
     r = cards.upsert_many("가상상사", [{"number": "9410123456781111", "kind": "신용"}])
-    assert r == {"added": [], "updated": 1, "duplicates": 0}
+    assert (r["added"], r["updated"], r["duplicates"]) == ([], 1, 0)

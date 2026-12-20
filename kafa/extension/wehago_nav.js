@@ -234,7 +234,12 @@
     const w = b.screen_wait_ms || 20000;
     for (let i = 0; i < 4 && closePopups(cfg); i++) await sleep(600);
     const seen = seenName(cfg);                                 // 회계 화면 위쪽 회사 이름 — kafa 가 수임처와 맞춰 본다
+    const c1 = await engine({op: 'company', header_company: b.header_company, title_company: b.title_company}, 5000);
+    const company0 = Object.assign({seen}, (c1 && c1.company) || {});
+    // 하나 읽으면 바로 kafa 에 넣는다(2026-12-20 사용자: "하나 하면 하나 체크") — 표마다 따로 보내고, 끝에는 남은 것만
     const sheets = [];
+    let sent = 0;
+    const put = (sheet) => { sent++; return say({op: 'nav-part', plan, sheets: [sheet], company: company0}); };
     const tabs = b.tabs || [];
     if (tabs.length) {                                          // 거래처등록 탭을 하나라도 골랐을 때만
       note('거래처등록 화면으로');
@@ -250,7 +255,7 @@
       const r = await grab(b, '거래처등록 › ' + tab, {want: 'all', need: b.need_heads, fresh: true, avoid: last}, note);
       if (!r.ok) return {ok: false, error: r.error};
       last = r.sig || '';
-      sheets.push({name: tab, heads: r.heads, rows: r.rows});
+      put({name: tab, heads: r.heads, rows: r.rows});
     }
     let acct = null;
     // 계정과목 화면(2026-12-20 실화면: 메뉴 글자로 못 찾음 · 사용자가 준 주소의 화면번호 SABC0108).
@@ -267,7 +272,7 @@
     const readAcc = async () => {
       await sleep(1000);
       const r = await grab(b, '계정과목', {want: 'pick', heads: b.account_heads, fresh: true}, note);
-      if (r.ok) { sheets.push({name: '계정과목', heads: r.heads, rows: r.rows}); acct = true; }
+      if (r.ok) { put({name: '계정과목', heads: r.heads, rows: r.rows}); acct = true; }
       else acct = r.error;
     };
     if (b.accounts_code || b.accounts_screen) note('계정과목 화면으로');
@@ -301,7 +306,7 @@
     }
     const c = await engine({op: 'company', header_company: b.header_company, title_company: b.title_company}, 5000);
     const company = Object.assign({seen}, (c && c.company) || {});
-    toast('kafa: ' + cfg.client + ' 기초정보 ' + sheets.length + '가지를 읽었습니다 — kafa 로 넘깁니다(위하고 자료는 바꾸지 않음)');
+    toast('kafa: ' + cfg.client + ' 기초정보 ' + sent + '가지를 읽어 kafa 로 넘겼습니다(위하고 자료는 바꾸지 않음)');
     return {ok: true, goal: 'basics', sheets, company, accounts_error: acct === true ? '' : (acct || '')};
   }
 

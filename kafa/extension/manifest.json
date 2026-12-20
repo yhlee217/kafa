@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "kafa 도우미",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "kafa 에서 고른 수임처를 위하고에서 열고, 위하고 화면의 표 · 목록(신용카드 · 수임처관리 · 기초정보)을 읽기만 해서 이 PC 의 kafa 프로그램으로 넘깁니다. 저장 · 전송은 누르지 않고, 이 PC 밖으로 보내지 않습니다.",
   "minimum_chrome_version": "111",
   "permissions": [

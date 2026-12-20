@@ -93,7 +93,7 @@ def import_file(client: str, path: Path, source: str) -> dict:
     data = {"source": source, "imported_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "kind": chart["kind"],
             "accounts": chart["accounts"], "credit": chart["credit"], "custom": old.get("custom") or {}}
     save(client, data)
-    return data
+    return {**data, **{k: chart[k] for k in ("rows", "skipped") if k in chart}}   # 읽은 줄 · 뺀 줄 수(저장은 안 함)
 
 
 def add_custom(client: str, name: str, code: int) -> dict:
