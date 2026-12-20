@@ -95,8 +95,8 @@ PAY = {"payroll": {"gross": "3,000,000", "pension": "135,000", "health": "106,35
 
 def test_everything_matches():
     r = rc.save_month("가나상사", "2026-11", PAY)
-    assert r["status"] == "ok" and r["checked"] == r["total"] == 8
-    assert all(x["status"] == "ok" and x["diff"] == 0 for x in r["rows"])
+    assert r["status"] == "ok" and r["checked"] == 8 and r["total"] == 16      # 일반전표(급여 전표) 8가지는 넣지 않아 기다림
+    assert all(x["status"] == "ok" and x["diff"] == 0 for x in r["rows"] if not x["key"].startswith("j_"))
     assert rc.get_month("가나상사", "2026.11")["payroll"]["gross"] == 3000000
 
 
@@ -229,7 +229,7 @@ def test_screen_actions(ctx):
     r = a.payroll_recon_save(ctx, "가나상사", "2026-11", PAY)
     assert r["status"] == "ok" and r["months"][0]["status"] == "ok"
     g = a.payroll_recon(ctx, "가나상사", "2026-11")
-    assert g["values"]["bank"]["net"] == 2636100 and [s["key"] for s in g["sources"]] == ["payroll", "notice", "withholding", "bank"]
+    assert g["values"]["bank"]["net"] == 2636100 and [s["key"] for s in g["sources"]] == ["payroll", "notice", "withholding", "bank", "journal"]
     assert a.payroll_recon_period(ctx, "가나상사", "2026-07", "2026-12")["months"] == ["2026-11"]
     assert a.payroll_person_remove(ctx, "가나상사", "1001")["people"] == []
 

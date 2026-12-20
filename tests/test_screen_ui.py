@@ -2828,3 +2828,33 @@ def test_unknown_grid_table_is_picked_from_the_banner_and_intake(screen, tmp_pat
     expect(p.locator("#view")).not_to_contain_text("어느 수임처인지 모르는 위하고 표")
     assert "null" not in p.locator("#view").inner_text()                     # 기다리는 표가 없을 때 빈 칸(검토 — 'null' 글자)
     assert not screen.errors, screen.errors
+
+
+def test_payroll_journal_paste_fills_the_journal_box(screen):
+    """급여 맞추기 › 일반전표(급여 전표) — 위하고 콘솔 결과를 붙여 넣으면 칸이 채워지고, 저장하면 급여자료와 맞춰 본다(급여 2단계, 합성 값)."""
+    import json as _json
+    _prepare(screen)
+    _open(screen, "clients")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p = screen.page
+    p.locator(".cl-veil .cl-tabs [data-tab=recon]").click()
+    p.locator(".cl-veil [data-panel=recon]").get_by_role("button", name="맞추기 열기").click()
+    dlg = p.locator(".veil").last
+    dlg.get_by_label("귀속월").fill("2026-11")
+    dlg.get_by_label("귀속월").dispatch_event("change")
+    p.wait_for_function("() => document.querySelector('.recon-f').dataset.month === '2026-11' && !window.__reconLoading")
+    dlg.get_by_label("급여자료(그달 합계) 지급총액", exact=True).fill("5500000")
+    result = {"kafa": "payroll-journal", "v": 1, "months": ["2026-11"], "days": ["30"], "vouchers": 1, "rows": 9, "unbalanced": 0,
+              "lines": [{"side": "debit", "code": "50400", "name": "급여", "memo": "직원급여 미지급", "sum": 5500000, "n": 2},
+                        {"side": "credit", "code": "25400", "name": "예수금", "memo": "갑근세예수", "sum": 200000, "n": 1},
+                        {"side": "credit", "code": "26200", "name": "미지급비용", "memo": "급여○", "sum": 4960000, "n": 2},
+                        {"side": "debit", "code": "13100", "name": "선급금", "memo": "○", "sum": 1000, "n": 1}]}
+    box = dlg.get_by_label("일반전표 결과 붙여 넣기")
+    box.fill(_json.dumps(result, ensure_ascii=False))
+    box.press("Enter")
+    expect(dlg.get_by_label("일반전표(급여 전표) 차변 급여 합", exact=True)).to_have_value("5,500,000")
+    expect(dlg.get_by_label("일반전표(급여 전표) 갑근세 예수", exact=True)).to_have_value("200,000")
+    expect(dlg).to_contain_text("선급금")                                         # 나누지 않은 줄은 알린다
+    dlg.get_by_role("button", name="저장하고 맞춰 보기").click()
+    expect(dlg.locator(".recon-t tr[data-key=j_gross]").first).to_contain_text("✓ 맞음")
+    assert not screen.errors, screen.errors
