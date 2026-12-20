@@ -417,6 +417,9 @@ def classify(file: str, sheet: str, rows: list[list[str]], *, config_dir: str | 
     return s
 
 
+KEY_FIELD = {"카드": "card_no", "금융": "account_no", "일반": "name"}   # 탭마다 값이 있어야 쓰는 칸 — 이 칸이 다 비면 0건(빈 탭)
+
+
 def _value_shape(data: list[list[str]], j) -> str:
     """카드번호 칸 값의 **모양**만(숫자 → 9, 글자 → A, * · - 는 그대로) — 왜 못 읽었는지 알리려고. 값(번호)은 보이지 않는다."""
     if j is None:
@@ -553,8 +556,16 @@ def import_files(client: str, files: list[tuple[str, Path]], *, config_dir: str 
         for sname, rows in sheets:
             s = classify(fname, sname, rows, config_dir=config_dir, company_alias=company_alias)
             line = {"file": fname, "sheet": sname, "kind": s.kind, "unknown": s.unknown[:20]}
-            if s.kind in TABS and not s.rows:
-                shape = _value_shape(rows[s.header + 1:] if s.header >= 0 else rows, s.cols.get("card_no")) if s.kind == "카드" else ""
+            key = KEY_FIELD.get(s.kind)
+            data = rows[s.header + 1:] if s.header >= 0 else rows
+            if s.kind in TABS and not s.rows and key in s.cols and not any(
+                    str(r[s.cols[key]] if s.cols[key] < len(r) else "").strip() for r in data):
+                # 그 칸(카드번호 · 계좌번호 · 거래처명)은 알아봤는데 값이 모두 비었다 — 이름만 있는 빈 등록 · 빈 탭이다. 오류가 아니라 0건
+                # (2026-12-20 사용자: "값이 비어있고 이름만 적혀 있으면 아예 못 가져온다 — 그냥 0건으로"). 있던 것은 그대로
+                line.update(read=0, added=[] if s.kind == "카드" else 0, updated=0, duplicates=0, unusable=0, missing=0, empty=True,
+                            blank_rows=sum(1 for r in data if any(str(x).strip() for x in r)))
+            elif s.kind in TABS and not s.rows:
+                shape = _value_shape(data, s.cols.get("card_no")) if s.kind == "카드" else ""
                 line.update(read=0, added=[] if s.kind == "카드" else 0, updated=0, duplicates=0, unusable=0,
                             error=f"{s.kind} 자료로 보이지만 읽은 줄이 없습니다 — " + (
                                 f"카드번호 칸의 값 모양이 {shape} 입니다(앞 6자리 · 뒤 4자리가 보여야 씁니다)." if shape

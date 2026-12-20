@@ -532,3 +532,18 @@ def test_concurrent_writers_and_readers_never_lose_other_clients(tmp_path, monke
         t.join()
     assert not errors
     assert cb.counts() == {n: {"일반": 15, "금융": 0} for n in names}
+
+
+def test_tab_with_names_but_empty_numbers_is_zero_not_an_error(tmp_path):
+    """2026-12-20 사용자: 통장 · 카드를 읽었는데 값이 비고 이름만 있으면 아예 못 가져왔다 — 그 칸(카드번호 · 계좌번호)은 알아봤고 값만 비었으면 0건.
+    칸 이름을 못 알아본 것 · 번호가 가려진 것은 그대로 까닭을 알린다."""
+    ctx = _ctx(tmp_path)
+    card = {"name": "카드", "heads": ["Code", "카드(사)명", "카드(가맹점)번호", "구분"], "rows": [["99601", "가상카드", "", ""], ["99602", "나카드", "", ""]]}
+    fin = {"name": "금융", "heads": ["Code", "거래처명", "금융기관", "계좌번호"], "rows": [["98001", "", "가상은행", ""]]}   # 계좌번호 · 이름 없이 은행만
+    r = a.basics_push(ctx, "가상상사", [card, fin], {"name": "가상상사"})
+    lines = {x["kind"]: x for x in r["report"]}
+    assert lines["카드"]["empty"] and lines["카드"]["read"] == 0 and lines["카드"]["blank_rows"] == 2 and not lines["카드"].get("error")
+    assert lines["금융"]["empty"] and lines["금융"]["read"] == 0 and not lines["금융"].get("error")
+    masked = {"name": "카드", "heads": ["Code", "카드(사)명", "카드(가맹점)번호"], "rows": [["99601", "가상카드", "9410-****-****-1111"]]}
+    r = a.basics_push(ctx, "가상상사", [masked], {"name": "가상상사"})
+    assert r["report"][0].get("unusable") or r["report"][0].get("error")              # 가려진 번호 — 까닭을 알린다(0건으로 덮지 않음)

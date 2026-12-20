@@ -3820,7 +3820,8 @@ function basicsCells(r, kinds) {
       const why = [sk.no_code ? `코드 · 이름 없음 ${sk.no_code}` : "", sk.unused ? `미사용 ${sk.unused}` : "", sk.same_code ? `같은 코드 ${sk.same_code}` : ""].filter(Boolean);
       if (why.length) tip.push("뺀 줄: " + why.join(" · "));
     }
-    if (x.empty) { out.tone[k] = "same"; tip.splice(0, tip.length, "위하고 표가 비어 있었습니다(그 등록이 없음) — kafa 에 있던 것은 그대로"); }
+    if (x.empty) { out.tone[k] = "same"; tip.splice(0, tip.length, x.blank_rows ? `값이 빈 줄 ${x.blank_rows}개(이름만 있음) — 0건으로 넣었습니다. kafa 에 있던 것은 그대로`
+      : "위하고 표가 비어 있었습니다(그 등록이 없음) — kafa 에 있던 것은 그대로"); }
     if (missing && x.kind !== "계정과목") tip.push("(빠진 것은 kafa 에서 지우지 않았습니다)");   // 계정과목은 표를 통째로 바꾼다(직접 추가한 계정은 남음)
     out.tip[k] = tip.join("\n");
   }
@@ -4943,7 +4944,8 @@ function basicsReport(name, r) {
     if (x.error) return `${where}: ${x.error}${x.unknown && x.unknown.length ? ` — 칸 이름: ${x.unknown.join(", ")}` : ""}`;
     const what = BASICS_KIND[x.kind] || x.kind;
     let t;
-    if (x.kind === "카드") t = `카드 ${x.read}장 — 새로 ${x.added.length}장 · 채운 것 ${x.updated}장 · 이미 있음 ${x.duplicates}장${x.unusable ? ` · 번호가 가려져 못 쓴 ${x.unusable}장` + (x.shape ? `(번호 칸 모양 ${x.shape} — 앞 6자리 · 뒤 4자리가 보여야 씁니다)` : "") : ""}`;
+    if (x.empty) t = `0건${x.blank_rows ? ` — 값(번호)이 빈 줄 ${x.blank_rows}개는 이름만 있어 넣지 않았습니다` : " — 빈 표"}`;
+    else if (x.kind === "카드") t = `카드 ${x.read}장 — 새로 ${x.added.length}장 · 채운 것 ${x.updated}장 · 이미 있음 ${x.duplicates}장${x.unusable ? ` · 번호가 가려져 못 쓴 ${x.unusable}장` + (x.shape ? `(번호 칸 모양 ${x.shape} — 앞 6자리 · 뒤 4자리가 보여야 씁니다)` : "") : ""}`;
     else if (x.kind === "일반" || x.kind === "금융") t = `${x.read}건 — 새로 ${x.added} · 바뀐 것 ${x.updated}`;
     else if (x.kind === "회사") t = `기본 정보 ${x.filled.length ? `채운 칸: ${x.filled.join(", ")}` : "채울 빈 칸 없음"}${x.differ.length ? ` · 지금 값과 다른 칸(그대로 둠): ${x.differ.join(", ")}` : ""}`;
     else if (x.kind === "계정과목") t = `계정 ${x.read}개`;
