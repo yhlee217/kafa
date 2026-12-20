@@ -229,7 +229,8 @@ async function readClients(keys) {
     if (!best || out.reason !== 'nolist') best = out;
   }
   if (!best || best.reason === 'nolist') {
-    return {ok: false, reason: 'notab', error: "Edge 에 열린 위하고 '수임처정보 : 수임처관리' 화면이 없습니다 — 위하고에서 그 화면을 열어 수임처 목록이 보이게 한 뒤 다시"};
+    return {ok: false, reason: 'notab', error: "Edge 에 열린 위하고 '수임처정보 : 수임처관리' 화면이 없습니다 — 위하고에서 그 화면을 열어 수임처 목록이 보이게 한 뒤 다시"
+      + "(도우미를 다시 로드했다면 위하고 탭을 새로 고쳐 주세요)"};
   }
   return best;
 }

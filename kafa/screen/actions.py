@@ -210,6 +210,7 @@ def overview(ctx) -> dict:
     return {
         "base": str(paths.base),
         "clients": len(clients), "registered": sum(1 for c in clients if c["registered"]),
+        "helper_version": helper_info(ctx).get("version", ""),     # 이 PC 의 도우미 파일 판 — Edge 가 쓰는 판이 낮으면 홈에 '다시 로드'(Edge 는 저절로 다시 읽지 않는다)
         "waiting_files": sum(c["waiting"] for c in clients),
         "waiting_clients": sum(1 for c in clients if c["waiting"]),
         "sheet": sheet is not None, "sheet_rows": sheet_rows, "sheet_left": sheet_left,
