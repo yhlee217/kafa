@@ -224,3 +224,29 @@ def test_grid_export_keeps_the_other_grids_when_one_is_clicked():
         pw.stop()
     assert got["active"] is True and len(got["rows"]) == 3
     assert got["others"][0]["rows"] == [{"mn_cha": 1000}]
+
+
+def test_grid_export_asks_realgrid2_for_the_grid_in_each_rg_root_box():
+    """RealGrid2 — 표 객체가 화면 요소에 안 붙어 있어도 RealGrid.getGridInstance(바깥 상자)로 찾는다(계정별원장 오른쪽 원장 표)."""
+    from tests.test_console_bridge import _browser
+    js = (Path(__file__).resolve().parents[1] / "kafa" / "fetch" / "wehago_grid_export.js").read_text(encoding="utf-8")
+    pw, b = _browser()
+    try:
+        pg = b.new_page()
+        pg.set_content("""<body><div id='gridLedger'><div class='rg-root rg-grid'></div></div><script>
+  const mk = (rows) => ({getDataSource: () => ({getRowCount: () => rows.length, getValue: (r, f) => rows[r][f], getFields: () => []}),
+                         getColumns: () => [{fieldName: 'mn_cha', header: {text: '차변'}}]});
+  const ledger = mk([{mn_cha: 1}, {mn_cha: 2}]);
+  window.Grids = {getActiveGrid: () => null};
+  window.RealGrid = {getGridInstance: (box) => (box && (box.id === 'gridLedger' || box === 'gridLedger') ? ledger : null)};
+  window.got = null;
+  URL.createObjectURL = (blob) => { blob.text().then((t) => { window.got = t; }); return 'blob:x'; };
+  HTMLAnchorElement.prototype.click = function () {};
+</script></body>""")
+        pg.evaluate(js)
+        pg.wait_for_function("window.got !== null")
+        got = json.loads(pg.evaluate("window.got"))
+    finally:
+        b.close()
+        pw.stop()
+    assert got["rows"] == [{"mn_cha": 1}, {"mn_cha": 2}]

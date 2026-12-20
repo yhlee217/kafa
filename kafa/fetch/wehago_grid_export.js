@@ -51,6 +51,19 @@
       }
       // ⓒ 화면 요소에 붙은 표(표를 그리는 상자에 프로그램이 걸어 둔 것)
       let els = []; try { els = [...w.document.querySelectorAll('div,section,canvas')].filter((e) => /grid|rg-/i.test(String(e.className || '') + ' ' + (e.id || ''))).slice(0, 400); } catch (e) {}
+      // ⓓ RealGrid2: 표를 그린 상자(.rg-root)의 바깥 상자로 표 객체를 돌려주는 함수(getGridInstance 등)가 있으면 불러 본다
+      let roots = []; try { roots = [...w.document.querySelectorAll('.rg-root')]; } catch (e) {}
+      for (const r of roots) {
+        for (const box of [r.parentElement, r, r.parentElement && r.parentElement.parentElement]) {
+          if (!box) continue;
+          for (const k of LIBS) {
+            let lib; try { lib = w[k]; } catch (e) { continue; }
+            for (const fn of ['getGridInstance', 'getGridView', 'getInstance']) {
+              try { if (lib && typeof lib[fn] === 'function') { take(lib[fn](box), w); if (box.id) take(lib[fn](box.id), w); } } catch (e) {}
+            }
+          }
+        }
+      }
       for (const el of els) {
         let ks = []; try { ks = Object.getOwnPropertyNames(el); } catch (e) {}
         for (const k of ks) { let v; try { v = el[k]; } catch (e) { continue; } dig(v, w, 1); }
