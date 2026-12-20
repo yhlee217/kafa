@@ -303,9 +303,12 @@ def test_stop_ends_the_current_wait_and_a_closed_tab_is_reported(helper, monkeyp
     k.wait_for_timeout(300)
     _run(k)
     k.wait_for_function("() => /표의 줄을 한 번 눌러/.test((document.querySelector('.basics-veil') || {}).innerText || '')", timeout=60000)
+    k.evaluate("() => S.basicsUI.part('고객A', {ok: true, report: [{kind: '일반', read: 2, added: 2, missing: 0, prev: 0}]}, ['일반'])")   # 이미 넣은 표 하나
     k.get_by_role("button", name="멈추기").click()
     text = _wait_done(k, 10000)
     assert "멈춤" in text and "1곳 못 함" in text
+    cell = k.evaluate("() => document.querySelector('.basics-grid tr[data-client=\"고객A\"]').children[1].textContent")
+    assert cell == "✓ 2건"                                                         # 멈춰도 이미 넣은 표의 ✓ 는 남는다(반박 검토)
 
 
 def test_late_result_without_the_progress_window_is_shown(helper):  # noqa: F811

@@ -1,6 +1,7 @@
 // kafa — 위하고 표 진단(읽기만 · 값은 찍지 않는다). 계정과목이 덜 읽히거나 못 찾을 때 그 화면의 F12 › 콘솔에 붙여 넣고,
 // 콘솔에 찍힌 [kafa 진단] 글을 그대로 복사해 개발자에게 보낸다. 찍는 것: 주소의 화면 부분(뒤의 수임처 값은 빼고) · 표 부품마다 칸 이름 ·
-// 줄 수(getRowCount · 보이는 줄 · 접고 펴는 표의 자손 수) · 표 종류 · 'Grids' 꾸러미의 열쇠 이름, '사용' · '구분' 같은 짧은 칸은 값마다 줄 수.
+// 줄 수(getRowCount · 보이는 줄 · 접고 펴는 표의 자손 수) · 표 종류 · 'Grids' 꾸러미의 열쇠 이름, 이름이 '사용' · '구분' · '관계' · '차대구분'인 칸만
+// 값마다 줄 수(값은 사용/미사용 · 차변/대변 같은 정해 둔 낱말과 두 글자 부호만 — 그 밖은 '(그 밖)').
 // 거래처 이름 · 번호 같은 값은 찍지 않는다(2026-12-20 '계정 10개만 읽힘' · '적요 표를 잡음' 진단용).
 (() => {
   const norm = (s) => String(s == null ? '' : s).replace(/\s/g, '');
@@ -42,11 +43,15 @@
     try { if (typeof g.getPaging === 'function') paging = ' · 쪽 나눔 ' + JSON.stringify(g.getPaging()); } catch (e) {}
     line(`[표 ${i + 1}] ${where.get(g)} · 종류 ${kind} · 줄 ${n} · 보이는 줄 ${items}${desc}${paging} · 함수 ${fns.join('/') || '-'}`);
     line('   칸: ' + cols.map((c) => (label(c) || '(이름 없음)') + '=' + (c.fieldName || c.name) + (c.visible === false ? '(숨김)' : '')).join(' / '));
-    const short = cols.filter((c) => /사용|구분|관계|차대|yn_|ty_|gb/i.test(label(c) + ' ' + (c.fieldName || '')));
+    // 값마다 줄 수는 이름이 정확히 이 칸인 것만, 값도 정해 둔 낱말 · 짧은 부호만 — 그 밖은 '(그 밖)'으로만 센다(이름 같은 값이 새지 않게 — 반박 검토)
+    const SHORT_HEADS = ['사용', '사용여부', '구분', '관계', '차대', '차대구분'];
+    const SAFE = new Set(['사용', '미사용', '여', '부', '예', '아니오', '차변', '대변', '차', '대', '자산', '부채', '자본', '수익', '비용', '경비', '판관', '제조', '도급', '분양', '운송']);
+    const safe = (v) => v === '' ? '(빈칸)' : (/^[0-9A-Za-z]{1,2}$/.test(v) || /^(true|false)$/i.test(v) || SAFE.has(v)) ? v : '(그 밖)';
+    const short = cols.filter((c) => SHORT_HEADS.includes(norm(label(c))));
     for (const c of short.slice(0, 6)) {
       const f = c.fieldName || c.name, cnt = {};
       const m = typeof n === 'number' ? Math.min(n, 5000) : 0;
-      for (let r = 0; r < m; r++) { let v = ''; try { v = dp.getValue(r, f); } catch (e) {} v = String(v == null ? '' : v); cnt[v.length <= 6 ? (v || '(빈칸)') : '(긴 값)'] = (cnt[v.length <= 6 ? (v || '(빈칸)') : '(긴 값)'] || 0) + 1; }
+      for (let r = 0; r < m; r++) { let v = ''; try { v = dp.getValue(r, f); } catch (e) {} const k = safe(String(v == null ? '' : v).trim()); cnt[k] = (cnt[k] || 0) + 1; }
       line(`   '${label(c) || f}' 값마다 줄 수: ` + Object.entries(cnt).slice(0, 12).map(([k, v]) => k + '×' + v).join(', '));
     }
     const code = cols.find((c) => ['code', '코드', '계정코드'].includes(norm(label(c)).toLowerCase()));

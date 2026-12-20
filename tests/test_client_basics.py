@@ -375,9 +375,9 @@ def test_grid_probe_script_prints_shapes_not_values():
     try:
         pg = b.new_page()
         pg.set_content("""<body><div class="realgrid_z" id="GRID_TOP" style="width:300px;height:100px"></div><script>
-  const rows = [{CD: '80000', NM: '판매관리비가상이름', US: '1'}, {CD: '81100', NM: '복리후생비가상이름', US: '1'}, {CD: '81300', NM: '접대비가상이름', US: '0'}];
+  const rows = [{CD: '80000', NM: '판매관리비가상이름', US: '1', WHO: '홍길동'}, {CD: '81100', NM: '복리후생비가상이름', US: '1', WHO: '김가상'}, {CD: '81300', NM: '접대비가상이름', US: '0', WHO: '이가'}];
   const dp = {getRowCount: () => 1, getValue: (r, f) => rows[r][f], getChildren: (p) => (p === -1 ? [0] : p === 0 ? [1, 2] : [])};
-  const g = {getColumns: () => [{fieldName: 'CD', header: {text: 'Code'}}, {fieldName: 'NM', header: {text: '계정과목'}}, {fieldName: 'US', header: {text: '사용'}}],
+  const g = {getColumns: () => [{fieldName: 'CD', header: {text: 'Code'}}, {fieldName: 'NM', header: {text: '계정과목'}}, {fieldName: 'US', header: {text: '사용'}}, {fieldName: 'WHO', header: {text: '카드사용자'}}],
              getDataSource: () => dp, getItemCount: () => 1};
   window.Grids = {getActiveGrid: () => g};
   window.logs = []; const old = console.log; console.log = (...a) => { window.logs.push(a.join(' ')); };
@@ -389,4 +389,32 @@ def test_grid_probe_script_prints_shapes_not_values():
         pw.stop()
     assert "[kafa 진단]" in text and "표 부품: 1개" in text and "줄 1" in text and "맨 윗단 1" in text
     assert "Code=CD" in text and "계정과목=NM" in text and "'사용' 값마다 줄 수: 1×1" in text
-    assert "가상이름" not in text
+    assert "가상이름" not in text and "홍길동" not in text and "김가상" not in text and "이가" not in text
+
+
+def test_helper_push_does_not_replace_a_chart_with_a_much_smaller_read(tmp_path):
+    """도우미가 덜 읽은 계정 목록(2026-12-20 실화면 '10개만')으로 지금 계정표를 덮지 않는다 — 그 표는 넣지 않고 까닭을 결과에."""
+    from kafa import client_accounts
+    ctx = _ctx(tmp_path)
+    full = [[str(c * 100), f"가상계정{c}", "경비", "사용", ""] for c in range(801, 841)]
+    heads = ["Code", "계정과목", "구분", "사용", "관계"]
+    r = a.basics_push(ctx, "가상상사", [{"name": "계정과목", "heads": heads, "rows": full}], {"name": "가상상사"})
+    assert r["report"][0]["read"] == 40 and r["report"][0]["grid_rows"] == 40
+    few = full[:10]
+    g = [{"name": "일반", "heads": ["Code", "거래처명", "사업자등록번호"], "rows": [["00101", "가상문구", B1]]}]
+    r = a.basics_push(ctx, "가상상사", g + [{"name": "계정과목", "heads": heads, "rows": few}], {"name": "가상상사"})
+    acc = next(x for x in r["report"] if x["kind"] == "계정과목")
+    assert "바꾸지 않았습니다" in acc["error"] and "(40개)" in acc["error"] and "(10개)" in acc["error"]
+    assert len(client_accounts.load("가상상사")["accounts"]) == 40                   # 그대로
+    assert next(x for x in r["report"] if x["kind"] == "일반")["added"] == 1           # 다른 표는 넣는다
+    with pytest.raises(a.ActionError, match="바꾸지 않았습니다"):                      # 계정과목만 보냈으면 오류로
+        a.basics_push(ctx, "가상상사", [{"name": "계정과목", "heads": heads, "rows": few}], {"name": "가상상사"})
+
+
+def test_hand_added_cards_are_not_counted_as_missing_from_wehago():
+    """직접 넣은 카드 · 이용내역 카드(거래처 코드 없음)는 위하고 표에 없어도 '빠짐'으로 세지 않는다(반박 검토)."""
+    cards.add_card("가상상사", CARD_B, "직접 넣은 카드")
+    r = cards.upsert_many("가상상사", [{"number": CARD_A, "label": "가상카드", "code": "99601"}])
+    assert r["missing"] == 0 and r["prev"] == 1
+    r = cards.upsert_many("가상상사", [])
+    assert r["missing"] == 1                                                              # 위하고에서 가져왔던 카드는 센다

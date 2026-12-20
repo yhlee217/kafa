@@ -74,8 +74,14 @@ def _save_all(data: dict[str, dict]) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     head = ("# 위하고 기초정보(거래처등록 일반 · 금융) — 거래처 실명 · 사업자번호 · 계좌번호가 들어 있다. 이 PC 에만 둔다.\n"
             "# git · 메일 · 클로드에 올리지 않는다. kafa 처리하기 · 클로드 묻기는 이 파일을 읽지 않는다.\n")
-    p.write_text(head + yaml.safe_dump({"clients": {k: v for k, v in data.items() if v}}, allow_unicode=True, sort_keys=True),
-                 encoding="utf-8")
+    tmp = p.with_name(p.name + ".tmp")                   # 쓰다 끊겨도 반쪽 파일이 남지 않게(읽는 쪽이 깨진 파일을 보지 않게)
+    tmp.write_text(head + yaml.safe_dump({"clients": {k: v for k, v in data.items() if v}}, allow_unicode=True, sort_keys=True),
+                   encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, p)
     try:
         os.chmod(p, 0o600)
     except OSError:

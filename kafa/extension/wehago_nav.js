@@ -238,7 +238,8 @@
     const company0 = Object.assign({seen}, (c1 && c1.company) || {});
     // 하나 읽으면 바로 kafa 에 넣는다(2026-12-20 사용자: "하나 하면 하나 체크") — 표마다 따로 보내고, 끝에는 남은 것만
     const sheets = [];
-    const put = (sheet) => say({op: 'nav-part', plan, sheets: [sheet], company: company0});
+    let sent = 0;
+    const put = (sheet) => { sent++; return say({op: 'nav-part', plan, sheets: [sheet], company: company0}); };
     const tabs = b.tabs || [];
     if (tabs.length) {                                          // 거래처등록 탭을 하나라도 골랐을 때만
       note('거래처등록 화면으로');
@@ -305,7 +306,7 @@
     }
     const c = await engine({op: 'company', header_company: b.header_company, title_company: b.title_company}, 5000);
     const company = Object.assign({seen}, (c && c.company) || {});
-    toast('kafa: ' + cfg.client + ' 기초정보 ' + sheets.length + '가지를 읽었습니다 — kafa 로 넘깁니다(위하고 자료는 바꾸지 않음)');
+    toast('kafa: ' + cfg.client + ' 기초정보 ' + sent + '가지를 읽어 kafa 로 넘겼습니다(위하고 자료는 바꾸지 않음)');
     return {ok: true, goal: 'basics', sheets, company, accounts_error: acct === true ? '' : (acct || '')};
   }
 

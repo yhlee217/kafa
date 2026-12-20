@@ -3799,7 +3799,7 @@ function basicsCells(r, kinds) {
     const missing = Number(x.missing || 0), prev = x.prev == null ? null : Number(x.prev);
     out[k] = `${x.read}${UNIT[x.kind]}` + (x.kind === "카드" && x.unusable ? ` · 가려짐 ${x.unusable}` : "");
     out.tone[k] = missing && (!added || (prev != null && x.read < prev)) ? "less" : added ? "new" : "same";
-    const tip = [`새로 들어옴 ${added}`, `kafa 에는 있는데 위하고에서 빠짐 ${missing}`];
+    const tip = [`새로 들어옴 ${added}`, x.kind === "계정과목" ? `위하고 표에 없어 계정표에서 빠짐 ${missing}` : `kafa 에는 있는데 위하고에서 빠짐 ${missing}`];
     if (prev != null) tip.push(`전에 ${prev}${UNIT[x.kind]}`);
     if (x.kind === "계정과목" && (x.grid_rows != null || x.rows != null)) {
       tip.push(`위하고 표에서 읽은 줄 ${x.grid_rows != null ? x.grid_rows : x.rows}`);
@@ -3807,7 +3807,7 @@ function basicsCells(r, kinds) {
       const why = [sk.no_code ? `코드 · 이름 없음 ${sk.no_code}` : "", sk.unused ? `미사용 ${sk.unused}` : "", sk.same_code ? `같은 코드 ${sk.same_code}` : ""].filter(Boolean);
       if (why.length) tip.push("뺀 줄: " + why.join(" · "));
     }
-    if (missing) tip.push("(빠진 것은 지우지 않았습니다)");
+    if (missing && x.kind !== "계정과목") tip.push("(빠진 것은 kafa 에서 지우지 않았습니다)");   // 계정과목은 표를 통째로 바꾼다(직접 추가한 계정은 남음)
     out.tip[k] = tip.join("\n");
   }
   const errs = (r.report || []).filter((x) => x.error).map((x) => x.error);
@@ -3911,6 +3911,7 @@ async function runBasics(names, kinds) {
       const c = basicsCells(r, kinds);
       ["일반", "금융", "카드", "계정"].forEach((k, j) => {
         const td = rows[i].children[j + 1];
+        if (!r.ok && td.textContent.startsWith("✓")) return;          // 멈춤 · 실패여도 이미 넣은 표의 ✓ 는 그대로(반박 검토)
         basicsPaint(td, c[k], c.tone[k], c.tip[k]);                    // 들어간 칸은 ✓
       });
       rows[i].lastChild.textContent = c.결과;
@@ -3983,7 +3984,8 @@ async function navNews(out) {
       const report = good.flatMap((x) => x.report || []).concat(r.ok ? (r.report || []) : []);
       r = { ok: report.length > 0, report, accounts_error: r.ok ? (r.accounts_error || "") : "",
             vendor_error: bad.map((x) => x.error || "못 넣음").join(" · "), stop_error: r.ok ? "" : String(r.error || ""),
-            error: report.length ? "" : [...bad.map((x) => x.error), r.ok ? "" : r.error].filter(Boolean).join(" · ") || "넣은 것이 없습니다" };
+            error: report.length ? "" : [...bad.map((x) => x.error), r.ok ? (r.accounts_error ? "계정과목을 읽지 못했습니다 — " + r.accounts_error : "") : r.error]
+              .filter(Boolean).join(" · ") || "넣은 것이 없습니다" };
     } else if (r.ok && !(r.report || []).length) r = { ok: false, error: r.accounts_error ? "계정과목을 읽지 못했습니다 — " + r.accounts_error : "읽은 표가 없습니다" };
     const waiter = NAV_WAIT.get(out.client);
     if (waiter) waiter(r); else basicsDone(out.client || "", r);

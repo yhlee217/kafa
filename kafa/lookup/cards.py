@@ -206,7 +206,8 @@ def upsert_many(client: str, items: list[dict]) -> dict:
     cur = cards.setdefault(client, [])
     prev = len(cur)
     nums = [it.get("number") for it in items if it.get("number")]
-    missing = sum(1 for c in cur if not any(same_card(c["number"], n) for n in nums))   # 전에 있었는데 이번 표에 없는 카드(지우지 않음)
+    # 전에 위하고에서 가져온(거래처 코드가 있는) 카드 중 이번 표에 없는 것 — 직접 넣은 카드 · 이용내역 · 개인카드는 위하고에 없어 세지 않는다(지우지 않음)
+    missing = sum(1 for c in cur if c.get("code") and not any(same_card(c["number"], n) for n in nums))
     added, updated, dup = [], 0, 0
     for it in items:
         num = it.get("number")

@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -4944,7 +4945,17 @@ def _same_company(a: str, b: str) -> bool:
     return not re.search(r"[가-힣A-Za-z]", y.replace(x, "", 1))          # 앞뒤에 숫자 · 괄호만 더 있는 것은 같다('고객A' ≠ '고객A지점')
 
 
+_BASICS_LOCK = threading.Lock()          # 도우미가 표마다 따로 넘긴다 — 같은 기초정보 파일을 동시에 읽고 쓰지 않게 한 번에 하나씩(반박 검토 2026-12-20)
+ACCOUNTS_SHRINK = 0.5                    # 지금 계정표의 이 비율보다 적게 읽히면 바꾸지 않는다(덜 읽힌 표로 덮지 않게 — 2026-12-20 '10개만')
+ACCOUNTS_SHRINK_MIN = 30                 # 지금 계정표가 이만큼은 있을 때만 그 검사를 한다
+
+
 def basics_push(ctx, client: str, sheets: list, company: dict | None = None) -> dict:
+    with _BASICS_LOCK:
+        return _basics_push(ctx, client, sheets, company)
+
+
+def _basics_push(ctx, client: str, sheets: list, company: dict | None = None) -> dict:
     """도우미가 위하고 기초정보 화면에서 읽은 표들 → 6_기초정보/<수임처>/ 엑셀로 남기고 그 수임처에 등록(가져오기와 같은 길).
     화면의 회사가 그 수임처인지 먼저 맞춰 본다 — 등록번호가 둘 다 있으면 같아야, 없으면 이름이 정확히 같아야. 확인 못 하면 넣지 않는다."""
     import re
@@ -4968,6 +4979,7 @@ def basics_push(ctx, client: str, sheets: list, company: dict | None = None) -> 
     folder.mkdir(parents=True, exist_ok=True)
     files = []
     grid_rows = None
+    shrunk = None
     for sh in sheets or []:
         kind = str((sh or {}).get("name") or "").strip()
         heads = [str(x) for x in ((sh or {}).get("heads") or [])]
@@ -4979,6 +4991,14 @@ def basics_push(ctx, client: str, sheets: list, company: dict | None = None) -> 
             heads = ["코드"] + heads[1:]
             body = [[r[0].strip()] + r[1:] for r in body if r and r[0].strip()]           # 코드 없는 줄은 뺀다
             body = [[r[0][:3] if re.fullmatch(r"\d{3}00", r[0]) else r[0]] + r[1:] for r in body]
+            from kafa import client_accounts
+            have = len(((client_accounts.load(name) or {}).get("accounts")) or {})
+            got = len({r[0] for r in body})
+            if have >= ACCOUNTS_SHRINK_MIN and got < have * ACCOUNTS_SHRINK:
+                shrunk = {"file": "", "sheet": "", "kind": "계정과목", "grid_rows": grid_rows,
+                          "error": f"지금 계정표({have}개)보다 훨씬 적게 읽혀({got}개) 바꾸지 않았습니다 — 위하고 계정 목록이 다 보이는지 보고 다시 읽거나, "
+                                   "수임처 상세 › 계정과목 '표 진단 스크립트 복사'로 진단해 주세요"}
+                continue
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = re.sub(r"[\\/*?:\[\]]", "_", kind)[:31]
@@ -4991,6 +5011,8 @@ def basics_push(ctx, client: str, sheets: list, company: dict | None = None) -> 
         os.replace(tmp, dest)
         files.append(dest)
     if not files:
+        if shrunk:
+            raise ActionError("계정과목: " + shrunk["error"])
         raise ActionError("읽은 표가 없습니다.")
     from kafa import client_basics
     from kafa.lookup.cards import CardError
@@ -4998,8 +5020,10 @@ def basics_push(ctx, client: str, sheets: list, company: dict | None = None) -> 
         reg = _register_basics(ctx, name, files)
     except (client_basics.BasicsError, CardError) as e:
         raise ActionError(str(e)) from e
+    if shrunk:
+        reg["report"] = list(reg.get("report") or []) + [shrunk]
     for line in reg.get("report") or []:
-        if line.get("kind") == "계정과목" and grid_rows is not None:
+        if line.get("kind") == "계정과목" and grid_rows is not None and not line.get("error"):
             line["grid_rows"] = grid_rows
     return {"ok": True, "client": name, "files": [f.name for f in files], **reg}
 
