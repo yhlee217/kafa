@@ -697,6 +697,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     rows: list[SheetRow] = []
     refs: list[dict] = []
     names_of: dict[str, dict] = {}
+    approvals_seen: dict[str, tuple[str, str]] = {}
 
     def on_file(file_rel, ctx, classified):
         from kafa.dup_guard import SKIP_REASON
@@ -710,6 +711,10 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
         except Exception:  # noqa: BLE001
             pass
         for c in classified:
+            src = c.source
+            if src is not None and src.raw_index is not None and getattr(src, "승인번호", ""):
+                from kafa.lookup.approvals import fingerprint
+                approvals_seen[f"{file_rel}#{int(src.raw_index)}"] = (src.승인번호, fingerprint(f"{src.연도}-{src.일자}", src.합계))   # 개인카드 넣기(이용내역)가 붙인 승인번호 — 대행사 조회에
             if c.reference and c.source is not None:
                 refs.append(reference_row(ctx.client, file_rel, c, names))
                 continue
@@ -721,6 +726,9 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     res = prepare_questions(paths.inbox, paths.internal, config_dir=config_dir, on_file=on_file,
                             row_hook=_found_hook(paths, config_dir), clients=only)
     rep.files, rep.failures, rep.questions = res.files, res.failures, res.new
+    if approvals_seen:                              # 담당자가 전표 검토에 적은 승인번호는 덮지 않는다
+        from kafa.lookup import approvals
+        approvals.put(paths.internal, approvals_seen, overwrite=False)
 
     qpath = paths.claude / QUESTION_FILE
     if res.new:

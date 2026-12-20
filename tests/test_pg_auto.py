@@ -1033,3 +1033,95 @@ def test_intake_grid_read_follows_the_chosen_row_and_trash_takes_it(tmp_path, mo
     it = next(x for x in a.trash_list(ctx)["items"] if "고객B" in x.get("name", ""))
     a.trash_restore(ctx, it["id"])                                         # 되살리면 대조 · 표 읽기도 돌아온다
     assert list((b / "_내부" / "대조" / "고객B").glob("위하고표_*.json"))
+
+
+def test_manual_pg_row_takes_an_approval_number_and_a_found_store(tmp_path):
+    """2026-12-20 대행사 조회 확장 2단계 — 승인번호가 꼭 필요한 대행사 건(KCP)에 승인번호를 적고(이 PC 에만), 조회 화면에서 직접 찾은 가게를
+    그 건에 적으면 메모 '[직접 찾음 …]'와 오른쪽 칸 · 계정 추천으로 이어진다. 날짜 · 금액만 같은 다른 대행사 건에는 붙지 않는다."""
+    from kafa.desk import Paths, prepare
+    from kafa.lookup import approvals
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx, sheet_state
+    from tests.test_desk import _todo, _xlsx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [
+        _todo(vendor="엔에이치엔케이씨피(주)", bizno="333-33-33336", 일자="03-03", 합계=44000),
+        _todo(vendor="엔에이치엔케이씨피(주)", bizno="333-33-33336", 일자="03-03", 합계=44000)])
+    prepare(b)
+    ctx = Ctx(base=b)
+    k1, k2 = [r["key"] for r in sheet_state(ctx)["rows"]]
+    with pytest.raises(a.ActionError):
+        a.pg_approval_save(ctx, "없는#1", "12345678")
+    with pytest.raises(a.ActionError):
+        a.pg_approval_save(ctx, k1, "12")                                  # 너무 짧다
+    assert a.pg_approval_save(ctx, k1, "1234-5678")["approval"] == "12345678"
+    info = a.pg_results(ctx)
+    assert info["approvals"] == {k1: "12345678"} and k1 in info["manual"]
+    a.pg_answer_add(ctx, "고객A", [{"key": k1, "merchant": "가상가게", "product": "가상상품"}])
+    info = a.pg_results(ctx)
+    assert info["answers"][k1]["merchant"] == "가상가게" and info["answers"][k1]["self"] and k2 not in info["answers"]
+    memo = {r["key"]: r["memo"] for r in sheet_state(ctx)["rows"]}
+    assert memo[k1].startswith("[직접 찾음 ") and "가상가게" in memo[k1] and not memo[k2]
+    a.pg_approval_save(ctx, k1, "")                                        # 지우기
+    assert approvals._read(b / "_내부") == {}
+
+
+def test_personal_card_keeps_the_approval_number_for_pg_lookup(tmp_path):
+    """개인카드 넣기가 이용내역의 승인번호를 버리지 않는다 — 다운로드본 뒤 한 칸에 두고, 처리하기가 이 PC 의 승인번호 저장소에 남긴다."""
+    from decimal import Decimal
+
+    import openpyxl
+
+    from kafa.desk import Paths, prepare
+    from kafa.lookup import approvals
+    from kafa.lookup.statements import StatementRow
+    from kafa.personal_card import convert
+    from kafa.screen.server import Ctx, sheet_state
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    dest = b / "1_받은자료" / "고객A" / "개인카드_3월.xlsx"
+    convert([StatementRow(날짜="2026-03-03", 금액=Decimal(44000), 가맹점="엔에이치엔케이씨피(주)", 승인번호="87654321")], dest)
+    head = [c.value for c in openpyxl.load_workbook(dest).active[1]]
+    assert head[-1] == "승인번호" and len(head) == 20
+    prepare(b)
+    rows = sheet_state(Ctx(base=b))["rows"]
+    key = rows[0]["key"]
+    assert approvals.for_rows(b / "_내부", rows)[key] == "87654321"
+    fp = approvals.fingerprint(rows[0]["date"], rows[0]["total"])
+    approvals.put(b / "_내부", {key: ("11112222", fp)})                    # 담당자가 고친 것은
+    prepare(b)
+    assert approvals.for_rows(b / "_내부", rows)[key] == "11112222"        # 다시 처리해도 덮지 않는다
+    # 같은 열쇠(같은 이름 파일 · 같은 행)를 다른 결제가 쓰면 붙지 않는다(반박 검토)
+    assert approvals.for_rows(b / "_내부", [{**rows[0], "total": "1,000"}]) == {}
+
+
+def test_approval_survives_month_split_and_follows_rename_and_removal(tmp_path):
+    """두 달에 걸친 개인카드 이용내역 — 처리하기 전 달별로 나눠도 승인번호 칸을 잃지 않는다. 수임처 이름 바꾸기를 따라가고 삭제하면 지운다(반박 검토)."""
+    from decimal import Decimal
+
+    from kafa.desk import Paths
+    from kafa.lookup import approvals
+    from kafa.lookup.statements import StatementRow
+    from kafa.personal_card import convert
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx, run_prepare, sheet_state
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    a.client_save(ctx, "고객A", {}, new=True)
+    from datetime import date, timedelta
+    d2 = date.today().replace(day=3)
+    d1 = d2 - timedelta(days=7)                                              # 지난달 · 이번 달(신고 기간 안)
+    convert([StatementRow(날짜=d1.isoformat(), 금액=Decimal(33000), 가맹점="엔에이치엔케이씨피(주)", 승인번호="11110000"),
+             StatementRow(날짜=d2.isoformat(), 금액=Decimal(44000), 가맹점="엔에이치엔케이씨피(주)", 승인번호="22220000")],
+            b / "1_받은자료" / "고객A" / "개인카드_이용내역.xlsx")
+    run_prepare(ctx, client="고객A")                                         # 처리하기 전 두 달을 나눈다
+    rows = sheet_state(ctx)["rows"]
+    got = approvals.for_rows(b / "_내부", rows)
+    assert sorted(got.values()) == ["11110000", "22220000"] and all("월" in k for k in got)
+    a.rename_client(ctx, "고객A", "고객B")
+    rows = sheet_state(ctx)["rows"]
+    assert sorted(approvals.for_rows(b / "_내부", rows).values()) == ["11110000", "22220000"]
+    a.remove_client(ctx, "고객B")
+    assert approvals._read(b / "_내부") == {}

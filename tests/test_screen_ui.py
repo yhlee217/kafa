@@ -738,6 +738,19 @@ def test_agent_without_a_driver_offers_its_lookup_page(screen):
     box.get_by_role("button", name="조회 화면 열기 ↗").click()
     p.wait_for_timeout(300)
     assert opened == ["https://www.kcp.co.kr/viewPaymentParent/viewPayment/"]
+    # 2026-12-20 대행사 조회 확장 2단계 — 넣을 값(결제일 · 금액)과 승인번호 칸, 찾은 가게 적기
+    expect(box).to_contain_text("넣을 값: 결제일")
+    ap = box.get_by_label("승인번호(카드사 앱 · 이용내역)")
+    ap.fill("1234 5678")
+    ap.press("Enter")
+    expect(p.locator("#banner-wrap")).to_contain_text("승인번호를 적었습니다")
+    expect(ap).to_have_value("12345678")
+    box.get_by_role("button", name="찾은 가게 적기").click()
+    veil = p.locator(".veil")
+    veil.get_by_label("찾은 가게").fill("합성가게")
+    veil.get_by_role("button", name="적기").click()
+    expect(p.locator("#pg-box")).to_contain_text("직접 찾음(KCP): 합성가게")
+    assert any(str(m or "").startswith("[직접 찾음 ") and "합성가게" in str(m) for m in _sheet_cells(screen, "메모"))
     assert not screen.errors, screen.errors
 
 

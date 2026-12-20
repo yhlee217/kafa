@@ -6412,12 +6412,34 @@ function pgBox(r) {
         [hit.merchant, hit.product].filter(Boolean).join(" · ") || "찾음"), hintLine(r));
   }
   const m = (p.manual || {})[r.key];
-  const manualBox = (site, badge, why) => box("",   // 프로그램이 칸을 채우지 못하는 곳 · 자동화 창 꺼짐 — 조회 화면으로 이어 주기만(사람이 직접)
-    el("span", { style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center" }, el("strong", { text: `결제대행사(${pgName(site)}) 건` }), badge || null,
-      el("button", { class: "btn btn-sec btn-sm", type: "button", text: "조회 화면 열기 ↗",
-        onclick: async () => { try { await api("/api/pg-open-site", { site: m.site }); } catch (e) { banner("bad", e.message); } } })),
-    why ? el("span", { class: "note", text: why }) : null,             // 전에 프로그램이 조회했던 까닭(못 찾음 · 카드번호 필요 …)
-    el("span", { class: "note", text: (m.approval ? "승인번호가 필요합니다. " : "") + (m.inputs.length ? "넣을 것: " + m.inputs.join(" / ") : "") }));
+  const own = (p.answers || {})[r.key];
+  if (m && own) {                                      // 조회 화면에서 직접 찾아 적은 가게(2026-12-20 대행사 조회 확장 2단계)
+    return box("border-color:var(--ok-line);background:var(--ok-bg)",
+      el("span", {}, el("strong", { text: `${own.self ? "직접 찾음" : "수임처 답"}(${pgName(m.site)}): ` }), [own.merchant, own.product].filter(Boolean).join(" · "), " ",
+        el("button", { class: "link", type: "button", text: "고치기", onclick: () => pgFoundDialog(r, m, own) })), hintLine(r));
+  }
+  const manualBox = (site, badge, why) => {           // 프로그램이 칸을 채우지 못하는 곳 · 자동화 창 꺼짐 — 조회 화면으로 이어 주고, 넣을 값 · 찾은 가게 칸
+    const appr = ((p.approvals || {})[r.key]) || "";
+    const apIn = el("input", { type: "text", inputmode: "numeric", value: appr, placeholder: "승인번호", "aria-label": "승인번호(카드사 앱 · 이용내역)",
+      style: "width:120px", title: "카드사 앱 · 이용내역에서 본 승인번호 — 이 PC 에만 둡니다" });
+    const apSave = async () => {
+      if (apIn.value.trim() === appr) return;
+      try { const x = await api("/api/pg-approval", { key: r.key, approval: apIn.value }); (p.approvals = p.approvals || {})[r.key] = x.approval; apIn.value = x.approval; banner("info", x.approval ? "승인번호를 적었습니다." : "승인번호를 지웠습니다."); }
+      catch (e) { banner("bad", e.message); }
+    };
+    apIn.addEventListener("change", apSave);
+    apIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); apSave(); } });
+    return box("",
+      el("span", { style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center" }, el("strong", { text: `결제대행사(${pgName(site)}) 건` }), badge || null,
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "조회 화면 열기 ↗",
+          onclick: async () => { try { await api("/api/pg-open-site", { site: m.site }); } catch (e) { banner("bad", e.message); } } }),
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "찾은 가게 적기", onclick: () => pgFoundDialog(r, m, null) })),
+      why ? el("span", { class: "note", text: why }) : null,             // 전에 프로그램이 조회했던 까닭(못 찾음 · 카드번호 필요 …)
+      el("span", { style: "display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center" },   // 조회 화면에 넣을 값 — 이 건의 날짜 · 금액 · 승인번호
+        el("span", { class: "note", text: `넣을 값: 결제일 ${String(r.date || "").slice(0, 10)} · 금액 ${won(r.total)}원 ·` }),
+        el("label", { class: "note", style: "display:flex;gap:4px;align-items:center" }, m.approval ? "승인번호(꼭 필요)" : "승인번호", apIn)),
+      el("span", { class: "note", text: (m.approval && !appr ? "승인번호는 카드사 앱 · 이용내역에 있습니다(위하고 자료에는 없음). " : "") + (m.inputs.length ? "조회 화면: " + m.inputs.join(" / ") : "") }));
+  };
   if (g && m && p.automation === false) {
     const st = g.status && g.status !== "대기" ? el("span", { class: PGCLS[g.status] || "badge b-mute", text: g.status }) : null;
     return manualBox(g.site, st, g.note);
@@ -6452,6 +6474,20 @@ function pgBox(r) {
         onclick: async () => { await saveNow(); S.pgTab = "ask"; go("pg"); } })));
   }
   return null;
+}
+function pgFoundDialog(r, m, own) {
+  // 조회 화면에서 직접 찾은 가게 · 상품을 그 건에 적는다 — 메모 '[직접 찾음 KCP] …'와 계정 추천(이력)으로 이어진다
+  const mm = el("input", { type: "text", value: (own && own.merchant) || "", placeholder: "가게(상점명)", "aria-label": "찾은 가게", style: "width:100%" });
+  const pp = el("input", { type: "text", value: (own && own.product) || "", placeholder: "상품(있으면)", "aria-label": "상품", style: "width:100%" });
+  const save = el("button", { class: "btn btn-pri", type: "button", text: "적기", onclick: async () => {
+    try {
+      await api("/api/pg-answer-add", { client: r.client, items: [{ key: r.key, merchant: mm.value, product: pp.value }] });
+      v.remove(); await pgRefresh(); viewDapji();
+    } catch (e) { banner("bad", e.message); } } });
+  const v = veil(el("h2", { text: `찾은 가게 적기 — ${pgName(m.site)}` }),
+    el("p", { class: "note", text: `${String(r.date || "").slice(0, 10)} · ${won(r.total)}원 · ${r.vendor}. 조회 화면에서 찾은 가게 이름을 적으면 메모에 남고, 이 수임처가 그 가게를 처리해 온 계정을 추천합니다.` }),
+    mm, pp, el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }), save));
+  mm.focus();
 }
 // 찾은 실제 가게 → 이 수임처가 그 가게를 처리해 온 계정(처리 이력). 누르면 확정 계정 칸에 넣는다 — 확정은 아버님이(Enter)
 function hintLine(r) {

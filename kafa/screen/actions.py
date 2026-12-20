@@ -757,6 +757,8 @@ def split_waiting(ctx, client: str, filename: str, months=None, period: str = ""
     keys = {f"{rel}#{o}": f"{nf}#{ni}" for o, (nf, ni) in moved.items()}
     _remap_pg_results(ctx, keys)
     _remap_answer_keys(ctx, keys)
+    from kafa.lookup import approvals as _ap
+    _ap.remap(_paths(ctx).internal, keys)                     # 승인번호도 나눈 파일의 새 열쇠로(반박 검토)
     try:
         from kafa.wehago_compare import move_rows
         move_rows(paths.internal, folder.name, target.name, {o: (nf.split("/", 1)[1], ni) for o, (nf, ni) in moved.items()})
@@ -1848,7 +1850,7 @@ def pg_results(ctx) -> dict:
         elif route == PG_PAGE and (_is_manual(site) or (not auto and site.get("주소"))):
             manual[r["key"]] = _manual_site(site)            # 조회기가 없거나 승인번호가 필요한 곳 — 사람이(또는 카드사 이용내역으로).
             #                                                  자동화 창이 꺼져 있으면(기본) 모든 대행사 건을 사람이 조회 화면에서
-    answers = {k: {x: a.get(x, "") for x in ("site", "merchant", "product", "file")}
+    answers = {k: {x: a.get(x, "") for x in ("site", "merchant", "product", "file", "self")}
                for k, a in _answers_linked(ctx, st["rows"]).items()}
     # 찾은 실제 가게 — 이 수임처가 처리해 온 계정을 추천(전표 검토 '이 계정으로')
     day = {r["key"]: str(r.get("date") or "")[:10] for r in st["rows"]}
@@ -1858,7 +1860,10 @@ def pg_results(ctx) -> dict:
         found.setdefault(k, {"merchant": a.get("merchant", ""), "bizno": ""})
     hints = _merchant_hints(ctx, st["rows"], found)
     job = ctx.pg_job
+    from kafa.lookup import approvals as _ap
+    approvals = _ap.for_rows(_paths(ctx).internal, [r for r in st["rows"] if r["key"] in manual])   # 승인번호(이 PC 에만, 결제일 · 금액이 맞는 것만)
     return {"results": results, "rows": rows, "asks": asks, "manual": manual, "answers": answers, "hints": hints, "labels": pg_labels(ctx),
+            "approvals": approvals,
             "todo": len(todo),
             "todo_missing_cards": sorted({t.client for t in todo if not counts.get(t.client)}),
             "running": bool(job and job.running), "kind": ctx.pg_kind if job else "",
@@ -2380,6 +2385,8 @@ class _ClientTrash:
 def _remove_client_traces(ctx, name: str, dirname: str, group: "_ClientTrash") -> list[str]:
     """수임처 삭제의 나머지 — 업로드본 · 처리 중간 파일(중복 기록 포함) · 위하고 올림 표시 · 자료요청서 · 받은 답 · 대행사 조회 기록.
     지우는 기록은 먼저 묶음의 기록.yaml 에 적고 나서 지운다."""
+    from kafa.lookup import approvals as _ap
+    _ap.move_client(_paths(ctx).internal, dirname, None)           # 그 수임처 승인번호는 지운다(다시 만든 같은 이름 수임처에 붙지 않게)
     from kafa.lookup.ask import _safe
     from kafa.lookup.pg_auto import store_path
     from kafa.lookup.pg_file import FOLDER as PG_FOLDER
@@ -2660,6 +2667,8 @@ def rename_client(ctx, old: str, new: str) -> dict:
     if old in wl:                                               # 위하고 바로가기 번호
         wl[new] = wl.pop(old)
         wehago_clients.write_links(wl)
+    from kafa.lookup import approvals as _ap
+    _ap.move_client(_paths(ctx).internal, _client_dir_name(old), _client_dir_name(new))   # 승인번호(열쇠가 받은자료 폴더 이름으로 시작)
     load_clients.cache_clear()
     return {"ok": True, "name": new, "folders": len(moved), "history": history, "sheet_rows": sheet_rows}
 
@@ -2831,6 +2840,8 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
 
 def _move_client_traces(ctx, drop: str, keep: str, ddir: str, kdir: str) -> None:
     """합치기의 나머지 — 위하고 올림 표시(keep 표시가 이긴다) · 수임처가 보낸 답 · 대행사 조회 기록을 keep 이름으로."""
+    from kafa.lookup import approvals as _ap
+    _ap.move_client(_paths(ctx).internal, ddir, kdir)              # 승인번호도 합친 수임처로
     from kafa.lookup.pg_auto import store_path
     from kafa.progress import load_marks
     paths = _paths(ctx)
@@ -3505,10 +3516,11 @@ def _store_answers(ctx, who: str, got: list[dict], source: str) -> dict:
             "memo_kept": kept_memo, "unmatched": len(new) - len(hit), "unchanged": unchanged, "changed": changed}
 
 
-def _app_order_rows(ctx, client: str) -> list[dict]:
-    """그 수임처의 간편결제 건(전표 검토) — 답을 적을 수 있는 건. 이미 답한 건 · 계정을 고른 건도 넣는다(답 고치기)."""
+def _app_order_rows(ctx, client: str, with_pg: bool = False) -> list[dict]:
+    """그 수임처의 간편결제 건(전표 검토) — 답을 적을 수 있는 건. 이미 답한 건 · 계정을 고른 건도 넣는다(답 고치기).
+    with_pg: 결제대행사 건(조회 화면에서 직접 찾은 가게를 그 건에 적을 때 — 2026-12-20 대행사 조회 확장 2단계)도."""
     from kafa.lookup.ask import display_name
-    from kafa.lookup.stage2 import APP_ORDER, route_for
+    from kafa.lookup.stage2 import APP_ORDER, PG_PAGE, route_for
     from kafa.lookup.statements import normalize_amount, normalize_date
     from kafa.screen.server import sheet_state
     out = []
@@ -3516,10 +3528,10 @@ def _app_order_rows(ctx, client: str) -> list[dict]:
         if r.get("client") != client or r.get("exclude"):
             continue
         경로, site = route_for(r.get("vendor", ""), config_dir=ctx.config_dir)
-        if 경로 != APP_ORDER:
+        if 경로 != APP_ORDER and not (with_pg and 경로 == PG_PAGE):
             continue
         out.append({"key": r["key"], "date": normalize_date(r.get("date")), "amount": int(normalize_amount(r.get("total", ""))),
-                    "site": display_name(site.get("창구", ""), config_dir=ctx.config_dir)})
+                    "site": display_name(site.get("창구", ""), config_dir=ctx.config_dir), **({"pg": True} if 경로 == PG_PAGE else {})})
     return out
 
 
@@ -3548,10 +3560,26 @@ def pg_answer_parse(ctx, client: str, text: str) -> dict:
             "unmatched": miss}
 
 
+def pg_approval_save(ctx, key: str, approval: str) -> dict:
+    """전표 검토 건에 승인번호를 적는다(카드사 앱 · 이용내역에서 본 번호) — 이 PC 의 _내부/approvals.json 에만, AI 로는 가지 않는다.
+    KCP · KSNET 처럼 승인번호가 꼭 필요한 대행사 건을 조회 화면에서 찾게(2026-12-20 대행사 조회 확장 2단계)."""
+    from kafa.lookup import approvals
+    from kafa.screen.server import sheet_state
+    key = str(key or "").strip()
+    row = next((r for r in sheet_state(ctx)["rows"] if r["key"] == key), None)
+    if row is None:
+        raise ActionError("전표 검토에서 그 건을 찾지 못했습니다 — 화면을 새로 고쳐 주세요.")
+    value = approvals.clean(approval)
+    if approval and str(approval).strip() and len(value) < 4:
+        raise ActionError("승인번호는 숫자(대개 8자리)로 적어 주세요.")
+    approvals.put(_paths(ctx).internal, {key: (value, approvals.fingerprint(row.get("date"), row.get("total")))})
+    return {"ok": True, "key": key, "approval": value}
+
+
 def pg_answer_add(ctx, client: str, items: list) -> dict:
     """화면에서 적은 답(전표 검토 건 key 와 산 곳 · 산 것) — 문자 · 카톡으로 받은 답. 받은 엑셀과 같은 곳에 쌓는다."""
     client = str(client or "").strip()
-    rows = {r["key"]: r for r in _app_order_rows(ctx, client)} if client else {}
+    rows = {r["key"]: r for r in _app_order_rows(ctx, client, with_pg=True)} if client else {}
     got = []
     for it in items or []:
         r = rows.get(str((it or {}).get("key") or ""))
@@ -3559,7 +3587,7 @@ def pg_answer_add(ctx, client: str, items: list) -> dict:
         product = str((it or {}).get("product") or "").strip()[:60]
         if r and (merchant or product):
             got.append({"date": r["date"], "amount": r["amount"], "site": r["site"], "merchant": merchant, "product": product,
-                        "key": r["key"]})
+                        "key": r["key"], **({"self": True} if r.get("pg") else {})})   # 결제대행사 건 — 조회 화면에서 직접 찾은 가게
     if not got:
         raise ActionError("적은 답이 없습니다 — 산 곳이나 산 것을 한 칸 이상 적어 주세요.")
     return _store_answers(ctx, client, got, "직접 적음")
@@ -3591,7 +3619,7 @@ def pg_requests(ctx, include_chosen: bool = False) -> dict:
     st = sheet_state(ctx)
     clients = _asks_from_rows(ctx, st["rows"], include_chosen)
     has_sheet = st["sheet"] is not None
-    answered = len(_answers_linked(ctx, st["rows"]))
+    answered = sum(1 for a in _answers_linked(ctx, st["rows"]).values() if not a.get("self"))   # 직접 찾아 적은 대행사 건은 수임처 답이 아니다
     out = []
     for c in clients:
         from kafa import client_info

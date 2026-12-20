@@ -611,6 +611,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/grid-push": lambda: __import__("kafa.screen.grid_inbox", fromlist=["take_push"]).take_push(ctx, body.get("text", ""), body.get("client", "")),
              "/api/pg-answer-parse": lambda: a.pg_answer_parse(ctx, body.get("client", ""), body.get("text", "")),
              "/api/pg-answer-add": lambda: a.pg_answer_add(ctx, body.get("client", ""), body.get("items") or []),
+             "/api/pg-approval": lambda: a.pg_approval_save(ctx, body.get("key", ""), body.get("approval", "")),
              "/api/pg-answers-import": lambda: a.pg_answers_import(ctx, body.get("filename", ""), body.get("data", ""),
                                                                    body.get("client", "")),
              "/api/pg-request-export": lambda: a.pg_request_export(ctx, body.get("client", ""), bool(body.get("all"))),
