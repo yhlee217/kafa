@@ -293,3 +293,16 @@ popups:
   window_url_parts: [popup, notice]      # 새 브라우저 창으로 뜬 팝업 — 주소에 이 말이 있으면 닫는다(탭이 하나뿐이면 닫지 않음)
   rounds: 4
   wait_seconds: 0.7
+
+# kafa 도우미(Edge 확장)로 수임처 열기 — kafa '위하고에서 열기'(2026-12-20 사용자: "도우미에 넣기").
+# 자동화 창이 아니라 **평소 Edge** 에서 사람이 로그인한 위하고 탭 안에서 도우미가 누른다. 위의 실화면 설정(client_search_input ·
+# client_open_button_text · ledger_menu · search_button · client_name_display · popups · human_only_*)을 그대로 쓰고,
+# Playwright 전용 문법(:has-text · text= …)은 빼고 넘긴다. 아래는 도우미에만 있는 것.
+helper_open:
+  dashboard_host: "www.wehago.com"        # 수임처 목록이 있는 곳(도우미 manifest 의 content_scripts matches 와 같아야 한다)
+  ledger_menu_texts: [신용카드]           # 회계 첫 화면에서 누를 메뉴 글자(이름 전체가 같을 때)
+  login_wait_ms: 600000                   # 로그인 · 이메일 인증을 기다리는 시간(그동안 로그인하면 이어서 연다)
+  row_wait_ms: 20000                      # 검색 뒤 그 수임처 줄의 '회계' 단추를 기다리는 시간
+  ledger_wait_ms: 30000                   # 회계 탭에서 신용카드 화면이 뜨기를 기다리는 시간
+  ledger_quick_ms: 6000                   # 이 안에 신용카드 화면이 안 보이면 '신용카드' 메뉴를 누른다
+  plan_ttl_ms: 900000                     # 도우미가 '여는 중'을 기억하는 시간(넘으면 잊는다)

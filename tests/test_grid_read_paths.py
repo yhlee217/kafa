@@ -50,7 +50,8 @@ def test_extension_carries_the_same_engine_and_no_remote_code():
     assert m["manifest_version"] == 3 and m["permissions"] == ["storage"]
     assert "host_permissions" not in m and "optional_permissions" not in m
     hosts = {h for c in m["content_scripts"] for h in c["matches"]}
-    assert hosts == {"https://smarta.wehago.com/*", "http://127.0.0.1:8765/*", "http://localhost:8765/*"}   # kafa 주소에서만(다른 로컬 화면 X)
+    assert hosts == {"https://smarta.wehago.com/*", "https://www.wehago.com/*",                       # 위하고(목록 · 회계)
+                     "http://127.0.0.1:8765/*", "http://localhost:8765/*"}   # kafa 주소에서만(다른 로컬 화면 X)
     for f in EXT.glob("*.js"):
         src = f.read_text(encoding="utf-8")
         for bad in ("fetch(", "XMLHttpRequest", "eval(", "new Function", "WebSocket", "sendBeacon", "importScripts", "localStorage"):
@@ -255,7 +256,7 @@ def test_helper_reads_the_open_wehago_screen_when_kafa_asks(helper):
     assert w.evaluate("window.wrote") is None                                      # 위하고에 쓰지 않음
     assert not list(Path(helper.ctx.downloads).glob("*.json"))                      # 내려받기 파일도 없음
     stored = helper.sw.evaluate("chrome.storage.session.get(null)")
-    assert set(stored) <= {"wehagoTabs", "kafaTabs"}                                # 도우미는 탭 번호만 기억(읽은 값은 없음)
+    assert set(stored) <= {"wehagoTabs", "kafaTabs", "navTabs"}                     # 도우미는 탭 번호만 기억(읽은 값은 없음)
 
 
 def test_helper_waits_for_a_click_on_the_list_and_then_pushes(helper):

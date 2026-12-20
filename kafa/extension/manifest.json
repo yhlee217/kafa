@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "kafa 도우미",
-  "version": "0.1.0",
-  "description": "위하고 신용카드 표를 읽기만 해서 이 PC 의 kafa 프로그램으로 넘깁니다. 위하고 자료를 바꾸지 않고, 이 PC 밖으로 보내지 않습니다.",
+  "version": "0.2.0",
+  "description": "kafa 에서 고른 수임처를 위하고에서 열어 신용카드 화면까지 가고, 그 표를 읽기만 해서 이 PC 의 kafa 프로그램으로 넘깁니다. 저장 · 전송은 누르지 않고, 이 PC 밖으로 보내지 않습니다.",
   "minimum_chrome_version": "111",
   "permissions": [
     "storage"
@@ -49,6 +49,27 @@
         "kafa_page.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.wehago.com/*",
+        "https://smarta.wehago.com/*"
+      ],
+      "js": [
+        "wehago_nav.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.wehago.com/*",
+        "https://smarta.wehago.com/*"
+      ],
+      "js": [
+        "wehago_nav_main.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
     }
   ]
 }

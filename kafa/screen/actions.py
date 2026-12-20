@@ -4827,6 +4827,47 @@ def open_bookmarklet_page(ctx) -> dict:
     return {"ok": True, "url": url}
 
 
+_PW_ONLY = (":has-text", ":text-is", ":text(", "text=", ">>", ":visible", ":nth-match")   # Playwright 전용 — 브라우저 querySelector 가 못 읽는다
+
+
+def _css_only(v) -> list[str]:
+    from kafa.fetch.wehago import _as_list
+    return [str(x) for x in _as_list(v) if str(x).strip() and not any(t in str(x) for t in _PW_ONLY)]
+
+
+def wehago_open_cfg(ctx, client: str) -> dict:
+    """kafa 도우미가 위하고에서 그 수임처를 열고 신용카드 화면까지 갈 때 쓸 것 — 수임처 이름 · 위하고 수임처코드 · 실화면에서 맞춘
+    글자 · 위치(config/fetch/wehago.yaml). 코드는 없다(데이터만). 저장 · 전송 같은 단추 글자도 넘겨 도우미가 누르지 않게 한다."""
+    from kafa.collect import _cfg
+    from kafa.screen.wehago_clients import load_links
+    name = str(client or "").strip()
+    if not name or name not in {c["name"] for c in clients_overview(ctx)}:
+        raise ActionError("수임처를 골라 주세요.")
+    cfg = _cfg(ctx.config_dir)
+    sel = cfg.get("selectors") or {}
+    ho = cfg.get("helper_open") or {}
+    label = str(cfg.get("client_open_button_text") or "").strip()
+    if not label:
+        raise ActionError("설정(config/fetch/wehago.yaml client_open_button_text)에 수임처 줄에서 누를 단추 글자가 없습니다.")
+    search = _css_only(sel.get("client_search_input"))
+    ready = _css_only(sel.get("search_button"))
+    if not search or not ready:
+        raise ActionError("설정(config/fetch/wehago.yaml)에 수임처 검색 칸 · 신용카드 조회 단추 위치가 없습니다.")
+    pop = cfg.get("popups") or {}
+    return {
+        "client": name, "cno": str((load_links().get(name) or {}).get("cno") or ""),
+        "dashboard_url": str(cfg.get("dashboard_url") or ""), "dashboard_host": str(ho.get("dashboard_host") or "www.wehago.com"),
+        "search_input": search, "open_button": label, "ledger_ready": ready,
+        "ledger_menu": [str(x) for x in (ho.get("ledger_menu_texts") or []) if str(x).strip()],
+        "name_display": _css_only(sel.get("client_name_display")),
+        "close_texts": [str(x) for x in (pop.get("close_texts") or [])],
+        "human_only": [str(x) for x in (cfg.get("human_only_buttons") or [])],
+        "human_allow": [str(x) for x in (cfg.get("human_only_allow") or [])],
+        "wait": {k: int(ho.get(k) or d) for k, d in (("login_wait_ms", 600000), ("row_wait_ms", 20000), ("ledger_wait_ms", 30000),
+                                                     ("ledger_quick_ms", 6000), ("plan_ttl_ms", 900000))},
+    }
+
+
 def grid_intent(ctx, client: str, period: str = "", purpose: str = "compare") -> dict:
     """kafa 화면에서 '위하고 표 읽기'를 눌렀다 — 즐겨찾기 단추로 읽은 파일(어디에 넣을지 모름)을 이 요청대로 넣는다(같은 수임처 · 몇 시간 안)."""
     folder = _client_dir_name(client) if client else ""
