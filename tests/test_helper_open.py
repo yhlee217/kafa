@@ -232,3 +232,88 @@ def test_login_that_reloads_the_page_still_continues(helper, monkeypatch):  # no
     k.wait_for_function("() => /로그인/.test(document.querySelector('#banner-wrap').innerText)", timeout=20000)
     k.wait_for_function("() => /신용카드 화면을 열었습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=40000)
     assert _page(helper, "https://smarta.wehago.com/acc/202")
+
+
+def test_row_with_a_code_prefix_and_a_merged_name_still_opens(helper, monkeypatch):  # noqa: F811
+    """2026-12-20 사용자: 이름을 합쳤던 수임처(갈비왕 같은 곳)가 안 열림 — 위하고 목록 이름은 '[(109)] 갈비왕'처럼 앞에 번호가 붙고,
+    합친 수임처는 kafa 이름과 위하고 이름이 다르다. 앞 번호는 떼고 맞추고, 수임처관리 가져오기 때 남긴 위하고 이름으로 찾는다."""
+    _cfg_links(monkeypatch, {})
+    _routes(helper, extra="rows[1].name = '[(109)] 고객B';")
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => openWehagoClient('고객B')")
+    k.wait_for_function("() => /신용카드 화면을 열었습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=30000)
+    assert _page(helper, "https://www.wehago.com").evaluate("window.opened") == "202"
+
+
+def test_merged_client_is_searched_by_its_wehago_name(helper, monkeypatch):  # noqa: F811
+    """합친 수임처 — kafa 이름 고객B, 위하고 목록 이름 '[(7)] 나다상사'(수임처관리 가져오기 때 남김). 그 이름으로 찾고 화면 회사도 그것으로 본다."""
+    _cfg_links(monkeypatch, {"고객B": {"name": "[(7)] 나다상사"}})
+    _routes(helper, extra="rows[1].name = '[(7)] 나다상사';", names={"202": "나다상사"})
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => openWehagoClient('고객B')")
+    k.wait_for_function("() => /화면을 열었습니다|열지 못했습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=30000)
+    lst = _page(helper, "https://www.wehago.com")
+    assert lst and "열지 못했습니다" not in _banner(k), _banner(k)
+    assert lst.evaluate("document.getElementById('s').value") == "나다상사"           # 앞 번호를 뗀 위하고 이름으로 검색
+    assert "확인할 것" not in _banner(k)                                              # 화면 회사(나다상사)도 그 수임처로 본다
+    assert _page(helper, "https://smarta.wehago.com/acc/202")
+
+
+def test_open_cfg_sends_the_wehago_name_for_search_and_matching(tmp_path, monkeypatch):
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    ctx = Ctx(base=base)
+    a.client_save(ctx, "갈비왕", {}, new=True)
+    _cfg_links(monkeypatch, {"갈비왕": {"name": "[(109)] 갈비왕 본점"}})
+    cfg = a.wehago_open_cfg(ctx, "갈비왕")
+    assert cfg["search"] == "갈비왕 본점" and cfg["names"] == ["갈비왕", "[(109)] 갈비왕 본점"] and cfg["loose"] == ["갈비왕 본점", "갈비왕"]
+    assert a._same_company("갈비왕 본점", "[(109)] 갈비왕 본점")
+    # 앞 번호만 다른 두 사업자(kafa 가 앞 번호를 남긴 이름) — 뗀 이름으로는 맞추지 않는다(다른 곳을 열거나 받지 않게 — 반박 검토)
+    a.client_save(ctx, "[(110)] 갈비왕 본점", {}, new=True)
+    _cfg_links(monkeypatch, {"갈비왕": {"name": "[(109)] 갈비왕 본점"}})
+    assert a._wehago_names(ctx, "갈비왕") == (["갈비왕", "[(109)] 갈비왕 본점"], [])
+    assert a._wehago_names(ctx, "[(110)] 갈비왕 본점") == (["[(110)] 갈비왕 본점"], [])
+
+
+VIRTUAL = """
+const s0 = document.getElementById('s'); const s1 = s0.cloneNode(true); s0.replaceWith(s1);        // 검색이 걸러지지 않는다
+const all = []; for (let i = 0; i < 200; i++) all.push({cno: String(1000 + i), name: '가상' + i});
+all.push({cno: '202', name: '고객B'});
+const vbox = document.getElementById('list'); vbox.style.cssText = 'height:300px;overflow-y:auto;position:relative';
+const inner = document.createElement('div'); inner.style.cssText = 'position:relative;height:' + (all.length * 30) + 'px'; vbox.appendChild(inner);
+const draw = () => { const k0 = Math.floor(vbox.scrollTop / 30); inner.innerHTML = '';
+  all.slice(k0, k0 + 12).forEach((r, j) => { const d = document.createElement('div'); d.style.cssText = 'position:absolute;top:' + ((k0 + j) * 30) + 'px';
+    d.innerHTML = `<span><a id="tooltip_${r.cno}" href="#">${r.name}</a></span><button class="acc">회계</button>`;
+    d.querySelector('.acc').onclick = () => { window.opened = r.cno; OPEN('https://smarta.wehago.com/acc/' + r.cno); }; inner.appendChild(d); }); };
+vbox.addEventListener('scroll', draw); draw();
+"""
+
+
+def test_list_that_does_not_filter_and_draws_only_visible_rows_is_scrolled(helper, monkeypatch):  # noqa: F811
+    """2026-12-20 실화면: 목록 위쪽 수임처만 열리고 아래는 줄줄이 못 찾음 — 검색이 안 걸러지고 보이는 줄만 그리는 목록이면 아래로 내리며 찾는다."""
+    _cfg_links(monkeypatch, {})
+    _routes(helper, extra=VIRTUAL)
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => openWehagoClient('고객B')")
+    k.wait_for_function("() => /화면을 열었습니다|열지 못했습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=60000)
+    assert "열지 못했습니다" not in _banner(k), _banner(k)
+    assert _page(helper, "https://www.wehago.com").evaluate("window.opened") == "202"
+
+
+def test_same_name_further_down_a_scrolled_list_is_not_guessed(helper, monkeypatch):  # noqa: F811
+    """보이는 줄만 그리는 목록에서 이름으로 찾을 때는 끝까지 보고 — 아래쪽에 같은 이름이 또 있으면 열지 않는다(반박 검토)."""
+    _cfg_links(monkeypatch, {})
+    _routes(helper, extra=VIRTUAL.replace("all.push({cno: '202', name: '고객B'});",
+                                          "all.splice(40, 0, {cno: '202', name: '고객B'}); all.push({cno: '909', name: '고객B'});"))
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => openWehagoClient('고객B')")
+    k.wait_for_function("() => /화면을 열었습니다|열지 못했습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=60000)
+    assert "같은 이름이 둘 이상" in _banner(k)
+    assert _page(helper, "https://www.wehago.com").evaluate("window.opened") is None

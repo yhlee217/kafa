@@ -734,6 +734,16 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     old = find_sheet(paths)
     if old is not None:
         rep.kept = _keep_father_edits(rows, read_sheet(old))
+        # 이번에 다시 처리한 수임처의 행 중 담당자가 고친 것(올리지 않음 · 메모 · 바꾼 계정 · 유형)이 새로 만든 목록에서 빠졌으면 그대로 남긴다 —
+        # 계정표가 바뀌어 더는 확인할 것이 없어진 건이라도 담당자의 결정이 말없이 사라지지 않게(반박 검토 2026-12-20, 업로드본 만들기가 그 결정을 쓴다)
+        have = {r.key for r in rows}
+        for r in read_sheet_rows(old):
+            if r.key in have or (only and not _of(r, only)) or not (paths.inbox / r.file).exists():
+                continue
+            edited = r.exclude or r.memo or (r.chosen != r.suggested) or (r.type_chosen and r.type_chosen != r.유형)
+            if edited and (not only or _of(r, only)):
+                rows.append(r)
+                rep.kept += 1
     mine = len(rows)
     if only and old is not None:                    # 다른 수임처 행은 그대로(고친 칸까지)
         rows += [r for r in read_sheet_rows(old) if not _of(r, only)

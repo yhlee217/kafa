@@ -159,16 +159,36 @@
   // 표 내용의 지문(머리글 · 줄 수 · 앞 두 줄) — 바로 앞에 읽은 표(옛 탭)와 같으면 받지 않는다(반박 검토: 도우미의 누름이 안 먹으면
   // 앞 탭의 표가 '지금 쓰는 표'로 남아 금융 · 카드 자리에 일반 거래처가 들어갈 수 있었다)
   const sig = (got) => JSON.stringify([got.heads, got.rows.length, got.rows.slice(0, 2)]);
+  // 표의 줄 수가 멈출 때까지 기다렸다 읽는다(2026-12-20 실화면: 되는 곳 · 안 되는 곳이 섞임 — 위하고가 자료를 다 불러오기 전에 읽으면
+  // 비었거나 앞 탭 표 그대로). 0.5초마다 세어 같은 수가 두 번 이어지면 읽는다. 앞 탭 표와 같은 동안은 더 기다린다. 머리글이 안 맞으면 null.
+  let sawStale = false;                                        // 이번 읽기에서 앞 탭 표가 그대로였는지 — 기다려도 안 바뀌니 다시 하지 말고 사람에게
+  async function settled(g, req) {
+    const one = () => (req.want === 'pick' ? readPick(g, req.heads) : readAll(g, req.need));
+    const start = Date.now(), end = start + (req.settle_ms || 8000);
+    let got = one(), prev = -1, same = 0;
+    while (got) {
+      const stale = req.avoid && sig(got) === req.avoid;
+      if (stale && Date.now() - start >= Math.min(3000, req.settle_ms || 8000)) break;   // 앞 탭 표가 3초 넘게 그대로 — 이 표는 아니다(로딩 최적화)
+      const n = got.rows.length;
+      if (!stale && n > 0 && n === prev) { if (++same >= 1) break; } else same = 0;
+      if (!stale && n === 0 && Date.now() - start >= Math.min(2000, req.settle_ms || 8000)) break;   // 2초 넘게 빈 표 — 빈 탭으로 보고(다시 한 번은 도우미가 본다) 8초를 다 기다리지 않는다
+      prev = n;
+      if (Date.now() >= end) break;
+      await sleep(500);
+      got = one();
+    }
+    if (got && req.avoid && sig(got) === req.avoid) sawStale = true;
+    if (!got || (req.avoid && sig(got) === req.avoid)) return null;
+    got.sig = sig(got);
+    return got;
+  }
   async function read(req) {
-    const tryOne = () => {
+    sawStale = false;
+    const tryOne = async () => {
       const g = active();
-      if (!g) return null;
-      const got = req.want === 'pick' ? readPick(g, req.heads) : readAll(g, req.need);
-      if (got && req.avoid && sig(got) === req.avoid) return null;
-      if (got) got.sig = sig(got);
-      return got;
+      return g ? settled(g, req) : null;
     };
-    if (!req.fresh) { const got = tryOne(); if (got) return got; }     // 이미 지금 쓰는 표가 맞으면(사람이 눌러 준 뒤 등)
+    if (!req.fresh) { const got = await tryOne(); if (got) return got; }     // 이미 지금 쓰는 표가 맞으면(사람이 눌러 준 뒤 등)
     if (req.activate) {
       const boxes = [];
       for (const sel of (req.containers || []).concat(['.realgrid_z'])) {
@@ -178,17 +198,17 @@
       for (const c of boxes) {                                  // 표가 여럿이면(계정과목 — 계정 목록 · 적요) 하나씩 눌러 머리글이 맞는 것
         poke(c, req.offset);
         await sleep(400);
-        const got = tryOne();
+        const got = await tryOne();
         if (got) return got;
       }
     }
     if (req.want === 'pick') {                                  // 눌러서 안 되면 — 화면의 표 부품을 다 보고 머리글이 맞는 것 중 줄이 가장 많은 것
-      let best = null;
+      let best = null, bestG = null;
       for (const g of allGrids()) {
         const got = readPick(g, req.heads);
-        if (got && !(req.avoid && sig(got) === req.avoid) && (!best || got.rows.length > best.rows.length)) best = got;
+        if (got && !(req.avoid && sig(got) === req.avoid) && (!best || got.rows.length > best.rows.length)) { best = got; bestG = g; }
       }
-      if (best) { best.sig = sig(best); return best; }
+      if (bestG) return settled(bestG, req);
     }
     return null;
   }
@@ -202,7 +222,7 @@
       if (req.op === 'company') out = {ok: true, company: company(req.header_company, req.title_company)};
       else {
         const got = await read(req);
-        out = got ? {ok: true, heads: got.heads, rows: got.rows, sig: got.sig} : {ok: false, reason: 'nogrid'};
+        out = got ? {ok: true, heads: got.heads, rows: got.rows, sig: got.sig} : {ok: false, reason: sawStale ? 'stale' : 'nogrid'};
       }
     } catch (x) { out = {ok: false, reason: 'error'}; }
     window.dispatchEvent(new CustomEvent('kafa-basics-result', {detail: JSON.stringify({id: req.id, out})}));

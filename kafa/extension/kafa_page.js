@@ -34,6 +34,7 @@
     if (!m || m.kafaTo !== 'ext' || typeof m.op !== 'string') return;
     if (m.op === 'hello') return hello();
     if (m.op === 'answer') { const f = pending.get(m.id); if (f) { pending.delete(m.id); f(m.out || {}); } return; }
+    if (m.op === 'nav-check') { rt({op: 'nav-check'}).then((out) => toPage({op: 'reply', id: m.id, out})).catch((e) => fail(m.id, e)); return; }
     if (m.op === 'open') {                                    // kafa 가 '위하고에서 열기'를 눌렀다 — 위하고에서 그 수임처를 열고 신용카드 화면까지
       rt({op: 'open', cfg: m.cfg}).then((out) => toPage({op: 'reply', id: m.id, out})).catch((e) => fail(m.id, e));
       return;

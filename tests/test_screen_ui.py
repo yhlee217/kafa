@@ -1476,6 +1476,16 @@ def test_review_screen_fits_the_window_even_with_many_rows(screen):
     assert p.evaluate("document.documentElement.scrollHeight") <= p.evaluate("innerHeight") + 2
     box = p.evaluate("(() => { const s = document.querySelector('.grid .scroll'); return [s.clientHeight, s.scrollHeight]; })()")
     assert box[1] > box[0] > 200                                             # 표 안에서 스크롤
+    # 2026-12-20 사용자: 칸을 누르면 표가 위로 끌려감 — 아래로 내린 뒤 보통 칸(거래처)을 눌러도 그 자리, 그 줄이 골라진다
+    p.evaluate("document.querySelector('.grid .scroll').scrollTop = 900")
+    before = p.evaluate("document.querySelector('.grid .scroll').scrollTop")
+    key = p.evaluate("""(() => { const s = document.querySelector('.grid .scroll').getBoundingClientRect();
+      const tr = [...document.querySelectorAll('.grid tbody tr')].find((t) => { const r = t.getBoundingClientRect(); return r.top > s.top + 60 && r.bottom < s.bottom - 10; });
+      tr.querySelector('td').click(); return tr.dataset.key; })()""")
+    assert p.evaluate("S.sel") == key
+    assert abs(p.evaluate("document.querySelector('.grid .scroll').scrollTop") - before) < 5
+    p.evaluate("renderDapji()")                                               # 다시 그려도 보던 자리 그대로
+    assert abs(p.evaluate("document.querySelector('.grid .scroll').scrollTop") - before) < 40
 
 
 def test_app_is_fixed_to_the_window_and_board_columns_scroll_inside(screen):

@@ -591,6 +591,7 @@ def _post_routes(ctx: Ctx, body: dict):
                                                                       body.get("code", ""), bool(body.get("force"))),
              "/api/client-accounts-remove": lambda: a.client_accounts_remove_custom(ctx, body.get("client", ""), body.get("name", "")),
              "/api/client-accounts-reset": lambda: a.client_accounts_reset(ctx, body.get("client", "")),
+             "/api/wehago-acc-url": lambda: a.wehago_acc_url_save(ctx, body.get("client", ""), body.get("url", "")),
              "/api/payroll-person-save": lambda: a.payroll_person_save(ctx, body.get("client", ""), body.get("code", ""),
                                                                       body.get("name", ""), body.get("account"),
                                                                       body.get("note", ""), body.get("old_code")),

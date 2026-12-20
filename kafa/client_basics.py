@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -55,28 +56,92 @@ def _alias(cfg: dict) -> dict[str, str]:
 # ── 저장소 ──
 
 def basics_path() -> Path:
+    """위하고 기초정보 저장 파일 — JSON(2026-12-20 사용자 '로딩이 너무 길어졌다': 거래처가 수천 건씩 쌓이니 YAML 은 읽기 20초 · 쓰기 9초,
+    JSON 은 0.1초). 예전 wehago_basics.yaml 은 처음 읽을 때 한 번 옮기고 .bak 으로 남긴다."""
     from kafa.config_loader import local_clients_path
-    return local_clients_path().with_name("wehago_basics.yaml")
+    return local_clients_path().with_name("wehago_basics.json")
 
 
-def load_all() -> dict[str, dict]:
+def _legacy_path() -> Path:
+    return basics_path().with_name("wehago_basics.yaml")
+
+
+_CACHE: dict = {}                   # 파일이 바뀌지 않았으면 다시 읽지 않는다 — {"stamp": (mtime_ns, size), "text": str, "data": dict}
+
+
+def _migrate() -> None:
+    """예전 YAML 저장소를 JSON 으로 한 번 옮긴다(옛 파일은 .bak — 이 PC 안, 같은 권한)."""
+    old = _legacy_path()
+    if basics_path().exists() or not old.exists():
+        return
     import yaml
+    data = yaml.safe_load(old.read_text(encoding="utf-8")) or {}
+    _save_all({str(k): dict(v or {}) for k, v in (data.get("clients") or {}).items()})
+    try:
+        os.replace(old, old.with_name(old.name + ".bak"))
+    except OSError:
+        pass
+
+
+_LOCK = threading.RLock()           # 읽기(기억 바꾸기) · 고쳐 쓰기를 한 번에 하나씩 — 사이에 다른 일이 끼면 빈 것을 저장해 전부 지울 수 있었다(반박 검토)
+
+
+def _locked(fn):
+    import functools
+
+    @functools.wraps(fn)
+    def run(*a, **k):
+        with _LOCK:
+            return fn(*a, **k)
+    return run
+
+
+@_locked
+def _view() -> dict[str, dict]:
+    """읽기 전용 — 기억해 둔 것을 그대로(고치지 말 것). 고칠 때는 load_all()."""
+    import json
+    _migrate()
     p = basics_path()
-    if not p.exists():
+    try:
+        st = p.stat()
+    except OSError:
+        _CACHE.clear()                              # 파일이 없으면 기억해 둔 것도 버린다(다른 파일 것을 돌려주지 않게)
         return {}
-    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    return {str(k): dict(v or {}) for k, v in (data.get("clients") or {}).items()}
+    stamp = (str(p), st.st_mtime_ns, st.st_size)
+    if _CACHE.get("stamp") != stamp:
+        text = p.read_text(encoding="utf-8")
+        raw = json.loads(text or "{}")
+        data = {str(k): dict(v or {}) for k, v in (raw.get("clients") or {}).items()}
+        _CACHE.clear()
+        _CACHE.update({"stamp": stamp, "text": text, "data": data})
+    return _CACHE["data"]
 
 
+@_locked
+def load_all() -> dict[str, dict]:
+    """고쳐 쓸 사본(기억해 둔 글에서 새로 — 수천 건이어도 0.1초 안팎). 고쳐 쓰는 쪽은 _LOCK 안에서(upsert · remove · rename)."""
+    import json
+    if not _view() or not _CACHE.get("text"):
+        return {}
+    raw = json.loads(_CACHE["text"])
+    return {str(k): dict(v or {}) for k, v in (raw.get("clients") or {}).items()}
+
+
+def counts() -> dict[str, dict[str, int]]:
+    """수임처마다 거래처(일반) · 통장(금융) 건수 — 목록 화면용(복사 없이)."""
+    return {c: {"일반": len(rec.get("일반") or []), "금융": len(rec.get("금융") or [])} for c, rec in _view().items()}
+
+
+@_locked
 def _save_all(data: dict[str, dict]) -> None:
-    import yaml
+    import json
     p = basics_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    head = ("# 위하고 기초정보(거래처등록 일반 · 금융) — 거래처 실명 · 사업자번호 · 계좌번호가 들어 있다. 이 PC 에만 둔다.\n"
-            "# git · 메일 · 클로드에 올리지 않는다. kafa 처리하기 · 클로드 묻기는 이 파일을 읽지 않는다.\n")
     tmp = p.with_name(p.name + ".tmp")                   # 쓰다 끊겨도 반쪽 파일이 남지 않게(읽는 쪽이 깨진 파일을 보지 않게)
-    tmp.write_text(head + yaml.safe_dump({"clients": {k: v for k, v in data.items() if v}}, allow_unicode=True, sort_keys=True),
-                   encoding="utf-8")
+    body = {"_note": "위하고 기초정보(거래처등록 일반 · 금융) — 거래처 실명 · 사업자번호 · 계좌번호가 들어 있다. 이 PC 에만 둔다. "
+                     "git · 메일 · 클로드에 올리지 않는다. kafa 처리하기 · 클로드 묻기는 이 파일을 읽지 않는다.",
+            "clients": {k: v for k, v in sorted(data.items()) if v}}
+    tmp.write_text(json.dumps(body, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     try:
         os.chmod(tmp, 0o600)
     except OSError:
@@ -87,12 +152,15 @@ def _save_all(data: dict[str, dict]) -> None:
     except OSError:
         pass
     _INDEX.clear()
+    _CACHE.clear()
 
 
 def get(client: str) -> dict:
-    return load_all().get(str(client or "").strip(), {})
+    """그 수임처 기초정보(읽기 전용 — 고치지 말 것)."""
+    return _view().get(str(client or "").strip(), {})
 
 
+@_locked
 def remove(client: str) -> bool:
     data = load_all()
     if data.pop(str(client), None) is None:
@@ -101,6 +169,7 @@ def remove(client: str) -> bool:
     return True
 
 
+@_locked
 def rename(old: str, new: str) -> None:
     data = load_all()
     if old in data and new not in data:
@@ -116,14 +185,13 @@ def registered_name(client: str, bizno: str) -> str:
     digits = re.sub(r"\D", "", str(bizno or ""))
     if len(digits) != 10 or not client:
         return ""
-    p = basics_path()
-    try:
-        stamp = p.stat().st_mtime
-    except OSError:
+    view = _view()
+    stamp = _CACHE.get("stamp")
+    if not stamp:
         return ""
     if _INDEX.get("stamp") != stamp:
         idx: dict[tuple[str, str], str] = {}
-        for c, rec in load_all().items():
+        for c, rec in view.items():
             for v in rec.get("일반") or []:
                 if v.get("bizno") and v.get("name"):
                     idx.setdefault((c, v["bizno"]), v["name"])
@@ -429,6 +497,7 @@ def _keys(tab: str, item: dict) -> list[str]:
     return out or ["n:" + clean(item.get("name"))]
 
 
+@_locked
 def upsert(client: str, tab: str, items: list[dict]) -> dict:
     """그 탭에 더한다 — 같은 코드(코드가 없으면 사업자번호 · 계좌번호 · 이름)는 새 값으로 바꾼다. 지우지는 않는다."""
     client = str(client or "").strip()

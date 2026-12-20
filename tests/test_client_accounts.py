@@ -210,3 +210,73 @@ def test_account_chart_for_code_help(tmp_path):
     assert gone and not (set(gone) & imported) and 959 not in gone
     base = {r["code"]: r for r in a.account_chart(Ctx(base=b))["rows"]}
     assert 810 not in base and base[845]["name"] == "(판)인적용역료"
+
+
+def test_rows_processed_before_the_client_chart_are_rematched_when_it_arrives(tmp_path):
+    """2026-12-20 사용자: 수임처 계정표에 134 주주임원단기대여금이 있는데도 전에 처리한 신용카드 건은 '계정표에 없습니다' 근거가 남음 —
+    계정표를 넣으면 그 수임처 전표 검토를 새 계정표로 다시 맞춘다(담당자가 고친 칸은 그대로). 새 자료가 남아 있으면 하지 않고 알린다."""
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    a.client_save(ctx, "고객A", {}, new=True)
+    row = _done(vendor="가상상사", bizno="555-55-55556")
+    row[14] = "주주임원단기대여금"
+    other = _done(vendor="가상문구", bizno="555-55-55564")
+    other[14] = "가상없는계정"
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [row, other, _done()])
+    prepare(b)
+    _, _, _, rows = _sheet(b)
+    assert "계정표에 없습니다" in next(x for x in rows if x["거래처"] == "가상상사")["근거"]
+    mine = next(x for x in rows if x["거래처"] == "가상문구")
+    save_changes(Ctx(base=b), [{"file": mine["파일"], "row": int(mine["행"]), "memo": "담당자 메모"}])
+    excl = next(x for x in rows if x["거래처"] == "가상상사")                   # 새 계정표로는 확인할 것이 없어질 건 — 담당자가 '올리지 않음'
+    save_changes(Ctx(base=b), [{"file": excl["파일"], "row": int(excl["행"]), "exclude": True}])
+    assert next(x for x in _sheet(b)[3] if x["거래처"] == "가상문구")["메모"] == "담당자 메모"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["코드", "계정과목"])
+    for code, nm in [(134, "주주임원단기대여금"), (811, "복리후생비"), (830, "소모품비")]:
+        ws.append([code, nm])
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = a.client_accounts_import(ctx, "고객A", "계정.xlsx", base64.b64encode(buf.getvalue()).decode())
+    assert r["rematched"] >= 1 and isinstance(r["changed_keys"], list)
+    _, _, _, rows = _sheet(b)
+    # 담당자가 '올리지 않음'으로 한 건은 새 계정표로 확인할 것이 없어져도 그대로 남는다(결정이 말없이 사라지지 않게 — 반박 검토)
+    kept = next(x for x in rows if x["거래처"] == "가상상사")
+    assert kept["올리지 않음"] == "예"
+    assert next(x for x in rows if x["거래처"] == "가상문구")["메모"] == "담당자 메모"   # 고친 칸은 그대로
+    _xlsx(b / "1_받은자료" / "고객A" / "4월.xlsx", [_done()])                    # 아직 처리하지 않은 새 자료
+    r = a.client_accounts_add(ctx, "고객A", "가상없는계정", 899)
+    assert r["rematched"] == 0 and r["pending"] == 1
+    from kafa.desk import finish
+    (b / "1_받은자료" / "고객A" / "4월.xlsx").unlink()
+    assert finish(b).result.ok                                                   # 업로드본은 새 계정표로
+
+
+def test_rematch_counts_processed_files_without_rows_as_done_and_reports_changed_rows(tmp_path):
+    """처리했지만 전표 검토에 남은 건이 없는 파일(위하고가 다 정함)은 새 자료로 치지 않는다 — 그래도 다시 맞춘다(반박 검토).
+    추천이 바뀐 건은 changed_keys 로 알려 화면이 '확정' 표시를 거둔다."""
+    from kafa.screen.server import run_prepare
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    a.client_save(ctx, "고객A", {}, new=True)
+    row = _done(vendor="가상상사", bizno="555-55-55556")
+    row[14] = "주주임원단기대여금"
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [row])
+    _xlsx(b / "1_받은자료" / "고객A" / "2월.xlsx", [_done()])                   # 위하고가 다 정함 — 전표 검토에 남는 건 없음
+    run_prepare(ctx, client="고객A")
+    r = a.client_accounts_add(ctx, "고객A", "주주임원단기대여금", 134, force=True)
+    assert "pending" not in r and r["rematched"] >= 0 and "changed_keys" in r
+
+
+def test_remembered_address_is_used_only_inside_its_fiscal_period():
+    from datetime import datetime, timedelta
+    today = datetime.now()
+    span = (today - timedelta(days=30)).strftime("%Y%m%d") + (today + timedelta(days=30)).strftime("%Y%m%d")
+    old = (today - timedelta(days=400)).strftime("%Y%m%d") + (today - timedelta(days=40)).strftime("%Y%m%d")
+    base = "https://smarta.wehago.com/#/smarta/account/SABC0101?sao&cno=1&searchData="
+    assert a._acc_url_current(base + span, "")
+    assert not a._acc_url_current(base + old, today.strftime("%Y"))          # 3월 결산 법인 — 해는 같아도 기수가 지났으면 쓰지 않는다
+    assert a._acc_url_current("https://smarta.wehago.com/x?cno=1", today.strftime("%Y"))

@@ -214,3 +214,11 @@ def test_upsert_counts_an_upgraded_card_once():
     cards.add_card("가상상사", "941012******1111")
     r = cards.upsert_many("가상상사", [{"number": "9410123456781111", "kind": "신용"}])
     assert (r["added"], r["updated"], r["duplicates"]) == ([], 1, 0)
+
+
+def test_saving_links_keeps_ids_that_this_import_did_not_have(tmp_path, monkeypatch):
+    """수임처관리 가져오기에 번호(cno …)가 없는 줄이 와도 이미 있는 번호를 지우지 않고 더한다(반박 검토 2026-12-20)."""
+    monkeypatch.setattr(wc, "links_path", lambda: tmp_path / "wehago_links.yaml")
+    wc.save_links({"갈비왕": {"cno": "101", "code": "7"}})
+    wc.save_links({"갈비왕": {"name": "[(109)] 갈비왕"}})
+    assert wc.load_links()["갈비왕"] == {"cno": "101", "code": "7", "name": "[(109)] 갈비왕"}

@@ -468,3 +468,67 @@ def test_wehago_use_column_zero_is_not_unused(tmp_path):
     from kafa.io_wehago.account_sheet import parse_chart
     f = _xlsx(tmp_path / "계정.xlsx", [["코드", "계정과목명", "사용여부"], [811, "복리후생비", "미사용"], [813, "접대비", "미사용"]], title="계정과목")
     assert len(parse_chart(f)["accounts"]) == 2                                   # 모두 미사용이면 그 칸은 믿지 않는다
+
+
+def test_empty_vendor_tab_is_zero_not_an_error(tmp_path):
+    """도우미가 기다리고 다시 읽어도 빈 탭(통장 없는 곳 등) — 오류가 아니라 0, 있던 것은 그대로(2026-12-20 실화면 '읽은 줄이 없습니다')."""
+    ctx = _ctx(tmp_path)
+    g = {"name": "일반", "heads": ["Code", "거래처명", "사업자등록번호"], "rows": [["00101", "가상문구", B1]]}
+    fin = {"name": "금융", "heads": ["Code", "거래처명", "계좌번호"], "rows": []}
+    r = a.basics_push(ctx, "가상상사", [g, fin], {"name": "가상상사"})
+    lines = {x["kind"]: x for x in r["report"]}
+    assert lines["일반"]["added"] == 1 and lines["금융"] == {"file": "", "sheet": "금융", "kind": "금융", "read": 0, "added": 0,
+                                                          "updated": 0, "missing": 0, "empty": True}
+    assert not any("금융" in f for f in r["files"])
+    r = a.basics_push(ctx, "가상상사", [fin, {"name": "카드", "heads": ["Code", "카드(사)명"], "rows": [["", ""]]}], {"name": "가상상사"})
+    assert r["ok"] and [x["kind"] for x in r["report"]] == ["금융", "카드"] and r["report"][1]["added"] == []
+
+
+def test_store_is_json_cached_and_old_yaml_is_moved_once(tmp_path, monkeypatch):
+    """2026-12-20 사용자 '로딩이 너무 길어졌다' — 거래처 수천 건이면 YAML 읽기가 수십 초. JSON 으로 두고 파일이 그대로면 다시 읽지 않는다.
+    예전 YAML 은 처음 한 번 옮기고 .bak 으로 남긴다."""
+    import yaml
+    monkeypatch.setattr(cb, "basics_path", lambda: tmp_path / "wehago_basics.json")
+    (tmp_path / "wehago_basics.yaml").write_text(yaml.safe_dump({"clients": {"가상상사": {"일반": [{"code": "101", "name": "가상문구", "bizno": B1}]}}},
+                                                               allow_unicode=True), encoding="utf-8")
+    assert cb.counts() == {"가상상사": {"일반": 1, "금융": 0}}
+    assert (tmp_path / "wehago_basics.json").exists() and (tmp_path / "wehago_basics.yaml.bak").exists()
+    assert not (tmp_path / "wehago_basics.yaml").exists()
+    calls = []
+    real = cb.json if hasattr(cb, "json") else None
+    import json
+    orig = json.loads
+    monkeypatch.setattr(json, "loads", lambda *a, **k: calls.append(1) or orig(*a, **k))
+    cb.counts(); cb.get("가상상사"); cb.registered_name("가상상사", B1)
+    assert not calls                                                              # 그대로면 다시 읽지 않는다
+    cb.upsert("가상상사", "금융", [{"code": "98001", "name": "가상통장", "account_no": "123-456"}])
+    assert cb.counts()["가상상사"] == {"일반": 1, "금융": 1}
+    d = cb.load_all()
+    d["가상상사"]["일반"].clear()                                                    # 고쳐 쓸 사본 — 기억해 둔 것은 그대로
+    assert cb.counts()["가상상사"]["일반"] == 1 and real is None
+
+
+def test_concurrent_writers_and_readers_never_lose_other_clients(tmp_path, monkeypatch):
+    """여러 일이 동시에 기초정보를 읽고 쓰면(표마다 넘기기 · 화면 새로 그리기) 빈 것을 저장해 다른 수임처 것이 사라질 수 있었다(반박 검토)."""
+    import threading
+    monkeypatch.setattr(cb, "basics_path", lambda: tmp_path / "wehago_basics.json")
+    names = [f"가상{i}" for i in range(8)]
+    errors = []
+
+    def writer(n):
+        try:
+            for j in range(15):
+                cb.upsert(n, "일반", [{"code": f"{j:05d}", "name": f"가상거래처{j}"}])
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    def reader():
+        for _ in range(200):
+            cb.counts(); cb.get("가상0")
+    ts = [threading.Thread(target=writer, args=(n,)) for n in names] + [threading.Thread(target=reader) for _ in range(3)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert not errors
+    assert cb.counts() == {n: {"일반": 15, "금융": 0} for n in names}
