@@ -162,8 +162,105 @@
     return {ok: true};
   }
 
+  // ③ 기초정보 — 회계 탭에서 '기초정보관리 / 데이터관리' › '거래처등록' › 탭(일반 · 금융 · 카드)마다 표, 다시 메뉴 › '계정과목및적요등록(회계)' 표.
+  // 표는 같은 탭의 엔진(wehago_basics_read.js, MAIN)이 읽는다. 표를 도우미가 눌러 고르지 못하면 사람이 줄을 한 번 눌러 주기를 기다린다.
+  function engine(req, ms) {
+    return new Promise((done) => {
+      const id = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      const on = (e) => {
+        let r = null;
+        try { r = JSON.parse(String(e.detail || '')); } catch (x) { return; }
+        if (!r || r.id !== id) return;
+        window.removeEventListener('kafa-basics-result', on);
+        clearTimeout(t);
+        done(r.out || {ok: false});
+      };
+      const t = setTimeout(() => { window.removeEventListener('kafa-basics-result', on); done({ok: false, reason: 'error'}); }, ms || 30000);
+      window.addEventListener('kafa-basics-result', on);
+      window.dispatchEvent(new CustomEvent('kafa-basics-read', {detail: JSON.stringify(Object.assign({id}, req))}));
+    });
+  }
+  function textEl(word) {                                       // 그 글자인 가장 안쪽 요소(메뉴 · 링크 · 탭)
+    const w = norm(word);
+    const hits = [...document.querySelectorAll('a,button,[role=menuitem],[role=tab],li,span,div')].filter(vis).filter((x) => norm(x.innerText) === w);
+    return hits.find((x) => !hits.some((o) => o !== x && x.contains(o))) || null;
+  }
+  async function go(cfg, word, ms) {
+    const el = await waitFor(() => textEl(word), ms);
+    if (!el) return false;
+    return press(cfg, el);
+  }
+  function waitClick(ms, sels) {                                // 사람이 표를 한 번 누를 때까지(그 누름이 표를 '지금 쓰는 표'로 만든다) — 표 안을 누른 것만
+    const inGrid = (el) => { for (const q of (sels || []).concat(['.realgrid_z', 'canvas'])) { try { if (el && el.closest && el.closest(q)) return true; } catch (e) {} } return false; };
+    return new Promise((done) => {
+      const on = (e) => {
+        if (!inGrid(e.target)) return;
+        document.removeEventListener('pointerup', on, true); clearTimeout(t); setTimeout(() => done(true), 300);
+      };
+      const t = setTimeout(() => { document.removeEventListener('pointerup', on, true); done(false); }, ms);
+      document.addEventListener('pointerup', on, true);
+    });
+  }
+  async function grab(b, what, req) {
+    let r = await engine(Object.assign({activate: true, containers: b.containers, offset: b.row_offset}, req));
+    if (r.ok) return r;
+    toast('kafa: ' + what + ' 표의 줄을 한 번 눌러 주세요 — 누르면 읽어 kafa 로 넘깁니다(' + Math.round((b.arm_ms || 120000) / 60000) + '분 안)');
+    if (!(await waitClick(b.arm_ms || 120000, b.containers))) return {ok: false, error: what + ' 표를 읽지 못했습니다(표의 줄을 누르지 않아 멈춤)'};
+    r = await engine(Object.assign({}, req, {activate: false, fresh: false}));
+    return r.ok ? r : {ok: false, error: what + ' 표를 읽지 못했습니다 — 앞 탭과 같은 표이거나 다른 표를 누른 것 같습니다. kafa 에서 다시 눌러 주세요'};
+  }
+  async function toBasics(cfg) {
+    const b = cfg.basics || {};
+    const w = b.screen_wait_ms || 20000;
+    for (let i = 0; i < 4 && closePopups(cfg); i++) await sleep(600);
+    const seen = seenName(cfg);                                 // 회계 화면 위쪽 회사 이름 — kafa 가 수임처와 맞춰 본다
+    const sheets = [];
+    if (!(await go(cfg, b.menu, w))) return {ok: false, error: '\'' + b.menu + '\' 메뉴를 찾지 못했습니다 — 회계 화면이 열렸는지 보세요'};
+    await sleep(800);
+    if (!(await go(cfg, b.vendor_screen, w))) return {ok: false, error: '\'' + b.vendor_screen + '\' 를 찾지 못했습니다'};
+    await sleep(1500);
+    let last = '';                                              // 바로 앞에 읽은 탭 표의 지문 — 같은 표를 다시 받지 않는다
+    for (const tab of b.tabs || []) {
+      if (!(await go(cfg, tab, w))) return {ok: false, error: '거래처등록의 \'' + tab + '\' 탭을 찾지 못했습니다'};
+      await sleep(b.tab_wait_ms || 2000);
+      const r = await grab(b, '거래처등록 › ' + tab, {want: 'all', need: b.need_heads, fresh: true, avoid: last});
+      if (!r.ok) return {ok: false, error: r.error};
+      last = r.sig || '';
+      sheets.push({name: tab, heads: r.heads, rows: r.rows});
+    }
+    let acct = null;
+    if (b.accounts_screen) {
+      if (!textEl(b.accounts_screen)) await go(cfg, b.menu, 3000);     // 메뉴가 접혔으면 다시 펼친다
+      if (await go(cfg, b.accounts_screen, w)) {
+        await sleep(1500);
+        const r = await grab(b, '계정과목', {want: 'pick', heads: b.account_heads, fresh: true});
+        if (r.ok) { sheets.push({name: '계정과목', heads: r.heads, rows: r.rows}); acct = true; }
+        else acct = r.error;
+      } else acct = '\'' + b.accounts_screen + '\' 를 찾지 못했습니다';
+    }
+    const c = await engine({op: 'company', header_company: b.header_company, title_company: b.title_company}, 5000);
+    const company = Object.assign({seen}, (c && c.company) || {});
+    toast('kafa: ' + cfg.client + ' 기초정보 ' + sheets.length + '가지를 읽었습니다 — kafa 로 넘깁니다(위하고 자료는 바꾸지 않음)');
+    return {ok: true, goal: 'basics', sheets, company, accounts_error: acct === true ? '' : (acct || '')};
+  }
+
   chrome.runtime.onMessage.addListener((m, sender, reply) => {
     if (sender.id !== chrome.runtime.id || !m || typeof m !== 'object') return;
+    if (m.op === 'clients-read') {                               // 수임처관리 목록 — 같은 탭의 엔진(wehago_clients_read.js, MAIN)에 묻는다
+      const id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      const on = (e) => {
+        let r = null;
+        try { r = JSON.parse(String(e.detail || '')); } catch (x) { return; }
+        if (!r || r.id !== id) return;
+        window.removeEventListener('kafa-clients-result', on);
+        clearTimeout(t);
+        reply(r.out || {ok: false, error: '수임처 목록을 읽지 못했습니다'});
+      };
+      const t = setTimeout(() => { window.removeEventListener('kafa-clients-result', on); reply({ok: false, reason: 'error', error: '위하고 화면이 답하지 않습니다 — 새로 고친 뒤 다시'}); }, 100000);
+      window.addEventListener('kafa-clients-result', on);
+      window.dispatchEvent(new CustomEvent('kafa-clients-read', {detail: JSON.stringify({id, keys: (m.keys || []).map(String)})}));
+      return true;
+    }
     if (m.op === 'nav-probe') { reply({list: !!first(m.cfg && m.cfg.search_input), login: !first(m.cfg && m.cfg.search_input)}); return; }
     // 오래 걸리는 일은 바로 '시작함'으로 답하고, 끝은 새 메시지로(서비스 워커가 그사이 잠들어도 받게 — 반박 검토)
     if (m.op === 'nav-list') {
@@ -176,7 +273,9 @@
     }
     if (m.op === 'nav-ledger') {
       reply({ok: true});
-      toLedger(m.cfg).then((out) => say({op: 'nav-ledger-done', plan: m.plan, out}));
+      const job = m.cfg && m.cfg.goal === 'basics' ? toBasics(m.cfg) : toLedger(m.cfg);   // 목적지 — 신용카드 화면 / 기초정보 읽기
+      job.catch(() => ({ok: false, error: '위하고 화면에서 멈췄습니다 — 새로 고친 뒤 kafa 에서 다시'}))
+        .then((out) => say({op: 'nav-ledger-done', plan: m.plan, out: Object.assign({}, out, {goal: (m.cfg && m.cfg.goal) || ''})}));
       return;
     }
   });

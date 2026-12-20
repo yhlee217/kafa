@@ -1,0 +1,149 @@
+"""kafa 도우미 — 위하고 기초정보 읽기(2026-12-20 사용자: "kafa 에 데이터를 다 가져와서 기초정보 채우기", 자동화 창 없이).
+목록 › 그 수임처 '회계' › '기초정보관리 / 데이터관리' › '거래처등록' 탭(일반 · 금융 · 카드) · '계정과목및적요등록(회계)' 표 → kafa 기초정보.
+진짜 Chromium + 도우미 + 가짜 위하고 화면(그림 표 대신 표 부품 흉내 — 칸을 눌러야 Grids.getActiveGrid 로 나온다, 2026-12-15 실화면). 합성 값만."""
+import pytest
+
+from kafa.screen import actions as a
+from tests.test_grid_read_paths import helper  # noqa: F401
+from tests.test_helper_open import LIST, _banner, _cfg_links, _page
+
+ACC = """<!doctype html><html><head><meta charset="utf-8"><title>신용카드(15기) - __TITLE__</title></head><body>
+<button class="btn_new_space">__NAME__</button>
+<div id="smartASpace"><div class="spacewrap_top"><dl><dt>등록번호</dt><dd>__REGNO__</dd></dl></div></div>
+<nav id="side"><a href="#" id="m1">기초정보관리 / 데이터관리</a><div id="sub" style="display:none"><ul>
+  <li><a href="#" id="l1">거래처등록</a></li><li><a href="#" id="l2">계정과목및적요등록(회계)</a></li></ul></div></nav>
+<div id="screen"></div>
+<script>
+const TRUSTED_ONLY = __TRUSTED__;
+const KEEP_ACT = __KEEP__;          // 탭을 바꿔도 앞 표가 '지금 쓰는 표'로 남는다(실제 RealGrid 처럼)
+function mk(cols, rows) { return {getColumns: () => cols.map((c) => ({fieldName: c[0], header: {text: c[1]}, visible: c[2] !== false})),
+  getDataSource: () => ({getRowCount: () => rows.length, getValue: (i, f) => rows[i][f]})}; }
+const TABS = {
+  '일반': mk([['cd', 'Code'], ['nm', '거래처명'], ['no', '사업자등록번호'], ['h', '숨은칸', false]], [{cd: '00101', nm: '가상문구', no: '123-45-67891', h: 'x'}]),
+  '금융': mk([['cd', 'Code'], ['nm', '거래처명'], ['bk', '금융기관'], ['ac', '계좌번호']], [{cd: '98001', nm: '운영통장', bk: '가상은행', ac: '110-123-456789'}]),
+  '카드': mk([['cd', 'Code'], ['nm', '카드(사)명'], ['no', '카드(가맹점)번호'], ['k', '구분']], [{cd: '99601', nm: '가상카드', no: '9410123456781111', k: '신용'}]),
+};
+const ACCT = mk([['c', 'Code'], ['n', '계정과목'], ['g1', '구분', false], ['g2', '구분'], ['u', '사용'], ['r', '관계']],
+                [{c: '81100', n: '복리후생비', g1: 'x', g2: '경비', u: '여', r: ''}, {c: '81300', n: '접대비(기업업무추진비)', g1: 'x', g2: '경비', u: '여', r: ''}]);
+const MEMO = mk([['c', 'Code'], ['t', '적요내용'], ['b', '비고']], [{c: '1', t: '가상 적요', b: ''}]);
+let act = null;
+window.Grids = {getActiveGrid: () => act};
+const box = (id, g) => { const d = document.createElement('div'); d.className = 'realgrid_z'; d.id = id; d.style.cssText = 'width:600px;height:200px';
+  d.innerHTML = '<canvas width="600" height="200"></canvas>';
+  d.addEventListener('mousedown', (e) => { if (TRUSTED_ONLY && !e.isTrusted) return; act = g; window.pokes = (window.pokes || 0) + 1; }); return d; };
+document.getElementById('m1').onclick = (e) => { e.preventDefault(); document.getElementById('sub').style.display = ''; };
+document.getElementById('l1').onclick = (e) => { e.preventDefault(); act = null; const s = document.getElementById('screen'); s.innerHTML = '';
+  for (const t of Object.keys(TABS)) { const b = document.createElement('button'); b.textContent = t; b.setAttribute('role', 'tab');
+    b.onclick = () => { if (!KEEP_ACT) act = null; const old = document.getElementById('LeftGrid0'); if (old) old.remove(); s.appendChild(box('LeftGrid0', TABS[t])); }; s.appendChild(b); } };
+document.getElementById('l2').onclick = (e) => { e.preventDefault(); act = null; const s = document.getElementById('screen'); s.innerHTML = '';
+  s.appendChild(box('GRID_MEMO', MEMO)); s.appendChild(box('GRID_TOP', ACCT)); };
+</script></body></html>"""
+
+
+def _routes(h, *, name="고객A", regno="987-65-43210", title="고객A", trusted_only=False, keep_act=False):
+    h.bc.route("https://www.wehago.com/**", lambda r: r.fulfill(status=200, body=LIST.replace("__EXTRA__", ""), content_type="text/html; charset=utf-8"))
+    body = (ACC.replace("__NAME__", name).replace("__REGNO__", regno).replace("__TITLE__", title)
+            .replace("__TRUSTED__", "true" if trusted_only else "false").replace("__KEEP__", "true" if keep_act else "false"))
+    h.bc.route("https://smarta.wehago.com/**", lambda r: r.fulfill(status=200, body=body, content_type="text/html; charset=utf-8"))
+
+
+def _basics(h):
+    from kafa import client_basics
+    return client_basics.summary("고객A") if hasattr(client_basics, "summary") else None
+
+
+def test_helper_reads_vendor_tabs_and_accounts_into_kafa(helper, monkeypatch):  # noqa: F811
+    """한 수임처 — 거래처등록 세 탭과 계정과목(표가 둘 — 머리글이 맞는 계정 목록) → 6_기초정보 엑셀 + 등록. 계정 코드 5자리 → 3자리."""
+    _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
+    _routes(helper)
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => readBasics('고객A')")
+    k.wait_for_function("() => /기초정보를 가져왔습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=60000)
+    text = _banner(k)
+    assert "카드 1장" in text and "계정 2개" in text
+    folder = helper.ctx.base / "6_기초정보" / "고객A"
+    names = sorted(p.name for p in folder.glob("*.xlsx"))
+    assert names == ["고객A_거래처등록_금융.xlsx", "고객A_거래처등록_일반.xlsx", "고객A_거래처등록_카드.xlsx", "고객A_계정과목및적요등록.xlsx"]
+    import openpyxl
+    ws = openpyxl.load_workbook(folder / "고객A_계정과목및적요등록.xlsx").active
+    assert [str(c.value) for c in ws["A"]][:3] == ["코드", "811", "813"]               # 5자리(×100) → 3자리
+    assert [c.value for c in ws[1]][:3] == ["코드", "계정과목", "구분"]
+    led = _page(helper, "https://smarta.wehago.com")
+    assert led.evaluate("window.pokes") >= 4                                          # 도우미가 표를 눌러 골랐다(탭 셋 + 계정과목)
+    assert "navPlan" not in helper.sw.evaluate("chrome.storage.session.get(null)")
+
+
+def test_another_company_on_screen_is_not_put_in(helper, monkeypatch):  # noqa: F811
+    """화면 등록번호가 그 수임처와 다르면 넣지 않는다(남의 회사 거래처가 섞이지 않게)."""
+    _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
+    _routes(helper, regno="111-11-11119")
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => readBasics('고객A')")
+    k.wait_for_function("() => /가져오지 못했습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=60000)
+    assert "등록번호가" in _banner(k)
+    assert not list((helper.ctx.base / "6_기초정보").glob("고객A/*.xlsx"))
+
+
+def test_when_the_helper_cannot_pick_the_table_a_person_clicks_once(helper, monkeypatch):  # noqa: F811
+    """도우미의 합성 누름으로 표가 골라지지 않으면 위하고 화면에 안내 → 사람이 표를 한 번 누르면 이어서 읽는다."""
+    _cfg_links(monkeypatch, {"고객A": {"cno": "101"}})
+    _routes(helper, trusted_only=True, keep_act=True)                                # 누름은 안 먹고, 앞 탭 표가 남는다
+    k = helper.kafa()
+    k.wait_for_timeout(300)
+    k.evaluate("() => { readBasics('고객A'); }")                                     # 끝을 기다리지 않는다 — 그사이 사람이 누른다
+    import time
+    end = time.time() + 60
+    done = False
+    while time.time() < end and not done:
+        led = _page(helper, "https://smarta.wehago.com")
+        if led and "표의 줄을 한 번 눌러" in led.inner_text("body"):
+            target = "#GRID_TOP" if led.locator("#GRID_TOP").count() else "#LeftGrid0"
+            led.locator(target).click(position={"x": 50, "y": 40})
+            clicks = locals().get("clicks", 0) + 1
+            led.wait_for_timeout(600)
+        done = "기초정보를 가져왔습니다" in _banner(k) or "가져오지 못했습니다" in _banner(k)
+        k.wait_for_timeout(300)
+    assert "기초정보를 가져왔습니다" in _banner(k)
+    import openpyxl                                                               # 탭마다 그 탭의 표(앞 탭 표를 다시 받지 않았다)
+    folder = helper.ctx.base / "6_기초정보" / "고객A"
+    heads = {t: [c.value for c in openpyxl.load_workbook(folder / f"고객A_거래처등록_{t}.xlsx").active[1]] for t in ("일반", "금융", "카드")}
+    assert "사업자등록번호" in heads["일반"] and "계좌번호" in heads["금융"] and "카드(가맹점)번호" in heads["카드"]
+
+
+def test_push_checks_company_and_converts_account_codes(tmp_path, monkeypatch):
+    """서버 — 등록번호가 다르면 막고, 번호를 못 읽었으면 이름이 정확히 같아야(고객A ≠ 고객A지점)."""
+    from kafa.desk import Paths
+    from kafa.screen.server import Ctx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객A", "bizno": "9876543210"}, {"name": "고객C", "bizno": ""}])
+    ctx = Ctx(base=b)
+    sheet = [{"name": "계정과목", "heads": ["Code", "계정과목", "구분", "사용", "관계"], "rows": [["81100", "복리후생비", "경비", "여", ""]]}]
+    with pytest.raises(a.ActionError):
+        a.basics_push(ctx, "고객A", sheet, {"bizno": "1111111119"})
+    with pytest.raises(a.ActionError):
+        a.basics_push(ctx, "고객C", sheet, {"seen": "고객C지점"})
+    with pytest.raises(a.ActionError):
+        a.basics_push(ctx, "고객C", sheet, {})
+    r = a.basics_push(ctx, "고객C", sheet, {"title": "(주)고객C"})
+    assert r["ok"] and r["files"] == ["고객C_계정과목및적요등록.xlsx"]
+    r = a.basics_push(ctx, "고객A", sheet, {"bizno": "987-65-43210"})
+    assert r["ok"]
+
+
+
+def test_account_codes_are_converted_row_by_row_and_blank_codes_dropped(tmp_path, monkeypatch):
+    from kafa.desk import Paths
+    from kafa.screen.server import Ctx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    monkeypatch.setattr(a, "clients_overview", lambda ctx: [{"name": "고객C", "bizno": ""}])
+    sheet = [{"name": "계정과목", "heads": ["Code", "계정과목", "구분", "사용", "관계"],
+              "rows": [["81100", "복리후생비", "경비", "여", ""], ["", "합계", "", "", ""], ["1010", "현금성", "", "", ""]]}]
+    r = a.basics_push(Ctx(base=b), "고객C", sheet, {"title": "고객C"})
+    assert r["ok"]
+    import openpyxl
+    ws = openpyxl.load_workbook(b / "6_기초정보" / "고객C" / "고객C_계정과목및적요등록.xlsx").active
+    assert [str(c.value) for c in ws["A"]] == ["코드", "811", "1010"]

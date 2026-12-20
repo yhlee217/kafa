@@ -1,0 +1,129 @@
+// kafa 도우미 — 위하고 기초정보 화면(거래처등록 일반 · 금융 · 카드, 계정과목및적요등록)의 표 읽기(MAIN world, **읽기만**).
+// 2026-12-20 사용자: "kafa 에 데이터를 다 가져와서 기초정보 채우기"(자동화 창 없이). 자동화 창 때의 표 읽기(kafa/fetch/basics_script.py GRID_JS —
+// 2026-12-15 실화면: 그림 표 RealGridJS, 칸을 한 번 눌러야 Grids.getActiveGrid() 로 나온다)를 옮겼다. 도우미 쪽(ISOLATED, wehago_nav.js)이 보낸
+// 요청(CustomEvent 'kafa-basics-read')에만 답한다(CustomEvent 'kafa-basics-result', 글자로). 값은 메모리에서만 지나간다 — 저장 · 찍기 · 보내기 없음.
+(() => {
+  if (window.__kafaBasicsListen) return;
+  window.__kafaBasicsListen = true;
+  const norm = (t) => String(t == null ? '' : t).replace(/\s+/g, '').toLowerCase();
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width >= 120 && r.height >= 60 && r.bottom > 0 && r.top < innerHeight; };
+  const label = (c) => { const h = c && c.header; return h && typeof h === 'object' ? (h.text || '') : (h || ''); };
+
+  function active() {                                         // 지금 쓰는 표 — 이 창과 같은 출처 틀까지(2026-12-15 실화면: Grids.getActiveGrid)
+    const wins = [];
+    const walk = (w) => { wins.push(w); try { for (let i = 0; i < w.frames.length; i++) { try { void w.frames[i].document; walk(w.frames[i]); } catch (e) {} } } catch (e) {} };
+    walk(window);
+    for (const w of wins) for (const k of ['Grids', 'RealGridJS', 'RealGrid']) {
+      try { const g = w[k] && w[k].getActiveGrid && w[k].getActiveGrid(); if (g && typeof g.getDataSource === 'function') return g; } catch (e) {}
+    }
+    return null;
+  }
+  function columns(g) {
+    const flat = [];
+    const walk = (cs) => { for (const c of cs || []) { if (c && c.columns) walk(c.columns); else if (c) flat.push(c); } };
+    try { walk(g.getColumns()); } catch (e) {}
+    return flat;
+  }
+  function count(g) { try { return g.getDataSource().getRowCount(); } catch (e) { return 0; } }
+  function value(dp, i, f) { try { const v = dp.getValue(i, f); return v == null ? '' : String(v); } catch (e) { return ''; } }
+
+  // 표 전체 — 보이는 칸 머리글 그대로(엑셀변환과 같은 모양). need 의 머리글이 다 있어야
+  function readAll(g, need) {
+    const vis = columns(g).filter((c) => c.visible !== false);
+    const heads = vis.map((c) => label(c) || c.fieldName || c.name);
+    if ((need || []).some((h) => !heads.some((x) => norm(x) === norm(h)))) return null;
+    const dp = g.getDataSource();
+    const rows = [];
+    for (let i = 0, n = count(g); i < n; i++) rows.push(vis.map((c) => value(dp, i, c.fieldName || c.name)));
+    return {heads, rows};
+  }
+  // 고른 칸만 — 머리글 별칭 묶음(같은 머리글이 둘이면 보이는 칸 먼저 — 실화면 계정과목 표의 '구분' 두 칸)
+  function readPick(g, groups) {
+    const flat = columns(g);
+    const pick = [];
+    for (const names of groups || []) {
+      const want = names.map(norm);
+      const hit = (x) => want.includes(norm(label(x))) || want.includes(norm(x.fieldName)) || want.includes(norm(x.name));
+      const c = flat.find((x) => hit(x) && x.visible !== false) || flat.find(hit);
+      if (!c) return null;
+      pick.push(c.fieldName || c.name);
+    }
+    const dp = g.getDataSource();
+    const rows = [];
+    for (let i = 0, n = count(g); i < n; i++) rows.push(pick.map((f) => value(dp, i, f)));
+    return {heads: (groups || []).map((x) => x[0]), rows};
+  }
+  // 표 그릇의 첫 줄을 누른 것처럼(합성 — 사람의 누름이 아니다. 안 되면 사람이 한 번 눌러 준다)
+  function poke(el, offset) {
+    const r = el.getBoundingClientRect();
+    const x = r.left + Math.min(r.width * 0.25, 160), y = r.top + Math.min(offset || 45, r.height - 5);
+    const t = document.elementFromPoint(x, y) || el;
+    const o = {bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0};
+    for (const [K, type] of [[PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup'], [MouseEvent, 'click']]) {
+      try { t.dispatchEvent(new K(type, o)); } catch (e) {}
+    }
+  }
+  // 열린 회사 — 윗줄 '접속회사' 칸(실화면 신용카드 화면, kafa 설정 bridge.header_company) · 브라우저 탭 제목
+  function company(h, pattern) {
+    const out = {name: '', bizno: '', title: ''};
+    const q = (sel) => { try { return sel ? document.querySelector(sel) : null; } catch (e) { return null; } };
+    for (const sel of (Array.isArray(h && h.name) ? h.name : [h && h.name])) {
+      const e = q(sel);
+      const t = e ? String(e.getAttribute('title') || e.textContent || '').trim() : '';
+      if (t && !out.name) out.name = t.slice(0, 60);
+    }
+    const box = q(h && h.regno_box);
+    if (box) for (const dt of box.querySelectorAll('dt')) {
+      if (String(dt.textContent || '').trim() !== ((h && h.regno_label) || '등록번호')) continue;
+      const m = String((dt.nextElementSibling && dt.nextElementSibling.textContent) || '').trim().match(/^(\d{3})-?(\d{2})-?(\d{5})$/);
+      if (m) out.bizno = m[1] + m[2] + m[3];
+    }
+    try { const m = pattern ? String(document.title || '').match(new RegExp(pattern)) : null; if (m && m[1]) out.title = m[1].trim().slice(0, 60); } catch (e) {}
+    return out;
+  }
+
+  // 표 내용의 지문(머리글 · 줄 수 · 앞 두 줄) — 바로 앞에 읽은 표(옛 탭)와 같으면 받지 않는다(반박 검토: 도우미의 누름이 안 먹으면
+  // 앞 탭의 표가 '지금 쓰는 표'로 남아 금융 · 카드 자리에 일반 거래처가 들어갈 수 있었다)
+  const sig = (got) => JSON.stringify([got.heads, got.rows.length, got.rows.slice(0, 2)]);
+  async function read(req) {
+    const tryOne = () => {
+      const g = active();
+      if (!g) return null;
+      const got = req.want === 'pick' ? readPick(g, req.heads) : readAll(g, req.need);
+      if (got && req.avoid && sig(got) === req.avoid) return null;
+      if (got) got.sig = sig(got);
+      return got;
+    };
+    if (!req.fresh) { const got = tryOne(); if (got) return got; }     // 이미 지금 쓰는 표가 맞으면(사람이 눌러 준 뒤 등)
+    if (req.activate) {
+      const boxes = [];
+      for (const sel of (req.containers || []).concat(['.realgrid_z'])) {
+        try { for (const c of document.querySelectorAll(sel)) if (shown(c) && !boxes.includes(c)) boxes.push(c); } catch (e) {}
+      }
+      boxes.sort((a, b) => (a.getBoundingClientRect().top - b.getBoundingClientRect().top) || (a.getBoundingClientRect().left - b.getBoundingClientRect().left));
+      for (const c of boxes) {                                  // 표가 여럿이면(계정과목 — 계정 목록 · 적요) 하나씩 눌러 머리글이 맞는 것
+        poke(c, req.offset);
+        await sleep(400);
+        const got = tryOne();
+        if (got) return got;
+      }
+    }
+    return null;
+  }
+
+  window.addEventListener('kafa-basics-read', async (e) => {
+    let req = null;
+    try { req = JSON.parse(String(e.detail || '')); } catch (x) { return; }
+    if (!req || !req.id) return;
+    let out;
+    try {
+      if (req.op === 'company') out = {ok: true, company: company(req.header_company, req.title_company)};
+      else {
+        const got = await read(req);
+        out = got ? {ok: true, heads: got.heads, rows: got.rows, sig: got.sig} : {ok: false, reason: 'nogrid'};
+      }
+    } catch (x) { out = {ok: false, reason: 'error'}; }
+    window.dispatchEvent(new CustomEvent('kafa-basics-result', {detail: JSON.stringify({id: req.id, out})}));
+  });
+})();
