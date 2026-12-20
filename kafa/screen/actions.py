@@ -1426,7 +1426,8 @@ def import_survey(ctx, filename: str, data_b64: str) -> dict:
 def wehago_clients_script(ctx) -> dict:
     """위하고 화면 F12 › Console 에 붙여넣을 조각 — 목록을 차례로 눌러 상세 칸을 읽고 파일로 내려받는다(kafa/wehago_clients.py)."""
     from kafa.screen import wehago_clients
-    return {"script": wehago_clients.script(ctx.config_dir), "prompt": wehago_clients.prompt(ctx.config_dir)}
+    return {"script": wehago_clients.script(ctx.config_dir), "prompt": wehago_clients.prompt(ctx.config_dir),
+            "keys": wehago_clients.data_keys(ctx.config_dir)}             # kafa 도우미가 담을 칸(콘솔 글과 같은 칸)
 
 
 def _wehago_plan(ctx, filename: str, data_b64: str):
@@ -4866,6 +4867,107 @@ def wehago_open_cfg(ctx, client: str) -> dict:
         "wait": {k: int(ho.get(k) or d) for k, d in (("login_wait_ms", 600000), ("row_wait_ms", 20000), ("ledger_wait_ms", 30000),
                                                      ("ledger_quick_ms", 6000), ("plan_ttl_ms", 900000))},
     }
+
+
+def _basics_flow_cfg(ctx) -> dict:
+    import yaml
+    p = Path(ctx.config_dir or Path(__file__).resolve().parents[2] / "config") / "fetch" / "wehago_basics_flow.yaml"
+    try:
+        return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError, yaml.YAMLError):
+        return {}
+
+
+def wehago_basics_cfg(ctx, client: str) -> dict:
+    """kafa 도우미가 그 수임처를 열고 기초정보(거래처등록 일반 · 금융 · 카드, 계정과목)를 읽을 때 쓸 것 — '위하고에서 열기'와 같은 데이터 +
+    기초정보 화면 글자 · 표 그릇(config/fetch/wehago_basics_flow.yaml, 실화면 2026-12-14 · 15) + 화면 회사 알아보기(wehago_fix.yaml bridge)."""
+    cfg = wehago_open_cfg(ctx, client)
+    flow = _basics_flow_cfg(ctx)
+    hp = flow.get("helper") or {}
+    vendor, acc = flow.get("vendor") or {}, flow.get("accounts") or {}
+    alias = {str(k): [str(x) for x in (v or [])] for k, v in (flow.get("header_alias") or {}).items()}
+    acc_heads = [str(x) for x in (acc.get("header_texts") or ["Code", "계정과목", "구분", "사용", "관계"])]
+    bridge = _wehago_fix_cfg(ctx).get("bridge") or {}
+    cfg.update({
+        "goal": "basics",
+        "basics": {
+            "menu": str(flow.get("menu_text") or ""), "vendor_screen": str(vendor.get("screen_text") or ""),
+            "tabs": [str(x) for x in (vendor.get("tabs") or [])], "accounts_screen": str(acc.get("screen_text") or ""),
+            "need_heads": [str(x) for x in (hp.get("need_heads") or ["Code"])],
+            "account_heads": [[h] + alias.get(h, []) for h in acc_heads],
+            "containers": [str(x) for x in (flow.get("grid_containers") or [])], "row_offset": int(flow.get("grid_first_row_offset") or 45),
+            "screen_wait_ms": int(hp.get("screen_wait_ms") or 20000), "tab_wait_ms": int(hp.get("tab_wait_ms") or 2000),
+            "arm_ms": int(hp.get("arm_ms") or 120000),
+            "header_company": bridge.get("header_company") or {}, "title_company": str(hp.get("title_company") or ""),
+        },
+    })
+    if not (cfg["basics"]["menu"] and cfg["basics"]["vendor_screen"] and cfg["basics"]["tabs"]):
+        raise ActionError("설정(config/fetch/wehago_basics_flow.yaml)에 기초정보 메뉴 · 화면 글자가 없습니다.")
+    return cfg
+
+
+def _same_company(a: str, b: str) -> bool:
+    import re
+    norm = lambda t: re.sub(r"\(주\)|㈜|주식회사|\(유\)|유한회사|\s+", "", str(t or ""))    # noqa: E731
+    x, y = norm(a), norm(b)
+    if not x or not y or x not in y:
+        return False
+    return not re.search(r"[가-힣A-Za-z]", y.replace(x, "", 1))          # 앞뒤에 숫자 · 괄호만 더 있는 것은 같다('고객A' ≠ '고객A지점')
+
+
+def basics_push(ctx, client: str, sheets: list, company: dict | None = None) -> dict:
+    """도우미가 위하고 기초정보 화면에서 읽은 표들 → 6_기초정보/<수임처>/ 엑셀로 남기고 그 수임처에 등록(가져오기와 같은 길).
+    화면의 회사가 그 수임처인지 먼저 맞춰 본다 — 등록번호가 둘 다 있으면 같아야, 없으면 이름이 정확히 같아야. 확인 못 하면 넣지 않는다."""
+    import re
+
+    import openpyxl
+    rows = {c["name"]: c for c in clients_overview(ctx)}
+    name = str(client or "").strip()
+    if name not in rows:
+        raise ActionError("수임처를 골라 주세요.")
+    company = company or {}
+    mine = re.sub(r"\D", "", str(rows[name].get("bizno") or ""))
+    seen_no = re.sub(r"\D", "", str(company.get("bizno") or ""))
+    names = [str(company.get(k) or "") for k in ("name", "title", "seen") if company.get(k)]
+    if mine and len(seen_no) == 10:
+        if mine != seen_no:
+            raise ActionError(f"위하고 화면의 회사 등록번호가 {name}와(과) 달라 넣지 않았습니다 — 위하고에서 {name}을(를) 연 상태였는지 보세요.")
+    elif not any(_same_company(name, n) for n in names):
+        raise ActionError(f"위하고 화면의 회사가 {name}인지 확인하지 못해 넣지 않았습니다"
+                          + (f"(화면: {names[0][:30]})" if names else "(화면에서 회사 이름 · 등록번호를 못 읽음)") + ".")
+    folder = _paths(ctx).base / BASICS_FOLDER / _client_dir_name(name)
+    folder.mkdir(parents=True, exist_ok=True)
+    files = []
+    for sh in sheets or []:
+        kind = str((sh or {}).get("name") or "").strip()
+        heads = [str(x) for x in ((sh or {}).get("heads") or [])]
+        body = [[str(x) for x in r] for r in ((sh or {}).get("rows") or []) if isinstance(r, list)]
+        if not kind or not heads:
+            continue
+        if kind == "계정과목":                      # 위하고 계정 코드는 5자리(×100) — 콘솔 계정과목 읽기와 같이 3자리로(2026-12-19 실화면)
+            heads = ["코드"] + heads[1:]
+            body = [[r[0].strip()] + r[1:] for r in body if r and r[0].strip()]           # 코드 없는 줄은 뺀다
+            body = [[r[0][:3] if re.fullmatch(r"\d{3}00", r[0]) else r[0]] + r[1:] for r in body]
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = re.sub(r"[\\/*?:\[\]]", "_", kind)[:31]
+        ws.append(heads)
+        for r in body:
+            ws.append(r)
+        dest = folder / (f"{_client_dir_name(name)}_계정과목및적요등록.xlsx" if kind == "계정과목" else f"{_client_dir_name(name)}_거래처등록_{ws.title}.xlsx")
+        tmp = dest.with_suffix(".tmp.xlsx")
+        wb.save(tmp)
+        os.replace(tmp, dest)
+        files.append(dest)
+    if not files:
+        raise ActionError("읽은 표가 없습니다.")
+    from kafa import client_basics
+    from kafa.lookup.cards import CardError
+    try:
+        reg = _register_basics(ctx, name, files)
+    except (client_basics.BasicsError, CardError) as e:
+        raise ActionError(str(e)) from e
+    return {"ok": True, "client": name, "files": [f.name for f in files], **reg}
 
 
 def grid_intent(ctx, client: str, period: str = "", purpose: str = "compare") -> dict:

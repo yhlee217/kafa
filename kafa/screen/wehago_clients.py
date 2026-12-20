@@ -54,8 +54,10 @@ def data_keys(config_dir: str | None = None) -> list[str]:
 
 
 def script(config_dir: str | None = None) -> str:
-    return SCRIPT.read_text(encoding="utf-8").replace(
-        "/*__DATA_KEYS__*/[]", json.dumps(data_keys(config_dir), ensure_ascii=False))
+    """콘솔에 붙여 넣을 글 — 엔진 파일(도우미와 같은 것)의 BOOT 를 콘솔로 바꾸고 담을 칸 이름을 넣는다."""
+    return (SCRIPT.read_text(encoding="utf-8")
+            .replace('/*KAFA_BOOT*/{"mode": "listen"}/*KAFA_BOOT_END*/', '{"mode": "console"}')
+            .replace("/*__DATA_KEYS__*/[]", json.dumps(data_keys(config_dir), ensure_ascii=False)))
 
 
 # 위하고 자동전표처리 바로가기 번호 — 수임처마다(이 PC 에만, 화면만 읽는다)

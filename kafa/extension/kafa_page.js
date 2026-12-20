@@ -33,6 +33,12 @@
         .catch(() => toPage({op: 'reply', id: m.id, out: {ok: false, error: 'kafa 도우미가 답하지 않습니다 — Edge 를 다시 켜 주세요'}}));
       return;
     }
+    if (m.op === 'clients') {                                 // kafa 의 '위하고에서 가져오기' › 도우미로 읽기 — 열린 수임처관리 화면에서
+      chrome.runtime.sendMessage({op: 'clients', keys: m.keys})
+        .then((out) => toPage({op: 'reply', id: m.id, out}))
+        .catch(() => toPage({op: 'reply', id: m.id, out: {ok: false, error: 'kafa 도우미가 답하지 않습니다 — Edge 를 다시 켜 주세요'}}));
+      return;
+    }
     if (m.op === 'read') {                                    // kafa 가 '위하고 표 읽기'를 눌렀다 — 열린 위하고 탭에서 읽어 온다
       chrome.runtime.sendMessage({op: 'read', cfg: m.cfg, client: m.client || ''})
         .then((out) => toPage({op: 'reply', id: m.id, out}))

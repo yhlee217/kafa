@@ -142,7 +142,7 @@ def test_old_helper_or_no_helper_gets_guidance_not_an_error(tmp_path, monkeypatc
     assert 'const EXT_OPEN = "0.2.0"' in src and "edge://extensions" in src
     import json
     m = json.loads((Path(__file__).resolve().parents[1] / "kafa" / "extension" / "manifest.json").read_text(encoding="utf-8"))
-    assert m["version"] == "0.2.0"
+    assert tuple(map(int, m["version"].split("."))) >= (0, 2, 0)
 
 
 def test_helper_does_not_guess_between_two_rows_with_the_same_name(helper, monkeypatch):  # noqa: F811

@@ -50,6 +50,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.op === 'hello-wehago') { remember('wehagoTabs', tab); return; }
   if (m.op === 'hello-kafa') { remember('kafaTabs', tab); return; }
   if (m.op === 'hello-nav') { remember('navTabs', tab); navHello(sender.tab); return; }
+  if (m.op === 'clients') { readClients(m.keys).then(reply); return true; }               // kafa 창에서 — 위하고 수임처관리 목록 읽기
   if (m.op === 'open') { openClient(m.cfg).then(reply); return true; }                     // kafa 창에서 — 위하고에서 그 수임처 열기
   if (m.op === 'nav-clicking') { navClicking(tab, m.plan).then(reply); return true; }      // 목록 탭이 '회계'를 누르기 직전
   if (m.op === 'nav-note') { navNote(m.plan, String(m.text || '')); return; }
@@ -126,15 +127,17 @@ async function navNote(plan, text) {
   const p = (await chrome.storage.session.get('navPlan')).navPlan;
   if (mine(p, plan)) await toKafa({op: 'nav', ok: true, note: true, text});
 }
-async function navEnd(plan, out) {                            // 이 열기가 아직 지금 것일 때만 끝내고 kafa 에 알린다
-  const client = await navChange((p) => (mine(p, plan) ? [null, p.cfg.client] : [p, null]));
-  if (client !== null && client !== undefined) await toKafa(Object.assign({op: 'nav', client}, out));
+async function navEnd(plan, out) {                            // 이 열기가 아직 지금 것일 때만 끝내고 kafa 에 알린다(목적 goal 을 함께 — 기초정보 / 신용카드)
+  const who = await navChange((p) => (mine(p, plan) ? [null, {client: p.cfg.client, goal: p.cfg.goal || ''}] : [p, null]));
+  if (who) await toKafa(Object.assign({op: 'nav', goal: who.goal}, out, {client: who.client}));
 }
 
 async function openClient(cfg) {
   if (!cfg || !cfg.client || !Array.isArray(cfg.search_input)) return {ok: false, error: '수임처 정보가 없습니다'};
   const plan = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  await navChange(() => [{cfg, id: plan, stage: 'list', at: Date.now()}, null]);
+  const old = await navChange((p) => [{cfg, id: plan, stage: 'list', at: Date.now()}, p]);
+  if (old) await toKafa({op: 'nav', ok: false, client: old.cfg.client, goal: old.cfg.goal || '',    // 앞 열기는 멈춤 — kafa 가 기다리지 않게
+                         error: '다른 수임처 열기가 시작되어 멈췄습니다'});
   for (const id of await tabs('navTabs')) {                   // 열려 있는 수임처 목록 탭부터(로그인한 것)
     const p = await send('navTabs', id, {op: 'nav-probe', cfg});
     if (p && p.list) {
@@ -213,4 +216,20 @@ async function navOpenUrl(tab, plan, url) {
   if (!ok || !mine(p, plan) || p.stage !== 'ledger' || p.listTab !== tab || p.ledgerTab) return;
   const t = await chrome.tabs.create({url, active: true, openerTabId: tab});   // 목록 탭이 연 것으로(인사 때 openerTabId 로 알아본다)
   await navChange((x) => [mine(x, plan) && !x.ledgerTab ? Object.assign(x, {ledgerTab: t.id}) : x, null]);
+}
+
+// ── 위하고 수임처관리 목록 읽기(2026-12-20 사용자: 기초정보 채우기를 도우미로) — 열린 위하고 탭 중 목록이 있는 곳에서. 값은 지나가기만 ──
+async function readClients(keys) {
+  if (!Array.isArray(keys) || !keys.length) return {ok: false, error: '담을 칸이 없습니다'};
+  let best = null;
+  for (const id of await tabs('navTabs')) {
+    const out = await send('navTabs', id, {op: 'clients-read', keys});
+    if (!out) continue;
+    if (out.ok) return out;
+    if (!best || out.reason !== 'nolist') best = out;
+  }
+  if (!best || best.reason === 'nolist') {
+    return {ok: false, reason: 'notab', error: "Edge 에 열린 위하고 '수임처정보 : 수임처관리' 화면이 없습니다 — 위하고에서 그 화면을 열어 수임처 목록이 보이게 한 뒤 다시"};
+  }
+  return best;
 }
