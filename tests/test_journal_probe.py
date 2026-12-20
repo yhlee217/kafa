@@ -139,8 +139,8 @@ def test_grid_export_finds_a_grid_without_an_active_one_and_names_parts_when_non
         pg.evaluate(js)
         pg.wait_for_function("window.got !== null")
         got = json.loads(pg.evaluate("window.got"))
-        assert len(got["rows"]) == 3
-        assert any("줄이 가장 많은 표" in t for t in logs)
+        assert len(got["rows"]) == 3 and len(got["others"]) == 1 and len(got["others"][0]["rows"]) == 1
+        assert any("표 2개" in t for t in logs)
 
         pg2 = b.new_page()
         logs2 = []
@@ -196,3 +196,30 @@ def test_grid_export_digs_into_the_grid_registry_and_page_elements():
     finally:
         b.close()
         pw.stop()
+
+
+def test_grid_export_keeps_the_other_grids_when_one_is_clicked():
+    """계정별원장 — 왼쪽 계정 목록을 누르면 그것이 '누른 표'. 오른쪽 원장 표도 others 로 함께 담긴다."""
+    from tests.test_console_bridge import _browser
+    js = (Path(__file__).resolve().parents[1] / "kafa" / "fetch" / "wehago_grid_export.js").read_text(encoding="utf-8")
+    pw, b = _browser()
+    try:
+        pg = b.new_page()
+        pg.set_content("""<body><div class='rg-root' id='ledger'></div><script>
+  const mk = (rows, cols) => ({getDataSource: () => ({getRowCount: () => rows.length, getValue: (r, f) => rows[r][f], getFields: () => []}),
+                               getColumns: () => cols.map((f) => ({fieldName: f, header: {text: f}}))});
+  const list = mk([{nm_acctit: '보험료'}, {nm_acctit: '세금과공과금'}, {nm_acctit: '미지급금'}], ['nm_acctit']);
+  window.Grids = {getActiveGrid: () => list};
+  document.getElementById('ledger').gridView = mk([{mn_cha: 1000}], ['mn_cha']);
+  window.got = null;
+  URL.createObjectURL = (blob) => { blob.text().then((t) => { window.got = t; }); return 'blob:x'; };
+  HTMLAnchorElement.prototype.click = function () {};
+</script></body>""")
+        pg.evaluate(js)
+        pg.wait_for_function("window.got !== null")
+        got = json.loads(pg.evaluate("window.got"))
+    finally:
+        b.close()
+        pw.stop()
+    assert got["active"] is True and len(got["rows"]) == 3
+    assert got["others"][0]["rows"] == [{"mn_cha": 1000}]

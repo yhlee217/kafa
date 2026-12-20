@@ -16,11 +16,11 @@
   }
   function findGrid() {
     const wins = windows();
-    for (const w of wins) for (const k of ['Grids', 'RealGridJS', 'RealGrid']) {
-      try { const g = w[k] && w[k].getActiveGrid && w[k].getActiveGrid(); if (isGrid(g)) return { g, w, how: '누른 표' }; } catch (e) {}
-    }
     const cands = []; const seenG = new Set(); const seenO = new Set();
-    const take = (o, w) => { if (isGrid(o) && !seenG.has(o)) { seenG.add(o); cands.push({ g: o, w }); } };
+    const take = (o, w, active) => { if (isGrid(o) && !seenG.has(o)) { seenG.add(o); cands.push({ g: o, w, active: !!active }); } };
+    for (const w of wins) for (const k of ['Grids', 'RealGridJS', 'RealGrid']) {
+      try { take(w[k] && w[k].getActiveGrid && w[k].getActiveGrid(), w, true); } catch (e) {}
+    }
     // 안을 얕게 훑기(깊이 2) — 배열 · Map · 보통 객체 속에 든 표. 값은 보지 않고 표인지만 본다.
     const dig = (v, w, depth) => {
       if (!v || (typeof v !== 'object' && typeof v !== 'function') || seenO.has(v)) return; seenO.add(v);
@@ -57,9 +57,9 @@
       }
     }
     if (!cands.length) return null;
-    cands.sort((a, b) => rowsOf(b.g) - rowsOf(a.g));
-    say(`누른 표가 없어 화면의 표 ${cands.length}개 중 줄이 가장 많은 표(줄 ${rowsOf(cands[0].g)}개)를 내보냅니다.`);
-    return { ...cands[0], how: '줄이 가장 많은 표' };
+    // 첫째 = 누른 표, 없으면 줄이 가장 많은 표. 나머지 표도 함께 담는다(계정별원장처럼 왼쪽 목록을 누르면 오른쪽 원장이 따로 있는 화면).
+    cands.sort((a, b) => (b.active - a.active) || (rowsOf(b.g) - rowsOf(a.g)));
+    return cands;
   }
   const found = findGrid();
   if (!found) {
@@ -81,39 +81,44 @@
     inside.forEach((t) => say('부품 안(이름:종류만):', t));
     return;
   }
-  const { g, w } = found;
-  const dp = g.getDataSource();
-  // 칸: 자료 칸 전부(숨은 칸 포함) + 보이는 머리글 글자
-  const heads = {}; const visible = new Set(); const order = [];
-  const walkc = (cs) => { for (const c of cs || []) { if (c && c.columns) walkc(c.columns); else if (c) {
-    const f = c.fieldName || c.name; if (!f) continue;
-    let h = ''; try { h = (c.header && (c.header.text || c.header)) || ''; } catch (e) {}
-    heads[f] = String(typeof h === 'string' ? h : '').replace(/\s+/g, ' ').trim(); if (c.visible !== false) visible.add(f); order.push(f);
-  } } };
-  try { walkc(g.getColumns()); } catch (e) {}
-  const fields = [];
-  const seen = new Set();
-  const add = (f) => { if (f && !seen.has(f)) { seen.add(f); fields.push(f); } };
-  order.forEach(add);
-  try { (dp.getFields() || []).forEach((f) => add(f && (f.fieldName || f.orgFieldName || f))); } catch (e) {}
-  const n = dp.getRowCount();
-  const rows = [];
-  for (let r = 0; r < n; r++) {
-    const o = {};
-    for (const f of fields) { try { const v = dp.getValue(r, f); if (v !== null && v !== undefined && v !== '') o[f] = v; } catch (e) {} }
-    rows.push(o);
+  // 표 하나 → {칸, 줄}
+  function dump(g) {
+    const dp = g.getDataSource();
+    const heads = {}; const visible = new Set(); const order = [];
+    const walkc = (cs) => { for (const c of cs || []) { if (c && c.columns) walkc(c.columns); else if (c) {
+      const f = c.fieldName || c.name; if (!f) continue;
+      let h = ''; try { h = (c.header && (c.header.text || c.header)) || ''; } catch (e) {}
+      heads[f] = String(typeof h === 'string' ? h : '').replace(/\s+/g, ' ').trim(); if (c.visible !== false) visible.add(f); order.push(f);
+    } } };
+    try { walkc(g.getColumns()); } catch (e) {}
+    const fields = []; const seen = new Set();
+    const add = (f) => { if (f && !seen.has(f)) { seen.add(f); fields.push(f); } };
+    order.forEach(add);
+    try { (dp.getFields() || []).forEach((f) => add(f && (f.fieldName || f.orgFieldName || f))); } catch (e) {}
+    const n = dp.getRowCount();
+    const rows = [];
+    for (let r = 0; r < n; r++) {
+      const o = {};
+      for (const f of fields) { try { const v = dp.getValue(r, f); if (v !== null && v !== undefined && v !== '') o[f] = v; } catch (e) {} }
+      rows.push(o);
+    }
+    return { fields: fields.map((f) => ({ field: f, header: heads[f] || '', visible: visible.has(f) })), rows };
   }
+  const dumps = found.map((c) => ({ ...dump(c.g), active: c.active }));
+  const w = found[0].w;
   const screen = (() => { try { const t = String((w.document && w.document.title) || document.title || ''); return t.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40); } catch (e) { return ''; } })();
   const now = new Date(); const pad = (x) => String(x).padStart(2, '0');
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   const out = { kafa: 'grid-export', v: 1, read_at: now.toISOString(), title: String((w.document && w.document.title) || document.title || ''),
-    url: String(location.pathname || ''), fields: fields.map((f) => ({ field: f, header: heads[f] || '', visible: visible.has(f) })), rows };
+    url: String(location.pathname || ''), fields: dumps[0].fields, rows: dumps[0].rows, active: dumps[0].active,
+    others: dumps.slice(1) };
   const name = `kafa_표내보내기_${screen || '위하고'}_${stamp}.json`;
   const blob = new Blob([JSON.stringify(out)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-  say(`표를 내보냈습니다 — 칸 ${fields.length}개 · 줄 ${n}개 → 내려받기 폴더 '${name}'`);
-  say('칸 이름(머리글 ↔ 자료 칸):', fields.map((f) => `${heads[f] || '(숨은 칸)'}=${f}`).join(' · '));
+  say(`표를 내보냈습니다 — 표 ${dumps.length}개 → 내려받기 폴더 '${name}'`);
+  dumps.forEach((d, i) => say(`표${i + 1}${d.active ? '(누른 표)' : ''}: 칸 ${d.fields.length}개 · 줄 ${d.rows.length}개 — 보이는 칸:`,
+    d.fields.filter((f) => f.visible).map((f) => `${f.header || '(머리글 없음)'}=${f.field}`).join(' · ')));
   say('이 파일에는 사원 이름 · 거래처 · 금액이 그대로 들어 있습니다 — 이 PC 에만 두세요(대화창 · 메일에 올리지 않기).');
 })();
