@@ -2168,7 +2168,9 @@ function assistantPanel(a) {
     // 예시는 누르면 입력 칸에 채워진다(써 보기 점검 — 눌러도 아무 일이 없었다)
     if (!kids.length) kids.push(a.ready ? el("div", { class: "note", style: "font-size:.92em;line-height:1.6" }, "예) 눌러서 고쳐 쓰세요",
         ...["다음 주 화요일 2시 대표 미팅 잡아줘", "매달 16일 아침 9시에 처리하기 돌려줘", "간이과세자 카드 매입 세액공제 돼?", "이번 달 덜 끝난 수임처?"]
-          .map((t) => el("button", { class: "asst-ex", type: "button", text: "· " + t, onclick: () => { input.value = t; draft.q = t; grow(); input.focus(); } })))
+          .map((t) => el("button", { class: "asst-ex", type: "button", text: "· " + t, onclick: () => {
+            if (input.disabled || S.asstAsking) return;   // 이름 되묻기 · 답 기다리는 중에는 쓰던 질문을 덮지 않게(검토 후속)
+            input.value = t; draft.q = t; grow(); input.focus(); } })))
       : el("div", { class: "note", style: "font-size:.88em;line-height:1.7" }, "일정 · 예약은 위 '직접 넣기'로 넣을 수 있습니다. " + (a.why || "")));
     log.replaceChildren(...kids);
     log.scrollTop = log.scrollHeight;
@@ -2350,7 +2352,8 @@ function assistantPanel(a) {
         onclick: async () => {
           // 누르지 않은 단추가 남아 있으면 먼저 묻는다(써 보기 점검 — 묻지 않고 지웠다)
           const open = a.turns.flatMap((t) => t.proposals || []).filter((p) => !p.done).length;
-          if (open && !(await askOk("새 대화", `아직 누르지 않은 단추가 ${open}개 있습니다 — 대화와 함께 지울까요?`, "지우기"))) return; await api("/api/assistant-reset", {}); a.turns = []; S.asstFiles = []; if (att) dropAtt(); drawLog(); } }),   // 붙여 둔 사진 글은 옛 대화 번호로 가려져 있다 — 함께 비운다
+          if (open && !(await askOk("새 대화", `아직 누르지 않은 단추가 ${open}개 있습니다 — 대화와 함께 지울까요?`, "지우기", true))) return;   // 대화는 휴지통에 안 감 — 되살릴 수 없다고(검토 후속)
+          await api("/api/assistant-reset", {}); a.turns = []; S.asstFiles = []; if (att) dropAtt(); drawLog(); } }),   // 붙여 둔 사진 글은 옛 대화 번호로 가려져 있다 — 함께 비운다
       el("button", { class: "btn btn-sec btn-sm", type: "button", "aria-label": "업무 비서 칸 접기", title: "칸 접기", text: "›",
         onclick: () => { store.set("kafa-asst-shut", true); sameView(viewHome); } })),
     list, log,

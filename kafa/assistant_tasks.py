@@ -268,6 +268,13 @@ def _fresh_count(ctx, client: str) -> int:
     return len([f for f in (A._waiting(folder) if folder.is_dir() else []) if f"{folder.name}/{f.name}" not in done])
 
 
+def _file_count(ctx, client: str) -> int:
+    """그 수임처 받은자료 폴더의 파일 수(처리한 것 포함)."""
+    from kafa.screen import actions as A
+    folder = A._paths(ctx).inbox / A._client_dir_name(client)
+    return len(A._waiting(folder)) if folder.is_dir() else 0
+
+
 def _finish_ready(ctx, client: str) -> None:
     """업로드본 카드는 처리하기를 마친 수임처만 — 처리하지 않은 받은 자료가 있거나 전표 검토에 그 수임처 건이 없으면 만들지 않는다
     (그대로 두면 확인 창이 '전표 0건'으로 열리고, 만들기를 누르면 검토 없이 위하고 1차 분류 그대로 업로드본이 된다 — 검토 후속)."""
@@ -346,7 +353,10 @@ def describe(tool: str, a: dict, ctx) -> str:
         return "AI 키 시험 — 설정의 AI 자동 묻기 키가 맞는지"
     if tool == "propose_prepare":
         n = _fresh_count(ctx, a["client"]) if a["client"] else 0
-        return ((f"처리하기 — {a['client']}" + (f"(받은 자료 {n}개를 분류해 전표 검토를 만듭니다)" if n else "(이미 처리한 자료를 다시 읽습니다 — 고친 칸은 그대로)")
+        have = _file_count(ctx, a["client"]) if a["client"] else 0
+        return ((f"처리하기 — {a['client']}" + (f"(받은 자료 {n}개를 분류해 전표 검토를 만듭니다)" if n
+                                               else "(이미 처리한 자료를 다시 읽습니다 — 고친 칸은 그대로)" if have
+                                               else "(받은 자료가 없습니다 — 먼저 자료를 넣어야 합니다)")   # 없음과 처리함을 가른다(검토 후속)
                  if a["client"] else "처리하기 — 모든 수임처(받은 자료 전부)")
                 + "\n누르면 처리한 뒤 " + ("전표 검토 화면으로 갑니다" if a["client"] else "홈에 남습니다") + " · 결과는 홈 비서 칸에 남습니다")
     if tool == "propose_ai_ask":

@@ -142,3 +142,13 @@ def test_look_files_separates_already_processed_files(ctx):
     srv.names = assistant.Conversation().names(ctx)
     rows = json.loads(srv.call("look", {"what": "files"})["content"][0]["text"])["clients"]
     assert rows and all(r["not_processed"] == 0 and r["already_processed"] >= 1 for r in rows)
+
+
+def test_prepare_card_tells_no_files_apart_from_already_processed(ctx):
+    from kafa.screen import actions as a
+    a.client_save(ctx, "가상빈곳", {}, new=True)
+    conv = assistant.Conversation()
+    _, made = _card(ctx, conv, "propose_prepare", {"client": "가상빈곳"})
+    assert "받은 자료가 없습니다" in made[0].text
+    _, made = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
+    assert "이미 처리한 자료를 다시 읽습니다" in made[0].text
