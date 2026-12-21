@@ -86,7 +86,50 @@ def ask(ctx, text: str, attach: str = "", attach_kind: str = "photo") -> dict:
     conv = _conv(ctx)
     if conv.lock.locked():
         raise assistant.AssistantError("앞 질문에 답하는 중입니다 — 끝난 뒤 물어 주세요.")
-    return assistant.ask(ctx, conv, text, attach=attach, attach_kind=attach_kind)
+    r = assistant.ask(ctx, conv, text, attach=attach, attach_kind=attach_kind)
+    for p in r.get("proposals") or []:            # 대화 기록의 같은 dict — 다시 그려도 보인다
+        sp = conv.proposals.get(p.get("id"))
+        if sp is not None:
+            p["who"] = _who(sp.args)
+    return r
+
+
+def _tail4(client: str) -> str:
+    """사업자번호 끝 네 자리(화면 확인용 — 기본 정보에 없으면 '')."""
+    from kafa import client_info
+    try:
+        d = "".join(ch for ch in str(client_info.get(client).get("bizno") or "") if ch.isdigit())
+    except Exception:  # noqa: BLE001
+        return ""
+    return d[-4:] if len(d) >= 4 else ""
+
+
+def _who(args: dict) -> str:
+    """카드가 가리키는 수임처 — 실명과 사업자번호 끝 네 자리(이 PC 화면에만, 사람이 마지막으로 맞는 곳인지 본다 — 설계 3장 3번)."""
+    names = [str(args.get("client") or "")] + [str(c) for c in args.get("clients") or []]
+    out = []
+    for n in dict.fromkeys(x for x in names if x.strip()):
+        t = _tail4(n)
+        out.append(n + (f" · 사업자 끝 {t}" if t else ""))
+    return " / ".join(out)
+
+
+def mentions(ctx, text: str) -> dict:
+    """보내기 전 이름 되묻기 — 수임처 이름과 정확히 같지 않은데 수임처를 가리키는 듯한 말과 고를 곳(실명 · 사업자 끝 4자리, 이 PC 화면만)."""
+    from kafa import assistant
+    got = assistant.mentions(text, assistant._clients(ctx), assistant.load_aliases())
+    for m in got:
+        m["options"] = [{"name": c, "tail": _tail4(c)} for c in m["options"]]
+    return {"mentions": got}
+
+
+def alias(ctx, word: str, client: str) -> dict:
+    """칩에서 '기억'을 누름 — 이 말은 이 수임처(~/.kafa/assistant_aliases.yaml). 다음부터 묻지 않고 그 번호로 가린다."""
+    from kafa import assistant
+    if str(client) not in set(assistant._clients(ctx)):
+        raise assistant.AssistantError("모르는 수임처입니다.")
+    assistant.save_alias(word, client)
+    return {"ok": True}
 
 
 PHOTO_EXT = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".pdf"}
@@ -182,7 +225,7 @@ def file_summary(ctx, filename: str, data_b64: str, samples: bool = True) -> dic
 
     from kafa import assistant
     from kafa.screen import file_ai
-    names = assistant.Names(assistant._clients(ctx), assistant._vendors(ctx))
+    names = assistant._names_for(ctx)
     with tempfile.TemporaryDirectory(prefix="kafa-asst-") as d:
         path = _table_file(filename, data_b64, d)
         try:

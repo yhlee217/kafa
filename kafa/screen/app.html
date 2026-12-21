@@ -72,6 +72,9 @@ h1 { margin: 0; font-size: 1.45em; line-height: 1.3; font-weight: 700; letter-sp
 .btn-pri:hover { background: #0b5750; }
 .btn-danger { background: var(--bad); color: var(--white); }                  /* 업무 비서 빨간 카드(되돌리기 어려운 일) */
 .btn-danger:hover { background: #8a1f15; }
+.asst-chips { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; }
+.asst-chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.asst-chip-row .btn.on { outline: 2px solid var(--accent); }
 .btn-sec { background: #f9faf9; color: var(--fg); border-color: var(--input); }
 .btn-sec:hover { background: var(--white); }
 /* 위하고 — 파란 단추(2026-12-16 사용자: 'Wehago' 로, 파란색 계열) */
@@ -2005,7 +2008,8 @@ function assistantPanel(a) {
   function bubble(t) {
     if (t.role === "user") return el("div", { class: "me", style: "white-space:pre-line", text: t.text });
     const props = (t.proposals || []).map((p) => {
-      const card = el("div", { class: "prop" }, el("strong", { text: p.text }));
+      const card = el("div", { class: "prop" }, el("strong", { text: p.text }),
+        p.who ? el("div", { class: "note who", text: "확인: " + p.who }) : null);   // 실명 · 사업자 끝 4자리(이 PC 화면만)
       const settle = async (ok, btns) => {
         btns.forEach((b) => { b.disabled = true; });
         try {
@@ -2132,10 +2136,54 @@ function assistantPanel(a) {
     kids.push(el("div", { class: "note", style: "font-size:.78em;color:var(--ok)", text: "이 PC 에서만 알아봤습니다 — 파일은 AI 에게 보내지 않았습니다" }));
     return [me, el("div", { class: "ai" }, ...kids)];
   }
+  // 보내기 전 이름 되묻기(3단계) — 수임처 이름과 정확히 같지 않은데 수임처를 가리키는 듯한 말이면 어느 곳인지 고른다(이 PC 에서만).
+  // 고르면 그 말을 실명으로 바꿔 보낸다(보낼 때 수임처N 으로 가려진다). '기억'을 켜면 다음부터 묻지 않는다
+  function pickMentions(q, ms) {
+    return new Promise((done) => {
+      const pick = new Map();
+      const chipBox = el("div", { class: "asst-chips", role: "group", "aria-label": "어느 수임처인가요" });
+      const finish = (ok) => {
+        chipBox.remove(); sendBtn.disabled = false; input.disabled = false;
+        if (!ok) return done(null);
+        let t = q;
+        for (const m of [...ms].sort((x, y) => y.start - x.start)) {
+          const c = pick.get(m);
+          if (c && c.name) t = t.slice(0, m.start) + c.name + t.slice(m.end);
+        }
+        done(t);
+      };
+      const rows = ms.map((m) => {
+        const remember = el("input", { type: "checkbox", "aria-label": `'${m.word}' 기억` });
+        const btns = [...m.options.map((o) => ({ name: o.name, label: o.name + (o.tail ? ` · 끝 ${o.tail}` : "") })),
+          { name: "", label: "수임처 아님" }];
+        const row = el("div", { class: "asst-chip-row" }, el("span", { text: `'${m.word}' — 어느 곳인가요?` }));
+        btns.forEach((b) => row.append(el("button", { class: "btn btn-sec btn-sm", type: "button", text: b.label, onclick: async (e) => {
+          pick.set(m, b);
+          row.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === e.currentTarget));
+          if (b.name && remember.checked) { try { await api("/api/assistant-alias", { word: m.word, client: b.name }); } catch (err) { banner("bad", err.message); } }
+          if (pick.size === ms.length) finish(true);
+        } })));
+        row.append(el("label", { class: "note" }, remember, " 기억"));
+        return row;
+      });
+      chipBox.append(...rows, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "그만(보내지 않음)", onclick: () => finish(false) }));
+      sendBtn.disabled = true; input.disabled = true;
+      input.closest("form").before(chipBox);
+    });
+  }
   async function send(text) {
-    const q = (text || input.value).trim();
+    let q = (text || input.value).trim();
     const attach = att && !text ? attText.value.trim() : "";
     if ((!q && !attach) || sendBtn.disabled) return;
+    if (q && !text) {
+      let ms = [];
+      try { ms = (await api("/api/assistant-mentions", { text: q }, { bg: true })).mentions || []; } catch (e) { ms = []; }
+      if (ms.length) {
+        const fixed = await pickMentions(q, ms);
+        if (fixed == null) { input.focus(); return; }       // 그만 — 쓴 글은 입력 칸에 그대로
+        q = fixed;
+      }
+    }
     input.value = ""; draft.q = "";
     const kept = attach ? { ...att, text: attach } : null;   // 보내기가 실패하면 사진 글을 되돌린다(다시 읽지 않게)
     if (attach) dropAtt();
