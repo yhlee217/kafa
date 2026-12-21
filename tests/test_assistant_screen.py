@@ -121,7 +121,7 @@ def test_ai_ask_card_needs_a_key_before_it_reprocesses_everything(ctx):
     """AI 자동 묻기는 서버에서 모든 수임처를 다시 처리한 뒤 묻는다 — 키가 없으면 카드부터 막는다(써 보기 점검)."""
     conv = assistant.Conversation()
     r, made = _card(ctx, conv, "propose_ai_ask", {})
-    assert r.get("isError") and "API 키" in r["content"][0]["text"] and not made
+    assert r.get("isError") and "AI 키" in r["content"][0]["text"] and not made
 
 
 def test_discarding_the_review_sheet_makes_received_files_unprocessed_again(ctx):

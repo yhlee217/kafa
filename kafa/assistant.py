@@ -502,6 +502,8 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "여러 곳이면 곳마다 띄운다.\n"
         "- 화면에서는 제안을 '아래 단추'라고 부른다('카드'는 신용카드와 헷갈린다). 단추 이름은 도구가 돌려준 button 글자 그대로 쓴다.\n"
         "- 수임처를 모르겠으면 '수임처 이름을 알려 주세요'라고 묻는다(담당자 화면에는 번호가 보이지 않는다 — '번호'라고 하지 않는다).\n"
+        "- 빨간 단추(덮어쓰기 · 모두 처리하기)는 그 자체가 확인이다(두 번 눌러야 한다) — 글로 '그대로 해 줘'를 먼저 받지 말고 경고와 함께 바로 띄운다.\n"
+        "- 부탁한 일을 지금 할 수 없으면(업로드본인데 아직 처리 전 등) 한 줄로 까닭과 먼저 할 일을 말하고 그 단추만 띄운다 — 길게 설명하지 않는다.\n"
         "- 모르는 것은 짧게 한 번만 말하고, 묻지 않은 짐작은 늘어놓지 않는다. 가린 것(파일 이름 · 거래처)은 담당자 화면의 단추에는 보인다 — "
         "'볼 수 없다'고 하지 말고 '아래 단추의 이름이 맞는지 봐 주세요'라고 한다.\n"
         "- '화면:' 줄은 담당자가 화면에서 한 일(전표 검토 지우기 · 되살리기 · 처리하기 …)이다 — 그것을 알고 답한다.\n"
@@ -816,8 +818,9 @@ class Proposal:
 def _describe(tool: str, a: dict, ctx) -> str:
     from kafa import schedule
     if tool == "propose_add_event":
-        return f"일정 넣기 — {a.get('date')} {a.get('time') or ''} {a.get('title')}".replace("  ", " ") + (
-            f" · {a['client']}" if a.get("client") else "")
+        title = str(a.get("title") or "")
+        return f"일정 넣기 — {a.get('date')} {a.get('time') or ''} {title}".replace("  ", " ") + (
+            f" · {a['client']}" if a.get("client") and str(a["client"]) not in title else "")   # 제목에 이름이 있으면 두 번 쓰지 않는다
     if tool in ("propose_move_event", "propose_cancel_event"):
         ev = next((e for e in schedule.load(_paths(ctx).internal)["events"] if e.get("id") == a.get("id")), None)
         if ev is None:
@@ -827,7 +830,9 @@ def _describe(tool: str, a: dict, ctx) -> str:
                 if tool == "propose_move_event" else f"일정 지우기 — {name}")
     if tool == "propose_add_run":
         run = {"kind": a.get("kind"), "when": _when_of(a), "clients": a.get("clients") or [], "parts": a.get("parts") or []}
-        return "예약 — " + schedule.describe_run(run)
+        what = ("그때 받은 자료를 사람 없이 분류해 전표 검토를 만듭니다" if a.get("kind") == "prepare"
+                else "그때 위하고 창이 열려 있으면 자료를 받습니다(로그인은 사람이)")
+        return "예약 — " + schedule.describe_run(run) + f"\n{what} · kafa 가 켜져 있어야 돕니다"   # 무엇이 저절로 일어나는지(써 보기 점검)
     if tool == "propose_cancel_run":
         run = next((r for r in schedule.load(_paths(ctx).internal)["runs"] if r.get("id") == a.get("id")), None)
         if run is None:
@@ -1335,7 +1340,7 @@ def _read_proposals(ctx, conv: Conversation, ask_id: str) -> list[Proposal]:
 
 
 def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runner=None, attach: str = "",
-        attach_kind: str = "photo", keep=()) -> dict:
+        attach_kind: str = "photo", keep=(), fixes=()) -> dict:
     """질문 하나 → {"text", "sources", "proposals"}. 이 PC 의 Claude Code CLI(구독 로그인)가 답한다.
     runner: 시험에서 CLI 대신(system, prompt, names, ask_id → CLI 의 json 결과)."""
     from kafa.office import load_name
@@ -1387,7 +1392,8 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
     if bad:                                           # 설정이 틀려 바꾸는 일을 모두 꺼 둠 — 담당자가 알도록
         answer += f"\n(업무 비서 설정 오류로 바꾸는 일은 꺼 두었습니다 — {bad})"
     what = "파일 요약" if kind == "file" else "사진 글자"
-    conv.turns.append({"role": "user", "text": text + (f"\n[{what} {len(attach.splitlines())}줄 함께 보냄]" if attach else "")})
+    conv.turns.append({"role": "user", "text": text + (f"\n[{what} {len(attach.splitlines())}줄 함께 보냄]" if attach else ""),
+                       **({"fixes": [str(x)[:60] for x in fixes][:10]} if fixes else {})})   # 칩에서 고친 말(화면에만 — AI 에게는 가지 않음)
     conv.turns.append({"role": "assistant", "text": answer, "sources": uniq, "proposals": props})
     return {"text": answer, "sources": uniq, "proposals": props}
 

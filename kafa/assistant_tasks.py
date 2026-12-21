@@ -159,7 +159,7 @@ def _need_key(ctx) -> None:
     """AI API 키가 있나(자동 묻기 설정과 상관없이 — 키 시험 · 지금 묻기는 키만 있으면 된다, 검토 후속)."""
     from kafa.recommend.claude_auto import load_key
     if getattr(ctx, "claude_client", None) is None and not load_key():
-        raise TaskError("AI API 키가 등록되지 않았습니다 — 키 넣기는 사람만 합니다. "
+        raise TaskError("AI 키가 등록되지 않았습니다 — 키 넣기는 사람만 합니다. "
                         "관리 › 설정의 AI 칸을 propose_open(settings)으로 열어 드리세요")
 
 
@@ -259,17 +259,24 @@ def check(tool: str, a: dict, ctx) -> dict:
     raise TaskError("모르는 일")
 
 
+def _fresh_count(ctx, client: str) -> int:
+    """그 수임처의 아직 처리하지 않은 받은 자료 수(처리하기가 읽은 뒤 바뀌지 않은 파일은 뺀다)."""
+    from kafa.screen import actions as A
+    paths = A._paths(ctx)
+    folder = paths.inbox / A._client_dir_name(client)
+    done = A.processed_files(paths)
+    return len([f for f in (A._waiting(folder) if folder.is_dir() else []) if f"{folder.name}/{f.name}" not in done])
+
+
 def _finish_ready(ctx, client: str) -> None:
     """업로드본 카드는 처리하기를 마친 수임처만 — 처리하지 않은 받은 자료가 있거나 전표 검토에 그 수임처 건이 없으면 만들지 않는다
     (그대로 두면 확인 창이 '전표 0건'으로 열리고, 만들기를 누르면 검토 없이 위하고 1차 분류 그대로 업로드본이 된다 — 검토 후속)."""
     from kafa.screen import actions as A
     from kafa.screen.server import sheet_state
-    paths = A._paths(ctx)
-    folder = paths.inbox / A._client_dir_name(client)
-    done = A.processed_files(paths)                 # 처리하기가 읽은 뒤 바뀌지 않은 파일(작업 화면의 '새 자료'와 같은 기준)
-    fresh = [f for f in (A._waiting(folder) if folder.is_dir() else []) if f"{folder.name}/{f.name}" not in done]
+    fresh = _fresh_count(ctx, client)               # 처리하기가 읽은 뒤 바뀌지 않은 파일(작업 화면의 '새 자료'와 같은 기준)
     if fresh:
-        raise TaskError(f"처리하지 않은 받은 자료가 {len(fresh)}개 있습니다 — 먼저 처리하기(propose_prepare)를 제안하세요")
+        raise TaskError(f"처리하지 않은 받은 자료가 {fresh}개 있습니다 — 업로드본은 처리한 뒤에 만들 수 있습니다. "
+                        "담당자에게 한 줄로 그렇게 말하고 처리하기(propose_prepare) 단추만 띄우세요")
     if not any(r.get("client") == client for r in sheet_state(ctx)["rows"]):
         raise TaskError("전표 검토에 그 수임처 건이 없습니다 — 처리하기를 먼저 하거나, 위하고가 모두 정한 곳이면 수임처 작업 화면에서 직접 만드세요")
 
@@ -338,7 +345,9 @@ def describe(tool: str, a: dict, ctx) -> str:
     if tool == "propose_key_test":
         return "AI 키 시험 — 설정의 AI 자동 묻기 키가 맞는지"
     if tool == "propose_prepare":
-        return ((f"처리하기 — {a['client']}" if a["client"] else "처리하기 — 모든 수임처(받은 자료 전부)")
+        n = _fresh_count(ctx, a["client"]) if a["client"] else 0
+        return ((f"처리하기 — {a['client']}" + (f"(받은 자료 {n}개를 분류해 전표 검토를 만듭니다)" if n else "(이미 처리한 자료를 다시 읽습니다 — 고친 칸은 그대로)")
+                 if a["client"] else "처리하기 — 모든 수임처(받은 자료 전부)")
                 + "\n누르면 처리한 뒤 " + ("전표 검토 화면으로 갑니다" if a["client"] else "홈에 남습니다") + " · 결과는 홈 비서 칸에 남습니다")
     if tool == "propose_ai_ask":
         return "AI 자동 묻기 — 모든 수임처를 다시 처리하며 처음 보는 가맹점을 AI 에 묻고 전표 검토에 채움(이름 · 번호 없는 특징만 보냄)"

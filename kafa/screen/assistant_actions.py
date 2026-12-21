@@ -81,18 +81,30 @@ def login(ctx) -> dict:
     return {"ok": True}
 
 
-def ask(ctx, text: str, attach: str = "", attach_kind: str = "photo", keep=()) -> dict:
+def ask(ctx, text: str, attach: str = "", attach_kind: str = "photo", keep=(), fixes=()) -> dict:
     """keep: 보내기 전 칩에서 '수임처 아님'이라고 고른 낱말 — 이번 질문에서 그 낱말은 가리지 않는다(다른 가게 이름 속 별칭)."""
     from kafa import assistant
     conv = _conv(ctx)
     if conv.lock.locked():
         raise assistant.AssistantError("앞 질문에 답하는 중입니다 — 끝난 뒤 물어 주세요.")
-    r = assistant.ask(ctx, conv, text, attach=attach, attach_kind=attach_kind, keep=keep if isinstance(keep, list) else [])
+    r = assistant.ask(ctx, conv, text, attach=attach, attach_kind=attach_kind, keep=keep if isinstance(keep, list) else [],
+                      fixes=fixes if isinstance(fixes, list) else [])
     for p in r.get("proposals") or []:            # 대화 기록의 같은 dict — 다시 그려도 보인다
         sp = conv.proposals.get(p.get("id"))
         if sp is not None:
-            p["who"] = _who(sp.args)
+            p["who"] = _who(_event_client(ctx, sp))
     return r
+
+
+def _event_client(ctx, sp) -> dict:
+    """일정 옮기기 · 지우기 카드는 값에 수임처가 없다 — 그 일정의 수임처로(카드마다 '대상 수임처'가 같게, 써 보기 점검)."""
+    args = dict(sp.args or {})
+    if sp.tool in ("propose_move_event", "propose_cancel_event") and not args.get("client"):
+        from kafa import schedule
+        ev = next((e for e in schedule.load(_internal(ctx))["events"] if e.get("id") == args.get("id")), None)
+        if ev and ev.get("client"):
+            args["client"] = ev["client"]
+    return args
 
 
 def _tail4(client: str) -> str:
