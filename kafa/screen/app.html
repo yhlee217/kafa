@@ -72,8 +72,8 @@ h1 { margin: 0; font-size: 1.45em; line-height: 1.3; font-weight: 700; letter-sp
 .btn-pri:hover { background: #0b5750; }
 .btn-danger { background: var(--bad); color: var(--white); }                  /* 업무 비서 빨간 카드(되돌리기 어려운 일) */
 .btn-danger:hover { background: #8a1f15; }
-.prop.danger { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 7%, var(--panel)); }   /* 빨간 카드는 카드째 */
-.prop .bad { color: var(--bad); display: block; margin-top: 4px; }
+.asst-log .prop.danger { border: 2px solid var(--bad); background: color-mix(in srgb, var(--bad) 8%, var(--panel)); }   /* 빨간 카드는 카드째(비서 칸 카드보다 앞서게) */
+.asst-log .prop .bad { color: var(--bad); display: block; margin-top: 4px; }
 .asst-chips { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; }
 .asst-chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .asst-chip-row .btn.on { outline: 2px solid var(--accent); }
@@ -1290,7 +1290,8 @@ function renderNav() {
   const updNews = !!(a.available || a.stale);
   const asks = !ov.claude_auto && ov.questions ? ov.questions : 0;
   $("nav").replaceChildren(
-    railBtn(null, "홈", "K", { cls: "brand", title: "홈으로", current: S.route === "home", onclick: () => { S.railOpen = ""; go("home"); } }),
+    railBtn(null, "홈", "K", { cls: "brand", title: S.asstUnseen ? "홈으로 — 업무 비서에 새 답 · 결과가 있습니다" : "홈으로", current: S.route === "home",
+      dot: !!S.asstUnseen && S.route !== "home", dotTitle: "업무 비서에 새 답 · 결과", onclick: () => { S.railOpen = ""; go("home"); } }),
     el("span", { class: "rail-sep", "aria-hidden": "true" }),
     railBtn("w", "위하고", "W", { cls: "wh", title: autoOff() ? "위하고 — 평소 브라우저로 엽니다(로그인은 직접)" : "위하고 창 — 로그인은 직접, 자동 받기도 이 창에서" }),
     railBtn("m", "관리", icon("manage"), { current: manage, count: asks || null, countTitle: "AI에게 물을 것", title: "관리 — 수임처 · 설정 · 휴지통" }),
@@ -1556,7 +1557,8 @@ const DIRECTIVES = {
     const got = await readGrid(client, period || "", purpose || "intake",
       purpose === "compare" ? "'고친 뒤 위하고 파일 넣기'로 넣습니다." : "자료 넣기에서 그 수임처 줄에 끌어다 놓습니다.");
     return { read: "도우미로 위하고 표를 읽어 넣었습니다", wait: "위하고 표의 줄을 눌러 주기를 기다림(도우미)",
-      asked: "읽기 요청을 남겼습니다 — 위하고에서 'kafa 표 읽기' 단추나 콘솔로 읽으면 가져감" }[got] || "읽지 못했습니다(화면 알림 확인)";
+      asked: "읽기 요청을 남겼습니다 — Edge 의 위하고 신용카드 화면에서 'kafa 표 읽기' 단추를 누르면 가져갑니다(위에 순서가 떠 있음)" }[got]
+      || "읽지 못했습니다(화면 알림 확인)";
   },
   finish: async ({ client }) => { await finishFrom(client, null); return "업로드본 만들기 확인 창을 열었습니다 — 만들기는 창에서"; },
 };
@@ -1575,6 +1577,7 @@ async function runAsstJob(pid, text, d) {
   clearTimeout(timer);
   S.asstJobs = S.asstJobs.filter((x) => x !== job);
   try { await api("/api/assistant-note", { id: pid, text: String(line || "끝났습니다") }, { bg: true }); } catch (x) { /* 결과 줄만 못 적음 */ }
+  if (S.route !== "home") { S.asstUnseen = true; renderNav(); }   // 다른 화면에 있으면 홈 아이콘에 점 — 결과는 홈 비서 칸에(써 보기 점검)
   for (const x of panels()) { if (x.reload) await x.reload(); else x.draw(); }   // 지금 보이는 비서 칸에 결과 줄을 바로
 }
 function runDirective(d) {
@@ -1935,11 +1938,14 @@ function assistantPanel(a) {
   const tooNarrow = window.innerWidth - 78 - 760 < 280;
   const shut = (tooNarrow && !S.asstOpenNarrow) || store.get("kafa-asst-shut", window.innerWidth < 1300);
   const box = el("aside", { class: "asst" + (shut ? " shut" : ""), "aria-label": "업무 비서" });
-  if (shut) {
+  if (shut) {                                          // 접혀 있으면 새 답 · 결과 표시(●)를 단추에 — 점은 펼쳐 볼 때 지운다(검토 후속)
     box.append(el("button", { class: "btn btn-sec btn-sm", type: "button", style: "margin:10px 6px;writing-mode:vertical-rl;padding:10px 4px",
-      title: "업무 비서 칸 펼치기", onclick: () => { store.set("kafa-asst-shut", false); if (tooNarrow) S.asstOpenNarrow = true; sameView(viewHome); } }, "업무 비서 ‹"));
+      title: S.asstUnseen ? "업무 비서 칸 펼치기 — 새 답 · 결과가 있습니다" : "업무 비서 칸 펼치기",
+      onclick: () => { store.set("kafa-asst-shut", false); if (tooNarrow) S.asstOpenNarrow = true; sameView(viewHome); } },
+      "업무 비서 ‹" + (S.asstUnseen ? " ●" : "")));
     return box;
   }
+  if (S.asstUnseen) { S.asstUnseen = false; setTimeout(renderNav, 0); }   // 칸이 보인다 — 홈 아이콘 점을 지운다
   // 너비 — 끌어서 조절하고 기억한다(이 PC 의 이 화면에만)
   const ASST_W = 350;
   const clampW = (w) => Math.round(Math.max(280, Math.min(w, 900, window.innerWidth * 0.6, window.innerWidth - 78 - 760)));   // 보드 자리(약 760px)는 남긴다
@@ -1965,7 +1971,9 @@ function assistantPanel(a) {
   const list = el("div", { class: "asst-list" });
   const input = el("textarea", { "aria-label": "업무 비서에게 묻기", placeholder: a.ready ? "무엇이든 물어보세요" : "지금은 물어볼 수 없습니다(위 안내)",
     disabled: !a.ready || !a.enabled, onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } },
-    oninput: () => { draft.q = input.value; } });
+    rows: 1, oninput: () => { draft.q = input.value; grow(); } });
+  // 글 길이만큼 6줄까지 늘어난다 — 긴 질문을 다시 읽고 고칠 수 있게(써 보기 점검)
+  const grow = () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 6 * 24 + 12) + "px"; };
   // 홈이 다시 그려지면(파일을 넣은 뒤 보드 새로 고침 등) 이 칸도 새로 만들어진다 — 쓰던 질문 · 붙일 사진 글자는 이어서(검토 후속)
   const draft = S.asstDraft = S.asstDraft || {};
   const sendBtn = el("button", { class: "btn btn-pri", type: "submit", text: "보내기", disabled: !a.ready || !a.enabled });
@@ -2020,7 +2028,7 @@ function assistantPanel(a) {
     it.wait = false;
     redraw();
   } });
-  const photoBtn = el("button", { class: "btn btn-sec", type: "button", text: "파일",
+  const photoBtn = el("button", { type: "button", text: "파일 넣기",
     title: "엑셀 · CSV · PDF · 사진 — 무엇인지 이 PC 에서 알아보고 넣을 곳을 알려 드립니다(파일은 AI 에게 보내지 않습니다)", onclick: () => pickFile.click() });
   const pickPhoto = pickFile;
   let fresh = null;                                     // 방금 넣은 줄(잠깐 색을 칠한다)
@@ -2066,14 +2074,15 @@ function assistantPanel(a) {
     if (t.role === "user") return el("div", { class: "me", style: "white-space:pre-line", text: t.text });
     if (t.role === "note") return el("div", { class: "ai note", style: "white-space:pre-line", text: "화면: " + t.text });   // 카드로 한 일의 결과
     const props = (t.proposals || []).map((p) => {
-      const card = el("div", { class: "prop" + (p.level === "danger" && !p.done ? " danger" : "") }, el("strong", { style: "white-space:pre-line", text: p.text }),
+      const card = el("div", { class: "prop" + (p.level === "danger" && !p.done ? " danger" : ""), "data-pid": p.id }, el("strong", { style: "white-space:pre-line", text: p.text }),
         p.who ? el("div", { class: "note who", text: "확인: " + p.who }) : null);   // 실명 · 사업자 끝 4자리(이 PC 화면만)
       const settle = async (ok, btns) => {
         btns.forEach((b) => { b.disabled = true; });
         try {
           const r = await api("/api/assistant-confirm", { id: p.id, ok });
           if (r.recheck) {                 // 그 사이 자료가 바뀜 — 서버가 카드를 새로 고쳤다(적용 안 함). 새 글을 보고 다시 누른다
-            p.text = r.text; p.level = r.level; p.verb = r.verb || p.verb; card.querySelector("strong").textContent = r.text;
+            p.text = r.text; p.level = r.level; p.verb = r.verb || p.verb; p.warn = r.warn || ""; p.yes = r.yes || ""; card.querySelector("strong").textContent = r.text;
+            card.querySelectorAll(".warn-line").forEach((x) => x.remove()); clearTimeout(btns[0]._revert);   // 남은 되돌리기 타이머도(검토 후속)
             card.dataset.level = r.level || ""; card.classList.toggle("danger", r.level === "danger");   // 바뀐 등급 · 단추 글자(넣기 → 바꾸기)
             const yes = btns[0];
             yes.className = "btn btn-sm " + (r.level === "danger" ? "btn-danger" : "btn-pri");
@@ -2088,13 +2097,13 @@ function assistantPanel(a) {
             if (r.directive.screen === "open") { runDirective(r.directive); return; }
             runAsstJob(p.id, p.text, r.directive); return;  // 처리하기 · 업로드본 … — 진행 중 줄, 끝나면 결과 한 줄
           }
-          await reload(); drawLog();
+          await reload(); drawLog(); showCard(p.id);
           refreshOverview(); setTimeout(homeAfterPut, 0);   // 되살리기 · 계정 등 — 홈 보드 · 먼저 할 것을 바로 새로(써 보기 점검)
         } catch (e) {
           // 못 한 까닭은 카드 안에 — 화면 맨 위 알림은 비서 칸에서 멀었다(써 보기 점검). 다시 해도 같은 까닭이면 서버가 잠근다
           (S.asstErr = S.asstErr || {})[p.id] = e.message;   // 칸을 다시 그려도 남게(서버가 잠그지 않은 실패 — 다시 누를 수 있음)
           try { await reload(); } catch (x) { /* 칸만 못 새로 그림 */ }
-          drawLog();
+          drawLog(); showCard(p.id);
         }
       };
       if (p.done) card.append(el("span", { class: p.failed ? "bad" : "ok", text: (p.failed ? "✕ " : "") + p.done }));
@@ -2106,7 +2115,15 @@ function assistantPanel(a) {
         const no = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "취소" });
         // 빨간 카드는 두 번 — 처음 누르면 '정말 …?'로 바뀌고 한 번 더 눌러야 적용(되돌리기 어려운 일)
         yes.onclick = () => {
-          if (p.level === "danger" && !yes.dataset.sure) { yes.dataset.sure = "1"; yes.textContent = "정말 " + (p.verb || "확인") + "?"; return; }
+          if (p.level === "danger" && !yes.dataset.sure) {
+            // 처음 누르면 무엇이 바뀌는지 카드 안에 붉게 + 단추는 '네, …' — 8초 안에 다시 누르지 않으면 처음대로(써 보기 점검)
+            yes.dataset.sure = "1"; yes.textContent = p.yes || ("정말 " + (p.verb || "확인") + "?");
+            const w = el("div", { class: "bad warn-line", role: "alert", text: "⚠ " + (p.warn || "되돌리기 어려운 일입니다 — 한 번 더 누르면 합니다") });
+            card.querySelector(".row").before(w);
+            clearTimeout(yes._revert);
+            yes._revert = setTimeout(() => { if (yes.isConnected && !yes.disabled) { delete yes.dataset.sure; yes.textContent = p.verb || "확인"; w.remove(); } }, 8000);
+            return;
+          }
           settle(true, [yes, no]);
         };
         no.onclick = () => settle(false, [yes, no]);
@@ -2117,6 +2134,10 @@ function assistantPanel(a) {
     const src = (t.sources || []).length ? el("div", { class: "src" }, "출처: ", ...t.sources.slice(0, 5).flatMap((s, i) => [i ? " · " : null,
       el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", text: s.title.length > 40 ? s.title.slice(0, 40) + "…" : s.title })])) : null;
     return el("div", { class: "ai" }, el("span", { text: t.text }), ...props, src);
+  }
+  function showCard(pid) {
+    // 누른 카드(결과가 붙은)가 보이게 — 긴 답 아래에서 결과가 칸 밖으로 밀렸다(써 보기 점검)
+    requestAnimationFrame(() => { const c = log.querySelector(`[data-pid="${pid}"]`); if (c) c.scrollIntoView({ block: "nearest" }); });
   }
   function drawLog() {
     const files = S.asstFiles || [];
@@ -2226,10 +2247,12 @@ function assistantPanel(a) {
         done({ text: t, keep });
       };
       const rows = ms.map((m) => {
-        const remember = el("input", { type: "checkbox", "aria-label": `'${m.word}' 기억` });
+        // '기억'은 단추 앞에 — 단추를 누르면 바로 보내져 켤 틈이 없었다(써 보기 점검)
+        const remember = el("input", { type: "checkbox", "aria-label": `다음부터 '${m.word}'는 묻지 않기` });
         const btns = [...m.options.map((o) => ({ name: o.name, label: o.name + (o.tail ? ` · 끝 ${o.tail}` : "") })),
           { name: "", label: "수임처 아님" }];
-        const row = el("div", { class: "asst-chip-row" }, el("span", { text: `'${m.word}' — 어느 곳인가요?` }));
+        const row = el("div", { class: "asst-chip-row" }, el("span", { text: `'${m.word}' — 어느 곳인가요?` }),
+          el("label", { class: "note", style: "flex-basis:100%" }, remember, ` 다음부터 '${m.word}'는 묻지 않고 고른 대로`));
         btns.forEach((b) => row.append(el("button", { class: "btn btn-sec btn-sm", type: "button", text: b.label, onclick: async (e) => {
           pick.set(m, b);
           row.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === e.currentTarget));
@@ -2237,11 +2260,11 @@ function assistantPanel(a) {
           if (remember.checked) { try { await api("/api/assistant-alias", { word: m.word, client: b.name }); } catch (err) { banner("bad", err.message); } }
           if (pick.size === ms.length) finish(true);
         } })));
-        row.append(el("label", { class: "note" }, remember, " 기억"));
         return row;
       });
       chipBox.append(...rows, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "그만(보내지 않음)", onclick: () => finish(false) }));
       input.closest("form").before(chipBox);
+      log.scrollTop = log.scrollHeight;               // 칩이 대화 아래를 덮지 않게 맨 아래로
     });
   }
   async function send(text) {
@@ -2260,7 +2283,7 @@ function assistantPanel(a) {
       }
     }
     const attach = att && !text ? attText.value.trim() : "";
-    input.value = ""; draft.q = "";
+    input.value = ""; draft.q = ""; grow();          // 보낸 뒤 칸을 한 줄로(검토 후속 — 늘어난 채 남았다)
     const kept = attach ? { ...att, text: attach } : null;   // 보내기가 실패하면 사진 글을 되돌린다(다시 읽지 않게)
     if (attach) dropAtt();
     const attKind = kept && kept.kind === "file" ? "file" : "photo";
@@ -2271,15 +2294,17 @@ function assistantPanel(a) {
     try {
       const r = await api("/api/assistant-ask", { text: q, attach, attach_kind: attKind, keep: keepWords }, { bg: true });   // 위 한 줄 '처리 중…' 대신 칸의 '생각하는 중…'(처리하기가 도는 줄 오해 — 써 보기 점검)
       a.turns.push({ role: "assistant", text: r.text, sources: r.sources, proposals: r.proposals });
+      try { await reload(); } catch (x) { /* 서버 대화(기억 · 화면 줄 포함)로 맞추기만 못 함 */ }   // '기억했습니다' 줄 등이 바로 보이게(검토 후속)
+      if (S.route !== "home" || !box.isConnected) { S.asstUnseen = true; renderNav(); }   // 기다리는 사이 다른 화면으로 갔으면 홈 아이콘에 점
     } catch (e) {
       a.turns.push({ role: "assistant", text: "⚠ " + e.message + (kept ? " — 사진 글은 입력 칸 위에 그대로 두었습니다." : "") });
-      if (kept && !att) { att = kept; drawAtt(); attText.value = kept.text; input.value = q; draft.q = q; }
+      if (kept && !att) { att = kept; drawAtt(); attText.value = kept.text; input.value = q; draft.q = q; grow(); }
     }
     sendBtn.disabled = false; input.disabled = false; input.focus(); S.asstAsking = false;
     drawLog();
   }
   const quick = (t) => el("button", { type: "button", text: t, disabled: !a.ready, onclick: () => send(t) });
-  if (draft.q && !input.disabled) input.value = draft.q;
+  if (draft.q && !input.disabled) { input.value = draft.q; requestAnimationFrame(grow); }   // 쓰던 긴 글은 붙은 뒤 늘린다(검토 후속)
   if (draft.att) { att = draft.att; drawAtt(); }
   // 다음 할 일은 홈을 다시 그릴 때마다 새로(처리하기 · 업로드본 · 올림 표시를 한 뒤 옛 단추가 남지 않게 — 검토 후속). 최근 카드 몇 장만
   for (const it of (S.asstFiles || []).filter((x) => x.next && !x.next.wait && Date.now() - (x.next.at || 0) > 1500).slice(-3)) {
@@ -2300,9 +2325,9 @@ function assistantPanel(a) {
         onclick: () => { store.set("kafa-asst-shut", true); sameView(viewHome); } })),
     list, log,
     el("div", { class: "asst-f" },
-      el("div", { class: "qs" }, quick("이번 주 일정"), quick("덜 끝난 수임처"), quick("이번 달 처리 건수")),
+      el("div", { class: "qs" }, quick("이번 주 일정"), quick("덜 끝난 수임처"), quick("이번 달 처리 건수"), photoBtn),   // '파일'은 빠른 단추 줄로 — 입력 칸을 넓게
       attBox,
-      el("form", { onsubmit: (e) => { e.preventDefault(); send(); } }, photoBtn, pickPhoto, input, sendBtn),
+      el("form", { onsubmit: (e) => { e.preventDefault(); send(); } }, pickPhoto, input, sendBtn),
       a.need_login ? el("button", { class: "btn btn-pri", type: "button", text: "Claude 로그인", title: "구독 계정으로 로그인합니다(브라우저가 열립니다 — 한 번만)",
         onclick: (e) => loginClaude(e.currentTarget) }) : null,
       null));
@@ -3946,7 +3971,7 @@ function waitNav(client, ms) {
 }
 function basicsHelperGuide() {
   // 도우미가 없거나 기초정보 읽기를 모르는 옛 판(0.2.0 이하)
-  banner("info", EXT.ready ? "kafa 도우미가 옛 판이라 위하고 기초정보를 읽지 못합니다" : "위하고 기초정보를 읽으려면 kafa 도우미(Edge 확장)가 필요합니다", EXT.ready
+  banner("bad", EXT.ready ? "kafa 도우미가 옛 판이라 위하고 기초정보를 읽지 못합니다" : "위하고 기초정보를 읽으려면 kafa 도우미(Edge 에 설치하는 kafa 확장)가 필요합니다", EXT.ready
     ? [`Edge 확장 화면(edge://extensions)의 kafa 도우미가 ${EXT_CLIENTS} 이상인지 보고, 아니면 '다시 로드'(↻)를 누릅니다.`,
        `그다음 이 kafa 창과 열려 있는 위하고 탭을 모두 새로 고쳐(F5) 주세요 — 이 창은 아직 옛 연결(${EXT.version})을 기억하고 있습니다.`]
     : ["관리 › 설정 › '위하고 표 읽기'의 kafa 도우미 설치 안내를 따라 주세요.", "그 전에는 위하고에서 거래처등록 · 계정과목 엑셀을 받아 '가져오기'로 넣을 수 있습니다."]);

@@ -72,7 +72,8 @@ def test_result_line_goes_into_the_conversation_once_and_is_masked_when_sent(ctx
     with pytest.raises(assistant.AssistantError):
         assistant.add_note(ctx, conv, made[0].id, "끝")                                # 누르기 전에는 적지 않는다
     assistant.confirm(ctx, conv, made[0].id)
-    assistant.add_note(ctx, conv, made[0].id, "받은 자료 1개 처리 · 확인할 건 1 · 계정 빈 건 1")
+    r = assistant.add_note(ctx, conv, made[0].id, "받은 자료 1개 처리 · 확인할 건 1 · 계정 빈 건 1")
+    assert r["done"] == "끝남 — 받은 자료 1개 처리 · 확인할 건 1 · 계정 빈 건 1" and made[0].done == r["done"]   # 카드에도 결과
     assert assistant.add_note(ctx, conv, made[0].id, "또")["already"]
     assert [t["role"] for t in conv.turns].count("note") == 1
     seen = {}
@@ -81,7 +82,7 @@ def test_result_line_goes_into_the_conversation_once_and_is_masked_when_sent(ctx
         seen["prompt"] = prompt
         return {"result": "네", "is_error": False}
     assistant.ask(ctx, conv, "어떻게 됐어?", runner=runner)
-    assert "화면(담당자가 카드로 한 일의 결과): " in seen["prompt"] and "확인할 건 1" in seen["prompt"]
+    assert "화면(담당자가 화면 · 단추로 한 일): " in seen["prompt"] and "확인할 건 1" in seen["prompt"]
     assert "가상A" not in seen["prompt"]                                                 # 결과 줄도 보낼 때 가린다
     _, made = _card(ctx, conv, "propose_account_add", {"client": "가상A", "code": "134", "account": "단기대여금"})
     assert assistant.confirm(ctx, conv, made[0].id)["ok"]                              # 적용까지 된 서버 실행 카드도
@@ -133,3 +134,11 @@ def test_discarding_the_review_sheet_makes_received_files_unprocessed_again(ctx)
     assert not a.processed_files(paths) and not (Paths(ctx.base).claude / QUESTION_FILE).exists()
     row = next(c for c in a.progress(ctx, "2026-03")["clients"] if c["client"] == "가상A")
     assert row["waiting"] >= 1                                                         # 보드에 '처리 전'으로
+
+
+def test_look_files_separates_already_processed_files(ctx):
+    """받은자료 폴더에 남은 처리한 파일을 '처리 안 한 파일'로 세지 않는다(써 보기 점검 — 비서가 '처리 안 함'이라고 했다)."""
+    srv = Server(ctx=ctx, ask_dir=Path(assistant._ask_dir(ctx, ASK)), ask_id=ASK)
+    srv.names = assistant.Conversation().names(ctx)
+    rows = json.loads(srv.call("look", {"what": "files"})["content"][0]["text"])["clients"]
+    assert rows and all(r["not_processed"] == 0 and r["already_processed"] >= 1 for r in rows)
