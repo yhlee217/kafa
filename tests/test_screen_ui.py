@@ -1574,6 +1574,21 @@ def test_review_shows_only_one_month_with_a_month_picker(screen):
     assert not screen.errors, screen.errors
 
 
+def test_review_header_names_the_month_of_the_rows_left(screen):
+    """한 달 건만 남은 수임처 — 머리 글은 그 건의 달, 홈의 처리할 달과 다르면 한 줄로 알린다(세 번째 써 보기: '11월분'이라 쓰고 10월 건을 보였다)."""
+    _prepare(screen)
+    p = screen.page
+    _open(screen, "home")
+    client = p.evaluate("() => S.prog.clients.find((c) => c.sheet_rows > 0).client")
+    _go(screen, "dapji", f"S.client={client!r}; S.one=false; S.chip=''")
+    p.evaluate("() => { S.rows.filter((r) => r.client === S.client).forEach((r) => { r.date = '2020-01-' + r.date.slice(8); }); renderDapji(); }")
+    expect(p.locator("#vh")).to_contain_text("2020년 1월분")
+    expect(p.locator(".month-note")).to_contain_text("2020년 1월분 건을 보입니다")
+    expect(p.get_by_label("볼 달")).to_have_count(0)
+    assert p.evaluate("() => finishPeriod()") == "2020-01"
+    assert not screen.errors, screen.errors
+
+
 def test_review_detail_does_not_keep_another_clients_row(screen):
     """표 보기에서 다른 수임처로 바꾸면 오른쪽 상세에 앞 수임처 건이 남지 않는다 — 남으면 다른 수임처 건을 확정할 수 있었다(써 보기 점검)."""
     _prepare(screen)

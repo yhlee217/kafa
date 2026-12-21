@@ -435,8 +435,24 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
             "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only), "split": split,
-            "failures": [{"file": k, "why": str(v)} for k, v in rep.failures.items()]
+            "held_rows": rep.held_rows,
+            "failures": [{"file": k, "why": _plain_why(v)} for k, v in rep.failures.items()]
             + [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 이 수임처는 처리하지 않았습니다 — " + x["why"]} for x in split["failed"]]}
+
+
+def _plain_why(v) -> str:
+    """읽지 못한 까닭을 쉬운 말로 — 영어 오류 이름은 뒤 괄호로만(세 번째 써 보기: 영어 오류 글이 그대로 떴다)."""
+    s = str(v or "")
+    low = s.lower()
+    if any(k in low for k in ("zip", "invalidfile", "not a valid", "unsupported format", "corrupt", "no valid workbook",
+                              "format cannot be determined", "file is not", "xlrd", "openpyxl does not support")):
+        return "엑셀 파일이 아니거나 깨졌습니다 — 위하고에서 다시 받아 넣어 주세요"
+    if "permission" in low:
+        return "다른 프로그램(엑셀)에서 열려 있어 읽지 못했습니다 — 닫고 다시 해 주세요"
+    if re.match(r"^[A-Za-z_.]+(Error|Exception)\b", s):
+        head, _, rest = s.partition(":")
+        return (rest.strip() or "읽지 못했습니다") + f" ({head})"
+    return s
 
 
 def _rows_by_client(ctx: Ctx, only) -> list[dict]:

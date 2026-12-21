@@ -655,6 +655,7 @@ class PrepareReport:
     sheet: Path | None = None
     dup_skipped: int = 0       # 이미 업로드본을 만들었거나 다른 파일과 겹쳐서 전표 검토에서 뺀 행
     reference: int = 0         # 이미 위하고에서 전표확정한 행 — 참고로만 읽고 전표 검토 · 업로드본에서 뺐다
+    held_rows: int = 0         # 이번에 읽지 못한 파일의 앞 전표 검토 건(지우지 않고 그대로 둔 것)
 
 
 REFERENCE_FILE = "reference_rows.json"   # _내부/ — 처리하기가 참고로만 읽은 위하고 '전표확정' 건(전표 검토 화면의 '전표확정 N건')
@@ -746,8 +747,13 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
         # 이번에 다시 처리한 수임처의 행 중 담당자가 고친 것(올리지 않음 · 메모 · 바꾼 계정 · 유형)이 새로 만든 목록에서 빠졌으면 그대로 남긴다 —
         # 계정표가 바뀌어 더는 확인할 것이 없어진 건이라도 담당자의 결정이 말없이 사라지지 않게(반박 검토 2026-12-20, 업로드본 만들기가 그 결정을 쓴다)
         have = {r.key for r in rows}
+        failed = {str(k).replace("\\", "/") for k in rep.failures}
         for r in read_sheet_rows(old):
             if r.key in have or (only and not _of(r, only)) or not (paths.inbox / r.file).exists():
+                continue
+            if r.file in failed:                   # 이번에 읽지 못한 파일 — 앞 전표 검토 건을 그대로(고친 칸까지, 세 번째 써 보기: 다 지워졌다)
+                rows.append(r)
+                rep.held_rows += 1
                 continue
             edited = r.exclude or r.memo or (r.chosen != r.suggested) or (r.type_chosen and r.type_chosen != r.유형)
             if edited and (not only or _of(r, only)):
