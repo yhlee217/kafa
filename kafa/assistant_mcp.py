@@ -22,7 +22,8 @@ def _names(ask_dir: Path):
         d = json.loads((ask_dir / "names.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         d = {}
-    return Names(d.get("clients") or [], d.get("vendors") or [])
+    return Names(d.get("clients") or [], d.get("vendors") or [], fixed=d.get("tokens") or {}, aliases=d.get("aliases") or {},
+                 extra=d.get("extra") or {})
 
 
 def _ctx():

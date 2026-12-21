@@ -2346,6 +2346,7 @@ def remove_client(ctx, name: str) -> dict:
         removed.append("수임처 목록에서")
     _scrub_undo(name)
     load_clients.cache_clear()
+    _assistant_follow(ctx, name)
     return {"ok": True, "removed": removed}
 
 
@@ -2565,6 +2566,20 @@ def import_undo(ctx) -> dict:
     return {"ok": True, "kind": meta.get("kind", ""), "removed": len(meta.get("added") or []), "folders": moved}
 
 
+def _assistant_follow(ctx, old: str, new: str = "", rename: bool = False) -> None:
+    """업무 비서가 수임처 이름 바꾸기 · 합치기 · 삭제를 따라간다 — 기억한 별칭(~/.kafa/assistant_aliases.yaml)과, 이름 바꾸기면 대화의
+    번호(같은 번호를 새 이름이 잇는다). 합치기는 번호를 옮기지 않는다(없어진 이름은 앞 대화 글에서 자기 번호로 계속 가린다). 실패해도 본 일은 그대로."""
+    try:
+        from kafa import assistant
+        assistant.follow_client_change(old, new)
+        conv = getattr(ctx, "assistant", None)
+        if rename and new and conv is not None:
+            conv.rename(old, new)
+    except Exception:  # noqa: BLE001
+        import logging
+        logging.getLogger(__name__).exception("업무 비서 이름 따라가기 실패")
+
+
 def rename_client(ctx, old: str, new: str) -> dict:
     """수임처 이름 바꾸기 — 처리 이력 · 받은자료/내부/보관함/업로드본 폴더 · 조사표 속성 · 카드번호 · 지금 전표 검토의 그 수임처 건을
     모두 새 이름으로 옮긴다. 폴더나 전표 검토가 다른 프로그램에서 열려 있으면 아무것도 바꾸지 않고 멈춘다."""
@@ -2670,6 +2685,7 @@ def rename_client(ctx, old: str, new: str) -> dict:
     from kafa.lookup import approvals as _ap
     _ap.move_client(_paths(ctx).internal, _client_dir_name(old), _client_dir_name(new))   # 승인번호(열쇠가 받은자료 폴더 이름으로 시작)
     load_clients.cache_clear()
+    _assistant_follow(ctx, old, new, rename=True)
     return {"ok": True, "name": new, "folders": len(moved), "history": history, "sheet_rows": sheet_rows}
 
 
@@ -2835,6 +2851,7 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
     _move_client_traces(ctx, drop, keep, ddir, kdir)
     _set_removed(ctx, drop, True)                             # 이력만으로 drop 이름이 되살아나지 않게
     load_clients.cache_clear()
+    _assistant_follow(ctx, drop, keep)
     return {"ok": True, "keep": keep, "drop": drop, "files": files, "history": history, "sheet_rows": sheet_rows}
 
 

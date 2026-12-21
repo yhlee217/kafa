@@ -86,7 +86,61 @@ def ask(ctx, text: str, attach: str = "", attach_kind: str = "photo") -> dict:
     conv = _conv(ctx)
     if conv.lock.locked():
         raise assistant.AssistantError("앞 질문에 답하는 중입니다 — 끝난 뒤 물어 주세요.")
-    return assistant.ask(ctx, conv, text, attach=attach, attach_kind=attach_kind)
+    r = assistant.ask(ctx, conv, text, attach=attach, attach_kind=attach_kind)
+    for p in r.get("proposals") or []:            # 대화 기록의 같은 dict — 다시 그려도 보인다
+        sp = conv.proposals.get(p.get("id"))
+        if sp is not None:
+            p["who"] = _who(sp.args)
+    return r
+
+
+def _tail4(client: str) -> str:
+    """사업자번호 끝 네 자리(화면 확인용 — 기본 정보에 없으면 '')."""
+    from kafa import client_info
+    try:
+        d = "".join(ch for ch in str(client_info.get(client).get("bizno") or "") if ch.isdigit())
+    except Exception:  # noqa: BLE001
+        return ""
+    return d[-4:] if len(d) >= 4 else ""
+
+
+def _who(args: dict) -> str:
+    """카드가 가리키는 수임처 — 실명과 사업자번호 끝 네 자리(이 PC 화면에만, 사람이 마지막으로 맞는 곳인지 본다 — 설계 3장 3번)."""
+    names = [str(args.get("client") or "")] + [str(c) for c in args.get("clients") or []]
+    out = []
+    for n in dict.fromkeys(x for x in names if x.strip()):
+        t = _tail4(n)
+        out.append(n + (f" · 사업자 끝 {t}" if t else ""))
+    return " / ".join(out)
+
+
+def mentions(ctx, text: str) -> dict:
+    """보내기 전 이름 되묻기 — 수임처 이름과 정확히 같지 않은데 수임처를 가리키는 듯한 말과 고를 곳(실명 · 사업자 끝 4자리, 이 PC 화면만)."""
+    from kafa import assistant
+    from kafa.config_loader import load_rules
+    if not (load_rules(ctx.config_dir).get("assistant") or {}).get("mention_chips", True):
+        return {"mentions": []}                    # 설정에서 끔(설계 4장 3단계 되돌리기)
+    text = str(text or "")
+    got = assistant.mentions(text, assistant._names_for(ctx), stop=assistant.load_not_clients())
+    for m in got:
+        m["options"] = [{"name": c, "tail": _tail4(c)} for c in m["options"]]
+        # 화면(JS)은 UTF-16 단위로 자른다 — 이모지 같은 글자가 앞에 있으면 파이썬 글자 수와 달라진다(검토 후속)
+        m["start"] = len(text[:m["start"]].encode("utf-16-le")) // 2
+        m["end"] = len(text[:m["end"]].encode("utf-16-le")) // 2
+    return {"mentions": got}
+
+
+def alias(ctx, word: str, client: str) -> dict:
+    """칩에서 '기억'을 누름 — 이 말은 이 수임처(~/.kafa/assistant_aliases.yaml). 다음부터 묻지 않고 그 번호로 가린다.
+    client 가 비면 '수임처 아님'을 기억(다음부터 그 말은 묻지 않는다)."""
+    from kafa import assistant
+    if not str(client or "").strip():
+        assistant.save_not_client(word)
+        return {"ok": True}
+    if str(client) not in set(assistant._clients(ctx)):
+        raise assistant.AssistantError("모르는 수임처입니다.")
+    assistant.save_alias(word, client)
+    return {"ok": True}
 
 
 PHOTO_EXT = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".pdf"}
@@ -182,7 +236,7 @@ def file_summary(ctx, filename: str, data_b64: str, samples: bool = True) -> dic
 
     from kafa import assistant
     from kafa.screen import file_ai
-    names = assistant.Names(assistant._clients(ctx), assistant._vendors(ctx))
+    names = assistant._names_for(ctx)
     with tempfile.TemporaryDirectory(prefix="kafa-asst-") as d:
         path = _table_file(filename, data_b64, d)
         try:

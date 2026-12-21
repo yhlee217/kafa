@@ -1555,6 +1555,28 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     expect(p.locator(".veil h2")).to_contain_text("신고 기한 · 일정")
 
 
+def test_assistant_asks_which_client_before_sending(screen):
+    """업무 비서 3단계 — 수임처 이름이 한 글자 틀리면 보내기 전에 어느 곳인지 묻고, 고른 곳의 번호로 가려 보낸다(틀린 말도 안 나감)."""
+    seen = {}
+
+    def runner(system, prompt, names, ask_id):
+        seen["prompt"] = prompt
+        return {"result": "네, 보겠습니다.", "is_error": False}
+    screen.ctx.assistant_runner = runner
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator("textarea").fill("가나상서 자료 어때?")
+    panel.get_by_role("button", name="보내기").click()
+    chips = panel.locator(".asst-chips")
+    expect(chips).to_contain_text("'가나상서' — 어느 곳인가요?")
+    assert "prompt" not in seen                                                # 고르기 전에는 보내지 않는다
+    chips.get_by_role("button", name=re.compile("^가나상사")).click()
+    expect(panel.locator(".ai").last).to_contain_text("네, 보겠습니다.")
+    assert "가나상서" not in seen["prompt"] and "가나상사" not in seen["prompt"] and "수임처" in seen["prompt"]
+    assert not screen.errors, screen.errors
+
+
 def test_assistant_red_card_needs_two_presses(screen):
     """업무 비서 2단계 — 같은 코드를 다른 계정이 쓰고 있으면 빨간 카드. 처음 누르면 '정말 …?'로 바뀌고 한 번 더 눌러야 들어간다."""
     from kafa import assistant

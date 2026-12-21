@@ -1,0 +1,180 @@
+"""업무 비서 3단계 — 이름 정확도: 대화 동안 번호 고정 · 이름 바꾸기를 따라감 · 두 글자 이름 + 조사 · 보내기 전 되묻기 ·
+기억한 별칭 · 카드에 실명과 사업자 끝 4자리(2026-12-21 사용자 '3단계 시작', 설계 3장 3번). 합성 값만."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from kafa import assistant
+
+
+@pytest.fixture
+def ctx(tmp_path):
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    c = Ctx(base=base)
+    for n in ("나라상사", "갈비왕 본점", "갈비왕 2호점", "서울세무상사", "가나"):
+        a.client_save(c, n, {}, new=True)
+    return c
+
+
+def test_numbers_stay_fixed_for_the_conversation_and_follow_a_rename(ctx):
+    from kafa.screen import actions as a
+    from kafa.screen import assistant_actions as AA
+    conv = AA._conv(ctx)
+    first = dict(conv.names(ctx).to_token)
+    a.client_save(ctx, "가가가상회", {}, new=True)                           # 이름 순으로 맨 앞 — 그래도 앞 번호는 그대로
+    n2 = conv.names(ctx)
+    assert all(n2.to_token[c] == t for c, t in first.items())
+    assert n2.to_token["가가가상회"] == f"수임처{len(first) + 1}"
+    tok = n2.to_token["나라상사"]
+    a.rename_client(ctx, "나라상사", "나라상사본점")
+    n3 = conv.names(ctx)
+    assert n3.to_token["나라상사본점"] == tok                                 # 같은 번호를 새 이름이 잇는다
+    assert n3.out("나라상사 자료") == f"{tok} 자료"                           # 앞 대화 글의 옛 이름도 계속 가린다
+    assert n3.back(tok) == "나라상사본점"
+    assistant_reset = AA.reset(ctx)
+    assert assistant_reset is not None and not AA._conv(ctx).tokens         # 새 대화에서만 다시 매김
+
+
+def test_two_letter_names_are_masked_with_particles_but_not_inside_words(ctx):
+    n = assistant.Names(["가나"])
+    assert n.out("가나에서 온 것, 가나는, 가나안 땅") == "수임처1에서 온 것, 수임처1는, 가나안 땅"
+    # 겹친 · 더 긴 조사와 법인 표기도(검토 후속 — 그대로 나갔다)
+    for t in ("가나에서는 자료", "가나에게 보내", "가나까지", "가나한테는", "가나요?", "가나이다", "가나부터", "주식회사가나", "(주)가나 건"):
+        assert "가나" not in n.out(t), t
+
+
+def test_mentions_ask_for_nicknames_typos_and_shared_words_not_exact_names(ctx):
+    clients = assistant._clients(ctx)
+    names = assistant.Names(clients)
+    m = assistant.mentions("갈비왕 매출 어때?", names)
+    assert len(m) == 1 and m[0]["word"] == "갈비왕" and set(m[0]["options"]) == {"갈비왕 본점", "갈비왕 2호점"}
+    assert assistant.mentions("서울세무상사 일정", names) == []                 # 정확한 이름 — 그대로 가린다
+    assert assistant.mentions("세무 일정 알려 줘", names) == []                # 짧은 흔한 말은 묻지 않는다
+    assert assistant.mentions("나라 경제 · 하나 더", assistant.Names(["나라상사", "하나로"])) == []   # 두 글자 낱말은 묻지 않는다
+    typo = assistant.mentions("서울세무상서에 연락", names)
+    assert typo and typo[0]["options"] == ["서울세무상사"]
+    for t, w in (("갈비왕에서는 매출", "갈비왕"), ("갈비왕에게 연락", "갈비왕"), ("서울세무상서까지", "서울세무상서"),
+                 ("서울세무상서에게 연락", "서울세무상서"), ("서울세무상서 자료", "서울세무상서")):   # 겹친 조사도 떼고 · 낱말 끝 '서'는 그대로
+        got = assistant.mentions(t, names)
+        assert got and got[0]["word"] == w, (t, got)
+    assert assistant.mentions("수임처3 자료", names) == []                     # 이미 번호
+    assistant.save_alias("갈비집", "갈비왕 본점")
+    assert assistant.mentions("갈비집 매출", assistant.Names(clients, aliases=assistant.load_aliases())) == []
+    assert assistant.mentions("갈비왕 어때", names, stop={"갈비왕"}) == []      # '수임처 아님'으로 기억한 말
+
+
+def test_remembered_nickname_is_masked_in_what_is_sent_and_follows_client_changes(ctx):
+    from kafa.screen import actions as a
+    from kafa.screen import assistant_actions as AA
+    AA.alias(ctx, "갈비집", "갈비왕 본점")
+    seen = {}
+
+    def runner(system, prompt, names, ask_id):
+        seen["prompt"] = prompt
+        return {"result": "네", "is_error": False}
+    assistant.ask(ctx, AA._conv(ctx), "갈비집 이번 달 어때?", runner=runner)
+    assert "갈비집" not in seen["prompt"] and "갈비왕" not in seen["prompt"]
+    a.rename_client(ctx, "갈비왕 본점", "갈비왕 1호점")
+    assert assistant.load_aliases()["갈비집"] == "갈비왕 1호점"                 # 별칭이 이름 바꾸기를 따라간다
+    a.remove_client(ctx, "갈비왕 1호점")
+    assert "갈비집" not in assistant.load_aliases()                           # 지운 수임처의 별칭은 없앤다
+    with pytest.raises(assistant.AssistantError):
+        AA.alias(ctx, "아무개", "없는가상회사")
+
+
+def test_card_shows_real_name_and_last_four_of_the_business_number(ctx):
+    from kafa import client_info
+    from kafa.assistant_mcp import Server
+    from kafa.screen import assistant_actions as AA
+    client_info.save("서울세무상사", {"bizno": "2222222227"})
+
+    def runner(system, prompt, names, ask_id):
+        srv = Server(ctx=ctx, ask_dir=assistant._ask_dir(ctx, ask_id), ask_id=ask_id)
+        srv.names = names
+        srv.call("propose_open", {"screen": "client", "client": names.to_token["서울세무상사"]})
+        return {"result": "열까요?", "is_error": False}
+    ctx.assistant_runner = runner
+    r = AA.ask(ctx, "서울세무상사 상세 열어 줘")
+    assert r["proposals"][0]["who"] == "서울세무상사 · 사업자 끝 2227"
+    assert AA.state(ctx)["turns"][-1]["proposals"][0]["who"].endswith("2227")   # 다시 그려도 보인다
+    got = AA.mentions(ctx, "서울세무상서 열어")["mentions"]
+    assert got[0]["options"] == [{"name": "서울세무상사", "tail": "2227"}]
+
+
+def test_renamed_name_reused_by_a_new_client_gets_its_own_number(ctx):
+    """이름을 바꾼 뒤 옛 이름으로 새 수임처를 만들어도 두 곳이 같은 번호를 갖지 않는다(검토 후속 — 엉뚱한 곳을 가리켰다)."""
+    from kafa.screen import actions as a
+    from kafa.screen import assistant_actions as AA
+    conv = AA._conv(ctx)
+    tok = conv.names(ctx).to_token["나라상사"]
+    a.rename_client(ctx, "나라상사", "나라상사본점")
+    a.client_save(ctx, "나라상사", {}, new=True)
+    n = conv.names(ctx)
+    assert n.to_token["나라상사본점"] == tok and n.to_token["나라상사"] != tok
+    assert len(set(n.to_token.values())) == len(n.to_token)
+    assert n.back(tok) == "나라상사본점"
+
+
+def test_alias_of_a_removed_client_stays_masked_in_earlier_turns(ctx):
+    from kafa.screen import actions as a
+    from kafa.screen import assistant_actions as AA
+    AA.alias(ctx, "갈비집", "갈비왕 본점")
+    seen = []
+
+    def runner(system, prompt, names, ask_id):
+        seen.append(prompt)
+        return {"result": "네", "is_error": False}
+    conv = AA._conv(ctx)
+    assistant.ask(ctx, conv, "갈비집 이번 달 어때?", runner=runner)
+    a.remove_client(ctx, "갈비왕 본점")
+    assistant.ask(ctx, conv, "다른 건?", runner=runner)
+    assert "갈비집" not in seen[-1]                                          # 앞 대화 글(다시 보냄)에서도 가린다
+
+
+def test_alias_inside_a_vendor_name_does_not_break_the_vendor_mask(ctx):
+    n = assistant.Names(["나라상사"], ["명동갈비집"], aliases={"갈비집": "나라상사"})
+    assert n.out("명동갈비집 결제") == "(상호) 결제" and n.out("갈비집 자료") == "수임처1 자료"
+
+
+def test_not_a_client_is_remembered_and_offsets_are_for_the_screen(ctx):
+    from kafa.screen import assistant_actions as AA
+    got = AA.mentions(ctx, "😀 갈비왕 매출")["mentions"]
+    assert got and (got[0]["start"], got[0]["end"]) == (3, 6)                 # 화면(JS) 글자 단위(이모지는 둘)
+    AA.alias(ctx, "갈비왕", "")                                               # '수임처 아님' + 기억
+    assert AA.mentions(ctx, "갈비왕 매출")["mentions"] == []
+
+
+def test_names_file_given_to_the_tool_server_carries_the_conversation_numbers(ctx, monkeypatch):
+    """CLI 에 넘기는 names.json(질문 폴더)에 대화 번호표가 실린다 — 도구 서버가 같은 번호로 읽는다(검토 후속: 손으로 쓴 파일이 아니라 실제 쓰는 길)."""
+    import subprocess
+
+    from kafa.assistant_mcp import _names
+    from kafa.screen import actions as a
+    from kafa.screen import assistant_actions as AA
+    conv = AA._conv(ctx)
+    conv.names(ctx)
+    a.client_save(ctx, "가가가상회", {}, new=True)                           # 대화 중에 생겨 이름 순이 아니라 다음 번호
+    got = {}
+
+    def fake_run(args, **kw):
+        got["names"] = _names(Path(kw["cwd"]))
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"result": "네", "is_error": False}), stderr="")
+    monkeypatch.setattr(assistant, "find_cli", lambda cfg: "claude")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assistant.ask(ctx, conv, "안녕")
+    assert got["names"].to_token == conv.names(ctx).to_token
+
+
+def test_schedule_ids_are_not_masked_even_with_long_digit_runs():
+    """일정 · 예약 id(e/r + 16진 8자리)는 숫자가 이어져도 가리지 않는다 — 가리면 비서가 '그 예약'을 가리킬 수 없다(Windows CI 에서 우연히 드러남)."""
+    n = assistant.Names(["나라상사"])
+    for i in ("r12345678", "e98765432", "r1234567a"):
+        assert n.out(f"예약 {i} 지금") == f"예약 {i} 지금"
+    assert n.out("카드 1234567812345678") != "카드 1234567812345678"          # 진짜 번호는 그대로 가린다
