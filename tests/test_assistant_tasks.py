@@ -217,3 +217,24 @@ def test_request_sheet_refusal_explains_the_rule(ctx):
     A.client_save(ctx, "가상하나", {}, new=True)
     r, _, made, _ = _ask_card(ctx, "propose_request_sheet", {"client": "가상하나"})
     assert r.get("isError") and "간편결제" in r["content"][0]["text"] and not made
+
+
+def test_transient_failures_do_not_lock_the_card(ctx, monkeypatch):
+    """파일이 엑셀에서 열려 있음 · 인터넷 같은 다시 누르면 될 실패는 잠그지 않는다(검토 후속 — '다시 눌러 주세요'인데 단추가 없었다)."""
+    from kafa.screen import actions as A
+    _, conv, made, _ = _ask_card(ctx, "propose_request_sheet", {"client": "가상상사"})
+    real = A.pg_request_export
+    monkeypatch.setattr(A, "pg_request_export", lambda *a, **k: (_ for _ in ()).throw(A.ActionError("엑셀에서 열려 있습니다. 닫고 다시 눌러 주세요.")))
+    with pytest.raises(assistant.AssistantError, match="열려 있습니다"):
+        assistant.confirm(ctx, conv, made[0].id)
+    assert not made[0].done and not made[0].refused
+    monkeypatch.setattr(A, "pg_request_export", real)
+    assert assistant.confirm(ctx, conv, made[0].id)["ok"]                      # 닫고 다시 누르면 된다
+
+
+def test_key_check_needs_only_the_key(ctx, monkeypatch):
+    """키만 있으면 키 시험 카드를 띄운다 — 자동 묻기 설정이 꺼져 있어도(검토 후속)."""
+    from kafa.recommend import claude_auto
+    monkeypatch.setattr(claude_auto, "load_key", lambda: "sk-가짜")
+    r, _, made, _ = _ask_card(ctx, "propose_key_test", {})
+    assert not r.get("isError") and made

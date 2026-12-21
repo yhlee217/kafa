@@ -185,20 +185,35 @@ def test_spaced_names_are_masked_and_two_letter_starts_are_asked(ctx):
     from kafa.screen import actions as a
     a.client_save(ctx, "다온인쇄", {}, new=True)
     n = assistant.Names(assistant._clients(ctx))
-    assert "다온" not in n.out("다온 인쇄 일정 잡아줘") and "서울세무상사" not in n.out("서울 세무 상사 자료")
+    assert "다온" not in n.out("다온 인쇄 일정 잡아줘") and "서울세무" not in n.out("서울세무 상사 자료")
+    # 세 글자 이하 이름은 띄어 쓴 꼴을 맞추지 않는다 — 보통 문장이 수임처로 바뀌지 않게(검토 후속)
+    m3 = assistant.Names(["더좋은", "우리집", "이수"])
+    assert m3.out("더 좋은 방법, 우리 집 앞 식당, 이 수는 얼마") == "더 좋은 방법, 우리 집 앞 식당, 이 수는 얼마"
     assert assistant.mentions("다온 인쇄 일정", n) == []                      # 가려지는 이름 안의 낱말은 묻지 않는다
     m = assistant.mentions("다온 자료 왔어?", n)
     assert m and m[0]["word"] == "다온" and m[0]["options"] == ["다온인쇄"]
+    for t in ("다온은 어때", "다온에서 자료 왔어?"):                          # 조사가 붙은 두 글자 줄임도(검토 후속)
+        got = assistant.mentions(t, n)
+        assert got and got[0]["word"] == "다온", (t, got)
     assert assistant.mentions("나라 경제 · 하나 더 · 지금 미팅", assistant.Names(["나라상사", "하나로", "지금상회"])) == []
 
 
-def test_remembered_nickname_matches_only_at_word_end(ctx):
-    """기억한 줄임('가나상')이 다른 가게 이름 속('가나상회')에서는 맞지 않는다 — 그 말은 다시 묻는다(써 보기 점검)."""
-    n = assistant.Names(["가나상사"], aliases={"가나상": "가나상사"})
-    assert n.out("가나상에 연락") == "수임처1에 연락"
-    assert "가나상회" in n.out("가나상회에서 산 사무용품")
+def test_remembered_nickname_inside_another_word_is_masked_and_asked(ctx):
+    """기억한 줄임('가나상')은 어디서든 가린다(뒤에 '측 · 건'이 붙어도 — 낱말 끝만 가리면 그대로 나갔다). 다른 가게 이름 속('가나상회')이면
+    보내기 전에 되묻고, '수임처 아님'이면 그 낱말만 그대로 보낸다(써 보기 점검 · 검토 후속)."""
+    n = assistant.Names(["가나상사"], aliases={"가나상": "가나상사", "김사장": "가나상사"})
+    assert n.out("가나상에 연락") == "수임처1에 연락" and "김사장" not in n.out("김사장측 자료 · 김사장꺼")
+    assert "가나상" not in n.out("가나상회에서 산 사무용품")
     m = assistant.mentions("가나상회에서 산 사무용품", n)
-    assert m and m[0]["options"] == ["가나상사"]
+    assert m and m[0]["word"] == "가나상회에서" and m[0]["options"] == ["가나상사"] and m[0].get("alias")
+    kept = assistant.Names(["가나상사"], aliases={"가나상": "가나상사"}, keep={"가나상회에서"})
+    assert kept.out("가나상회에서 산 사무용품") == "가나상회에서 산 사무용품" and kept.out("가나상 자료") == "수임처1 자료"
+    assert assistant.Names(["가나상사"], keep={"가나상사"}).out("가나상사") == "수임처1"    # 수임처 이름 그대로는 keep 으로 못 뺀다
+
+
+def test_old_name_after_rename_stays_masked_with_any_suffix(ctx):
+    n = assistant.Names(["다온프린트"], fixed={"다온프린트": "수임처1"}, extra={"다온인쇄": "수임처1"})
+    assert "다온인쇄" not in n.out("다온인쇄건 처리했어? 다온인쇄측 자료")
 
 
 def test_remembered_names_can_be_listed_and_removed(ctx):

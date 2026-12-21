@@ -2073,8 +2073,8 @@ function assistantPanel(a) {
         try {
           const r = await api("/api/assistant-confirm", { id: p.id, ok });
           if (r.recheck) {                 // 그 사이 자료가 바뀜 — 서버가 카드를 새로 고쳤다(적용 안 함). 새 글을 보고 다시 누른다
-            p.text = r.text; p.level = r.level; card.querySelector("strong").textContent = r.text;
-            card.dataset.level = r.level || "";
+            p.text = r.text; p.level = r.level; p.verb = r.verb || p.verb; card.querySelector("strong").textContent = r.text;
+            card.dataset.level = r.level || ""; card.classList.toggle("danger", r.level === "danger");   // 바뀐 등급 · 단추 글자(넣기 → 바꾸기)
             const yes = btns[0];
             yes.className = "btn btn-sm " + (r.level === "danger" ? "btn-danger" : "btn-pri");
             delete yes.dataset.sure; yes.textContent = p.verb || "확인";
@@ -2092,13 +2092,13 @@ function assistantPanel(a) {
           refreshOverview(); setTimeout(homeAfterPut, 0);   // 되살리기 · 계정 등 — 홈 보드 · 먼저 할 것을 바로 새로(써 보기 점검)
         } catch (e) {
           // 못 한 까닭은 카드 안에 — 화면 맨 위 알림은 비서 칸에서 멀었다(써 보기 점검). 다시 해도 같은 까닭이면 서버가 잠근다
-          card.querySelectorAll(".bad").forEach((x) => x.remove());
-          card.append(el("span", { class: "bad", role: "alert", text: "✕ " + e.message }));
-          btns.forEach((b) => { b.disabled = false; });
-          try { await reload(); drawLog(); } catch (x) { /* 칸만 못 새로 그림 */ }
+          (S.asstErr = S.asstErr || {})[p.id] = e.message;   // 칸을 다시 그려도 남게(서버가 잠그지 않은 실패 — 다시 누를 수 있음)
+          try { await reload(); } catch (x) { /* 칸만 못 새로 그림 */ }
+          drawLog();
         }
       };
       if (p.done) card.append(el("span", { class: p.failed ? "bad" : "ok", text: (p.failed ? "✕ " : "") + p.done }));
+      else if ((S.asstErr || {})[p.id]) card.append(el("span", { class: "bad", role: "alert", text: "✕ " + S.asstErr[p.id] }));
       else {
         // 단추 글자 · 색은 서버(등록부 kafa/assistant_ops.py)가 정한 것 — 빨간 카드(danger)는 빨간 단추
         const yes = el("button", { class: "btn btn-sm " + (p.level === "danger" ? "btn-danger" : "btn-pri"), type: "button", text: p.verb || "확인" });
@@ -2217,11 +2217,13 @@ function assistantPanel(a) {
         chipBox.remove();
         if (!ok) return done(null);
         let t = q;
+        const keep = [];                             // '수임처 아님'이라고 고른 낱말 — 이번 질문에서는 가리지 않는다(다른 가게 이름 속 별칭)
         for (const m of [...ms].sort((x, y) => y.start - x.start)) {
           const c = pick.get(m);
           if (c && c.name) t = t.slice(0, m.start) + c.name + t.slice(m.end);
+          else if (c) keep.push(m.word);
         }
-        done(t);
+        done({ text: t, keep });
       };
       const rows = ms.map((m) => {
         const remember = el("input", { type: "checkbox", "aria-label": `'${m.word}' 기억` });
@@ -2244,6 +2246,7 @@ function assistantPanel(a) {
   }
   async function send(text) {
     let q = (text || input.value).trim();
+    let keepWords = [];
     if ((!q && !(att && !text)) || sendBtn.disabled) return;
     // 이름 되묻기 동안에도 잠근다 — 두 번 눌러 두 번 가지 않게, 칸을 다시 그려 칩이 사라지지 않게(S.asstAsking, 검토 후속)
     sendBtn.disabled = true; input.disabled = true; S.asstAsking = true;
@@ -2253,7 +2256,7 @@ function assistantPanel(a) {
       if (ms.length) {
         const fixed = await pickMentions(q, ms);
         if (fixed == null) { sendBtn.disabled = false; input.disabled = false; S.asstAsking = false; input.focus(); return; }   // 그만 — 쓴 글은 입력 칸에 그대로
-        q = fixed;
+        q = fixed.text; keepWords = fixed.keep;
       }
     }
     const attach = att && !text ? attText.value.trim() : "";
@@ -2266,7 +2269,7 @@ function assistantPanel(a) {
     const wait = el("div", { class: "ai note", text: "생각하는 중…" });
     log.append(wait); log.scrollTop = log.scrollHeight;
     try {
-      const r = await api("/api/assistant-ask", { text: q, attach, attach_kind: attKind }, { bg: true });   // 위 한 줄 '처리 중…' 대신 칸의 '생각하는 중…'(처리하기가 도는 줄 오해 — 써 보기 점검)
+      const r = await api("/api/assistant-ask", { text: q, attach, attach_kind: attKind, keep: keepWords }, { bg: true });   // 위 한 줄 '처리 중…' 대신 칸의 '생각하는 중…'(처리하기가 도는 줄 오해 — 써 보기 점검)
       a.turns.push({ role: "assistant", text: r.text, sources: r.sources, proposals: r.proposals });
     } catch (e) {
       a.turns.push({ role: "assistant", text: "⚠ " + e.message + (kept ? " — 사진 글은 입력 칸 위에 그대로 두었습니다." : "") });

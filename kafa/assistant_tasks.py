@@ -133,9 +133,10 @@ def _pg_count(ctx, client: str) -> int:
 
 
 def _need_key(ctx) -> None:
-    from kafa.screen import actions as A
-    if not A.claude_auto_ready(ctx):
-        raise TaskError("AI API 키가 등록되지 않았습니다(또는 AI 자동 묻기가 꺼져 있음) — 키 넣기는 사람만 합니다. "
+    """AI API 키가 있나(자동 묻기 설정과 상관없이 — 키 시험 · 지금 묻기는 키만 있으면 된다, 검토 후속)."""
+    from kafa.recommend.claude_auto import load_key
+    if getattr(ctx, "claude_client", None) is None and not load_key():
+        raise TaskError("AI API 키가 등록되지 않았습니다 — 키 넣기는 사람만 합니다. "
                         "관리 › 설정의 AI 칸을 propose_open(settings)으로 열어 드리세요")
 
 
