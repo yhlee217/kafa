@@ -1599,6 +1599,7 @@ async function go(route) {
   if (route === "claude") { route = "settings"; S.toAI = true; }   // 예전 'AI' 탭 — 이제 설정 안의 AI 칸
   if (route === "accounts") { route = "settings"; S.toAcct = true; }   // 예전 '계정과목' 탭 — 이제 설정 안의 기본 계정과목 칸
   if (!ROUTES.flatMap(([, items]) => items).some(([k]) => k === route) && route !== "client") route = "home";   // 모르는 주소는 홈으로(빈 화면에 멈추지 않게)
+  if (route === "dapji" && S.route !== "dapji") S.revMonth = "";   // 전표 검토에 새로 들어오면 홈의 처리할 달부터(달 단추로 고른 것은 그 안에서만)
   document.querySelectorAll(".veil.cl-veil").forEach((x) => x.remove()); S.clWant = 0;   // 다른 화면으로 가면 수임처 상세 모달은 닫는다
   if (route === "client") {                                          // 예전 '수임처 상세' 화면 — 이제 수임처 목록 위의 모달
     await go("clients");
@@ -2686,7 +2687,8 @@ function finishDirect(client, btn) {
       el("button", { class: "btn btn-pri", type: "button", text: "만들기", onclick: async () => {
         v.remove();
         await busy(btn, "만드는 중…", async () => {
-          try { const r = await api("/api/finish", { client }); S.noReview = null; const back = S.route === "work" ? "work" : null; await go(back || "uploads"); showFinish(r, back); }
+          const per = S.progPeriod || (S.prog && S.prog.period) || "";   // 그 달 파일만(2026-12-21)
+          try { const r = await api("/api/finish", { client, ...(per ? { period: per } : {}) }); S.noReview = null; const back = S.route === "work" ? "work" : null; await go(back || "uploads"); showFinish(r, back); }
           catch (e) { banner("bad", e.message); }
         });
       } })));
@@ -6110,7 +6112,38 @@ const CHIPS = [
 ];
 const SOURCES = [["", "추천 출처 전체"], ["이력", "이력 추천"], ["클로드", "AI 추천"], ["확정", "전표확정(직접 확정)"], ["위하고", "위하고 자동"], ["규칙", "규칙 분류"], ["없음", "추천 없음"]];
 function flagged(r) { return r.basis.includes("확인:"); }
-function inClient(r) { return !S.client || r.client === S.client; }
+function inClient(r) { return (!S.client || r.client === S.client) && inMonth(r); }
+// 처리할 달 — 전표 검토는 고른 달 건만 보인다(2026-12-21 사용자: 처리할 달을 11월로 놓았는데 10월 건이 섞였다).
+// 한 달뿐이면 거르지 않는다. 날짜가 없는 건은 늘 보인다(숨기지 않게)
+function inMonth(r) { return !S.revMonthNow || !r.date || String(r.date).slice(0, 7) === S.revMonthNow; }
+function reviewMonths() {
+  const m = {};
+  for (const r of S.rows || []) if (!S.client || r.client === S.client) { const k = String(r.date || "").slice(0, 7); if (k) m[k] = (m[k] || 0) + 1; }
+  return m;
+}
+function pickRevMonth() {
+  // 고른 달(전표 검토의 달 단추) → 홈의 처리할 달 → 건이 가장 많은 달
+  const m = reviewMonths(), ks = Object.keys(m);
+  if (ks.length < 2) { S.revMonthNow = ""; return m; }
+  const want = [S.revMonth, S.progPeriod, S.prog && S.prog.period].find((k) => k && m[k]);
+  S.revMonthNow = want || ks.sort((a, b) => m[b] - m[a] || (a < b ? 1 : -1))[0];
+  return m;
+}
+function finishPeriod() {
+  // 업로드본은 그 달 파일만 — 전표 검토에 보이는 달, 한 달뿐이면 그 달, 건이 없으면 홈의 처리할 달
+  if (S.revMonthNow) return S.revMonthNow;
+  const ks = Object.keys(reviewMonths());
+  return ks.length === 1 ? ks[0] : (S.progPeriod || (S.prog && S.prog.period) || "");
+}
+function monthChips(m) {
+  const ks = Object.keys(m).sort().reverse();
+  if (ks.length < 2) return null;
+  return el("div", { class: "chips month-chips", role: "group", "aria-label": "볼 달" },
+    ks.map((k) => el("button", { class: "chip", type: "button", "aria-pressed": String(k === S.revMonthNow),
+      title: k === S.revMonthNow ? "지금 보는 달 — 업로드본도 이 달 것만 만듭니다" : `${ym(k)} 건 보기`,
+      onclick: () => { S.revMonth = k; S.sel = null; S.chip = ""; redrawDapji(`${ym(k)} 불러오는 중…`); } },
+      `${Number(k.slice(5))}월분`, el("span", { class: "num", text: String(m[k]) }))));
+}
 // 찾기 — 거래처 · 수임처 · 업종 · 품명 · 추천/확정 계정 · 메모에 낱말이 모두 들어 있는 건(띄어 쓰면 그리고)
 function found(r) {
   const words = (S.find || "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -6270,12 +6303,15 @@ function renderDapji() {
         : "전표 검토를 삭제했습니다. 파일을 고친 뒤 '처리하기'를 다시 누르세요.");
     }
     catch (e) { banner("bad", e.message); } } });
+  const months = pickRevMonth();                        // 고른 달 건만(다른 달은 달 단추로)
   const one = !!(S.one && S.client);                     // 한 건씩 보기 — 수임처 하나를 골라 들어왔을 때(2026-12-14 개편)
   const mode = S.client ? el("button", { class: "btn btn-sec", type: "button", text: one ? "표로 보기" : "한 건씩 보기",
     title: one ? "이 수임처 건을 표로 한꺼번에" : "한 건씩 크게 보며 고르기", onclick: () => { S.one = !one; store.set("kafa-review-one", S.one); redrawDapji(one ? "표로 바꾸는 중…" : "한 건씩 보기로 바꾸는 중…"); } }) : null;
-  header(S.client ? `${S.client} · 전표 검토` : "전표 검토", (period() ? period() + " · " : "")
+  const others = S.revMonthNow ? Object.entries(months).filter(([k]) => k !== S.revMonthNow).reduce((n, [, c]) => n + c, 0) : 0;
+  header(S.client ? `${S.client} · 전표 검토` : "전표 검토", (S.revMonthNow ? ym(S.revMonthNow) + " · " : period() ? period() + " · " : "")
+      + (others ? `다른 달 ${others}건은 위 달 단추로 · ` : "")
       + (one ? "한 건씩 보시고 계정을 고르면 다음 건으로 넘어갑니다" : "계정과 유형을 확인하고 틀린 것만 고르세요"),
-    el("span", { class: "save", id: "save", "aria-live": "polite" }), mode, referenceBtn(), discard, prepBtn("처리하기", S.client || ""), fin);
+    el("span", { class: "save", id: "save", "aria-live": "polite" }), monthChips(months), mode, referenceBtn(), discard, prepBtn("처리하기", S.client || ""), fin);
   pickChip();
   const strip = stripEl();
   if (one) {
@@ -6290,7 +6326,7 @@ function renderDapji() {
     return;
   }
   // 고른 건이 지금 보이는 수임처 건이 아니면 비운다 — 다른 수임처로 열었는데 오른쪽 상세에 앞 수임처 건이 남아 확정할 수 있었다(써 보기 점검)
-  if (S.sel && S.client && !S.rows.some((r) => r.key === S.sel && r.client === S.client)) S.sel = null;
+  if (S.sel && !S.rows.some((r) => r.key === S.sel && inClient(r))) S.sel = null;   // 다른 달 건도(달 단추로 바꾼 뒤)
   // 다시 그려도 보던 자리 그대로 — 같은 수임처 표면 표 · 쪽 스크롤을 되살린다(칸을 누르면 위로 끌려가던 것, 2026-12-20 사용자)
   const oldScroll = v.querySelector(".grid .scroll");
   const keep = oldScroll && S.gridAt === (S.client || "") ? { grid: oldScroll.scrollTop, left: oldScroll.scrollLeft, page: (document.scrollingElement || document.documentElement).scrollTop } : null;
@@ -7255,7 +7291,8 @@ async function saveSettled() {
 }
 async function doFinish(btn, client) {
   // client 가 있으면 그 수임처만 — 그 수임처 건만 보고, 다른 수임처의 고칠 곳 · 빈 계정에 막히지 않는다(2026-12-14)
-  const mine = (r) => !client || r.client === client;
+  const per = finishPeriod();                         // 그 달 파일만 업로드본으로(다른 달은 그대로 — 2026-12-21 사용자)
+  const mine = (r) => (!client || r.client === client) && (!per || !r.date || String(r.date).slice(0, 7) === per);
   // 돌아갈 곳(작업 화면 · 홈)은 이번 한 번만 — 취소 · 막힘 뒤 다른 수임처를 만들 때 엉뚱한 곳으로 가지 않게(4차 검토)
   const back = S.finishBack && (S.finishBack !== "work" || S.cSel === client) ? S.finishBack : null;
   S.finishBack = null;
@@ -7282,7 +7319,8 @@ async function doFinish(btn, client) {
   const reco = scope.filter((r) => rowState(r) === "reco").length;
   const excl = scope.filter((r) => r.exclude).length;
   const v = veil(el("h2", { text: blank ? "⚠ 계정이 비어 있는 건이 있습니다" : client ? `${client} 업로드본을 만들까요?` : "업로드본을 만들까요?" }),
-    el("p", { text: `${client ? client + " " : ""}전표 ${scope.length}건을 반영합니다. 업로드 제외 ${excl}건.` + (client ? " 다른 수임처는 그대로 둡니다." : "") }),
+    el("p", { text: `${client ? client + " " : ""}${per ? ym(per) + " " : ""}전표 ${scope.length}건을 반영합니다. 업로드 제외 ${excl}건.` + (client ? " 다른 수임처는 그대로 둡니다." : "")
+      + (per ? " 다른 달 파일 · 건은 그대로 둡니다." : "") }),
     blank ? el("p", { class: "warnbox", text: `계정이 비어 있는 ${blank}건은 계정 없이(미해소) 위하고에 올라가고, 위하고에서 다시 '미추천'으로 남습니다.`
       + (blankOk ? ` 그중 ${blankOk}건은 '계정 비워 두고 확정'한 건입니다.` : "") }) : null,
     reco ? el("p", { class: "note", text: `확정하지 않은 추천 ${reco}건은 추천 계정 그대로 올라갑니다(담당자가 정한 것으로 배우지는 않습니다).` }) : null,
@@ -7294,7 +7332,7 @@ async function doFinish(btn, client) {
         v.remove();
         await busy(btn, "만드는 중…", async () => {
           try {
-            const r = await api("/api/finish", { ...(client ? { client } : {}), reviewed: [...S.reviewed] });
+            const r = await api("/api/finish", { ...(client ? { client } : {}), ...(per ? { period: per } : {}), reviewed: [...S.reviewed] });
             if (r.errors && r.errors.length) {                 // 고칠 행이 있어 만들지 않았다 — 첫 행으로
               for (const e of r.errors) S.errs.set(e.key, e);
               const first = problemRows().filter(mine)[0];
@@ -7327,6 +7365,7 @@ function showFinish(r, back) {
     rows,
     (r.failures || []).length ? el("div", { class: "banner" }, el("strong", { text: "만들지 못한 파일" }), el("ul", {}, r.failures.map((f) => el("li", { text: `${f.file} — ${f.why}` })))) : null,
     r.uploads ? el("p", { text: `업로드본 ${r.uploads}개를 만들었습니다. 위하고 '신용카드 매입 엑셀 업로드'에서 올리고, 확인한 뒤 전송하세요.` }) : null,
+    r.other_months ? el("p", { class: "note", text: `${ym(r.period)} 것만 만들었습니다 — 다른 달 받은 파일 ${r.other_months}개는 그대로 있습니다(그 달을 처리할 달로 골라 만드세요).` }) : null,
     r.uploads && back ? el("p", { class: "note", text: back === "work" ? "위하고에 올린 뒤 이 화면 ④의 '위하고에 올렸어요'를 표시하세요." : "위하고에 올린 뒤 보드 카드의 '위하고에 올렸어요'를 누르세요." }) : null,
     el("div", { class: "row" },
       el("button", { class: "btn btn-sec", type: "button", text: "업로드본 폴더 열기", onclick: () => openFolder("uploads") }),

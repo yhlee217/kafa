@@ -1555,6 +1555,25 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     expect(p.locator(".veil h2")).to_contain_text("신고 기한 · 일정")
 
 
+def test_review_shows_only_one_month_with_month_buttons(screen):
+    """전표 검토는 한 달 건만 — 여러 달이 있으면 위에 달 단추, 업로드본도 그 달 파일만(2026-12-21 사용자: 10월 · 11월이 섞였다)."""
+    _prepare(screen)
+    p = screen.page
+    _open(screen, "home")
+    client = p.evaluate("() => S.prog.clients.find((c) => c.sheet_rows > 2).client")
+    _go(screen, "dapji", f"S.client={client!r}; S.one=false; S.chip=''")
+    n = p.evaluate("() => S.rows.filter((r) => r.client === S.client).length")
+    p.evaluate("() => { S.rows.filter((r) => r.client === S.client).slice(0, 2).forEach((r) => { r.date = '2020-01-15'; }); renderDapji(); }")
+    chips = p.locator(".month-chips button")
+    expect(chips).to_have_count(2)
+    expect(p.locator(".strip .prog strong")).to_contain_text(f"/ {n - 2}건")
+    expect(p.locator("#vh")).to_contain_text("다른 달 2건은 위 달 단추로")
+    p.locator(".month-chips button[title*=\"2020년 1월분\"]").click()
+    expect(p.locator(".strip .prog strong")).to_contain_text("/ 2건")
+    assert p.evaluate("() => finishPeriod()") == "2020-01"
+    assert not screen.errors, screen.errors
+
+
 def test_review_detail_does_not_keep_another_clients_row(screen):
     """표 보기에서 다른 수임처로 바꾸면 오른쪽 상세에 앞 수임처 건이 남지 않는다 — 남으면 다른 수임처 건을 확정할 수 있었다(써 보기 점검)."""
     _prepare(screen)

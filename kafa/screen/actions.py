@@ -852,6 +852,22 @@ def multi_month_waiting(ctx, only=None) -> list[dict]:
     return out
 
 
+def period_files(ctx, only, period: str) -> tuple[list[str], list[str]]:
+    """업로드본을 고른 달만 만들 때 — (그 달 받은 파일, 다른 달 받은 파일), 받은자료 기준 '수임처/파일'.
+    파일의 달은 거래가 가장 많은 달(file_month — 업로드본 기간과 같은 기준). 달을 모르는 파일은 그 달 쪽에(예전처럼 함께 만든다).
+    2026-12-21 사용자: 처리할 달을 11월로 놓았는데 10월 건이 섞였다."""
+    from kafa.pipeline.runner import list_inbox
+    paths = _paths(ctx)
+    mine: list[str] = []
+    other: list[str] = []
+    if not paths.inbox.is_dir():
+        return mine, other
+    for f in list_inbox(paths.inbox, paths.internal, clients=only):
+        m = file_month(paths, f)
+        (mine if not m or m == period else other).append(f.relative_to(paths.inbox).as_posix())
+    return mine, other
+
+
 def _drop_made(made) -> None:
     for f in made:
         try:

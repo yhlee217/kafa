@@ -84,15 +84,20 @@ def _uniq(dest: Path) -> Path:
         i += 1
 
 
-def list_inbox(inbox: Path, out_dir: Path, clients=None) -> list[Path]:
-    """처리할 다운로드본 — 임시파일(~$)·보관함(_archive) 제외. clients 가 있으면 그 수임처 폴더 것만(수임처 하나씩 처리)."""
+def list_inbox(inbox: Path, out_dir: Path, clients=None, files=None) -> list[Path]:
+    """처리할 다운로드본 — 임시파일(~$)·보관함(_archive) 제외. clients 가 있으면 그 수임처 폴더 것만(수임처 하나씩 처리).
+    files 가 있으면 그 파일만(받은자료 기준 '수임처/파일' — 고른 달의 업로드본만 만들 때, 2026-12-21 사용자)."""
     archive = Path(out_dir) / "_archive"
-    files = sorted(p for p in Path(inbox).rglob("*.xlsx")
+    inbox = Path(inbox)
+    found = sorted(p for p in inbox.rglob("*.xlsx")
                    if not p.name.startswith("~$") and archive not in p.parents)
     if clients:
         want = set(clients)
-        files = [p for p in files if resolve_client(Path(inbox), p) in want]
-    return files
+        found = [p for p in found if resolve_client(Path(inbox), p) in want]
+    if files is not None:
+        keep = {str(x).replace("\\", "/") for x in files}
+        found = [p for p in found if p.relative_to(inbox).as_posix() in keep]
+    return found
 
 
 @dataclass
@@ -164,8 +169,8 @@ def load_office_prior(db, *, config_dir: Optional[str] = None):
 
 def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
                  config_dir: Optional[str] = None,
-                 run_id: str = "run", row_hook=None, clients=None) -> PipelineResult:
-    """inbox 의 .xlsx 들을 고객별로 일괄 처리 → DB 누적 + 업로드 산출물. clients 가 있으면 그 수임처만."""
+                 run_id: str = "run", row_hook=None, clients=None, files=None) -> PipelineResult:
+    """inbox 의 .xlsx 들을 고객별로 일괄 처리 → DB 누적 + 업로드 산출물. clients 가 있으면 그 수임처만, files 가 있으면 그 파일만."""
     from kafa.agent.recon import VendorBaseline
     from kafa.cli import process_rows
     from kafa.config_loader import reset_active_client, set_active_client
@@ -180,7 +185,7 @@ def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / "_archive"
 
-    files = list_inbox(inbox, out_dir, clients)
+    files = list_inbox(inbox, out_dir, clients, files)
 
     result = PipelineResult(db_path=str(out_dir / "kafa.db"))
     picks: dict = {}

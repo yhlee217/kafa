@@ -501,3 +501,30 @@ def test_undo_keeps_rows_the_reviewer_left_out(tmp_path):
     assert r["kept_out"] == 1
     sp = a.auto_split_waiting(ctx)["split"][0]
     assert [k["month"] for k in sp["kept"]] == [now]                             # 3월은 신고 지난 달로 빠지고(뺄가게 포함)
+
+
+def test_finish_makes_only_the_chosen_month_and_leaves_the_other_month(tmp_path):
+    """처리할 달을 고르면 업로드본은 그 달 파일만 — 다른 달 파일은 받은자료에, 그 달 전표 검토 건은 그대로
+    (2026-12-21 사용자: 처리할 달을 11월로 놓았는데 10월 건이 섞였다)."""
+    from kafa.desk import find_sheet, read_sheet
+    from kafa.screen.server import run_finish, run_prepare
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    y, m = int(now[:4]), int(now[5:])
+    prev = f"{y - (m == 1)}-{(m - 2) % 12 + 1:02d}"
+    folder = _drop_in(b, tmp_path, [prev, prev], name="앞달.xlsx")
+    _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    r = run_prepare(ctx, auto=False)
+    assert r["files"] == 2 and not r["failures"]
+    months = {str(x["date"])[:7] for x in read_sheet(find_sheet(Paths(b)))}
+    assert months == {prev, now}
+    with pytest.raises(a.ActionError) as e:
+        run_finish(ctx, period="2099-01")
+    assert "받은 자료가 없습니다" in str(e.value) and "다른 달 파일 2개" in str(e.value)
+    out = run_finish(ctx, period=now)
+    assert out["ok"] and [o["period"] for o in out["outcomes"]] == [now] and out["other_months"] == 1
+    assert (folder / "앞달.xlsx").exists() and not (folder / "이번달.xlsx").exists()
+    left = read_sheet(find_sheet(Paths(b)))
+    assert left and {str(x["date"])[:7] for x in left} == {prev}                    # 앞 달 건은 전표 검토에 그대로

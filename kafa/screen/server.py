@@ -456,8 +456,9 @@ def _rows_by_client(ctx: Ctx, only) -> list[dict]:
     return sorted(by.values(), key=lambda d: (-d["pick"], d["client"]))
 
 
-def run_finish(ctx: Ctx, client: str = "", reviewed=None) -> dict:
+def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> dict:
     """업로드본 만들기. client 가 있으면 그 수임처만(다른 수임처의 고칠 곳 · 빈 계정에 막히지 않는다).
+    period(YYYY-MM)가 있으면 그 달 파일만 — 다른 달 파일 · 전표 검토 행은 그대로 둔다(2026-12-21 사용자: 10월 · 11월이 섞였다).
     reviewed: 화면에서 '확정'을 누른 건의 키 목록 — 확정하지 않은 추천은 처리 이력에 '추천'으로 남긴다(desk.finish)."""
     from kafa.desk import DeskError, finish
     from kafa.screen import actions as a
@@ -469,8 +470,17 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None) -> dict:
                             + " · ".join(f"{x['client']} '{x['file'].split('/')[-1]}'({x['months'][0]} ~ {x['months'][-1]})" for x in multi[:5])
                             + (f" 외 {len(multi) - 5}개" if len(multi) > 5 else ""))
     seen = [str(k) for k in reviewed] if isinstance(reviewed, list) else None
+    files, other = None, []
+    period = str(period or "").strip()
+    if period:
+        if not re.fullmatch(r"\d{4}-\d{2}", period):
+            raise a.ActionError("달은 'YYYY-MM' 으로 골라 주세요.")
+        files, other = a.period_files(ctx, only, period)
+        if not files:
+            raise a.ActionError(f"{period[:4]}년 {int(period[5:])}월분 받은 자료가 없습니다"
+                                + (f" — 다른 달 파일 {len(other)}개는 그대로 두었습니다. 처리할 달을 확인해 주세요" if other else ""))
     try:
-        rep = finish(ctx.base, config_dir=ctx.config_dir, clients=only, reviewed=seen)
+        rep = finish(ctx.base, config_dir=ctx.config_dir, clients=only, reviewed=seen, files=files)
     except DeskError as e:
         if not e.problems:
             raise
@@ -486,6 +496,7 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None) -> dict:
                          for o in res.outcomes],
             "failures": [{"file": k, "why": str(v)} for k, v in res.failures.items()],
             "uploads": sum(1 for p in rep.copied if p.suffix.lower() == ".xls"),
+            "period": period, "other_months": len(other),
             "archived": bool(rep.archived)}
 
 
@@ -552,7 +563,8 @@ def _post_routes(ctx: Ctx, body: dict):
     heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
              "/api/prepare": lambda: run_prepare(ctx, client=body.get("client", "")),
              "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", "")),
-             "/api/finish": lambda: run_finish(ctx, client=body.get("client", ""), reviewed=body.get("reviewed")),
+             "/api/finish": lambda: run_finish(ctx, client=body.get("client", ""), reviewed=body.get("reviewed"),
+                                               period=body.get("period", "")),
              "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/personal-card": lambda: a.personal_card_add(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", ""),
                                                                preview=bool(body.get("preview")), force=bool(body.get("force"))),
