@@ -650,6 +650,7 @@ class PrepareReport:
     ai_filled: int = 0         # AI 답으로 채운 행
     kept: int = 0              # 아버님이 이미 고친 칸을 살린 행
     questions: int = 0         # AI에게 새로 물을 것(가지)
+    own_questions: int = 0     # 그중 이번에 처리한 수임처 몫(수임처 하나 처리 — 2026-12-21 두 번째 써 보기)
     claude_notes: list = field(default_factory=list)
     sheet: Path | None = None
     dup_skipped: int = 0       # 이미 업로드본을 만들었거나 다른 파일과 겹쳐서 전표 검토에서 뺀 행
@@ -725,7 +726,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     only = set(clients) if clients else None
     res = prepare_questions(paths.inbox, paths.internal, config_dir=config_dir, on_file=on_file,
                             row_hook=_found_hook(paths, config_dir), clients=only)
-    rep.files, rep.failures, rep.questions = res.files, res.failures, res.new
+    rep.files, rep.failures, rep.questions, rep.own_questions = res.files, res.failures, res.new, res.own
     if approvals_seen:                              # 담당자가 전표 검토에 적은 승인번호는 덮지 않는다
         from kafa.lookup import approvals
         approvals.put(paths.internal, approvals_seen, overwrite=False)

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from kafa import assistant
+from kafa import assistant, assistant_tasks
 from kafa.assistant_mcp import Server
 
 ASK = "a00000000b2"
@@ -247,9 +247,9 @@ def test_remove_card_says_what_the_code_returns_to(ctx):
     _, conv, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "811", "account": "주주임원단기대여금"})
     assistant.confirm(ctx, conv, made[0].id)
     _, conv, made, _ = _ask_card(ctx, "propose_account_remove", {"client": "가상상사", "code": "811"})
-    assert "지우면 811은 (판)복리후생비(으)로 돌아갑니다" in made[0].text
+    assert "지우면 811번은 (판)복리후생비로 돌아갑니다" in made[0].text
     out = assistant.confirm(ctx, conv, made[0].id)
-    assert "811은 이제 (판)복리후생비" in out["message"]
+    assert "811번은 이제 (판)복리후생비" in out["message"]
 
 
 def test_remove_card_with_an_imported_chart(ctx):
@@ -259,8 +259,8 @@ def test_remove_card_with_an_imported_chart(ctx):
                                       "credit": [], "custom": {}})
     client_accounts.add_custom("가상상사", "주주임원단기대여금", 811)
     _, conv, made, _ = _ask_card(ctx, "propose_account_remove", {"client": "가상상사", "code": "811"})
-    assert made and "지우면 811은 (판)가상복리비(으)로 돌아갑니다" in made[0].text
-    assert "811은 이제 (판)가상복리비" in assistant.confirm(ctx, conv, made[0].id)["message"]
+    assert made and "지우면 811번은 (판)가상복리비로 돌아갑니다" in made[0].text
+    assert "811번은 이제 (판)가상복리비" in assistant.confirm(ctx, conv, made[0].id)["message"]
 
 
 def test_same_work_cards_close_when_one_is_done(ctx):
@@ -273,3 +273,16 @@ def test_same_work_cards_close_when_one_is_done(ctx):
     assert made2[0].done.startswith("이미 했습니다") and made2[0].refused
     r, _, made3, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "811", "account": "복리후생비"})
     assert r.get("isError") and "이미" in r["content"][0]["text"] and not made3     # 이미 그렇게 되어 있으면 카드 없음
+
+
+def test_account_cards_use_proper_particles_and_flag_balance_sheet_names(ctx):
+    """두 번째 써 보기 — 조사는 받침에 맞게('가지급금이 · …으로'), 비용 자리에 자산 이름이면 앞 표시가 붙는다고 알리고,
+    다른 수임처 계정표에 있는 이름은 '처음 보는 이름'이 아니다."""
+    from kafa import client_accounts
+    client_accounts.add_custom("가상상사", "가지급금", 811)
+    warn = assistant_tasks.warn("propose_account_add", {"client": "가상상사", "code": 811, "account": "주주임원단기대여금"}, ctx)
+    assert "가지급금'이 '(판)주주임원단기대여금'으로 바뀝니다" in warn and "(으)" not in warn and "이(가)" not in warn
+    text = assistant_tasks.describe("propose_account_add", {"client": "가상상사", "code": 812, "account": "주주임원단기대여금"}, ctx)
+    assert "812번은 비용 자리라 이름 앞에 (판)이 붙습니다" in text and "코드를 확인" in text
+    assert "처음 보는 이름" not in assistant_tasks.describe(
+        "propose_account_add", {"client": "가상상사", "code": 134, "account": "가지급금"}, ctx)          # 기본 계정표에 있는 이름

@@ -236,7 +236,7 @@ def test_missing_folder_and_duplicate_file(screen, tmp_path):
     assert (screen.base / "1_받은자료" / "가나상사").is_dir()
 
     _go(screen, "client", "S.cSel = '다온인쇄'")
-    p.locator("section.card", has=p.locator("h3", has_text="처리 전 파일")).locator("input[type=file]").set_input_files(str(again))      # '처리 전 파일'의 파일 넣기
+    p.locator("section.card", has=p.locator("h3", has_text="넣은 파일")).locator("input[type=file]").set_input_files(str(again))      # '처리 전 파일'의 파일 넣기
     expect(p.locator(".veil").last).to_contain_text("이미 있는 자료와 겹칩니다")
     p.get_by_role("button", name="넣지 않기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("넣지 않았습니다")
@@ -1700,6 +1700,62 @@ def test_assistant_open_card_moves_to_the_screen(screen):
     assert not screen.errors, screen.errors
 
 
+def test_assistant_low_items_second_walk(screen):
+    """두 번째 써 보기 낮음 — 빈 칸 보내기는 칸 위 빨간 글씨 · 흐린 단추, 접기 글자, 처리할 달 단추, 카드 제목만 굵게,
+    기억 지우기 되돌리기, 급여 맞추기 열기 카드는 그 칸으로."""
+    from kafa import assistant
+    from kafa.assistant_mcp import Server
+    client = assistant._clients(screen.ctx)[0]
+
+    def runner(system, prompt, names, ask_id):
+        srv = Server(ctx=screen.ctx, ask_dir=assistant._ask_dir(screen.ctx, ask_id), ask_id=ask_id)
+        srv.names = names
+        r = srv.call("propose_open", {"screen": "payroll", "client": names.to_token[client]})
+        assert not r.get("isError"), r
+        srv.call("propose_prepare", {"client": names.to_token[client]})
+        return {"result": "열까요?", "is_error": False}
+    screen.ctx.assistant_runner = runner
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    send = panel.get_by_role("button", name="보내기")
+    expect(send).to_have_class(re.compile("dim"))
+    send.click()
+    expect(panel.locator(".asst-hint")).to_have_text("물어볼 것을 먼저 적어 주세요")
+    panel.locator("textarea").fill("급여 화면")
+    expect(panel.locator(".asst-hint")).to_be_hidden()
+    expect(send).not_to_have_class(re.compile("dim"))
+    per = p.evaluate("() => S.prog.period")
+    expect(panel.locator(".qs")).to_contain_text(f"{int(per[5:])}월분 처리 건수")
+    send.click()
+    card = panel.locator(".prop", has_text="급여 맞추기")
+    expect(card.locator("strong")).to_have_text(f"화면 열기 — {client} › 급여 맞추기")
+    prep = panel.locator(".prop", has_text="처리하기")
+    expect(prep.locator("strong")).to_have_text(f"처리하기 — {client}")      # 제목만 굵게
+    expect(prep.locator(".sub").first).to_be_visible()
+    card.get_by_role("button", name="열기").click()
+    expect(p.locator('.cl-tabs [data-tab="recon"]')).to_have_attribute("aria-pressed", "true")
+    p.locator(".cl-veil .cl-x, .cl-veil [aria-label='닫기']").first.click()
+    panel.get_by_role("button", name="업무 비서 칸 접기").click()
+    expect(p.locator("aside.asst")).to_contain_text("업무 비서 열기")
+    assert not screen.errors, screen.errors
+
+
+def test_assistant_remembered_name_delete_can_be_undone(screen):
+    from kafa import assistant
+    assistant.save_not_client("가나상")
+    p = screen.page
+    _open(screen, "home")
+    _go(screen, "settings")
+    box = p.locator("section.card", has_text="업무 비서가 기억한 이름")
+    box.get_by_role("button", name="지우기").click()
+    expect(box).to_contain_text("'가나상'을 지웠습니다")
+    box.get_by_role("button", name="되돌리기").click()
+    expect(box).to_contain_text("'가나상' → 수임처 아님")
+    assert "가나상" in assistant.load_not_clients()
+    assert not screen.errors, screen.errors
+
+
 def test_wehago_button_asks_twice_before_closing_a_plain_browser(screen):
     """위 띠 파란 'Wehago' — 일반 브라우저에 위하고가 켜져 있으면 ① 알림(진행 · 취소) ② 닫힘 경고(닫고 진행 · 취소) 뒤에만 닫고 연다."""
     class Page:
@@ -2211,7 +2267,7 @@ def test_escape_on_duplicate_question_keeps_putting_the_rest(screen, tmp_path):
     other.parent.mkdir()
     shutil.copy(next(screen.base.joinpath("1_받은자료", "가나상사").glob("*.xlsx")), other)
     _go(screen, "client", "S.cSel = '다온인쇄'")
-    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="처리 전 파일"))
+    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="넣은 파일"))
     sec.locator("input[type=file]").set_input_files([str(dup), str(other)])
     asked = 0
     for _ in range(2):                                                       # 두 파일 다 겹친다 — 창마다 Esc(= 넣지 않기)로 이어 간다
@@ -2437,7 +2493,7 @@ def test_round5_intake_checks(screen, tmp_path):
     p.get_by_label("새 수임처 이름").press("Enter")
     expect(p.locator("#banner-wrap")).to_contain_text("봄날상회 폴더를 만들었습니다")
     _go(screen, "client", "S.cSel = '가나상사'")
-    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="처리 전 파일"))
+    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="넣은 파일"))
     sec.locator(".filerow", has_text="11월.xlsx").get_by_role("button", name="삭제").click()
     ask = p.locator(".veil").last
     expect(ask).to_contain_text("전표 검토")                                 # 함께 빠질 건수를 먼저 알린다

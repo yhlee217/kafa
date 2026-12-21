@@ -433,7 +433,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             rep.kept = max(rep.kept, first.kept)
     return {"ok": not rep.failures, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
-            "questions": rep.questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
+            "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
             "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only), "split": split,
             "failures": [{"file": k, "why": str(v)} for k, v in rep.failures.items()]
             + [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 이 수임처는 처리하지 않았습니다 — " + x["why"]} for x in split["failed"]]}
@@ -466,7 +466,7 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
     multi = a.multi_month_waiting(ctx, only)
     if multi:                                       # 여러 달 파일은 한 달 업로드본으로 묶인다(2026-12-19 8월분) — 먼저 달별로
         raise a.ActionError("여러 달 거래가 든 처리 전 파일이 있어 업로드본을 만들지 않았습니다 — 한 달 업로드본으로 묶이지 않게 먼저 달별로 나눠 주세요"
-                            "(수임처 상세 › 처리 전 파일 › '달별로 나누기'): "
+                            "(수임처 상세 › 넣은 파일 › '달별로 나누기'): "
                             + " · ".join(f"{x['client']} '{x['file'].split('/')[-1]}'({x['months'][0]} ~ {x['months'][-1]})" for x in multi[:5])
                             + (f" 외 {len(multi) - 5}개" if len(multi) > 5 else ""))
     seen = [str(k) for k in reviewed] if isinstance(reviewed, list) else None

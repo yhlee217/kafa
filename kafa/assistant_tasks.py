@@ -56,10 +56,37 @@ def _account_name(account: str) -> str:
 
 
 def _is_known_name(ctx, client: str, name: str) -> bool:
-    """기본 계정표 · 그 수임처 계정표 · 위하고 기초정보 계정 목록 중 어디에 있나(없으면 카드에 '처음 보는 이름')."""
+    """기본 계정표 · 그 수임처 계정표 · 다른 수임처 계정표(사무실에서 이미 쓰는 이름) 중 어디에 있나(없으면 카드에 '처음 보는 이름').
+    다른 수임처 것까지 보는 것은 두 번째 써 보기 — 흔한 계정(주주임원단기대여금)에도 '처음 보는 이름'이 붙었다."""
     from kafa.config_loader import _base_account_codes
     names = {_bare(n) for n in _base_account_codes(ctx.config_dir)} | {_bare(n) for n in _chart_codes(ctx, client)}
-    return name in names
+    if name in names:
+        return True
+    from kafa import client_accounts
+    from kafa.assistant import _clients
+    for other in _clients(ctx):
+        chart = client_accounts.load(other) or {}
+        if name in {_bare(v) for v in (chart.get("accounts") or {}).values()} | {_bare(k) for k in (chart.get("custom") or {})}:
+            return True
+    return False
+
+
+# 자산 · 부채 · 자본 쪽으로 보이는 이름(코드 대역이 비용이면 앞 표시 (판) 등이 붙는다 — 카드에서 먼저 알린다, 두 번째 써 보기)
+_BS_NAME_RE = re.compile(r"(대여금|예금|적금|미수금|미지급금|차입금|선급금|선수금|가지급금|가수금|예수금|충당금|보증금|자본금|사채|미수수익|선급비용|미지급비용)$")
+
+
+def _band_note(code: int, name: str) -> str:
+    """비용 대역(5~8xx) 코드에 자산 · 부채 이름을 넣으면 카드에 한 줄(앞 표시가 붙는 까닭 · 코드 확인)."""
+    from kafa.io_wehago.account_sheet import band_marker
+    mark = band_marker(int(code))
+    if mark and not name.startswith("(") and _BS_NAME_RE.search(name):
+        return (f"\n({code}번은 비용 자리라 이름 앞에 {mark}이 붙습니다 — {name}{_j(name, '은')} 보통 자산 · 부채 계정이니 코드를 확인해 주세요)")
+    return ""
+
+
+def _j(word: str, particle: str) -> str:
+    from kafa.assistant import _josa
+    return _josa(word, particle)
 
 
 def _chart_codes(ctx, client: str) -> dict[str, int]:
@@ -221,7 +248,7 @@ def check(tool: str, a: dict, ctx) -> dict:
         recon = store.load(client)["recon"]
         if not any(f <= m <= t and (v or {}).get("bill") for m, v in recon.items()):
             raise TaskError(f"{f}~{t} 에 4대보험 고지 금액을 넣은 달이 없어 만들 수 없습니다 — 수임처 상세 › 급여 › 급여 맞추기에서 "
-                            "고지(전체)를 먼저 넣어야 합니다. 그 화면을 propose_open(client)로 열어 드리세요")
+                            "고지(전체)를 먼저 넣어야 합니다. 그 화면을 propose_open(screen='payroll', client)로 열어 드리세요")
         return {"client": client, "from": f, "to": t}
     if tool == "propose_run_now":
         from kafa import schedule
@@ -279,6 +306,22 @@ def _file_count(ctx, client: str) -> int:
     return len(A._waiting(folder)) if folder.is_dir() else 0
 
 
+def _file_lines(ctx, client: str, most: int = 4) -> str:
+    """처리하기 카드에 보일 받은 파일 — '이름(12-20)' · 처리한 것은 '(12-19 · 처리함)'. 화면 카드에만(AI 에게 가지 않는다)."""
+    from datetime import datetime as _dt
+
+    from kafa.screen import actions as A
+    paths = A._paths(ctx)
+    folder = paths.inbox / A._client_dir_name(client)
+    if not folder.is_dir():
+        return ""
+    done = A.processed_files(paths)
+    fs = sorted(A._waiting(folder), key=lambda f: f.stat().st_mtime, reverse=True)
+    out = [f"{f.name}({_dt.fromtimestamp(f.stat().st_mtime).strftime('%m-%d')}"
+           + (" · 처리함" if f"{folder.name}/{f.name}" in done else "") + ")" for f in fs[:most]]
+    return " · ".join(out) + (f" 외 {len(fs) - most}개" if len(fs) > most else "")
+
+
 def _finish_ready(ctx, client: str) -> None:
     """업로드본 카드는 처리하기를 마친 수임처만 — 처리하지 않은 받은 자료가 있거나 전표 검토에 그 수임처 건이 없으면 만들지 않는다
     (그대로 두면 확인 창이 '전표 0건'으로 열리고, 만들기를 누르면 검토 없이 위하고 1차 분류 그대로 업로드본이 된다 — 검토 후속)."""
@@ -306,7 +349,8 @@ def warn(tool: str, a: dict, ctx) -> str:
     if tool == "propose_account_add":
         old = _same_code(ctx, a["client"], int(a["code"]), a["account"])
         if old:
-            return f"{a['code']}번 '{old}'이(가) '{_stored(int(a['code']), a['account'])}'(으)로 바뀝니다 — 전표 검토의 추천도 새 계정표로 다시 맞춥니다"
+            new = _stored(int(a["code"]), a["account"])
+            return f"{a['code']}번 '{old}'{_j(old, '이')} '{new}'{_j(new, '으로')} 바뀝니다 — 전표 검토의 추천도 새 계정표로 다시 맞춥니다"
     if tool == "propose_prepare" and not a.get("client"):
         return "모든 수임처의 받은 자료를 다시 읽습니다 — 고치신 칸은 그대로 두고, 손대지 않은 추천은 새로 바뀔 수 있습니다"
     if tool == "propose_ai_ask":
@@ -330,7 +374,8 @@ def verb(tool: str, a: dict, ctx) -> str:
 def describe(tool: str, a: dict, ctx) -> str:
     if tool == "propose_account_add":
         old = _same_code(ctx, a["client"], int(a["code"]), a["account"])
-        new_note = "" if _is_known_name(ctx, a["client"], a["account"]) else "\n(처음 보는 이름 — 글자를 확인해 주세요)"
+        new_note = ("" if _is_known_name(ctx, a["client"], a["account"]) else "\n(처음 보는 이름 — 글자를 확인해 주세요)") \
+            + _band_note(int(a["code"]), a["account"])
         stored = _stored(int(a["code"]), a["account"])
         if old:                                   # 덮어쓰기 — 제목부터 '바꾸기', 지금 / 바뀐 뒤를 두 줄로(써 보기 점검)
             return (f"계정 바꾸기 — {a['client']} {a['code']}\n지금: {old}\n바뀐 뒤: {stored}" + new_note)
@@ -338,7 +383,7 @@ def describe(tool: str, a: dict, ctx) -> str:
     if tool == "propose_account_remove":
         back = _after_remove(ctx, a["client"], int(a["code"]))
         return (f"계정 지우기 — {a['client']}: {a['code']} {_custom_by_code(a['client'], int(a['code']))}(직접 추가한 것)\n"
-                + (f"지우면 {a['code']}은 {back}(으)로 돌아갑니다" if back else f"지우면 {a['code']}은 비게 됩니다"))
+                + (f"지우면 {a['code']}번은 {back}{_j(back, '으로')} 돌아갑니다" if back else f"지우면 {a['code']}번은 비게 됩니다"))
     if tool == "propose_request_sheet":
         return f"자료요청서 만들기 — {a['client']} · 물어볼 결제 {_ask_count(ctx, a['client'])}건"
     if tool == "propose_trash_restore":
@@ -356,25 +401,31 @@ def describe(tool: str, a: dict, ctx) -> str:
     if tool == "propose_key_test":
         return "AI 키 시험 — 설정의 AI 자동 묻기 키가 맞는지"
     if tool == "propose_prepare":
-        n = _fresh_count(ctx, a["client"]) if a["client"] else 0
-        have = _file_count(ctx, a["client"]) if a["client"] else 0
-        return ((f"처리하기 — {a['client']}" + (f"(받은 자료 {n}개를 분류해 전표 검토를 만듭니다)" if n
-                                               else "(이미 처리한 자료를 다시 읽습니다 — 고친 칸은 그대로)" if have
-                                               else "(받은 자료가 없습니다 — 먼저 자료를 넣어야 합니다)")   # 없음과 처리함을 가른다(검토 후속)
-                 if a["client"] else "처리하기 — 모든 수임처(받은 자료 전부)")
-                + "\n누르면 처리한 뒤 " + ("전표 검토 화면으로 갑니다" if a["client"] else "홈에 남습니다") + " · 결과는 홈 비서 칸에 남습니다")
+        # 첫 줄(제목)만 굵게, 설명은 그 아래 작은 글씨로(두 번째 써 보기 — 4~5줄이 한 덩어리였다). 받은 파일 이름 · 날은 화면 카드에만
+        if not a["client"]:
+            return ("처리하기 — 모든 수임처\n받은 자료를 전부 다시 읽습니다\n"
+                    "누르면 이 화면에서 처리하고, 결과는 이 칸에 적습니다")
+        n = _fresh_count(ctx, a["client"])
+        have = _file_count(ctx, a["client"])
+        files = _file_lines(ctx, a["client"])
+        return (f"처리하기 — {a['client']}\n"
+                + (f"받은 자료 {n}개를 분류해 전표 검토를 만듭니다" if n
+                   else "이미 처리한 자료를 다시 읽습니다 — 고친 칸은 그대로" if have
+                   else "받은 자료가 없습니다 — 먼저 자료를 넣어야 합니다")   # 없음과 처리함을 가른다(검토 후속)
+                + (f"\n받은 파일: {files}" if files else "")
+                + "\n누르면 처리한 뒤 전표 검토 화면으로 갑니다 · 결과는 이 칸에 적습니다")
     if tool == "propose_ai_ask":
         return "AI 자동 묻기 — 모든 수임처를 다시 처리하며 처음 보는 가맹점을 AI 에 묻고 전표 검토에 채움(이름 · 번호 없는 특징만 보냄)"
     if tool == "propose_basics":
-        return (f"기초정보 수집 창 열기 — {a['client']}(위하고 거래처등록 · 계정과목을 읽음)\n"
+        return (f"기초정보 수집 창 열기 — {a['client']}\n위하고 거래처등록 · 계정과목을 읽습니다\n"
                 "Edge 에 kafa 도우미가 설치돼 있어야 합니다(없으면 설치 순서를 보여 드립니다)")
     if tool == "propose_grid_read":
         what = f"{a['period']} 대조표" if a["purpose"] == "compare" else "결제 카드(대행사 조회)"
-        return (f"위하고 표 읽기 — {a['client']} → {what}(읽기만, 위하고는 바꾸지 않음)\n"
+        return (f"위하고 표 읽기 — {a['client']} → {what}\n읽기만 합니다 — 위하고는 바꾸지 않습니다\n"
                 "Edge 의 위하고 신용카드 화면에서 표 줄을 한 번 눌러 주셔야 할 수 있습니다(안내가 뜹니다)")
     if tool == "propose_finish":
-        return (f"업로드본 만들기 — {a['client']}(확인 창에서 '만들기'를 누르면 만듭니다)\n"
-                "누르면 전표 검토 화면으로 갑니다 · 결과는 홈 비서 칸에 남습니다")
+        return (f"업로드본 만들기 — {a['client']}\n확인 창에서 '만들기'를 누르면 만듭니다\n"
+                "누르면 전표 검토 화면으로 갑니다 · 결과는 이 칸에 적습니다")
     raise TaskError("모르는 일")
 
 
@@ -417,7 +468,7 @@ def run(tool: str, a: dict, ctx, *, level: str = "confirm") -> tuple[str, dict]:
                 raise TaskError("그 계정이 이미 없습니다")
             r = A.client_accounts_remove_custom(ctx, a["client"], name)
             back = _after_remove(ctx, a["client"], int(a["code"]))
-            head = f"계정을 지웠습니다 — {a['code']} {name}" + (f" · {a['code']}은 이제 {back}" if back else "")
+            head = f"계정을 지웠습니다 — {a['code']} {name}" + (f" · {a['code']}번은 이제 {back}" if back else "")
         n = r.get("rematched") or 0
         tail = (f" · 전표 검토 추천을 새 계정표로 다시 맞췄습니다({n}건 — 고르신 칸은 그대로)" if n else
                 " · 처리하지 않은 새 자료가 있어 전표 검토는 처리하기 때 맞춥니다" if r.get("pending") else
