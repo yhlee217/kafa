@@ -96,9 +96,10 @@ def write(rows, dest: Path) -> Path:
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "신용카드"
-    ws.append(list(INPUT_COLUMNS))
+    extra = ["승인번호"] if any(getattr(r, "승인번호", "") for r in rows) else []   # 개인카드 넣기가 붙인 칸 — 나눠도 잃지 않게(대행사 조회)
+    ws.append(list(INPUT_COLUMNS) + extra)
     for r in rows:
-        ws.append([_cell(getattr(r, _FIELD.get(c, c), "")) for c in INPUT_COLUMNS])
+        ws.append([_cell(getattr(r, _FIELD.get(c, c), "")) for c in INPUT_COLUMNS] + [getattr(r, "승인번호", "") for _ in extra])
     Path(dest).parent.mkdir(parents=True, exist_ok=True)
     wb.save(dest)
     return Path(dest)

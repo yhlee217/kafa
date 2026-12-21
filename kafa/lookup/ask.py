@@ -22,7 +22,7 @@ from pathlib import Path
 from kafa.config_loader import load_pg_sites
 from kafa.lookup.merge import FOUND
 from kafa.lookup.statements import normalize_amount
-from kafa.lookup.stage2 import APP_ORDER, route_for
+from kafa.lookup.stage2 import APP_ORDER, PG_PAGE, route_for
 
 _UNSAFE = re.compile(r'[\\/:*?"<>|]+')
 
@@ -250,11 +250,11 @@ def link_answers(sheet_rows: list[dict], answers: list[dict], *, config_dir: str
         if row.get("exclude"):
             continue
         경로, site = route_for(row.get("vendor", ""), config_dir=config_dir)
-        if 경로 != APP_ORDER:
+        if 경로 not in (APP_ORDER, PG_PAGE):
             continue
         key = (row.get("client", ""), normalize_date(row.get("date")), int(normalize_amount(row.get("total", ""))),
                display_name(site.get("창구", ""), config_dir=config_dir))
-        by.setdefault(key, []).append(row)
+        by.setdefault(key, []).append(dict(row, _pg=경로 == PG_PAGE))
     out: dict[str, dict] = {}
     for a in answers:                     # 뒤의(새) 답이 앞의 답을 이긴다 — 쌓인 순서가 받은 순서
         cands = by.get((a.get("client", ""), a.get("date", ""), int(a.get("amount") or 0),
@@ -262,14 +262,17 @@ def link_answers(sheet_rows: list[dict], answers: list[dict], *, config_dir: str
         mine = [c for c in cands if a.get("key") and c["key"] == a["key"]]   # 화면에서 그 건에 적은 답
         if mine:
             out[mine[0]["key"]] = a
-        elif len(cands) == 1 and not a.get("key"):
-            out[cands[0]["key"]] = a
+        elif not a.get("key"):
+            apps = [c for c in cands if not c["_pg"]]   # 결제대행사 건(직접 찾아 적은 가게)은 그 건에 적은 답만 — 날짜 · 금액만으로 잇지 않는다
+            if len(apps) == 1:
+                out[apps[0]["key"]] = a
     return out
 
 
 def answer_line(a: dict) -> str:
     """전표 검토 메모에 적을 한 줄."""
-    return f"[수임처 답 {a.get('site', '')}] " + " · ".join(p for p in (a.get("merchant"), a.get("product")) if p)
+    head = "직접 찾음" if a.get("self") else "수임처 답"          # 결제대행사 조회 화면에서 직접 찾아 적은 가게 / 수임처가 답한 것
+    return f"[{head} {a.get('site', '')}] " + " · ".join(p for p in (a.get("merchant"), a.get("product")) if p)
 
 
 def _write_xlsx(client: ClientAsk, path: Path, office: str = "") -> None:

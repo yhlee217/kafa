@@ -144,6 +144,7 @@ def read_download_xlsx(path: str | Path) -> DownloadRows:
             관리=_s(col(r, "관리")),
             전표상태=_s(col(r, "전표상태")),
             사업자등록번호=_s(col(r, "사업자등록번호")),
+            승인번호=_s(col(r, "승인번호")),
             raw_index=int(idx),
         ))
     return rows

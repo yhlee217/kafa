@@ -227,14 +227,14 @@ def convert(rows: list[StatementRow], dest: Path, *, config_dir: str | None = No
     credit = str(cfg.get("credit_account") or "")
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.append(DOWNLOAD_HEAD)
+    ws.append(DOWNLOAD_HEAD + ["승인번호"])   # 위하고 양식 뒤에 한 칸 — 대행사(KCP · KSNET) 조회에 승인번호가 필요하다(처리하기가 이 PC 에만 남긴다)
     res = Converted(path=dest)
     months: set[str] = set()
     for r in sorted(rows, key=lambda x: (x.날짜, x.가맹점)):
         y, m, d = r.날짜.split("-")
         supply, tax = split_vat(r.금액, rate)
         ws.append([y, f"{m}-{d}", "", r.가맹점, "", "", int(supply), int(tax), 0, int(r.금액), "", "", "",
-                   vtype, "", credit, marker, "미추천", r.사업자번호 or ""])
+                   vtype, "", credit, marker, "미추천", r.사업자번호 or "", r.승인번호 or ""])
         res.rows += 1
         res.cancels += 1 if r.금액 < 0 else 0
         res.total += r.금액

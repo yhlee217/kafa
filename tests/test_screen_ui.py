@@ -738,6 +738,19 @@ def test_agent_without_a_driver_offers_its_lookup_page(screen):
     box.get_by_role("button", name="조회 화면 열기 ↗").click()
     p.wait_for_timeout(300)
     assert opened == ["https://www.kcp.co.kr/viewPaymentParent/viewPayment/"]
+    # 2026-12-20 대행사 조회 확장 2단계 — 넣을 값(결제일 · 금액)과 승인번호 칸, 찾은 가게 적기
+    expect(box).to_contain_text("넣을 값: 결제일")
+    ap = box.get_by_label("승인번호(카드사 앱 · 이용내역)")
+    ap.fill("1234 5678")
+    ap.press("Enter")
+    expect(p.locator("#banner-wrap")).to_contain_text("승인번호를 적었습니다")
+    expect(ap).to_have_value("12345678")
+    box.get_by_role("button", name="찾은 가게 적기").click()
+    veil = p.locator(".veil")
+    veil.get_by_label("찾은 가게").fill("합성가게")
+    veil.get_by_role("button", name="적기").click()
+    expect(p.locator("#pg-box")).to_contain_text("직접 찾음(KCP): 합성가게")
+    assert any(str(m or "").startswith("[직접 찾음 ") and "합성가게" in str(m) for m in _sheet_cells(screen, "메모"))
     assert not screen.errors, screen.errors
 
 
@@ -1540,6 +1553,29 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     # 달력에 사무실 일정도
     panel.get_by_role("button", name="달력으로 보기").click()
     expect(p.locator(".veil h2")).to_contain_text("신고 기한 · 일정")
+
+
+def test_assistant_open_card_moves_to_the_screen(screen):
+    """업무 비서 1단계 — 비서가 '열기' 카드를 띄우고, 담당자가 '열기'를 누르면 그 화면으로(저절로 옮기지 않는다). 단추 글자는 서버가 정한 것."""
+    from kafa.assistant_mcp import Server
+
+    def runner(system, prompt, names, ask_id):
+        from kafa import assistant
+        srv = Server(ctx=screen.ctx, ask_dir=assistant._ask_dir(screen.ctx, ask_id), ask_id=ask_id)   # 운영과 같은 질문 폴더
+        srv.names = names
+        srv.call("propose_open", {"screen": "intake"})
+        return {"result": "자료 넣기 화면을 열까요?", "is_error": False}
+    screen.ctx.assistant_runner = runner
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator("textarea").fill("자료 넣는 화면 열어 줘")
+    panel.get_by_role("button", name="보내기").click()
+    card = panel.locator(".prop")
+    expect(card).to_contain_text("화면 열기 — 자료 넣기")
+    card.get_by_role("button", name="열기").click()
+    expect(p.locator("#vh h1")).to_have_text("자료 넣기")
+    assert not screen.errors, screen.errors
 
 
 def test_wehago_button_asks_twice_before_closing_a_plain_browser(screen):

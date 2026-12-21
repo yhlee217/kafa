@@ -155,8 +155,34 @@ TOOLS = [
     {"name": "propose_cancel_run",
      "description": "자동 실행 예약 지우기를 제안한다. id 는 list_schedule 에서.",
      "input_schema": _obj({"id": _S}, ["id"])},
+    {"name": "look",
+     "description": "kafa 의 지금 상태를 본다(이 PC 에서 센 건수 · 낱말만 — 거래처 이름 · 번호 · 파일 이름은 주지 않는다). "
+                    "what: status(그 달 수임처별 진행) · client(수임처 하나의 속성과 건수 — client 필요) · files(넣고 아직 처리하지 않은 파일 수) · "
+                    "review(전표 검토 — 수임처별 남은 건 · 계정 없음 · 고칠 곳 · 대행사 건) · uploads(만든 업로드본 — 수임처 · 달 · 위하고 올림 표시) · "
+                    "accounts(계정과목 찾기 — q 에 이름 일부나 코드, client 를 주면 그 수임처 계정표) · pg(대행사 조회 — 대행사별 남은 건수 · 금액 합) · "
+                    "trash(휴지통 — 종류별 건수).",
+     "input_schema": _obj({"what": {"type": "string", "enum": ["status", "client", "files", "review", "uploads", "accounts", "pg", "trash"]},
+                           "client": _S, "period": {**_S, "description": "YYYY-MM"}, "q": {**_S, "description": "accounts: 계정 이름 일부 또는 코드"}},
+                          ["what"])},
+    {"name": "propose_open",
+     "description": "kafa 화면 열기를 제안한다(담당자가 '열기'를 누르면 그 화면으로 간다 — 화면을 저절로 옮기지 않는다). "
+                    "screen: home(홈) · work(수임처 작업 — client 필요) · intake(자료 넣기) · review(전표 검토 — client 를 주면 그 수임처) · "
+                    "pg(대행사 조회) · uploads(업로드본) · compare(대조표 — client) · clients(수임처 관리) · client(수임처 상세 — client 필요) · "
+                    "settings(설정) · trash(휴지통). 처리하기 · 업로드본 만들기 같은 일은 아직 비서가 하지 않는다 — 그 화면을 열어 주고 단추를 알려 준다.",
+     "input_schema": _obj({"screen": {"type": "string", "enum": ["home", "work", "intake", "review", "pg", "uploads", "compare",
+                                                                 "clients", "client", "settings", "trash"]},
+                           "client": {**_S, "description": "수임처(수임처N), 없으면 빈 글"}}, ["screen"])},
 ]
 CHANGE_TOOLS = {t["name"] for t in TOOLS if t["name"].startswith("propose_")}
+
+
+def tools_for(config_dir: str | None = None) -> list[dict]:
+    """AI 에게 보일 도구 — 설정(config/assistant_actions.yaml)에서 끈 일은 뺀다."""
+    from kafa.assistant_ops import enabled
+    return [t for t in TOOLS if t["name"] not in CHANGE_TOOLS or enabled(t["name"], config_dir)]
+
+
+from kafa.assistant_ops import HUMAN_ONLY as HUMAN_ONLY_TEXT  # noqa: E402 — 사람만 하는 일(프롬프트에 그대로)
 
 
 def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("law.go.kr", "nts.go.kr")) -> str:
@@ -168,7 +194,10 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "1. 사무실 일정 · 자동 실행 예약을 보고, 넣기 · 옮기기 · 지우기를 제안한다. 바꾸는 일은 반드시 propose_ 도구로 "
         "제안만 만든다 — 담당자가 화면의 단추로 확정한다. '넣었습니다'가 아니라 '넣을까요?'로 말한다. "
         "날짜가 모호하면(다음 주 화요일 등) 오늘 기준으로 계산해 날짜를 분명히 적는다.\n"
-        "2. 우리 자료 질문 — office_status · voucher_stats 로 이 PC 에서 센 숫자를 그대로 쓴다. 숫자를 지어내지 않는다.\n"
+        "2. 우리 자료 질문 — office_status · voucher_stats · look 으로 이 PC 에서 센 숫자를 그대로 쓴다. 숫자를 지어내지 않는다. "
+        "화면을 보여 주는 게 나으면 propose_open 으로 '열기' 카드를 띄운다(담당자가 눌러야 옮긴다). "
+        "처리하기 · 업로드본 만들기 · 삭제 같은 일은 아직 비서가 하지 않는다 — 그 화면을 열어 주고 어느 단추를 누르면 되는지 알려 준다. "
+        "'했습니다'라고 말하지 않는다. 사람만 하는 일: " + " · ".join(HUMAN_ONLY_TEXT) + ".\n"
         + ("3. 세무 · 세법 질문 — WebSearch 는 allowed_domains 를 " + json.dumps(list(domains)) + " 로만 주고 찾는다"
            "(국가법령정보센터 · 국세청). 찾은 근거 조문 · 해석을 들어 답하고, 답 맨 끝에 '출처: 제목 URL' 을 한 줄에 하나씩 적는다. "
            if web else "3. 세무 · 세법 질문 — 아는 범위에서 근거 조문을 들어 답한다. ")
@@ -196,15 +225,45 @@ def _clients(ctx) -> list[str]:
 
 
 def _vendors(ctx) -> set[str]:
+    """가릴 거래처 이름 — 처리 이력 · 지금 전표 검토 · 위하고 거래처등록(이 PC 안). 처리 이력은 업로드본을 만들 때 쌓여서
+    이번 달 처음 본 거래처는 이력에 없다 — 전표 검토 · 거래처등록에서도 모아 새 이름이 새지 않게(설계 3장 1번)."""
+    out: set[str] = set()
     db = _paths(ctx).internal / "kafa.db"
-    if not db.exists():
-        return set()
-    from kafa.store.db import VoucherStore
+    if db.exists():
+        from kafa.store.db import VoucherStore
+        try:
+            with VoucherStore(db) as store:
+                out |= set(store.vendor_names(None))
+        except Exception:  # noqa: BLE001
+            pass
     try:
-        with VoucherStore(db) as store:
-            return set(store.vendor_names(None))
+        from kafa.screen.server import sheet_state
+        out |= {str(r.get("vendor") or "").strip() for r in sheet_state(ctx)["rows"]}
+    except Exception:  # noqa: BLE001 — 전표 검토가 없거나 못 읽으면 이력만
+        pass
+    try:
+        from kafa.client_basics import _view
+        for rec in _view().values():          # 일반 거래처만 — 금융(은행 · 카드사 · 보통예금)은 개인정보가 아니고 가리면 질문이 망가진다
+            out |= {str(v.get("name") or "").strip() for v in rec.get("일반") or []}
     except Exception:  # noqa: BLE001
-        return set()
+        pass
+    try:
+        from kafa import client_info           # 대표자 이름 — 계정 이름(가지급금(대표자)) · 글에 섞여 나가지 않게(가리기에만 쓴다)
+        out |= {str(v.get("ceo") or "").strip() for v in client_info.load_all().values()}
+    except Exception:  # noqa: BLE001
+        pass
+    # 결제대행사(대행사 조회 창구)는 거래처가 아니라 길 이름 — 가리면 look pg 의 창구가 모두 (상호)가 된다(검토 후속)
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    keep = set()
+    for v in out:
+        try:
+            if route_for(v, config_dir=ctx.config_dir)[0] == PG_PAGE:
+                keep.add(v)
+        except Exception:  # noqa: BLE001
+            pass
+    out -= keep
+    out.discard("")
+    return out
 
 
 def _list_schedule(ctx, args: dict) -> dict:
@@ -275,6 +334,106 @@ def _voucher_stats(ctx, args: dict) -> dict:
     return {"group_by": args.get("group_by"), "rows": out}
 
 
+def _known_client(ctx, client: str, *, need: bool = False) -> str:
+    """도구가 받은 수임처(이름으로 되돌린 것) — 목록에 정확히 있어야 한다. 없으면 AI 에게 되돌린다(엉뚱한 곳을 가리키지 않게)."""
+    c = str(client or "").strip()
+    if not c:
+        if need:
+            raise AssistantError("수임처를 정해 주세요(수임처N).")
+        return ""
+    if c not in set(_clients(ctx)):
+        raise AssistantError(f"모르는 수임처입니다: {c} — 담당자에게 어느 수임처인지 물어 주세요.")
+    return c
+
+
+def _look(ctx, a: dict) -> dict:
+    """kafa 의 지금 상태(읽기만) — 돌려주는 칸은 여기 적은 것뿐(건수 · 낱말 · 수임처 이름). 거래처 · 번호 · 파일 이름 · 메모는 싣지 않는다
+    (설계 1-3 · 3장 1번 — 자유 글 칸은 아예 내보내지 않는다). 수임처 이름은 부르는 쪽(MCP)이 수임처N 으로 가린다."""
+    from kafa.screen import actions as A
+    what = str(a.get("what") or "")
+    client = _known_client(ctx, a.get("client"), need=what == "client")
+    if what == "status":
+        return _office_status(ctx, a)
+    if what == "client":
+        row = next(c for c in A.clients_overview(ctx) if c["name"] == client)
+        from kafa.client_accounts import load as load_chart
+        chart = load_chart(client) or {}
+        st = _review_counts(ctx, client)
+        return {"client": client, "kind": row.get("kind", ""), "employees": row.get("employees", ""),
+                "waiting_files": row.get("waiting", 0), "cards": row.get("cards", 0),
+                "basics": row.get("basics") or {}, "own_account_chart": bool(chart.get("accounts")),
+                "own_accounts": len(chart.get("accounts") or {}) + len(chart.get("custom") or {}),
+                "review": st.get(client, {"rows": 0, "no_account": 0, "problems": 0, "pg": 0})}
+    if what == "files":
+        rows = []
+        for c in A.clients_overview(ctx):
+            if client and c["name"] != client:
+                continue
+            if c.get("waiting"):
+                files = A.waiting_files(ctx, c["name"])
+                rows.append({"client": c["name"], "files": len(files), "months": sorted({f.get("month") or "" for f in files} - {""}),
+                             "multi_month_files": sum(1 for f in files if (f.get("nmonths") or 0) > 1)})
+        return {"clients": rows, "note": "파일 이름은 주지 않는다(수임처 · 거래처 이름이 들어 있을 수 있음)"}
+    if what == "review":
+        st = _review_counts(ctx, client)
+        return {"clients": _known_rows(ctx, [{"client": c, **v} for c, v in sorted(st.items())])}
+    if what == "uploads":
+        per = str(a.get("period") or "")
+        rows = [u for u in A.list_uploads(ctx) if (not client or u.get("display") == client) and (not per or u.get("period") == per)]
+        by: dict[tuple, dict] = {}
+        for u in rows:
+            k = (u.get("display") or u.get("client") or "", u.get("period") or "")
+            d = by.setdefault(k, {"client": k[0], "period": k[1], "files": 0, "uploaded_to_wehago": False})
+            d["files"] += 1
+            d["uploaded_to_wehago"] = d["uploaded_to_wehago"] or bool(u.get("marked"))
+        return {"uploads": _known_rows(ctx, list(by.values()))[:60]}
+    if what == "accounts":
+        q = re.sub(r"\s+", "", str(a.get("q") or ""))[:20]
+        rows = A.account_chart(ctx, client)["rows"]
+        hit = [r for r in rows if not q or q in str(r["code"]) or q in re.sub(r"\s+", "", str(r["name"]))]
+        return {"client": client, "accounts": [{"code": r["code"], "name": r["name"], "side": r["side"],
+                                                "source": r["source"]} for r in hit[:30]], "more": max(0, len(hit) - 30)}
+    if what == "pg":
+        st = A.pg_state(ctx)
+        left = [t for t in st.get("targets") or [] if t.get("status") != "찾음" and (not client or t.get("client") == client)]
+        return {"by_site": [{"site": x["site"], "count": x["count"], "amount": x["amount"]} for x in st.get("manual") or []],
+                "lookup_left": len(left), "client_requests": st.get("asks") or {}}
+    if what == "trash":
+        from collections import Counter
+        return {"trash": dict(Counter(x.get("kind") or "" for x in A.trash_list(ctx).get("items") or []))}
+    raise AssistantError("what 은 status · client · files · review · uploads · accounts · pg · trash 중 하나")
+
+
+OTHER_CLIENT = "(목록에 없는 수임처)"
+
+
+def _known_rows(ctx, rows: list[dict]) -> list[dict]:
+    """수임처 목록에 없는 이름(지운 수임처의 남은 폴더 · 다른 표기)은 가릴 수 없다 — 이름 대신 '(목록에 없는 수임처)'로(검토 후속)."""
+    known = set(_clients(ctx))
+    for r in rows:
+        if r.get("client") not in known:
+            r["client"] = OTHER_CLIENT
+    return rows
+
+
+def _review_counts(ctx, client: str = "") -> dict:
+    """전표 검토 수임처별 건수 — 남은(계정 없음) · 고칠 곳 · 결제대행사 건. 행 · 거래처는 주지 않는다."""
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    from kafa.screen.server import sheet_state
+    out: dict[str, dict] = {}
+    for r in sheet_state(ctx)["rows"]:
+        c = r.get("client") or ""
+        if client and c != client:
+            continue
+        d = out.setdefault(c, {"rows": 0, "no_account": 0, "problems": 0, "pg": 0, "excluded": 0})
+        d["rows"] += 1
+        d["excluded"] += bool(r.get("exclude"))
+        d["no_account"] += not r.get("chosen") and not r.get("exclude")
+        d["problems"] += bool(r.get("problem"))
+        d["pg"] += route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[0] == PG_PAGE
+    return out
+
+
 def call_tool(ctx, names: Names, name: str, args: dict) -> tuple[dict, "Proposal | None"]:
     """MCP 서버가 부르는 도구 하나 → (AI 에게 돌려줄 값 — 이름으로 된 그대로, 만든 제안). 가리기는 부르는 쪽이."""
     real = names.back_value(args or {})                # 수임처N → 이름(이 PC 안에서만)
@@ -284,9 +443,15 @@ def call_tool(ctx, names: Names, name: str, args: dict) -> tuple[dict, "Proposal
         return _office_status(ctx, real), None
     if name == "voucher_stats":
         return _voucher_stats(ctx, real), None
+    if name == "look":
+        return _look(ctx, real), None
     if name in CHANGE_TOOLS:
+        from kafa.assistant_ops import card, enabled
+        if not enabled(name, ctx.config_dir):
+            raise AssistantError("그 일은 설정에서 꺼져 있습니다 — 담당자에게 화면에서 직접 하시라고 알려 주세요.")
         _check(name, real, ctx)
-        p = Proposal(id="p" + uuid.uuid4().hex[:8], tool=name, args=real, text=_describe(name, real, ctx))
+        p = Proposal(id="p" + uuid.uuid4().hex[:8], tool=name, args=real, text=_describe(name, real, ctx),
+                     **card(name, ctx.config_dir))
         return {"proposal": p.id, "status": "제안을 화면에 띄웠습니다 — 담당자가 확인 단추를 눌러야 적용됩니다."}, p
     raise AssistantError(f"모르는 도구 {name}")
 
@@ -298,6 +463,10 @@ class Proposal:
     args: dict                     # 이름으로 돌린 값(이 PC 안)
     text: str                      # 화면에 보일 한 줄
     done: str = ""                 # 적용한 때(두 번 누르지 않게)
+    level: str = "confirm"         # 등급 · 단추 글자 · 실행 자리 · 화면 이름 — 서버가 등록부(kafa/assistant_ops.py)로 정한다(AI 가 아니라)
+    verb: str = "확인"
+    run_at: str = "server"
+    screen: str = ""
 
 
 def _describe(tool: str, a: dict, ctx) -> str:
@@ -320,6 +489,10 @@ def _describe(tool: str, a: dict, ctx) -> str:
         if run is None:
             raise AssistantError("그 id 의 예약이 없습니다 — list_schedule 로 다시 찾으세요")
         return "예약 지우기 — " + schedule.describe_run(run)
+    if tool == "propose_open":
+        from kafa.assistant_ops import OPEN_SCREENS
+        c = str(a.get("client") or "").strip()
+        return f"화면 열기 — {OPEN_SCREENS[a['screen']]}" + (f" · {c}" if c else "")
     raise AssistantError("모르는 도구")
 
 
@@ -340,6 +513,11 @@ def _check(tool: str, a: dict, ctx) -> None:
     elif tool == "propose_move_event":
         schedule._date(a.get("date"))
         schedule._time(a.get("time"))
+    elif tool == "propose_open":
+        from kafa.assistant_ops import NEEDS_CLIENT, OPEN_SCREENS
+        if a.get("screen") not in OPEN_SCREENS:
+            raise AssistantError("screen 은 " + " · ".join(OPEN_SCREENS))
+        _known_client(ctx, a.get("client"), need=a["screen"] in NEEDS_CLIENT)
     elif tool == "propose_add_run":
         if a.get("kind") not in schedule.KINDS:
             raise schedule.ScheduleError("kind 는 prepare · collect")
@@ -355,10 +533,12 @@ def _check(tool: str, a: dict, ctx) -> None:
 
 
 def apply(ctx, p: Proposal) -> str:
-    """담당자가 '확인'을 누른 제안을 적용 → 화면에 보일 한 줄."""
+    """담당자가 '확인'을 누른 제안을 적용 → 화면에 보일 한 줄. 화면에서 실행하는 일(run_at == screen)은 여기서 하지 않는다(directive)."""
     from kafa import schedule
     internal = _paths(ctx).internal
     a = p.args
+    if p.run_at == "screen":
+        return "화면을 엽니다" if p.tool == "propose_open" else "화면에서 이어 합니다"
     if p.tool == "propose_add_event":
         schedule.add_event(internal, date_=a.get("date"), time_=a.get("time") or "", title=a.get("title"),
                            client=a.get("client") or "", memo=a.get("memo") or "")
@@ -507,6 +687,37 @@ def _work_dir(ctx):
     return d
 
 
+def _ask_dir(ctx, ask_id: str):
+    d = _work_dir(ctx) / str(ask_id)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+_ASK_DIR_RE = re.compile(r"^(?:[am][0-9a-f]{10}|check)$")
+
+
+def _drop_ask_dir(ctx, ask_id: str) -> None:
+    """질문 하나의 작업 폴더를 지운다(이름 목록 · 시스템 글 · 제안 파일). 남은 옛 폴더(꺼지며 남은 것)도 함께."""
+    import shutil
+    import time as _time
+    work = _work_dir(ctx)
+    for d in work.iterdir():                           # 질문 폴더 이름(a… · m… · check)만 — '파일'(양식 바꾸기 결과) 같은 다른 폴더는 그대로
+        if not (d.is_dir() and _ASK_DIR_RE.match(d.name)):
+            continue
+        try:
+            old = _time.time() - d.stat().st_mtime > 3600
+        except OSError:
+            continue
+        if d.name == str(ask_id) or old:
+            shutil.rmtree(d, ignore_errors=True)
+    for f in work.glob("*.jsonl"):                       # 예전 자리(질문 폴더 전)의 제안 파일
+        try:
+            if _ASK_DIR_RE.match(f.stem) and _time.time() - f.stat().st_mtime > 3600:
+                f.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 PHOTO_MAX = 4000          # 사진 글자(가린 것)는 이만큼까지만 보낸다(설정 assistant.photo.max_chars)
 
 
@@ -586,9 +797,7 @@ def _run_cli(ctx, cfg: dict, *, system: str, prompt: str, names: Names, ask_id: 
     import sys
 
     from kafa.quiet import hidden
-    work = _work_dir(ctx)
-    for old in work.glob("*.jsonl"):                     # 지난 질문의 제안 파일(이미 읽었다)
-        old.unlink(missing_ok=True)
+    work = _ask_dir(ctx, ask_id)                         # 질문마다 따로(질문이 끝나면 통째로 지운다 — 실명 목록 names.json 이 남지 않게, 설계 0단계)
     (work / "system.txt").write_text(system, encoding="utf-8")
     (work / "names.json").write_text(json.dumps({"clients": names.clients, "vendors": sorted(names.vendors)},
                                                 ensure_ascii=False), encoding="utf-8")
@@ -706,24 +915,29 @@ def diagnose(ctx) -> list[dict]:
         add("짧은 질문", True, str(data.get("result") or "").strip()[:80])
     except AssistantError as e:
         add("짧은 질문", False, e)
+    finally:
+        _drop_ask_dir(ctx, "check")
     return out
 
 
 def _read_proposals(ctx, conv: Conversation, ask_id: str) -> list[Proposal]:
-    """MCP 서버(kafa/assistant_mcp.py)가 이번 질문에서 만든 제안 — 이 PC 의 파일로 건너온다."""
-    f = _work_dir(ctx) / f"{ask_id}.jsonl"
+    """MCP 서버(kafa/assistant_mcp.py)가 이번 질문에서 만든 제안 — 이 PC 의 파일로 건너온다. 등급 · 단추 · 실행 자리는 파일의 값이 아니라
+    등록부(kafa/assistant_ops.py)로 다시 정한다(설계 1-3 — 카드 글은 AI 가 아니라 서버가)."""
+    from kafa.assistant_ops import OpsError, card
     out = []
-    if not f.exists():
-        return out
-    for line in f.read_text(encoding="utf-8").splitlines():
-        try:
-            d = json.loads(line)
-        except ValueError:
+    for f in (_work_dir(ctx) / str(ask_id) / f"{ask_id}.jsonl", _work_dir(ctx) / f"{ask_id}.jsonl"):
+        if not f.exists():
             continue
-        p = Proposal(id=str(d["id"]), tool=str(d["tool"]), args=d.get("args") or {}, text=str(d.get("text") or ""))
-        conv.proposals[p.id] = p
-        out.append(p)
-    f.unlink(missing_ok=True)
+        for line in f.read_text(encoding="utf-8").splitlines():
+            try:
+                d = json.loads(line)
+                extra = card(str(d["tool"]), ctx.config_dir)
+            except (ValueError, KeyError, OpsError):
+                continue
+            p = Proposal(id=str(d["id"]), tool=str(d["tool"]), args=d.get("args") or {}, text=str(d.get("text") or ""), **extra)
+            conv.proposals[p.id] = p
+            out.append(p)
+        f.unlink(missing_ok=True)
     return out
 
 
@@ -757,9 +971,12 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
     with conv.lock:
         prompt = _prompt(conv, names, text, attach, kind)
         runner = runner or getattr(ctx, "assistant_runner", None)
-        data = (runner(system, prompt, names, ask_id) if runner
-                else _run_cli(ctx, cfg, system=system, prompt=prompt, names=names, ask_id=ask_id))
-        made = _read_proposals(ctx, conv, ask_id)
+        try:
+            data = (runner(system, prompt, names, ask_id) if runner
+                    else _run_cli(ctx, cfg, system=system, prompt=prompt, names=names, ask_id=ask_id))
+            made = _read_proposals(ctx, conv, ask_id)
+        finally:
+            _drop_ask_dir(ctx, ask_id)
     answer = names.back(str(data.get("result") or "")).strip()
     answer, sources = _split_sources(answer, cfg["domains"])
     answer = re.sub(r"\n{3,}", "\n\n", answer)
@@ -768,11 +985,22 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
         if s_["url"] not in seen:
             seen.add(s_["url"])
             uniq.append(s_)
-    props = [{"id": p.id, "text": p.text} for p in made]
+    props = [{"id": p.id, "text": p.text, "verb": p.verb, "level": p.level, "run_at": p.run_at} for p in made]
+    if not made and _CLAIMED_RE.search(answer):
+        answer += "\n(아직 아무것도 바꾸지 않았습니다 — 바꾸는 일은 확인 카드의 단추를 눌러야 됩니다.)"   # '했다고 말하기' 막기(설계 1-3 ⑦)
+    from kafa.assistant_ops import problem
+    bad = problem(ctx.config_dir)
+    if bad:                                           # 설정이 틀려 바꾸는 일을 모두 꺼 둠 — 담당자가 알도록
+        answer += f"\n(업무 비서 설정 오류로 바꾸는 일은 꺼 두었습니다 — {bad})"
     what = "파일 요약" if kind == "file" else "사진 글자"
     conv.turns.append({"role": "user", "text": text + (f"\n[{what} {len(attach.splitlines())}줄 함께 보냄]" if attach else "")})
     conv.turns.append({"role": "assistant", "text": answer, "sources": uniq, "proposals": props})
     return {"text": answer, "sources": uniq, "proposals": props}
+
+
+# 바꾸는 일을 '했다'고 끝맺는 말 — 확인 · 처리 상황을 알리는 '확인했습니다' · '처리했습니다'는 넣지 않는다(검토 후속)
+_CLAIMED_RE = re.compile(r"((추가|등록|삭제|예약|변경|취소|적용|저장)(했|하였)습니다|(넣었|옮겼|지웠|바꿨|바꾸었|만들었|고쳤)습니다)"
+                         r"\s*[.!]?\s*$")
 
 
 MAP_SYSTEM = """너는 세무사무실 프로그램 kafa 의 표 양식 도우미다. 담당자가 넣은 표의 '가린 요약'(칸 이름 · 칸 모양 · 가린 표본)을 보고
@@ -805,8 +1033,11 @@ def map_columns(ctx, conv: Conversation, summary: str, target: str, request: str
     with conv.lock:
         runner = runner or getattr(ctx, "assistant_runner", None)
         ask_id = "m" + uuid.uuid4().hex[:10]
-        data = (runner(MAP_SYSTEM, prompt, names, ask_id) if runner
-                else _run_cli(ctx, {**cfg, "web": False}, system=MAP_SYSTEM, prompt=prompt, names=names, ask_id=ask_id))
+        try:
+            data = (runner(MAP_SYSTEM, prompt, names, ask_id) if runner
+                    else _run_cli(ctx, {**cfg, "web": False}, system=MAP_SYSTEM, prompt=prompt, names=names, ask_id=ask_id))
+        finally:
+            _drop_ask_dir(ctx, ask_id)
     try:
         got = parse_ai(names.back(str(data.get("result") or "")))
     except FileAIError as e:
@@ -825,9 +1056,19 @@ def confirm(ctx, conv: Conversation, pid: str, ok: bool = True) -> dict:
     if not ok:
         p.done = "취소했습니다"
         return {"ok": True, "message": p.done}
+    from kafa.assistant_ops import enabled
+    if not enabled(p.tool, ctx.config_dir):           # 제안 뒤에 설정에서 끄거나 '사람만'으로 올렸으면 적용하지 않는다
+        raise AssistantError("그 일은 지금 설정에서 꺼져 있거나 사람만 하는 일입니다 — 화면에서 직접 해 주세요.")
     from kafa.schedule import ScheduleError
     try:
         p.done = apply(ctx, p)
-    except ScheduleError as e:
+    except (ScheduleError, AssistantError) as e:
         raise AssistantError(str(e)) from e
-    return {"ok": True, "message": p.done}
+    except OSError as e:                              # 파일이 잠겨 있음 등 — 쉬운 말로(설계 0단계)
+        raise AssistantError(f"적용하지 못했습니다 — 파일을 쓰지 못했습니다({type(e).__name__}). 잠시 뒤 다시 눌러 주세요.") from e
+    except ValueError as e:                           # DeskError · ActionError(화면에 그대로 보일 말)
+        raise AssistantError(str(e)) from e
+    out = {"ok": True, "message": p.done}
+    if p.run_at == "screen":                          # 화면이 허락표(runDirective)로 기존 기능을 부른다
+        out["directive"] = {"screen": p.screen, "args": {k: v for k, v in p.args.items() if k in ("screen", "client")}}
+    return out

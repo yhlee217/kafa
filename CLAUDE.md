@@ -114,7 +114,9 @@ kafa/
                       (law.go.kr · nts.go.kr 만)과 assistant_mcp.py(일정 · 예약 보기 · 진행 · 처리 건수 · 바꾸는 일은 '제안'만)뿐.
                       보내는 글: 수임처 → 수임처N(되돌림), 거래처 → (상호), 번호 → #(날짜 · 시각은 남김). 제안은 화면 단추로만 적용
                       사진 넣기: 사진 · 스캔은 이 PC 에서 글자 읽기(ocr.py) → 같은 가림 → 화면에 먼저 보이고 보내기를 눌러야 그 글만(사진은 안 보냄)
-  assistant_mcp.py    업무 비서 전용 MCP 서버(stdio, 의존 패키지 없음) — 질문마다 names.json · 제안 파일(_내부/업무비서/)
+  assistant_mcp.py    업무 비서 전용 MCP 서버(stdio, 의존 패키지 없음) — 질문마다 작업 폴더(_내부/업무비서/<질문>/, 끝나면 지움)
+  assistant_ops.py    업무 비서가 할 수 있는 일의 등록부 — 바닥 등급(now · open · confirm · danger · human) · 단추 · 실행 자리.
+                      config/assistant_actions.yaml 은 끄기 · 올리기만. 읽기 look · 화면 열기 propose_open(화면 허락표 DIRECTIVES). 설계 docs/proposals/업무비서_전체지시_설계.md
   schedule.py         사무실 일정 · 자동 실행 예약(_내부/schedule.json). screen/scheduler.py 가 켜져 있는 동안 30초마다 실행
                       (처리하기는 사람 없이, 위하고 자동 받기는 창이 열려 있을 때만 — 아니면 홈 '지금 하기'). 7일 안 따라잡기
   winapp.py           Windows — kafa 창(Edge 앱 창)을 작업 표시줄에서 kafa 로 묶기(AppUserModelID · 다시 열기 명령 — 우클릭에 Edge 가 안 보이게)
@@ -151,6 +153,8 @@ kafa/
                       kafa-lookup probe — 조회 화면의 칸 구조만 저장(개발 환경에서 막힌 대행사의 조회기를 만들 때).
                       조회기: 토스 · 다날 · 스마트로 · KOCES(자동), 이니시스 · 나이스 · 페이레터 · 빌게이트(보안문자는 사람이)
                       pg_file.py: 파일로 한꺼번에(위하고 파일 · 카드사 이용내역 → 5_대행사조회/결과 엑셀)
+                      approvals.py: 승인번호(KCP · KSNET 조회에 필요 — 위하고 자료엔 없음) _내부/approvals.json, 전표 검토 상세에서 적거나 개인카드 넣기가 남김.
+                      상세 대행사 칸: 넣을 값 · 승인번호 · '찾은 가게 적기'(메모 '[직접 찾음 …]' · 계정 추천). 조사 docs/proposals/대행사조회_확장_조사.md
                       ask.py: 카드번호로 조회할 수 없는 간편결제(네이버페이 · 카카오페이 · 쿠팡 …) — 수임처마다 보낼 글 ·
                       자료요청서(대행사 조회 › 수임처에 확인 요청, 5_대행사조회/자료요청). 수임처마다 따로.
                       채워 보낸 요청서는 '수임처 답 넣기'로 되받아 전표 검토의 같은 건에(_내부/client_answers.json)

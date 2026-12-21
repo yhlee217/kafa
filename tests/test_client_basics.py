@@ -276,7 +276,9 @@ def test_only_screen_and_review_sheet_read_the_basics_file():
     root = Path(__file__).resolve().parents[1] / "kafa"
     users = sorted(f.relative_to(root).as_posix() for f in root.rglob("*.py")
                    if "client_basics" in f.read_text(encoding="utf-8") and f.name != "client_basics.py")
-    assert users and all(u.startswith("screen/") or u == "desk.py" for u in users), users
+    assert users and all(u.startswith("screen/") or u in ("desk.py", "assistant.py") for u in users), users
+    from tests.test_client_info import _only_in_vendor_mask
+    _only_in_vendor_mask(root, "client_basics")                           # 업무 비서는 거래처 이름을 '가리려고'만(보내지 않는다)
 
 
 def test_wehago_card_export_headers_and_value_shape_note(tmp_path):
