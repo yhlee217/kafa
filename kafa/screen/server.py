@@ -683,6 +683,25 @@ def _post_routes(ctx: Ctx, body: dict):
     return heavy, light
 
 
+def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
+    """담당자가 화면에서 직접 한 일 가운데 업무 비서가 알아야 할 것을 대화에 한 줄로(다음 질문에 가려서 함께 간다) — 전표 검토를 지운 것을
+    몰라 '왜 비었는지 알 수 없다'고 했다(써 보기 점검). 대화가 없으면 하지 않는다."""
+    conv = getattr(ctx, "assistant", None)
+    if conv is None:
+        return
+    client = str(body.get("client") or "")
+    line = {"/api/discard-sheet": "담당자가 전표 검토를 지웠습니다(받은 파일은 그대로 — 처리하기를 하면 다시 만듭니다)",
+            "/api/trash-restore": "담당자가 휴지통에서 되살렸습니다" + (f" — {data.get('what')}" if data.get("what") else ""),
+            "/api/remove-file": "" if data.get("preview") else f"담당자가 {client or '받은'} 파일 하나를 지웠습니다(휴지통)",
+            "/api/remove-upload": f"담당자가 {client or ''} 업로드본을 지웠습니다(휴지통)",
+            "/api/finish": f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다"}.get(path)
+    if line:
+        try:
+            conv.turns.append({"role": "note", "text": line})
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def make_handler(ctx: Ctx):
     class Handler(BaseHTTPRequestHandler):
         server_version = "kafa-screen"
@@ -768,6 +787,8 @@ def make_handler(ctx: Ctx):
                 return self._json(409, {"error": "다른 작업이 진행 중입니다. 끝난 뒤 다시 눌러 주세요."})
             try:
                 data = route()
+                if not data.get("errors"):
+                    _screen_note(ctx, self.path, body, data)
                 # 저장할 수 없는 값이 있으면 400(무엇이 틀렸는지 errors 에), 그 밖은 결과를 그대로
                 return self._json(400 if data.get("errors") else 200, data)
             except Exception as e:  # noqa: BLE001

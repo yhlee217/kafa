@@ -106,6 +106,27 @@ def _apply(t: str, spans) -> str:
     return "".join(out) + t[i:]
 
 
+_JOSA = {"은": ("은", "는"), "는": ("은", "는"), "이": ("이", "가"), "가": ("이", "가"), "을": ("을", "를"), "를": ("을", "를"),
+         "과": ("과", "와"), "와": ("과", "와"), "으로": ("으로", "로"), "로": ("으로", "로"), "이랑": ("이랑", "랑"), "랑": ("이랑", "랑"),
+         "이나": ("이나", "나"), "나": ("이나", "나")}
+# 수임처N + 바로 뒤 조사(뒤가 낱말로 이어지면 조사가 아니다 — '수임처1이번'은 그대로)
+_BACK_RE = re.compile("(" + TOKEN + r"\d+)(?!\d)(으로|이랑|이나|은|는|이|가|을|를|과|와|로|랑|나)?(?(2)(?![가-힣]))")
+
+
+def _josa(name: str, particle: str) -> str:
+    """이름 끝 글자의 받침에 맞춘 조사('으로'는 ㄹ 받침이면 '로')."""
+    if particle not in _JOSA:
+        return particle
+    ch = (name or " ")[-1]
+    if not ("가" <= ch <= "힣"):
+        return particle
+    jong = (ord(ch) - 0xAC00) % 28
+    with_batchim, without = _JOSA[particle]
+    if with_batchim == "으로":
+        return "로" if jong in (0, 8) else "으로"
+    return with_batchim if jong else without
+
+
 class Names:
     """수임처 이름 ↔ '수임처N'. 번호는 대화 동안 고정한다(fixed — 대화의 번호표, 새 대화에서만 다시 매김). 처음 보는 수임처는 다음 번호.
     번호표에 있는 옛 이름(이름을 바꾸거나 합쳐 없어진 것 — 앞 대화 글에 남아 있다), 기억한 별칭(aliases — 담당자가 칩에서 '기억'을
@@ -190,8 +211,14 @@ class Names:
         return re.sub(r"\x00(\d+)\x00", lambda m: keep[int(m.group(1))], t)
 
     def back(self, text) -> str:
-        """안으로 — 수임처N → 이름(모르는 번호는 그대로)."""
-        return _TOKEN_RE.sub(lambda m: self.to_name.get(m.group(0), m.group(0)), str(text or ""))
+        """안으로 — 수임처N → 이름(모르는 번호는 그대로). 바로 뒤 조사는 이름의 받침에 맞춘다 — AI 는 '수임처1은'처럼 숫자에 맞춰
+        써서 '가나상사은 · 가나상사과'가 나왔다(써 보기 점검)."""
+        def one(m):
+            name = self.to_name.get(m.group(1))
+            if name is None:
+                return m.group(0)
+            return name + _josa(name, m.group(2) or "")
+        return _BACK_RE.sub(one, str(text or ""))
 
     def back_value(self, v):
         if isinstance(v, str):
@@ -474,7 +501,9 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "여러 곳이면 곳마다 띄운다.\n"
         "- 화면에서는 제안을 '아래 단추'라고 부른다('카드'는 신용카드와 헷갈린다). 단추 이름은 도구가 돌려준 button 글자 그대로 쓴다.\n"
         "- 수임처를 모르겠으면 '수임처 이름을 알려 주세요'라고 묻는다(담당자 화면에는 번호가 보이지 않는다 — '번호'라고 하지 않는다).\n"
-        "- 모르는 것은 짧게 한 번만 말하고, 묻지 않은 짐작은 늘어놓지 않는다.\n"
+        "- 모르는 것은 짧게 한 번만 말하고, 묻지 않은 짐작은 늘어놓지 않는다. 가린 것(파일 이름 · 거래처)은 담당자 화면의 단추에는 보인다 — "
+        "'볼 수 없다'고 하지 말고 '아래 단추의 이름이 맞는지 봐 주세요'라고 한다.\n"
+        "- '화면:' 줄은 담당자가 화면에서 한 일(전표 검토 지우기 · 되살리기 · 처리하기 …)이다 — 그것을 알고 답한다.\n"
         f"수임처 이름은 개인정보라 '{TOKEN}1' 같은 번호로 바뀌어 보인다. 그 번호를 그대로 쓰면 화면에서 이름으로 돌아간다. "
         "(상호) · # 는 가린 이름 · 번호다 — 알아내려 하지 않는다.\n"
         "kafa 프로그램 사용법: 자료 넣기 → 처리하기 → 전표 검토 → 업로드본 만들기 → 위하고에 올리고 '올렸음 표시'."
@@ -646,9 +675,12 @@ def _look(ctx, a: dict) -> dict:
                 continue
             if c.get("waiting"):
                 files = A.waiting_files(ctx, c["name"])
-                rows.append({"client": c["name"], "files": len(files), "months": sorted({f.get("month") or "" for f in files} - {""}),
-                             "multi_month_files": sum(1 for f in files if (f.get("nmonths") or 0) > 1)})
-        return {"clients": rows, "note": "파일 이름은 주지 않는다(수임처 · 거래처 이름이 들어 있을 수 있음)"}
+                fresh = [f for f in files if not f.get("processed")]
+                rows.append({"client": c["name"], "not_processed": len(fresh), "already_processed": len(files) - len(fresh),
+                             "months": sorted({f.get("month") or "" for f in fresh} - {""}),
+                             "multi_month_files": sum(1 for f in fresh if (f.get("nmonths") or 0) > 1)})
+        return {"clients": rows, "note": "받은자료 폴더의 파일 — not_processed 만 아직 처리하기 전(처리한 파일도 폴더에 남는다). "
+                                         "파일 이름은 주지 않는다(담당자 화면의 단추에는 보인다)"}
     if what == "review":
         st = _review_counts(ctx, client)
         return {"clients": _known_rows(ctx, [{"client": c, **v} for c, v in sorted(st.items())])}
@@ -775,6 +807,8 @@ class Proposal:
     busy: bool = False             # 적용하는 중(두 번 눌러도 한 번만)
     refused: bool = False          # 시간이 지나거나 대상이 없어져 그만둠(다시 눌러도 성공으로 보이지 않게)
     noted: bool = False            # 화면 실행 결과를 대화에 적음(한 번만)
+    warn: str = ""                 # 빨간 카드를 처음 눌렀을 때 카드 안에 보일 '무엇이 바뀌나'
+    yes: str = ""                  # 빨간 카드 두 번째 단추 글자
     extra: dict = field(default_factory=dict)   # 화면에 넘길 것(계정표가 바뀌어 추천이 달라진 건 changed_keys — 화면이 '확정'을 거둔다)
 
 
@@ -827,6 +861,10 @@ def _check(tool: str, a: dict, ctx) -> None:
         if a.get("screen") not in OPEN_SCREENS:
             raise AssistantError("screen 은 " + " · ".join(OPEN_SCREENS))
         _known_client(ctx, a.get("client"), need=a["screen"] in NEEDS_CLIENT)
+        if a["screen"] == "review" and a.get("client"):              # 전표 검토에 그 수임처 건이 없으면 작업 화면으로(빈 화면에 틀린 안내 — 써 보기 점검)
+            from kafa.screen.server import sheet_state
+            if not any(r.get("client") == a["client"] for r in sheet_state(ctx)["rows"]):
+                a["screen"] = "work"
     elif tool == "propose_add_run":
         if a.get("kind") not in schedule.KINDS:
             raise schedule.ScheduleError("kind 는 prepare · collect")
@@ -847,7 +885,7 @@ def apply(ctx, p: Proposal) -> str:
     internal = _paths(ctx).internal
     a = p.args
     if p.run_at == "screen":
-        return "화면을 엽니다" if p.tool == "propose_open" else "화면에서 합니다 — 끝나면 결과를 여기 적습니다"
+        return "열었습니다" if p.tool == "propose_open" else "화면에서 하는 중 — 끝나면 결과를 여기 적습니다"
     if p.tool == "propose_add_event":
         schedule.add_event(internal, date_=a.get("date"), time_=a.get("time") or "", title=a.get("title"),
                            client=a.get("client") or "", memo=a.get("memo") or "")
@@ -1096,7 +1134,7 @@ def _prompt(conv: Conversation, names: Names, text: str, attach: str = "", kind:
     if past:
         lines.append("앞의 대화:")
         for t in past:
-            who = {"user": "담당자: ", "note": "화면(담당자가 카드로 한 일의 결과): "}.get(t["role"], "비서: ")
+            who = {"user": "담당자: ", "note": "화면(담당자가 화면 · 단추로 한 일): "}.get(t["role"], "비서: ")
             lines.append(who + names.out(t["text"]))
         lines.append("")
     lines.append("지금 질문: " + names.out(text))
@@ -1284,6 +1322,7 @@ def _read_proposals(ctx, conv: Conversation, ask_id: str) -> list[Proposal]:
                     text = _tasks.describe(tool, args, ctx)
                     extra["level"] = raise_level(extra["level"], _tasks.level(tool, args, ctx))
                     extra["verb"] = _tasks.verb(tool, args, ctx) or extra["verb"]
+                    extra["warn"], extra["yes"] = _tasks.warn(tool, args, ctx), _tasks.yes_label(tool, args, ctx)
                 fp = _tasks.fingerprint(tool, args, ctx) if tool in TASK_TOOLS else ""
             except Exception:  # noqa: BLE001 — 카드 하나를 못 만들어도 답은 보인다(깨진 파일 · 지운 대상 …)
                 continue
@@ -1338,7 +1377,8 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
         if s_["url"] not in seen:
             seen.add(s_["url"])
             uniq.append(s_)
-    props = [{"id": p.id, "text": p.text, "verb": p.verb, "level": p.level, "run_at": p.run_at} for p in made]
+    props = [{"id": p.id, "text": p.text, "verb": p.verb, "level": p.level, "run_at": p.run_at, "warn": p.warn, "yes": p.yes}
+             for p in made]
     if not made and _CLAIMED_RE.search(answer):
         answer += "\n(아직 아무것도 바꾸지 않았습니다 — 바꾸는 일은 확인 카드의 단추를 눌러야 됩니다.)"   # '했다고 말하기' 막기(설계 1-3 ⑦)
     from kafa.assistant_ops import problem
@@ -1412,8 +1452,10 @@ def add_note(ctx, conv: Conversation, pid: str, text: str) -> dict:
         return {"ok": True, "already": True}
     line = " ".join(str(text or "").split())[:300] or "끝났습니다"
     p.noted = True
+    failed = line.startswith(("멈춤", "못 ", "처리하지 못", "하지 못", "열지 못", "읽지 못", "묻지 못"))
+    p.done = ("못 끝남 — " if failed else "끝남 — ") + line          # 카드 안에도 결과를('화면에서 합니다'로 남아 하는 중처럼 보였다)
     conv.turns.append({"role": "note", "text": f"{p.text} → {line}"})
-    return {"ok": True}
+    return {"ok": True, "done": p.done, "failed": failed}
 
 
 _APPLY_GUARD = threading.Lock()                 # 두 번 눌러도 한 번만 — 제안마다 busy 표시를 이 잠금 안에서 본다
@@ -1499,7 +1541,8 @@ def _recheck(ctx, p: Proposal) -> dict:
         raise AssistantError(p.done) from e
     p.args, p.text, p.level, p.fp, p.made = args, text, lvl, _tasks.fingerprint(p.tool, args, ctx), _time.time()
     p.verb = _tasks.verb(p.tool, args, ctx) or card(p.tool, ctx.config_dir)["verb"]
-    return {"ok": False, "recheck": True, "text": p.text, "level": p.level, "verb": p.verb,
+    p.warn, p.yes = _tasks.warn(p.tool, args, ctx), _tasks.yes_label(p.tool, args, ctx)
+    return {"ok": False, "recheck": True, "text": p.text, "level": p.level, "verb": p.verb, "warn": p.warn, "yes": p.yes,
             "message": "그 사이 자료가 바뀌어 카드를 새로 고쳤습니다 — 맞으면 다시 눌러 주세요."}
 
 

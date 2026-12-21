@@ -230,3 +230,24 @@ def test_remembered_names_can_be_listed_and_removed(ctx):
 def test_system_prompt_asks_for_numbered_answers_and_direct_buttons():
     t = assistant.system_prompt(__import__("datetime").date(2026, 12, 21))
     assert "번호를 매겨" in t and "되묻지 말고" in t and "아래 단추" in t and "수임처 이름을 알려 주세요" in t
+
+
+def test_particles_after_real_names_follow_the_last_syllable():
+    """수임처N 을 실명으로 되돌릴 때 뒤 조사를 받침에 맞춘다('가나상사은' → '가나상사는', 써 보기 점검)."""
+    n = assistant.Names(["가나상사", "다온인쇄", "서울", "가나상점"])
+    t = n.back(f"{n.to_token['가나상사']}은 끝, {n.to_token['가나상점']}는 덜, {n.to_token['서울']}으로 가고 {n.to_token['다온인쇄']}과 "
+               f"{n.to_token['가나상사']}이번 달")
+    assert t == "가나상사는 끝, 가나상점은 덜, 서울로 가고 다온인쇄와 가나상사이번 달"
+
+
+def test_screen_actions_are_noted_for_the_assistant(ctx):
+    """담당자가 화면에서 한 일(전표 검토 지우기 등)은 대화에 한 줄로 — 비서가 '왜 비었는지 모른다'고 하지 않게(써 보기 점검)."""
+    from kafa.screen import assistant_actions as AA
+    from kafa.screen.server import _screen_note
+    conv = AA._conv(ctx)
+    _screen_note(ctx, "/api/discard-sheet", {}, {"ok": True})
+    _screen_note(ctx, "/api/remove-file", {"client": "나라상사"}, {"ok": True, "preview": True})   # 미리 보기는 아님
+    _screen_note(ctx, "/api/save", {}, {"ok": True})                                            # 알릴 일 아님
+    assert [t["text"] for t in conv.turns if t["role"] == "note"] == ["담당자가 전표 검토를 지웠습니다(받은 파일은 그대로 — 처리하기를 하면 다시 만듭니다)"]
+    AA.alias(ctx, "갈비집", "갈비왕 본점")
+    assert "기억했습니다 — '갈비집' → 갈비왕 본점" in conv.turns[-1]["text"]

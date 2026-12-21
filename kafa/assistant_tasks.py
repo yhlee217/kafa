@@ -78,6 +78,24 @@ def _same_code(ctx, client: str, code: int, account: str) -> str:
     return ""
 
 
+def _stored(code: int, name: str) -> str:
+    """계정표에 저장될 이름(코드 대역의 원가구분 앞 표시 — 811 → '(판)…') — 카드에서부터 그대로 보인다(써 보기 점검)."""
+    from kafa.io_wehago.account_sheet import band_marker
+    return name if name.startswith("(") else band_marker(int(code)) + name
+
+
+def _after_remove(ctx, client: str, code: int) -> str:
+    """직접 추가한 계정을 지우면 그 코드가 무엇이 되나 — 가져온 계정표 → 기본 계정표 순(없으면 '')."""
+    from kafa import client_accounts
+    from kafa.config_loader import _base_account_codes
+    chart = client_accounts.load(client) or {}
+    for names in ((chart.get("accounts") or {}), _base_account_codes(ctx.config_dir)):
+        hit = sorted({n for n, c in names.items() if int(c) == code and str(n).startswith("(")} or {n for n, c in names.items() if int(c) == code})
+        if hit:
+            return hit[0]
+    return ""
+
+
 def _custom_by_code(client: str, code: int) -> str:
     from kafa import client_accounts
     chart = client_accounts.load(client) or {}
@@ -260,6 +278,25 @@ def level(tool: str, a: dict, ctx) -> str:
     return ""
 
 
+def warn(tool: str, a: dict, ctx) -> str:
+    """빨간 카드를 처음 눌렀을 때 카드 안에 붉게 보일 '무엇이 바뀌나'(두 번째 누를 때 다시 알도록 — 써 보기 점검)."""
+    if tool == "propose_account_add":
+        old = _same_code(ctx, a["client"], int(a["code"]), a["account"])
+        if old:
+            return f"{a['code']}번 '{old}'이(가) '{_stored(int(a['code']), a['account'])}'(으)로 바뀝니다 — 전표 검토의 추천도 새 계정표로 다시 맞춥니다"
+    if tool == "propose_prepare" and not a.get("client"):
+        return "모든 수임처의 받은 자료를 다시 읽습니다 — 고치신 칸은 그대로 두고, 손대지 않은 추천은 새로 바뀔 수 있습니다"
+    if tool == "propose_ai_ask":
+        return "모든 수임처를 다시 처리한 뒤 AI 에게 묻습니다(쓴 만큼 요금) — 고치신 칸은 그대로 둡니다"
+    return ""
+
+
+def yes_label(tool: str, a: dict, ctx) -> str:
+    """빨간 카드 두 번째 단추 글자."""
+    return {"propose_account_add": "네, 바꿉니다", "propose_prepare": "네, 모두 다시 처리합니다",
+            "propose_ai_ask": "네, 묻습니다"}.get(tool, "네, 합니다")
+
+
 def verb(tool: str, a: dict, ctx) -> str:
     """그 값 때문에 바뀌는 단추 글자(없으면 '' — 등록부 그대로). 같은 코드를 덮어쓰면 '넣기'가 아니라 '바꾸기'."""
     if tool == "propose_account_add" and _same_code(ctx, a["client"], int(a["code"]), a["account"]):
@@ -271,11 +308,14 @@ def describe(tool: str, a: dict, ctx) -> str:
     if tool == "propose_account_add":
         old = _same_code(ctx, a["client"], int(a["code"]), a["account"])
         new_note = "" if _is_known_name(ctx, a["client"], a["account"]) else "\n(처음 보는 이름 — 글자를 확인해 주세요)"
+        stored = _stored(int(a["code"]), a["account"])
         if old:                                   # 덮어쓰기 — 제목부터 '바꾸기', 지금 / 바뀐 뒤를 두 줄로(써 보기 점검)
-            return (f"계정 바꾸기 — {a['client']} {a['code']}\n지금: {old}\n바뀐 뒤: {a['account']}" + new_note)
-        return f"계정 추가 — {a['client']}: {a['code']} {a['account']}" + new_note
+            return (f"계정 바꾸기 — {a['client']} {a['code']}\n지금: {old}\n바뀐 뒤: {stored}" + new_note)
+        return f"계정 추가 — {a['client']}: {a['code']} {stored}" + new_note
     if tool == "propose_account_remove":
-        return f"계정 지우기 — {a['client']}: {a['code']} {_custom_by_code(a['client'], int(a['code']))}(직접 추가한 것)"
+        back = _after_remove(ctx, a["client"], int(a["code"]))
+        return (f"계정 지우기 — {a['client']}: {a['code']} {_custom_by_code(a['client'], int(a['code']))}(직접 추가한 것)\n"
+                + (f"지우면 {a['code']}은 {back}(으)로 돌아갑니다" if back else f"지우면 {a['code']}은 비게 됩니다"))
     if tool == "propose_request_sheet":
         return f"자료요청서 만들기 — {a['client']} · 물어볼 결제 {_ask_count(ctx, a['client'])}건"
     if tool == "propose_trash_restore":
@@ -293,16 +333,20 @@ def describe(tool: str, a: dict, ctx) -> str:
     if tool == "propose_key_test":
         return "AI 키 시험 — 설정의 AI 자동 묻기 키가 맞는지"
     if tool == "propose_prepare":
-        return f"처리하기 — {a['client']}" if a["client"] else "처리하기 — 모든 수임처(받은 자료 전부)"
+        return ((f"처리하기 — {a['client']}" if a["client"] else "처리하기 — 모든 수임처(받은 자료 전부)")
+                + "\n누르면 처리한 뒤 " + ("전표 검토 화면으로 갑니다" if a["client"] else "홈에 남습니다") + " · 결과는 홈 비서 칸에 남습니다")
     if tool == "propose_ai_ask":
         return "AI 자동 묻기 — 모든 수임처를 다시 처리하며 처음 보는 가맹점을 AI 에 묻고 전표 검토에 채움(이름 · 번호 없는 특징만 보냄)"
     if tool == "propose_basics":
-        return f"기초정보 수집 창 열기 — {a['client']}(도우미로 위하고 거래처등록 · 계정과목을 읽음)"
+        return (f"기초정보 수집 창 열기 — {a['client']}(위하고 거래처등록 · 계정과목을 읽음)\n"
+                "Edge 에 kafa 도우미가 설치돼 있어야 합니다(없으면 설치 순서를 보여 드립니다)")
     if tool == "propose_grid_read":
         what = f"{a['period']} 대조표" if a["purpose"] == "compare" else "결제 카드(대행사 조회)"
-        return f"위하고 표 읽기 — {a['client']} → {what}(읽기만, 위하고는 바꾸지 않음)"
+        return (f"위하고 표 읽기 — {a['client']} → {what}(읽기만, 위하고는 바꾸지 않음)\n"
+                "Edge 의 위하고 신용카드 화면에서 표 줄을 한 번 눌러 주셔야 할 수 있습니다(안내가 뜹니다)")
     if tool == "propose_finish":
-        return f"업로드본 만들기 — {a['client']}(확인 창에서 '만들기'를 누르면 만듭니다)"
+        return (f"업로드본 만들기 — {a['client']}(확인 창에서 '만들기'를 누르면 만듭니다)\n"
+                "누르면 전표 검토 화면으로 갑니다 · 결과는 홈 비서 칸에 남습니다")
     raise TaskError("모르는 일")
 
 
@@ -334,18 +378,20 @@ def run(tool: str, a: dict, ctx, *, level: str = "confirm") -> tuple[str, dict]:
     from kafa.screen import actions as A
     if tool in ("propose_account_add", "propose_account_remove"):
         if tool == "propose_account_add":
+            old = _same_code(ctx, a["client"], int(a["code"]), a["account"]) if level == "danger" else ""
             r = A.client_accounts_add(ctx, a["client"], a["account"], a["code"], force=level == "danger")
             if not r.get("ok"):
                 raise TaskError("그 사이 같은 코드에 다른 계정이 들어왔습니다 — 다시 말해 주세요")
-            head = f"계정을 넣었습니다 — {r['code']} {r['name']}"
+            head = (f"바꿨습니다 — {r['code']}: {old} → {r['name']}" if old else f"계정을 넣었습니다 — {r['code']} {r['name']}")
         else:
             name = _custom_by_code(a["client"], int(a["code"]))
             if not name:
                 raise TaskError("그 계정이 이미 없습니다")
             r = A.client_accounts_remove_custom(ctx, a["client"], name)
-            head = f"계정을 지웠습니다 — {a['code']} {name}"
+            back = _after_remove(ctx, a["client"], int(a["code"]))
+            head = f"계정을 지웠습니다 — {a['code']} {name}" + (f" · {a['code']}은 이제 {back}" if back else "")
         n = r.get("rematched") or 0
-        tail = (f" · 전표 검토 {n}건 다시 맞춤" if n else
+        tail = (f" · 전표 검토 추천을 새 계정표로 다시 맞췄습니다({n}건 — 고르신 칸은 그대로)" if n else
                 " · 처리하지 않은 새 자료가 있어 전표 검토는 처리하기 때 맞춥니다" if r.get("pending") else
                 " · 다른 작업 중이라 전표 검토는 다시 맞추지 못했습니다(처리하기를 누르면 맞춰집니다)" if r.get("busy") else "")
         return head + tail, {"changed_keys": r.get("changed_keys") or []}
@@ -381,7 +427,8 @@ TOOLS = (
                                      "code": {"type": "string", "pattern": "^[0-9]{3}$"},
                                      "account": {"type": "string", "pattern": "^[가-힣A-Za-z0-9()·]{2,20}$", "description": "계정 이름(예: 주주임원단기대여금)"}}}},
     {"name": "propose_account_remove",
-     "description": "수임처 계정표에서 직접 추가한 계정 하나를 지우는 카드(가져온 계정표 · 기본 계정은 지우지 않는다).",
+     "description": "수임처 계정표에서 직접 추가한 계정 하나를 지우는 카드(가져온 계정표 · 기본 계정은 지우지 않는다). "
+                    "지우면 그 코드는 가져온 계정표 → 기본 계정표의 계정으로 돌아간다(카드에 적힌다).",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["client", "code"],
                       "properties": {"client": {"type": "string"}, "code": {"type": "string", "pattern": "^[0-9]{3}$"}}}},
     {"name": "propose_request_sheet",

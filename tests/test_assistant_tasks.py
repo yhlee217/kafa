@@ -72,7 +72,8 @@ def test_account_card_rules_known_names_only_overwrite_is_red_masked_values_refu
     assert r.get("isError") and not made                                    # 가린 값으로는 못 만든다
     r, _, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "811", "account": "주주임원단기대여금"})
     assert not r.get("isError") and made and made[0].level == "danger" and made[0].verb == "바꾸기"   # 기본 811 을 덮어씀 → 빨강 · '바꾸기'
-    assert made[0].text.startswith("계정 바꾸기 — 가상상사 811") and "지금: (판)복리후생비" in made[0].text and "바뀐 뒤: 주주임원단기대여금" in made[0].text
+    assert made[0].text.startswith("계정 바꾸기 — 가상상사 811") and "지금: (판)복리후생비" in made[0].text and "바뀐 뒤: (판)주주임원단기대여금" in made[0].text   # 저장될 이름 그대로(앞 표시까지)
+    assert made[0].warn.startswith("811번 '(판)복리후생비'") and made[0].yes == "네, 바꿉니다"       # 두 번째 누를 때 보일 경고
     assert json.loads(r["content"][0]["text"])["button"] == "바꾸기"                  # 비서가 단추 이름을 그대로 말하게
     r, _, made, _ = _ask_card(ctx, "propose_account_remove", {"client": "가상상사", "code": "811"})
     assert r.get("isError") and "직접 추가한" in r["content"][0]["text"]     # 직접 추가한 것만 지운다
@@ -174,7 +175,8 @@ def test_recheck_keeps_the_card_open_in_the_saved_conversation(ctx):
     saved = conv.turns[-1]["proposals"][0]
     assert r["recheck"] and not saved.get("done") and saved["level"] == "danger" and "가지급금" in saved["text"]
     r2 = AA.confirm(ctx, made[0].id, True)
-    assert r2["ok"] and conv.turns[-1]["proposals"][0]["done"].startswith("계정을 넣었습니다")
+    assert r2["ok"] and conv.turns[-1]["proposals"][0]["done"].startswith("바꿨습니다 — 134: (판)가지급금 → ") or \
+        conv.turns[-1]["proposals"][0]["done"].startswith("바꿨습니다 — 134: 가지급금 → ")
     assert isinstance(r2.get("changed_keys"), list)                          # 화면이 '확정'을 거둘 건(계정표가 바뀌어 추천이 달라진 것)
 
 
@@ -238,3 +240,13 @@ def test_key_check_needs_only_the_key(ctx, monkeypatch):
     monkeypatch.setattr(claude_auto, "load_key", lambda: "sk-가짜")
     r, _, made, _ = _ask_card(ctx, "propose_key_test", {})
     assert not r.get("isError") and made
+
+
+def test_remove_card_says_what_the_code_returns_to(ctx):
+    """지우면 그 코드가 무엇으로 돌아가는지 카드 · 결과에(써 보기 점검 — '알 수 없다'고 했다)."""
+    _, conv, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "811", "account": "주주임원단기대여금"})
+    assistant.confirm(ctx, conv, made[0].id)
+    _, conv, made, _ = _ask_card(ctx, "propose_account_remove", {"client": "가상상사", "code": "811"})
+    assert "지우면 811은 (판)복리후생비(으)로 돌아갑니다" in made[0].text
+    out = assistant.confirm(ctx, conv, made[0].id)
+    assert "811은 이제 (판)복리후생비" in out["message"]

@@ -1643,16 +1643,17 @@ def test_assistant_red_card_needs_two_presses(screen):
     panel.get_by_role("button", name="보내기").click()
     card = panel.locator(".prop")
     expect(card).to_contain_text("계정 바꾸기")
-    expect(card).to_contain_text("바뀐 뒤: 주주임원단기대여금")
+    expect(card).to_contain_text("바뀐 뒤: (판)주주임원단기대여금")
     expect(card).to_have_class(re.compile("danger"))                            # 카드째 빨강(써 보기 점검)
     yes = card.get_by_role("button", name="바꾸기")
     expect(yes).to_have_class(re.compile("btn-danger"))
     yes.click()
-    expect(card.get_by_role("button", name="정말 바꾸기?")).to_be_visible()      # 아직 안 들어감
+    expect(card.get_by_role("button", name="네, 바꿉니다")).to_be_visible()      # 아직 안 들어감
+    expect(card.locator(".warn-line")).to_contain_text("811번")                  # 무엇이 바뀌는지 카드 안에 붉게(써 보기 점검)
     from kafa import client_accounts
     assert not (client_accounts.load(client) or {}).get("custom")
-    card.get_by_role("button", name="정말 바꾸기?").click()
-    expect(card.locator(".ok")).to_contain_text("계정을 넣었습니다")
+    card.get_by_role("button", name="네, 바꿉니다").click()
+    expect(card.locator(".ok")).to_contain_text("바꿨습니다 — 811")
     assert 811 in (client_accounts.load(client) or {}).get("custom", {}).values()
     assert not screen.errors, screen.errors
 

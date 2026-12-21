@@ -137,10 +137,12 @@ def alias(ctx, word: str, client: str) -> dict:
     from kafa import assistant
     if not str(client or "").strip():
         assistant.save_not_client(word)
+        _conv(ctx).turns.append({"role": "note", "text": f"기억했습니다 — '{word}'는 수임처가 아님(다음부터 묻지 않습니다)"})
         return {"ok": True}
     if str(client) not in set(assistant._clients(ctx)):
         raise assistant.AssistantError("모르는 수임처입니다.")
     assistant.save_alias(word, client)
+    _conv(ctx).turns.append({"role": "note", "text": f"기억했습니다 — '{word}' → {client}(다음부터 묻지 않습니다 · 관리 › 설정에서 지울 수 있음)"})
     return {"ok": True}
 
 
@@ -330,9 +332,16 @@ def alias_remove(ctx, word: str) -> dict:
 
 
 def note(ctx, pid: str, text: str) -> dict:
-    """화면에서 한 일(카드)의 결과 한 줄 — 대화에 남겨 다음 질문에서 비서가 안다."""
+    """화면에서 한 일(카드)의 결과 한 줄 — 대화에 남겨 다음 질문에서 비서가 안다. 카드에도 '끝남 — …'으로 적는다."""
     from kafa import assistant
-    return assistant.add_note(ctx, _conv(ctx), pid, text)
+    conv = _conv(ctx)
+    r = assistant.add_note(ctx, conv, pid, text)
+    if r.get("done"):
+        for t in conv.turns:
+            for p in t.get("proposals") or []:
+                if p.get("id") == pid:
+                    p["done"], p["failed"] = r["done"], bool(r.get("failed"))
+    return r
 
 
 def reset(ctx) -> dict:
