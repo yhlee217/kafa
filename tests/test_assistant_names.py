@@ -316,3 +316,14 @@ def test_not_a_client_memory_stops_asking_about_the_shop(ctx):
 def test_office_rules_go_into_the_prompt(ctx):
     t = assistant.system_prompt(__import__("datetime").date(2026, 12, 21), rules=["직원이 없는 수임처의 복리후생비는 '확인 · 불공제'"])
     assert "우리 사무실 처리 기준" in t and "복리후생비" in t and "간편결제" in t
+
+
+def test_keep_word_does_not_hide_longer_typos_and_cores_cut_at_long_particles():
+    """'수임처 아님' 짧은 말이 더 긴 줄임 · 오타를 숨기지 않고, 별칭 칩 낱말은 긴 조사부터 뗀다(검토 후속)."""
+    n = assistant.Names(["가나상사"], keep={"가나상"})
+    assert assistant.mentions("가나상서 자료 왔어?", n)                          # 한 글자 틀린 이름은 그대로 묻는다
+    n2 = assistant.Names(["미래요가"], keep={"미래"})
+    assert assistant.mentions("미래요 자료", n2)
+    n3 = assistant.Names(["다온인쇄소"], aliases={"다온인": "다온인쇄소"})
+    assert assistant.mentions("큰다온인에서 샀어", n3)[0]["word"] == "큰다온인"
+    assert assistant.mentions("다온인치과에서 샀어", n3)[0]["word"] == "다온인치과"

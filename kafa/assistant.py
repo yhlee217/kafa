@@ -371,8 +371,11 @@ def mentions(text: str, names: "Names", *, stop=()) -> list[dict]:
             rest = text[b:m.end()]
             if a > m.start() or (rest and not re.fullmatch(rf"(?:{_PARTICLE})+", rest)):
                 # 묻는 말 · 기억할 말은 뒤 조사를 뗀 낱말('가나상회에서' → '가나상회') — 조사째 기억해 같은 가게를 또 물었다(두 번째 써 보기)
-                lo = max(2, b - m.start() + 1)              # 별칭보다 긴 가장 짧은 앞부분 + 뒤가 조사뿐인 자리('가나상회' + '에서')
-                core = next((word[:i] for i in range(lo, len(word)) if re.fullmatch(rf"(?:{_PARTICLE})+", word[i:])), word)
+                # 별칭 끝 이후 + 뒤가 조사뿐인 자리 — 긴 조사(에서 · 에게 …)로 시작하는 자리를 먼저('가나상회'+'에서', '다온인치과'+'에서')
+                lo = max(2, b - m.start())
+                cuts = [i for i in range(lo, len(word)) if re.fullmatch(rf"(?:{_PARTICLE})+", word[i:])]
+                cuts.sort(key=lambda i: (-len(re.match(_PARTICLE, word[i:]).group(0)), -i))
+                core = word[:cuts[0]] if cuts else word
                 c = names.to_name.get(tok)
                 if c in names.to_token and core not in names.keep and core not in stop:
                     out.append({"word": core, "start": m.start(), "end": m.start() + len(core), "options": [c], "alias": True})
@@ -381,9 +384,9 @@ def mentions(text: str, names: "Names", *, stop=()) -> list[dict]:
             continue
         # 낱말 그대로 먼저, 그다음 뒤의 조사(겹쳐도)를 뗀 앞부분 — 긴 것부터('가나상서'의 '서'를 조사로 떼어 '가나상'을 묻지 않게)
         bases = [word] + [word[:i] for i in range(len(word) - 1, 1, -1) if re.fullmatch(rf"(?:{_PARTICLE})+", word[i:])]
-        if any(b_ in names.keep for b_ in bases):      # '수임처 아님'으로 기억한 말(조사가 달라도) — 한 글자 틀림으로도 다시 묻지 않는다
-            continue
         for base in bases:
+            if base in names.keep:                       # '수임처 아님'으로 기억한 말 — 거기서 멈춘다(더 짧은 조각은 그 말의 일부, 더 긴 말은 위에서 이미 봄)
+                break
             if len(base) < 2 or base in stop:
                 continue
             if len(base) == 2:                       # 앞 두 글자만 쓴 줄임('다온 자료' · '가나 미팅') — 이름 앞부분과 같을 때만
@@ -1490,7 +1493,8 @@ def add_note(ctx, conv: Conversation, pid: str, text: str) -> dict:
     opened = line.startswith("확인 창을 열었음")          # 업로드본 — 창만 열었다(만든 것이 아니다, 두 번째 써 보기)
     p.done = ("못 끝남 — " if failed else "" if opened else "끝남 — ") + line   # 카드 안에도 결과를('화면에서 합니다'로 남아 하는 중처럼 보였다)
     conv.turns.append({"role": "note", "text": f"{p.text.splitlines()[0]} → {line}", "card": True})   # 비서에게 가는 기록(화면에는 카드 안 결과만)
-    _settle_twins(conv, p, f"이미 했습니다({datetime.now().strftime('%H:%M')}) — 같은 일")
+    if not failed and not opened:                   # 실제로 끝났을 때만 같은 일 카드를 닫는다(실패 · 창만 연 것은 아님 — 검토 후속)
+        _settle_twins(conv, p, f"이미 했습니다({datetime.now().strftime('%H:%M')}) — 같은 일")
     return {"ok": True, "done": p.done, "failed": failed}
 
 

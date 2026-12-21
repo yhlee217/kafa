@@ -186,3 +186,17 @@ def test_client_discard_copy_restores_only_that_client(ctx):
     r = a.trash_restore(ctx, item["id"])
     rows = sheet_state(ctx)["rows"]
     assert r["ok"] and len([x for x in rows if x["client"] == "가상A"]) == before and any(x["client"] == "가상B" for x in rows)
+
+
+def test_failed_screen_result_does_not_close_twin_cards(ctx):
+    """처리하기가 실패했거나 업로드본 창만 열었으면 같은 일의 다른 카드는 그대로(검토 후속)."""
+    conv = assistant.Conversation()
+    _, made = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
+    _, made2 = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
+    assistant.confirm(ctx, conv, made[0].id)
+    assistant.add_note(ctx, conv, made[0].id, "처리하지 못했습니다(다른 작업 중)")
+    assert not made2[0].done
+    assistant.confirm(ctx, conv, made2[0].id)
+    assistant.add_note(ctx, conv, made2[0].id, "받은 자료 1개 처리 · 확인할 건 1")
+    _, made3 = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
+    assert not made3[0].done                                                         # 끝난 뒤에 새로 만든 카드는 열림
