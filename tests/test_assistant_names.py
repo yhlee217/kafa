@@ -279,3 +279,27 @@ def test_held_prepare_result_is_not_shown_as_success(ctx):
     assistant.confirm(ctx, conv, made[0].id)
     r = assistant.add_note(ctx, conv, made[0].id, "처리하지 않았습니다 — 여러 달이 든 파일을 달별로 나누지 못함")
     assert r["failed"] and r["done"].startswith("못 끝남")
+
+
+def test_cards_explain_what_happens_and_whom(ctx):
+    """예약 카드는 무엇이 저절로 일어나는지, 일정 옮기기 · 지우기 카드도 대상 수임처를, 일정 제목에 이름이 있으면 두 번 쓰지 않는다(써 보기 점검)."""
+    from kafa import schedule
+    from kafa.screen import assistant_actions as AA
+    t = assistant._describe("propose_add_run", {"kind": "prepare", "repeat": "monthly", "day": 5, "time": "09:00"}, ctx)
+    assert "사람 없이 분류해 전표 검토를 만듭니다" in t and "kafa 가 켜져 있어야" in t
+    t = assistant._describe("propose_add_event", {"date": "2027-01-05", "time": "10:00", "title": "나라상사 대표 미팅", "client": "나라상사"}, ctx)
+    assert t.count("나라상사") == 1
+    ev = schedule.add_event(assistant._paths(ctx).internal, date_="2027-01-05", time_="10:00", title="미팅", client="나라상사")
+    sp = assistant.Proposal(id="p1", tool="propose_cancel_event", args={"id": ev["id"]}, text="x")
+    assert AA._who(AA._event_client(ctx, sp)).startswith("나라상사")
+
+
+def test_fixed_words_are_kept_for_the_screen_only(ctx):
+    seen = {}
+
+    def runner(system, prompt, names, ask_id):
+        seen["prompt"] = prompt
+        return {"result": "네", "is_error": False}
+    conv = assistant.Conversation()
+    assistant.ask(ctx, conv, "나라상사 자료 왔어?", runner=runner, fixes=["나라상서 → 나라상사"])
+    assert conv.turns[0]["fixes"] == ["나라상서 → 나라상사"] and "나라상서" not in seen["prompt"]

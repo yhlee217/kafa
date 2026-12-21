@@ -151,7 +151,7 @@ def test_request_sheet_payroll_run_now_and_key_test_cards(ctx):
         ctx.lock.release()
     # 키 시험 — 키가 없으면 카드 전에 까닭(키 넣기는 사람만 — 설정을 열어 드리라고)
     r, _, made, _ = _ask_card(ctx, "propose_key_test", {})
-    assert r.get("isError") and "API 키" in r["content"][0]["text"] and not made
+    assert r.get("isError") and "AI 키" in r["content"][0]["text"] and not made
     log = [json.loads(x) for x in (assistant._paths(ctx).internal / assistant.APPLY_LOG).read_text(encoding="utf-8").splitlines()]
     assert [x["ok"] for x in log].count(False) >= 1                          # 못 한 것도 기록
 

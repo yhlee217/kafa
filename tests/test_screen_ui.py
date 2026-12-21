@@ -1778,7 +1778,7 @@ def test_ai_settings_live_in_the_settings_tab(screen):
     _open(screen, "settings")
     expect(p.locator("#subnav")).not_to_contain_text("AI")
     expect(p.locator("#set-ai")).to_contain_text("AI — 처음 보는 가맹점의 계정 묻기")
-    expect(p.locator("#set-ai")).to_contain_text("API 키")
+    expect(p.locator("#set-ai")).to_contain_text("AI 키")
     _open(screen, "claude")
     assert p.evaluate("S.route") == "settings"
     expect(p.locator("#subnav button[aria-current=page]")).to_have_text("설정")

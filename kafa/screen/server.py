@@ -656,7 +656,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/card-remove": lambda: a.card_remove(ctx, body.get("client", ""), body.get("index", -1)),
              # 업무 비서 — 묻기는 AI 를 기다리는 동안 다른 작업을 막지 않게 가벼운 쪽(대화마다 따로 잠금)
              "/api/assistant-ask": lambda: asst.ask(ctx, body.get("text", ""), body.get("attach", ""), body.get("attach_kind", "photo"),
-                                                    body.get("keep") or []),
+                                                    body.get("keep") or [], body.get("fixes") or []),
              "/api/assistant-photo": lambda: asst.photo(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/assistant-file": lambda: asst.file(ctx, body.get("filename", ""), body.get("data", "")),   # 알아보기만(바꾸지 않음)
              # 파일 넣기 3단계 — 가린 요약(보낼 글은 화면이 먼저 보인다) · 칸 대응 묻기 · 이 PC 에서 바꾸기 · 기억 지우기
