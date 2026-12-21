@@ -6228,14 +6228,14 @@ function finishPeriod() {
   const ks = Object.keys(reviewMonths());
   return ks.length === 1 ? ks[0] : (S.progPeriod || (S.prog && S.prog.period) || "");
 }
-function monthChips(m) {
+function monthPick(m) {
+  // 볼 달 고르기 — 내려 고르는 칸(달이 많아져도 한 줄, 2026-12-21 사용자: 단추는 많아지면 감당이 안 된다). 업로드본도 이 달 것만
   const ks = Object.keys(m).sort().reverse();
   if (ks.length < 2) return null;
-  return el("div", { class: "chips month-chips", role: "group", "aria-label": "볼 달" },
-    ks.map((k) => el("button", { class: "chip", type: "button", "aria-pressed": String(k === S.revMonthNow),
-      title: k === S.revMonthNow ? "지금 보는 달 — 업로드본도 이 달 것만 만듭니다" : `${ym(k)} 건 보기`,
-      onclick: () => { S.revMonth = k; S.sel = null; S.chip = ""; redrawDapji(`${ym(k)} 불러오는 중…`); } },
-      `${Number(k.slice(5))}월분`, el("span", { class: "num", text: String(m[k]) }))));
+  const sel = el("select", { class: "pick-sel month-pick", "aria-label": "볼 달", title: "고른 달 건만 보이고, 업로드본도 이 달 것만 만듭니다",
+    onchange: (e) => { S.revMonth = e.target.value; S.sel = null; S.chip = ""; redrawDapji(`${ym(e.target.value)} 불러오는 중…`); } },
+    ks.map((k) => el("option", { value: k, text: `${ym(k)} · ${m[k]}건`, selected: k === S.revMonthNow })));
+  return el("label", { style: "display:flex;align-items:center;gap:6px" }, el("span", { class: "note", text: "볼 달" }), sel);
 }
 // 찾기 — 거래처 · 수임처 · 업종 · 품명 · 추천/확정 계정 · 메모에 낱말이 모두 들어 있는 건(띄어 쓰면 그리고)
 function found(r) {
@@ -6405,9 +6405,9 @@ function renderDapji() {
     title: one ? "이 수임처 건을 표로 한꺼번에" : "한 건씩 크게 보며 고르기", onclick: () => { S.one = !one; store.set("kafa-review-one", S.one); redrawDapji(one ? "표로 바꾸는 중…" : "한 건씩 보기로 바꾸는 중…"); } }) : null;
   const others = S.revMonthNow ? Object.entries(months).filter(([k]) => k !== S.revMonthNow).reduce((n, [, c]) => n + c, 0) : 0;
   header(S.client ? `${S.client} · 전표 검토` : "전표 검토", (S.revMonthNow ? ym(S.revMonthNow) + " · " : period() ? period() + " · " : "")
-      + (others ? `다른 달 ${others}건은 위 달 단추로 · ` : "")
+      + (others ? `다른 달 ${others}건은 '볼 달'에서 · ` : "")
       + (one ? "한 건씩 보시고 계정을 고르면 다음 건으로 넘어갑니다" : "계정과 유형을 확인하고 틀린 것만 고르세요"),
-    el("span", { class: "save", id: "save", "aria-live": "polite" }), monthChips(months), mode, referenceBtn(), discard, prepBtn("처리하기", S.client || ""), fin);
+    el("span", { class: "save", id: "save", "aria-live": "polite" }), monthPick(months), mode, referenceBtn(), discard, prepBtn("처리하기", S.client || ""), fin);
   pickChip();
   const strip = stripEl();
   if (one) {
