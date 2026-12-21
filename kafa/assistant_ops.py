@@ -48,7 +48,8 @@ REGISTRY: dict[str, Op] = {op.id: op for op in (
     Op("propose_key_test", "confirm", "시험", "server", what="AI 자동 묻기 키 시험"),
     # 4단계 — 화면 실행(화면 단추가 부르는 기존 함수 — 확인 창 · 진행 표시 · 잠금(409)이 그대로). 모든 수임처 처리하기는 빨강
     Op("propose_prepare", "confirm", "처리하기", "screen", screen="prepare", args=("client",), what="처리하기(한 곳 · 모두)"),
-    Op("propose_ai_ask", "confirm", "묻기", "screen", screen="ai_ask", what="AI 자동 묻기(2_AI 질문지)"),
+    # AI 자동 묻기는 서버에서 '모든 수임처 처리하기 + 묻기'(run_prepare auto) — 모두 처리하기와 같은 빨강(검토 후속)
+    Op("propose_ai_ask", "danger", "묻기", "screen", screen="ai_ask", what="AI 자동 묻기(모든 수임처 처리하기와 함께)"),
     Op("propose_basics", "open", "열기", "screen", screen="basics", args=("client",), what="기초정보 수집 창 열기(도우미)"),
     Op("propose_grid_read", "confirm", "읽기", "screen", screen="grid_read", args=("client", "period", "purpose"),
        what="위하고 표 읽기(도우미 — 읽기만)"),

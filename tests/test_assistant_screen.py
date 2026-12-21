@@ -15,7 +15,7 @@ ASK = "a00000000d4"
 
 @pytest.fixture
 def ctx(tmp_path):
-    from kafa.desk import Paths, prepare
+    from kafa.desk import Paths
     from kafa.screen import actions as a
     from kafa.screen.server import Ctx
     from tests.test_desk import _todo, _xlsx
@@ -26,7 +26,8 @@ def ctx(tmp_path):
         a.client_save(c, n, {}, new=True)
     _xlsx(base / "1_받은자료" / "가상A" / "3월.xlsx", [_todo(vendor="가상문구A", bizno="111-11-11119", 업태="도소매", 종목="문구", 일자="03-03", 합계=11000)])
     _xlsx(base / "1_받은자료" / "가상B" / "3월.xlsx", [_todo(vendor="가상공구B", bizno="222-22-22227", 업태="제조", 종목="공구", 일자="03-04", 합계=22000)])
-    prepare(base)
+    from kafa.screen.server import run_prepare
+    run_prepare(c)                                    # 화면의 처리하기(처리한 파일 기록까지)
     return c
 
 
@@ -58,6 +59,8 @@ def test_screen_cards_hand_only_listed_values_to_the_screen(ctx):
                                ("propose_finish", {"client": "가상A"}, "finish")):
         _, made = _card(ctx, conv, tool, args)
         assert assistant.confirm(ctx, conv, made[0].id)["directive"]["screen"] == screen
+        if tool == "propose_ai_ask":
+            assert made[0].level == "danger"                                          # 실제로는 모든 수임처 처리하기 — 빨강
     r, made = _card(ctx, conv, "propose_finish", {"client": "수임처99"})
     assert r.get("isError") and not made
 
@@ -79,11 +82,10 @@ def test_result_line_goes_into_the_conversation_once_and_is_masked_when_sent(ctx
     assistant.ask(ctx, conv, "어떻게 됐어?", runner=runner)
     assert "화면(담당자가 카드로 한 일의 결과): " in seen["prompt"] and "확인할 건 1" in seen["prompt"]
     assert "가상A" not in seen["prompt"]                                                 # 결과 줄도 보낼 때 가린다
-    _, made = _card(ctx, conv, "propose_key_test", {})
+    _, made = _card(ctx, conv, "propose_account_add", {"client": "가상A", "code": "134", "account": "단기대여금"})
+    assert assistant.confirm(ctx, conv, made[0].id)["ok"]                              # 적용까지 된 서버 실행 카드도
     with pytest.raises(assistant.AssistantError):
-        assistant.confirm(ctx, conv, made[0].id)
-    with pytest.raises(assistant.AssistantError):
-        assistant.add_note(ctx, conv, made[0].id, "끝")                                # 서버 실행 카드는 결과 줄을 받지 않는다
+        assistant.add_note(ctx, conv, made[0].id, "끝")                                # 결과 줄을 받지 않는다(화면 실행만)
 
 
 def test_one_client_prepare_keeps_other_clients_questions(ctx):
@@ -97,3 +99,17 @@ def test_one_client_prepare_keeps_other_clients_questions(ctx):
     assert {("도소매", "문구"), ("제조", "공구")} <= before
     prepare(ctx.base, clients={"가상A"})
     assert asks() == before
+
+
+def test_upload_card_only_for_processed_clients(ctx):
+    """처리하지 않은 받은 자료가 있거나 전표 검토에 그 수임처 건이 없으면 업로드본 카드를 만들지 않는다(검토 후속 —
+    확인 창이 '전표 0건'으로 열려 검토 없이 업로드본이 될 수 있었다)."""
+    from kafa.screen import actions as a
+    from tests.test_desk import _todo, _xlsx
+    a.client_save(ctx, "가상C", {}, new=True)
+    conv = assistant.Conversation()
+    r, made = _card(ctx, conv, "propose_finish", {"client": "가상C"})
+    assert r.get("isError") and "전표 검토" in r["content"][0]["text"] and not made
+    _xlsx(ctx.base / "1_받은자료" / "가상A" / "4월.xlsx", [_todo(vendor="가상문구A", bizno="111-11-11119", 일자="04-03", 합계=5500)])
+    r, made = _card(ctx, conv, "propose_finish", {"client": "가상A"})
+    assert r.get("isError") and "처리하지 않은" in r["content"][0]["text"] and not made

@@ -1527,12 +1527,14 @@ const DIRECTIVES = {
   },
   // 4단계 — 화면 실행. 화면 단추가 부르는 기존 함수 그대로(확인 창 · 진행 표시 · 잠금). 돌려주는 한 줄은 대화에 결과로 남는다(숫자만)
   prepare: async ({ client }) => {
-    S.lastPrepare = null;
-    await doPrepare(null, client || undefined);
-    const r = S.lastPrepare;
+    const r = await doPrepare(null, client || undefined);
     if (!r) return "처리하지 못했습니다(다른 작업 중이거나 저장 실패 — 화면 알림 확인)";
-    if (!r.files) return "처리할 자료가 없었습니다";
-    return `받은 자료 ${r.files}개 처리 · 확인할 건 ${r.rows} · 계정 빈 건 ${r.unresolved}` + (r.questions ? ` · AI에게 물을 것 ${r.questions}가지` : "");
+    const fails = (r.failures || []).length;
+    if (r.held) return `처리하지 않았습니다 — 여러 달이 든 파일을 달별로 나누지 못함(자료 넣기에서 나누기 필요)` + (fails ? ` · 문제 파일 ${fails}개` : "");
+    if (!r.files) return r.unsupported ? `처리하지 못했습니다 — 옛 엑셀(.xls) 파일 ${r.unsupported}개(위하고에서 .xlsx 로 다시 받기)` : "처리할 자료가 없었습니다";
+    return `받은 자료 ${r.files}개 처리 · 확인할 건 ${r.rows} · 계정 빈 건 ${r.unresolved}`
+      + (fails ? ` · 읽지 못한 파일 ${fails}개` : "") + (r.unsupported ? ` · 옛 엑셀(.xls) ${r.unsupported}개는 못 함` : "")
+      + (r.questions ? ` · AI에게 물을 것 ${r.questions}가지${client ? "(모든 수임처 합계)" : ""}` : "");
   },
   ai_ask: async () => {
     const r = await claudeAutoNow(null);
@@ -1540,27 +1542,36 @@ const DIRECTIVES = {
     if (r.auto && r.auto.error) return "못 함 — " + r.auto.error;
     return (r.auto ? r.auto.line : "끝났습니다") + (r.ai_filled ? ` · AI 답으로 채운 건 ${r.ai_filled}` : "");
   },
-  basics: ({ client }) => { basicsDialog([client]); return "기초정보 수집 창을 열었습니다 — 시작은 창에서"; },
+  basics: ({ client }) => {
+    if (!EXT.ready || !verAtLeast(EXT.version, EXT_CLIENTS)) { basicsHelperGuide(); return "열지 못했습니다 — kafa 도우미(Edge 확장)가 없거나 옛 버전(설치 안내를 띄움)"; }
+    if (S.basicsRunning) { basicsDialog([client]); return "열지 못했습니다 — 기초정보 수집이 이미 도는 중"; }
+    basicsDialog([client]);
+    return "기초정보 수집 창을 열었습니다 — 시작은 창에서";
+  },
   grid_read: async ({ client, period, purpose }) => {
-    await readGrid(client, period || "", purpose || "intake",
+    const got = await readGrid(client, period || "", purpose || "intake",
       purpose === "compare" ? "'고친 뒤 위하고 파일 넣기'로 넣습니다." : "자료 넣기에서 그 수임처 줄에 끌어다 놓습니다.");
-    return "위하고 표 읽기를 시작했습니다(결과는 화면 알림)";
+    return { read: "도우미로 위하고 표를 읽어 넣었습니다", wait: "위하고 표의 줄을 눌러 주기를 기다림(도우미)",
+      asked: "읽기 요청을 남겼습니다 — 위하고에서 'kafa 표 읽기' 단추나 콘솔로 읽으면 가져감" }[got] || "읽지 못했습니다(화면 알림 확인)";
   },
   finish: async ({ client }) => { await finishFrom(client, null); return "업로드본 만들기 확인 창을 열었습니다 — 만들기는 창에서"; },
 };
 // 화면 실행 카드 — 비서 칸에 '진행 중' 줄을 두고, 끝나면 결과 한 줄을 대화에 남긴다(다음 질문에서 비서가 안다).
 // 10분 넘게 끝나지 않으면 '모름'(창을 다시 읽었거나 닫았을 수 있음)
 async function runAsstJob(pid, text, d) {
+  // 10분 넘게 걸리면 줄에 '오래 걸리는 중'만 보이고(끝을 단정하지 않는다), 끝나면 그때 진짜 결과를 적는다(검토 후속)
   const job = { id: pid, text, state: "진행 중" };
   (S.asstJobs = S.asstJobs || []).push(job);
-  const note = (line) => api("/api/assistant-note", { id: pid, text: line }, { bg: true }).catch(() => null);
-  const timer = setTimeout(() => { if (job.state === "진행 중") { job.state = "모름"; note("끝났는지 알 수 없습니다 — 화면에서 확인해 주세요"); } }, 600000);
+  const panels = () => (S.asstPanels || []).filter((x) => x.box.isConnected);
+  panels().forEach((x) => x.draw());
+  const timer = setTimeout(() => { if (job.state === "진행 중") { job.state = "오래 걸리는 중"; panels().forEach((x) => x.draw()); } }, 600000);
   let line;
-  try { line = await runDirective(d); if (job.state === "진행 중") job.state = "끝"; }
-  catch (e) { line = "멈춤 — " + (e && e.message || e); job.state = "멈춤"; }
+  try { line = await runDirective(d); }
+  catch (e) { line = "멈춤 — " + (e && e.message || e); }
   clearTimeout(timer);
   S.asstJobs = S.asstJobs.filter((x) => x !== job);
-  if (job.state !== "모름") await note(String(line || "끝났습니다"));
+  try { await api("/api/assistant-note", { id: pid, text: String(line || "끝났습니다") }, { bg: true }); } catch (x) { /* 결과 줄만 못 적음 */ }
+  for (const x of panels()) { if (x.reload) await x.reload(); else x.draw(); }   // 지금 보이는 비서 칸에 결과 줄을 바로
 }
 function runDirective(d) {
   const f = d && Object.prototype.hasOwnProperty.call(DIRECTIVES, d.screen) ? DIRECTIVES[d.screen] : null;
@@ -1736,12 +1747,14 @@ function splitNotes(sp) {
     + "업로드본을 만들기 전에 수임처 상세 › 처리 전 파일 › '달별로 나누기'로 나눠 주세요(고친 칸이 빠지는 달을 먼저 알려 드립니다)."));
 }
 async function doPrepare(btn, client) {
-  // client 가 있으면 그 수임처만 처리한다(다른 수임처의 전표 검토 행 · 고친 칸은 그대로 — 2026-12-14)
+  // client 가 있으면 그 수임처만 처리한다(다른 수임처의 전표 검토 행 · 고친 칸은 그대로 — 2026-12-14).
+  // 서버 결과를 돌려준다(못 했으면 null) — 비서 카드(화면 실행)가 결과 한 줄을 적는다(겹쳐 눌러도 섞이지 않게 전역 값이 아니라 돌려줌)
+  let out = null;
   await busy(btn, "처리하는 중…", async () => {
     if (!(await saveNow())) return;
     try {
       const r = await api("/api/prepare", client ? { client } : {});
-      S.lastPrepare = r;                               // 비서 카드(화면 실행)가 결과 한 줄을 적는다
+      out = r;
       const splitLines = splitNotes(r.split);
       if (r.held) {                                    // 여러 달 파일을 나누지 못해 이 수임처는 처리하지 않았다
         banner("bad", `${client ? client + " — " : ""}여러 달이 든 파일을 달별로 나누지 못해 처리하지 않았습니다.`,
@@ -1811,7 +1824,9 @@ async function doPrepare(btn, client) {
       banner(r.failures && r.failures.length ? "bad" : "info", `${client} — 받은 자료 ${r.files}개를 처리했습니다.`, items);
     } catch (e) { banner("bad", e.message); }
   });
+  return out;
 }
+
 function prepBtn(label, client) {
   const b = el("button", { class: "btn btn-sec", type: "button", text: label || "처리하기",
     title: client ? `${client}의 받은 자료만 처리합니다(다른 수임처는 그대로)` : "모든 수임처의 받은 자료를 처리합니다(이미 고른 계정은 그대로)" });
@@ -1988,7 +2003,8 @@ function assistantPanel(a) {
   // 사진 · 스캔은 예전처럼 글자로 읽어 질문에 붙일 수 있고(AI 가 될 때), 개인카드 넣기도 함께 제안한다
   // 칸이 다시 만들어져도(홈 다시 그림 · 연결 확인) 늦게 온 결과는 지금 보이는 칸에 그린다(검토 후속)
   // 홈이 다시 그려질 때 만들었다가 버린 칸(오래된 화면 막기)도 있으니, 화면에 붙어 있는 칸만 다시 그린다
-  S.asstPanels = (S.asstPanels || []).filter((x) => x.box.isConnected).concat([{ box, draw: () => drawLog() }]).slice(-6);
+  S.asstPanels = (S.asstPanels || []).filter((x) => x.box.isConnected)
+    .concat([{ box, draw: () => drawLog(), reload: async () => { await reload(); drawLog(); } }]).slice(-6);
   const redraw = () => (S.asstPanels || []).forEach((x) => { if (x.box.isConnected) x.draw(); });
   const pickFile = el("input", { type: "file", accept: ".xlsx,.xls,.csv,.pdf,.json,image/*", style: "display:none", onchange: async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
@@ -3837,11 +3853,11 @@ async function readGrid(client, period, purpose, where) {
       banner("info", "kafa 도우미로 위하고 표를 읽는 중…");
       out = await extAsk("read", { cfg, client: client || "" }, 45000);
     } catch (x) { banner("bad", x.message); return; }
-    if (out.ok) return pushGrid(out.text, client);
+    if (out.ok) { await pushGrid(out.text, client); return "read"; }
     if (out.reason === "nogrid") {
       banner("info", "위하고 신용카드 화면에서 위쪽 목록 표의 줄을 한 번 눌러 주세요 — 누르면 바로 읽어 옵니다(2분 안).",
         [`읽은 표는 ${word} 넣습니다. 위하고 자료는 바꾸지 않습니다.`]);
-      return;
+      return "wait";
     }
     if (out.reason !== "notab") { banner("bad", out.error || "위하고 표를 읽지 못했습니다."); return; }
   }
@@ -3854,6 +3870,7 @@ async function readGrid(client, period, purpose, where) {
     "즐겨찾기 막대의 'kafa 표 읽기'를 누릅니다(단추가 없으면 관리 › 설정 › '위하고 표 읽기'에서 만듭니다).",
     copied ? "단추 대신 콘솔로 하려면: F12 › 콘솔에 붙여 넣고 Enter(스크립트를 복사해 두었습니다)." : "",
     client ? `읽은 표는 ${word} 넣습니다(앞으로 몇 시간 동안 이 수임처를 읽으면). 안 가져가면 ${where}` : `안 가져가면 ${where}`].filter(Boolean));
+  return "asked";                                  // 읽기 요청을 남김(즐겨찾기 단추 · 콘솔 안내) — 비서 카드가 결과를 적는다
 }
 // 위하고에서 그 수임처 열기 — kafa 도우미가 평소 Edge 의 위하고 탭에서 목록 › 그 수임처 '회계' › 신용카드 화면까지(2026-12-20 사용자)
 const EXT_OPEN = "0.2.0";                                       // 이 판부터 '위하고에서 열기'를 안다
