@@ -160,7 +160,7 @@ def _need_key(ctx) -> None:
     from kafa.recommend.claude_auto import load_key
     if getattr(ctx, "claude_client", None) is None and not load_key():
         raise TaskError("AI 키가 등록되지 않았습니다 — 키 넣기는 사람만 합니다. "
-                        "관리 › 설정의 AI 칸을 propose_open(settings)으로 열어 드리세요")
+                        "관리 › 설정의 AI 칸을 propose_open(screen='ai')로 열어 드리세요")
 
 
 def _run(ctx, id_) -> dict:
@@ -189,7 +189,11 @@ def check(tool: str, a: dict, ctx) -> dict:
     """제안을 만들기 전 검사 — 고친 값(이름으로)을 돌려준다. 틀리면 TaskError(AI 에게 되돌림)."""
     if tool == "propose_account_add":
         client = _client(ctx, a.get("client"))
-        return {"client": client, "code": _code(a.get("code")), "account": _account_name(a.get("account"))}
+        code, name = _code(a.get("code")), _account_name(a.get("account"))
+        now = {_bare(n) for n, c in _chart_codes(ctx, client).items() if c == code}
+        if _bare(name) in now:                    # 이미 그렇게 되어 있다 — 같은 카드를 또 누르게 하지 않는다(두 번째 써 보기)
+            raise TaskError(f"{code}은 이미 '{name}'입니다 — 바꿀 것이 없습니다")
+        return {"client": client, "code": code, "account": name}
     if tool == "propose_account_remove":
         client = _client(ctx, a.get("client"))
         code = _code(a.get("code"))

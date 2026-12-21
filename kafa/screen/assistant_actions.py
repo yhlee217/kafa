@@ -149,12 +149,12 @@ def alias(ctx, word: str, client: str) -> dict:
     from kafa import assistant
     if not str(client or "").strip():
         assistant.save_not_client(word)
-        _conv(ctx).turns.append({"role": "note", "text": f"기억했습니다 — '{word}'는 수임처가 아님(다음부터 묻지 않습니다)"})
+        _conv(ctx).turns.append({"role": "note", "memo": True, "text": f"기억했습니다 — '{word}'{assistant._josa(word, '은')} 수임처가 아님(다음부터 묻지 않습니다)"})
         return {"ok": True}
     if str(client) not in set(assistant._clients(ctx)):
         raise assistant.AssistantError("모르는 수임처입니다.")
     assistant.save_alias(word, client)
-    _conv(ctx).turns.append({"role": "note", "text": f"기억했습니다 — '{word}' → {client}(다음부터 묻지 않습니다 · 관리 › 설정에서 지울 수 있음)"})
+    _conv(ctx).turns.append({"role": "note", "memo": True, "text": f"기억했습니다 — '{word}' → {client}(다음부터 묻지 않습니다)"})
     return {"ok": True}
 
 
