@@ -398,8 +398,10 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "화면을 보여 주는 게 나으면 propose_open 으로 '열기' 카드를 띄운다(담당자가 눌러야 옮긴다). "
         "가벼운 일은 카드로 제안할 수 있다 — 계정 넣기 · 지우기(propose_account_add · remove), 자료요청서(propose_request_sheet), "
         "휴지통 되살리기(propose_trash_restore — look trash 의 휴지N), 4대보험 전표 엑셀(propose_payroll_entries), "
-        "예약 지금 하기(propose_run_now), AI 키 시험(propose_key_test). 가린 값(# · (상호))은 카드에 쓸 수 없다. "
-        "처리하기 · 업로드본 만들기 · 삭제 같은 일은 아직 비서가 하지 않는다 — 그 화면을 열어 주고 어느 단추를 누르면 되는지 알려 준다. "
+        "예약 지금 하기(propose_run_now), AI 키 시험(propose_key_test). 화면에서 하는 일도 카드로 — 처리하기(propose_prepare), "
+        "AI 자동 묻기(propose_ai_ask), 기초정보 수집 창(propose_basics), 위하고 표 읽기(propose_grid_read), "
+        "업로드본 만들기 확인 창(propose_finish). 화면에서 한 일의 결과는 '화면:' 줄로 대화에 남는다 — 그 숫자를 그대로 쓴다. "
+        "가린 값(# · (상호))은 카드에 쓸 수 없다. 삭제 · 위하고 올리기 같은 일은 비서가 하지 않는다 — 그 화면을 열어 주고 어느 단추인지 알려 준다. "
         "'했습니다'라고 말하지 않는다. 사람만 하는 일: " + " · ".join(HUMAN_ONLY_TEXT) + ".\n"
         + ("3. 세무 · 세법 질문 — WebSearch 는 allowed_domains 를 " + json.dumps(list(domains)) + " 로만 주고 찾는다"
            "(국가법령정보센터 · 국세청). 찾은 근거 조문 · 해석을 들어 답하고, 답 맨 끝에 '출처: 제목 URL' 을 한 줄에 하나씩 적는다. "
@@ -702,6 +704,7 @@ class Proposal:
     fp: str = ""                   # 만들 때의 자료 모양(지문) — 누를 때 다르면 카드를 새로 고쳐 다시 묻는다
     busy: bool = False             # 적용하는 중(두 번 눌러도 한 번만)
     refused: bool = False          # 시간이 지나거나 대상이 없어져 그만둠(다시 눌러도 성공으로 보이지 않게)
+    noted: bool = False            # 화면 실행 결과를 대화에 적음(한 번만)
     extra: dict = field(default_factory=dict)   # 화면에 넘길 것(계정표가 바뀌어 추천이 달라진 건 changed_keys — 화면이 '확정'을 거둔다)
 
 
@@ -774,7 +777,7 @@ def apply(ctx, p: Proposal) -> str:
     internal = _paths(ctx).internal
     a = p.args
     if p.run_at == "screen":
-        return "화면을 엽니다" if p.tool == "propose_open" else "화면에서 이어 합니다"
+        return "화면을 엽니다" if p.tool == "propose_open" else "화면에서 합니다 — 끝나면 결과를 여기 적습니다"
     if p.tool == "propose_add_event":
         schedule.add_event(internal, date_=a.get("date"), time_=a.get("time") or "", title=a.get("title"),
                            client=a.get("client") or "", memo=a.get("memo") or "")
@@ -1021,7 +1024,8 @@ def _prompt(conv: Conversation, names: Names, text: str, attach: str = "", kind:
     if past:
         lines.append("앞의 대화:")
         for t in past:
-            lines.append(("담당자: " if t["role"] == "user" else "비서: ") + names.out(t["text"]))
+            who = {"user": "담당자: ", "note": "화면(담당자가 카드로 한 일의 결과): "}.get(t["role"], "비서: ")
+            lines.append(who + names.out(t["text"]))
         lines.append("")
     lines.append("지금 질문: " + names.out(text))
     if attach and kind == "file":
@@ -1323,6 +1327,22 @@ def map_columns(ctx, conv: Conversation, summary: str, target: str, request: str
     return got
 
 
+def add_note(ctx, conv: Conversation, pid: str, text: str) -> dict:
+    """화면에서 한 일(카드 → 기존 기능)의 결과 한 줄을 대화에 남긴다 — 다음 질문에서 비서가 결과를 안다(설계 4장 4단계 '시스템 턴').
+    그 대화에서 적용한(누른) 화면 실행 카드에만, 한 번만, 300자까지(보낼 때는 다른 글처럼 가린다)."""
+    from kafa.assistant_ops import REGISTRY
+    p = conv.proposals.get(str(pid))
+    op = REGISTRY.get(p.tool) if p is not None else None
+    if p is None or op is None or op.run_at != "screen" or not p.done or p.refused:
+        raise AssistantError("그 카드의 결과를 적을 수 없습니다.")
+    if getattr(p, "noted", False):
+        return {"ok": True, "already": True}
+    line = " ".join(str(text or "").split())[:300] or "끝났습니다"
+    p.noted = True
+    conv.turns.append({"role": "note", "text": f"{p.text} → {line}"})
+    return {"ok": True}
+
+
 _APPLY_GUARD = threading.Lock()                 # 두 번 눌러도 한 번만 — 제안마다 busy 표시를 이 잠금 안에서 본다
 
 
@@ -1382,8 +1402,9 @@ def confirm(ctx, conv: Conversation, pid: str, ok: bool = True) -> dict:
         p.busy = False
     _log_apply(ctx, p, p.done, ok=True)
     out = {"ok": True, "message": p.done, **{k: v for k, v in (p.extra or {}).items() if k == "changed_keys"}}
-    if p.run_at == "screen":                          # 화면이 허락표(runDirective)로 기존 기능을 부른다
-        out["directive"] = {"screen": p.screen, "args": {k: v for k, v in p.args.items() if k in ("screen", "client")}}
+    if p.run_at == "screen":                          # 화면이 허락표(runDirective)로 기존 기능을 부른다 — 등록부에 적은 값만 넘긴다
+        keep = (op.args if op is not None else ()) or ()
+        out["directive"] = {"screen": p.screen, "args": {k: v for k, v in p.args.items() if k in keep}}
     return out
 
 

@@ -1,0 +1,99 @@
+"""업무 비서 4단계 — 화면 실행 카드(처리하기 · AI 자동 묻기 · 기초정보 수집 창 · 위하고 표 읽기 · 업로드본 확인 창).
+서버는 '승인됨 + 화면 허락표의 할 일'만 돌려주고, 화면이 기존 단추 기능을 부른다. 결과 한 줄은 대화에 남는다(2026-12-21 사용자 '4단계 시작'). 합성 값만."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from kafa import assistant
+from kafa.assistant_mcp import Server
+
+ASK = "a00000000d4"
+
+
+@pytest.fixture
+def ctx(tmp_path):
+    from kafa.desk import Paths, prepare
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    from tests.test_desk import _todo, _xlsx
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    c = Ctx(base=base)
+    for n in ("가상A", "가상B"):
+        a.client_save(c, n, {}, new=True)
+    _xlsx(base / "1_받은자료" / "가상A" / "3월.xlsx", [_todo(vendor="가상문구A", bizno="111-11-11119", 업태="도소매", 종목="문구", 일자="03-03", 합계=11000)])
+    _xlsx(base / "1_받은자료" / "가상B" / "3월.xlsx", [_todo(vendor="가상공구B", bizno="222-22-22227", 업태="제조", 종목="공구", 일자="03-04", 합계=22000)])
+    prepare(base)
+    return c
+
+
+def _card(ctx, conv, tool, args):
+    names = conv.names(ctx)
+    srv = Server(ctx=ctx, ask_dir=Path(assistant._ask_dir(ctx, ASK)), ask_id=ASK)
+    srv.names = names
+    r = srv.call(tool, names.out_value(args))
+    made = assistant._read_proposals(ctx, conv, ASK)
+    assistant._drop_ask_dir(ctx, ASK)
+    return r, made
+
+
+def test_screen_cards_hand_only_listed_values_to_the_screen(ctx):
+    conv = assistant.Conversation()
+    _, made = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
+    p = made[0]
+    assert (p.run_at, p.screen, p.level, p.verb) == ("screen", "prepare", "confirm", "처리하기") and "가상A" in p.text
+    out = assistant.confirm(ctx, conv, p.id)
+    assert out["directive"] == {"screen": "prepare", "args": {"client": "가상A"}}
+    _, made = _card(ctx, conv, "propose_prepare", {})
+    assert made[0].level == "danger" and "모든 수임처" in made[0].text                 # 모두 처리하기는 빨강(두 번)
+    _, made = _card(ctx, conv, "propose_grid_read", {"client": "가상B", "period": "2026-03", "purpose": "compare"})
+    out = assistant.confirm(ctx, conv, made[0].id)
+    assert out["directive"] == {"screen": "grid_read", "args": {"client": "가상B", "period": "2026-03", "purpose": "compare"}}
+    r, made = _card(ctx, conv, "propose_grid_read", {"client": "가상B", "purpose": "compare"})
+    assert r.get("isError") and not made                                               # 대조표는 달이 필요
+    for tool, args, screen in (("propose_ai_ask", {}, "ai_ask"), ("propose_basics", {"client": "가상A"}, "basics"),
+                               ("propose_finish", {"client": "가상A"}, "finish")):
+        _, made = _card(ctx, conv, tool, args)
+        assert assistant.confirm(ctx, conv, made[0].id)["directive"]["screen"] == screen
+    r, made = _card(ctx, conv, "propose_finish", {"client": "수임처99"})
+    assert r.get("isError") and not made
+
+
+def test_result_line_goes_into_the_conversation_once_and_is_masked_when_sent(ctx):
+    conv = assistant.Conversation()
+    _, made = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
+    with pytest.raises(assistant.AssistantError):
+        assistant.add_note(ctx, conv, made[0].id, "끝")                                # 누르기 전에는 적지 않는다
+    assistant.confirm(ctx, conv, made[0].id)
+    assistant.add_note(ctx, conv, made[0].id, "받은 자료 1개 처리 · 확인할 건 1 · 계정 빈 건 1")
+    assert assistant.add_note(ctx, conv, made[0].id, "또")["already"]
+    assert [t["role"] for t in conv.turns].count("note") == 1
+    seen = {}
+
+    def runner(system, prompt, names, ask_id):
+        seen["prompt"] = prompt
+        return {"result": "네", "is_error": False}
+    assistant.ask(ctx, conv, "어떻게 됐어?", runner=runner)
+    assert "화면(담당자가 카드로 한 일의 결과): " in seen["prompt"] and "확인할 건 1" in seen["prompt"]
+    assert "가상A" not in seen["prompt"]                                                 # 결과 줄도 보낼 때 가린다
+    _, made = _card(ctx, conv, "propose_key_test", {})
+    with pytest.raises(assistant.AssistantError):
+        assistant.confirm(ctx, conv, made[0].id)
+    with pytest.raises(assistant.AssistantError):
+        assistant.add_note(ctx, conv, made[0].id, "끝")                                # 서버 실행 카드는 결과 줄을 받지 않는다
+
+
+def test_one_client_prepare_keeps_other_clients_questions(ctx):
+    """설계 3장 13번 확인 — 수임처 하나씩 처리해도 AI 질문 파일에 다른 수임처의 물을 것이 남는다(비서 카드로 한 곳씩 처리해도 잃지 않음)."""
+    from kafa.desk import QUESTION_FILE, Paths, prepare
+    q = Paths(ctx.base).claude / QUESTION_FILE
+
+    def asks():
+        return {(x.get("업태"), x.get("종목")) for x in json.loads(q.read_text(encoding="utf-8"))["questions"]}
+    before = asks()
+    assert {("도소매", "문구"), ("제조", "공구")} <= before
+    prepare(ctx.base, clients={"가상A"})
+    assert asks() == before

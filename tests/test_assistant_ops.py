@@ -51,11 +51,12 @@ def _server(ctx):
 def test_registry_rules_every_op_has_a_level_verb_and_a_known_place():
     html = (ROOT / "kafa" / "screen" / "app.html").read_text(encoding="utf-8")
     block = html[html.index("const DIRECTIVES = {"):html.index("function runDirective")]
-    screens = set(re.findall(r"^  (\w+): \(", block, re.M))
+    screens = set(re.findall(r"^  (\w+): (?:async )?\(", block, re.M))
     for op in assistant_ops.REGISTRY.values():
         assert op.floor in assistant_ops.LEVELS and op.verb and op.run_at in ("server", "screen")
         if op.run_at == "screen":
             assert op.screen in screens                                   # 화면 허락표와 1:1
+    assert screens == {op.screen for op in assistant_ops.REGISTRY.values() if op.run_at == "screen"}   # 허락표에 등록부 밖의 일 없음
     change = {t["name"] for t in assistant.TOOLS if t["name"].startswith("propose_")}
     assert change == set(assistant_ops.REGISTRY)                          # 바꾸는 도구는 모두 등록부에
     js = block[block.index("open:"):]

@@ -1577,6 +1577,37 @@ def test_assistant_asks_which_client_before_sending(screen):
     assert not screen.errors, screen.errors
 
 
+def test_assistant_prepare_card_runs_the_screen_button_and_notes_the_result(screen):
+    """업무 비서 4단계 — '처리하기' 카드를 누르면 화면의 처리하기(기존 단추 기능)가 돌고, 결과 한 줄이 대화에 남는다.
+    허락표에 없는 이름은 하지 않는다."""
+    from kafa import assistant
+    from kafa.assistant_mcp import Server
+    client = assistant._clients(screen.ctx)[0]
+
+    def runner(system, prompt, names, ask_id):
+        srv = Server(ctx=screen.ctx, ask_dir=assistant._ask_dir(screen.ctx, ask_id), ask_id=ask_id)
+        srv.names = names
+        r = srv.call("propose_prepare", {"client": names.to_token[client]})
+        assert not r.get("isError"), r
+        return {"result": "처리할까요?", "is_error": False}
+    screen.ctx.assistant_runner = runner
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator("textarea").fill("처리해 줘")
+    panel.get_by_role("button", name="보내기").click()
+    card = panel.locator(".prop")
+    expect(card).to_contain_text(f"처리하기 — {client}")
+    card.get_by_role("button", name="처리하기").click()
+    expect(p.locator("#banner-wrap .banner").first).to_be_visible(timeout=30000)      # 기존 처리하기가 돌았다(결과 알림)
+    p.wait_for_function("() => !(S.asstJobs || []).length", timeout=30000)
+    turns = screen.ctx.assistant.turns
+    assert turns[-1]["role"] == "note" and f"처리하기 — {client}" in turns[-1]["text"] and "→" in turns[-1]["text"]
+    p.evaluate("() => runDirective({ screen: 'rm_everything', args: {} })")
+    expect(p.locator("#banner-wrap")).to_contain_text("비서가 모르는 일")
+    assert not screen.errors, screen.errors
+
+
 def test_assistant_red_card_needs_two_presses(screen):
     """업무 비서 2단계 — 같은 코드를 다른 계정이 쓰고 있으면 빨간 카드. 처음 누르면 '정말 …?'로 바뀌고 한 번 더 눌러야 들어간다."""
     from kafa import assistant
