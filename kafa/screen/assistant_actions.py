@@ -81,12 +81,13 @@ def login(ctx) -> dict:
     return {"ok": True}
 
 
-def ask(ctx, text: str, attach: str = "", attach_kind: str = "photo") -> dict:
+def ask(ctx, text: str, attach: str = "", attach_kind: str = "photo", keep=()) -> dict:
+    """keep: 보내기 전 칩에서 '수임처 아님'이라고 고른 낱말 — 이번 질문에서 그 낱말은 가리지 않는다(다른 가게 이름 속 별칭)."""
     from kafa import assistant
     conv = _conv(ctx)
     if conv.lock.locked():
         raise assistant.AssistantError("앞 질문에 답하는 중입니다 — 끝난 뒤 물어 주세요.")
-    r = assistant.ask(ctx, conv, text, attach=attach, attach_kind=attach_kind)
+    r = assistant.ask(ctx, conv, text, attach=attach, attach_kind=attach_kind, keep=keep if isinstance(keep, list) else [])
     for p in r.get("proposals") or []:            # 대화 기록의 같은 dict — 다시 그려도 보인다
         sp = conv.proposals.get(p.get("id"))
         if sp is not None:
@@ -306,13 +307,26 @@ def confirm(ctx, pid: str, ok: bool) -> dict:
     except assistant.AssistantError:
         sp = conv.proposals.get(str(pid))
         if sp is not None and sp.done:
-            mark(done="그만둠 — " + sp.done)
+            mark(done=sp.done, failed=True)     # 카드 안에 까닭으로 남는다(다시 그려도 누를 단추 없이)
         raise
     if r.get("recheck"):
-        mark(text=r["text"], level=r["level"])
+        mark(text=r["text"], level=r["level"], verb=r.get("verb"))
     else:
         mark(done=r["message"])
     return r
+
+
+def aliases(ctx) -> dict:
+    """업무 비서가 기억한 이름(별칭 → 수임처, '수임처 아님') — 관리 › 설정에서 보고 지운다(이 PC 에만)."""
+    from kafa import assistant
+    return {"aliases": [{"word": k, "client": v} for k, v in sorted(assistant.load_aliases().items())],
+            "not_clients": sorted(assistant.load_not_clients())}
+
+
+def alias_remove(ctx, word: str) -> dict:
+    from kafa import assistant
+    assistant.remove_alias(word)
+    return {"ok": True, **aliases(ctx)}
 
 
 def note(ctx, pid: str, text: str) -> dict:

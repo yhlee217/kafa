@@ -42,6 +42,7 @@ def _card(ctx, conv, tool, args):
 
 
 def test_screen_cards_hand_only_listed_values_to_the_screen(ctx):
+    ctx.claude_client = object()                                                         # AI 키가 있는 것으로(묻기 카드는 키가 있어야)
     conv = assistant.Conversation()
     _, made = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
     p = made[0]
@@ -113,3 +114,22 @@ def test_upload_card_only_for_processed_clients(ctx):
     _xlsx(ctx.base / "1_받은자료" / "가상A" / "4월.xlsx", [_todo(vendor="가상문구A", bizno="111-11-11119", 일자="04-03", 합계=5500)])
     r, made = _card(ctx, conv, "propose_finish", {"client": "가상A"})
     assert r.get("isError") and "처리하지 않은" in r["content"][0]["text"] and not made
+
+
+def test_ai_ask_card_needs_a_key_before_it_reprocesses_everything(ctx):
+    """AI 자동 묻기는 서버에서 모든 수임처를 다시 처리한 뒤 묻는다 — 키가 없으면 카드부터 막는다(써 보기 점검)."""
+    conv = assistant.Conversation()
+    r, made = _card(ctx, conv, "propose_ai_ask", {})
+    assert r.get("isError") and "API 키" in r["content"][0]["text"] and not made
+
+
+def test_discarding_the_review_sheet_makes_received_files_unprocessed_again(ctx):
+    """전표 검토를 지우면 받은 파일은 다시 '처리 전' — 홈 보드가 '자료 없음'으로 보여 같은 파일을 다시 넣게 만들던 것(써 보기 점검)."""
+    from kafa.desk import QUESTION_FILE, Paths
+    from kafa.screen import actions as a
+    paths = a._paths(ctx)
+    assert a.processed_files(paths)
+    a.discard_sheet(ctx)
+    assert not a.processed_files(paths) and not (Paths(ctx.base).claude / QUESTION_FILE).exists()
+    row = next(c for c in a.progress(ctx, "2026-03")["clients"] if c["client"] == "가상A")
+    assert row["waiting"] >= 1                                                         # 보드에 '처리 전'으로

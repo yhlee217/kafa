@@ -178,3 +178,55 @@ def test_schedule_ids_are_not_masked_even_with_long_digit_runs():
     for i in ("r12345678", "e98765432", "r1234567a"):
         assert n.out(f"예약 {i} 지금") == f"예약 {i} 지금"
     assert n.out("카드 1234567812345678") != "카드 1234567812345678"          # 진짜 번호는 그대로 가린다
+
+
+def test_spaced_names_are_masked_and_two_letter_starts_are_asked(ctx):
+    """띄어 쓴 이름('다온 인쇄')도 가리고, 앞 두 글자만 쓴 줄임('다온 자료')은 되묻는다(써 보기 점검 — 그대로 나갔다)."""
+    from kafa.screen import actions as a
+    a.client_save(ctx, "다온인쇄", {}, new=True)
+    n = assistant.Names(assistant._clients(ctx))
+    assert "다온" not in n.out("다온 인쇄 일정 잡아줘") and "서울세무" not in n.out("서울세무 상사 자료")
+    # 세 글자 이하 이름은 띄어 쓴 꼴을 맞추지 않는다 — 보통 문장이 수임처로 바뀌지 않게(검토 후속)
+    m3 = assistant.Names(["더좋은", "우리집", "이수"])
+    assert m3.out("더 좋은 방법, 우리 집 앞 식당, 이 수는 얼마") == "더 좋은 방법, 우리 집 앞 식당, 이 수는 얼마"
+    assert assistant.mentions("다온 인쇄 일정", n) == []                      # 가려지는 이름 안의 낱말은 묻지 않는다
+    m = assistant.mentions("다온 자료 왔어?", n)
+    assert m and m[0]["word"] == "다온" and m[0]["options"] == ["다온인쇄"]
+    for t in ("다온은 어때", "다온에서 자료 왔어?"):                          # 조사가 붙은 두 글자 줄임도(검토 후속)
+        got = assistant.mentions(t, n)
+        assert got and got[0]["word"] == "다온", (t, got)
+    assert assistant.mentions("나라 경제 · 하나 더 · 지금 미팅", assistant.Names(["나라상사", "하나로", "지금상회"])) == []
+
+
+def test_remembered_nickname_inside_another_word_is_masked_and_asked(ctx):
+    """기억한 줄임('가나상')은 어디서든 가린다(뒤에 '측 · 건'이 붙어도 — 낱말 끝만 가리면 그대로 나갔다). 다른 가게 이름 속('가나상회')이면
+    보내기 전에 되묻고, '수임처 아님'이면 그 낱말만 그대로 보낸다(써 보기 점검 · 검토 후속)."""
+    n = assistant.Names(["가나상사"], aliases={"가나상": "가나상사", "김사장": "가나상사"})
+    assert n.out("가나상에 연락") == "수임처1에 연락" and "김사장" not in n.out("김사장측 자료 · 김사장꺼")
+    assert "가나상" not in n.out("가나상회에서 산 사무용품")
+    m = assistant.mentions("가나상회에서 산 사무용품", n)
+    assert m and m[0]["word"] == "가나상회에서" and m[0]["options"] == ["가나상사"] and m[0].get("alias")
+    kept = assistant.Names(["가나상사"], aliases={"가나상": "가나상사"}, keep={"가나상회에서"})
+    assert kept.out("가나상회에서 산 사무용품") == "가나상회에서 산 사무용품" and kept.out("가나상 자료") == "수임처1 자료"
+    assert assistant.Names(["가나상사"], keep={"가나상사"}).out("가나상사") == "수임처1"    # 수임처 이름 그대로는 keep 으로 못 뺀다
+
+
+def test_old_name_after_rename_stays_masked_with_any_suffix(ctx):
+    n = assistant.Names(["다온프린트"], fixed={"다온프린트": "수임처1"}, extra={"다온인쇄": "수임처1"})
+    assert "다온인쇄" not in n.out("다온인쇄건 처리했어? 다온인쇄측 자료")
+
+
+def test_remembered_names_can_be_listed_and_removed(ctx):
+    from kafa.screen import assistant_actions as AA
+    AA.alias(ctx, "갈비집", "갈비왕 본점")
+    AA.alias(ctx, "나라님", "")
+    got = AA.aliases(ctx)
+    assert got["aliases"] == [{"word": "갈비집", "client": "갈비왕 본점"}] and got["not_clients"] == ["나라님"]
+    got = AA.alias_remove(ctx, "갈비집")
+    assert got["aliases"] == [] and got["not_clients"] == ["나라님"]
+    assert AA.alias_remove(ctx, "나라님")["not_clients"] == []
+
+
+def test_system_prompt_asks_for_numbered_answers_and_direct_buttons():
+    t = assistant.system_prompt(__import__("datetime").date(2026, 12, 21))
+    assert "번호를 매겨" in t and "되묻지 말고" in t and "아래 단추" in t and "수임처 이름을 알려 주세요" in t
