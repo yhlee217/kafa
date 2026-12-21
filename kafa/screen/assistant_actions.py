@@ -237,12 +237,27 @@ def file_forget(ctx, sig: str = "") -> dict:
 
 
 def confirm(ctx, pid: str, ok: bool) -> dict:
+    """대화 기록의 제안에도 결과를 적어 둔다(창을 다시 그려도 보이게). 다시 묻기(recheck)는 끝이 아니라 새 글 · 등급으로 고치고,
+    거절해 그만둔 카드(시간이 지남 · 대상이 없어짐)는 그 까닭을 적는다(다시 그려도 누를 단추가 없게)."""
     from kafa import assistant
-    r = assistant.confirm(ctx, _conv(ctx), pid, ok)
-    for t in _conv(ctx).turns:                 # 대화 기록의 제안에도 결과를 적어 둔다(창을 다시 그려도 보이게)
-        for p in t.get("proposals") or []:
-            if p.get("id") == pid:
-                p["done"] = r["message"]
+    conv = _conv(ctx)
+
+    def mark(**kw):
+        for t in conv.turns:
+            for p in t.get("proposals") or []:
+                if p.get("id") == pid:
+                    p.update(kw)
+    try:
+        r = assistant.confirm(ctx, conv, pid, ok)
+    except assistant.AssistantError:
+        sp = conv.proposals.get(str(pid))
+        if sp is not None and sp.done:
+            mark(done="그만둠 — " + sp.done)
+        raise
+    if r.get("recheck"):
+        mark(text=r["text"], level=r["level"])
+    else:
+        mark(done=r["message"])
     return r
 
 

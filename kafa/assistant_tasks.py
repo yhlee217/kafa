@@ -87,11 +87,21 @@ def _custom_by_code(client: str, code: int) -> str:
 # ── 휴지통 ──
 
 def trash_items(ctx) -> list[dict]:
-    """되살릴 수 있는 것 — 오래된 것부터 휴지1, 휴지2 … (새로 지운 것은 뒤에 붙어 앞 번호가 덜 바뀐다)."""
+    """되살릴 수 있는 것 — 오래된 것부터. 번호(휴지NNNN)는 항목마다 정해진 값(휴지통 안 자리에서 만든 네 자리)이라 다른 것을 되살리거나
+    지워도 밀리지 않는다(검토 후속 — 자리 순번이면 '휴지3'이 다른 것을 가리켰다). 겹치면 다음 수로."""
     from kafa.screen import actions as A
     items = [x for x in A.trash_list(ctx).get("items") or [] if x.get("restorable")]
     items.sort(key=lambda x: (str(x.get("when") or ""), str(x.get("id") or "")))
-    return [{**x, "token": f"{TRASH_TOKEN}{i + 1}"} for i, x in enumerate(items)]
+    used: set[int] = set()
+    out = []
+    for x in sorted(items, key=lambda x: str(x.get("id") or "")):      # 번호는 id 순으로 정해 같은 휴지통이면 늘 같다
+        n = int(hashlib.sha1(str(x.get("id") or "").encode("utf-8")).hexdigest()[:8], 16) % 9000 + 1000
+        while n in used:
+            n = n + 1 if n < 9999 else 1000
+        used.add(n)
+        out.append({**x, "token": f"{TRASH_TOKEN}{n}"})
+    order = {x["id"]: i for i, x in enumerate(items)}
+    return sorted(out, key=lambda x: order[x["id"]])
 
 
 def _trash_item(ctx, token) -> dict:
@@ -170,6 +180,8 @@ def check(tool: str, a: dict, ctx) -> dict:
                 schedule._need_automation(schedule.COLLECT_OFF_NOW)
             except schedule.ScheduleError as e:
                 raise TaskError(str(e)) from e
+        if not run.get("pending"):                    # 화면도 기다리는 예약에만 '지금 하기'를 보인다(이미 한 예약을 또 하지 않게)
+            raise TaskError("그 예약은 기다리는 중이 아닙니다 — 지금 할 것이 없습니다(밀린 예약만 지금 할 수 있습니다)")
         return {"id": run["id"]}
     if tool == "propose_key_test":
         return {}
@@ -196,7 +208,9 @@ def describe(tool: str, a: dict, ctx) -> str:
     if tool == "propose_trash_restore":
         x = _trash_by_id(ctx, a["id"]) or {}
         where = " ".join(s for s in (str(x.get("client") or ""), str(x.get("period") or "")) if s)
-        return f"휴지통 되살리기 — {x.get('kind') or ''}{' · ' + where if where else ''} · {x.get('when') or ''} 지움"
+        # 카드(화면)에는 파일 이름까지 — 같은 때 지운 것끼리 구별하게. AI 에게는 가지 않는다(look 은 이름을 주지 않는다)
+        return (f"휴지통 되살리기 — {x.get('kind') or ''}{' · ' + where if where else ''} · '{x.get('name') or ''}' · "
+                f"{x.get('when') or ''} 지움")
     if tool == "propose_payroll_entries":
         span = a["from"] if a["from"] == a["to"] else f"{a['from']}~{a['to']}"
         return f"4대보험 회사분 전표 엑셀 — {a['client']} {span}"
@@ -224,47 +238,52 @@ def fingerprint(tool: str, a: dict, ctx) -> str:
             return _digest(sorted(m for m, v in recon.items() if a["from"] <= m <= a["to"] and (v or {}).get("bill")))
         if tool == "propose_run_now":
             r = _run(ctx, a["id"])
-            return _digest([r.get("kind"), r.get("when"), r.get("clients"), r.get("enabled", True)])
+            return _digest([r.get("kind"), r.get("when"), r.get("clients"), r.get("enabled", True), r.get("pending"), r.get("last_run")])
     except TaskError:
         return "gone"
     return ""
 
 
-def run(tool: str, a: dict, ctx) -> str:
-    """적용 → 화면에 보일 한 줄(실명 그대로 — 화면에만 보이고 AI 에게는 가지 않는다)."""
+def run(tool: str, a: dict, ctx, *, level: str = "confirm") -> tuple[str, dict]:
+    """적용 → (화면에 보일 한 줄 — 실명 그대로, 화면에만 보이고 AI 에게는 가지 않는다, 화면에 넘길 것).
+    계정 덮어쓰기는 카드가 빨강(level=danger)이었을 때만 — 그 사이 다른 카드가 같은 코드를 넣었으면 덮지 않고 다시 묻는다(검토 후속)."""
     from kafa.screen import actions as A
-    if tool == "propose_account_add":
-        r = A.client_accounts_add(ctx, a["client"], a["account"], a["code"], force=bool(_same_code(ctx, a["client"], int(a["code"]), a["account"])))
-        if not r.get("ok"):
-            raise TaskError("그 사이 계정표가 바뀌었습니다 — 다시 말해 주세요")
+    if tool in ("propose_account_add", "propose_account_remove"):
+        if tool == "propose_account_add":
+            r = A.client_accounts_add(ctx, a["client"], a["account"], a["code"], force=level == "danger")
+            if not r.get("ok"):
+                raise TaskError("그 사이 같은 코드에 다른 계정이 들어왔습니다 — 다시 말해 주세요")
+            head = f"계정을 넣었습니다 — {r['code']} {r['name']}"
+        else:
+            name = _custom_by_code(a["client"], int(a["code"]))
+            if not name:
+                raise TaskError("그 계정이 이미 없습니다")
+            r = A.client_accounts_remove_custom(ctx, a["client"], name)
+            head = f"계정을 지웠습니다 — {a['code']} {name}"
         n = r.get("rematched") or 0
-        return f"계정을 넣었습니다 — {r['code']} {r['name']}" + (f" · 전표 검토 {n}건 다시 맞춤" if n else "")
-    if tool == "propose_account_remove":
-        name = _custom_by_code(a["client"], int(a["code"]))
-        if not name:
-            raise TaskError("그 계정이 이미 없습니다")
-        r = A.client_accounts_remove_custom(ctx, a["client"], name)
-        n = r.get("rematched") or 0
-        return f"계정을 지웠습니다 — {a['code']} {name}" + (f" · 전표 검토 {n}건 다시 맞춤" if n else "")
+        tail = (f" · 전표 검토 {n}건 다시 맞춤" if n else
+                " · 처리하지 않은 새 자료가 있어 전표 검토는 처리하기 때 맞춥니다" if r.get("pending") else
+                " · 다른 작업 중이라 전표 검토는 다시 맞추지 못했습니다(처리하기를 누르면 맞춰집니다)" if r.get("busy") else "")
+        return head + tail, {"changed_keys": r.get("changed_keys") or []}
     if tool == "propose_request_sheet":
         r = A.pg_request_export(ctx, a["client"])
-        return f"자료요청서를 만들었습니다 — 5_대행사조회/자료요청/{r['file']}"
+        return f"자료요청서를 만들었습니다 — 5_대행사조회/자료요청/{r['file']}", {}
     if tool == "propose_trash_restore":
         r = A.trash_restore(ctx, a["id"])
-        return f"되살렸습니다 — {r.get('what') or ''}".rstrip(" —")
+        return f"되살렸습니다 — {r.get('what') or ''}".rstrip(" —"), {}
     if tool == "propose_payroll_entries":
         r = A.payroll_employer(ctx, a["client"], a["from"], a["to"])
         made, missing, failed = len(r.get("results") or []), len(r.get("missing") or []), len(r.get("failed") or [])
         if not made:
             raise TaskError(f"만든 달이 없습니다 — 고지를 넣지 않은 달 {missing} · 못 만든 달 {failed}(급여 맞추기에서 확인)")
         return (f"4대보험 전표 엑셀을 만들었습니다 — {made}달 · {r.get('file_name') or ''}"
-                + (f" (고지 없는 달 {missing})" if missing else "") + (f" (못 만든 달 {failed})" if failed else ""))
+                + (f" (고지 없는 달 {missing})" if missing else "") + (f" (못 만든 달 {failed})" if failed else "")), {}
     if tool == "propose_run_now":
         from kafa.screen import assistant_actions as AA
-        return str(AA.run_now(ctx, a["id"]).get("message") or "예약을 했습니다")
+        return str(AA.run_now(ctx, a["id"]).get("message") or "예약을 했습니다"), {}
     if tool == "propose_key_test":
         r = A.claude_key_test(ctx)
-        return f"키가 맞습니다 — {r.get('model') or ''}".rstrip(" —")
+        return f"키가 맞습니다 — {r.get('model') or ''}".rstrip(" —"), {}
     raise TaskError("모르는 일")
 
 
@@ -286,7 +305,7 @@ TOOLS = (
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["client"],
                       "properties": {"client": {"type": "string"}}}},
     {"name": "propose_trash_restore",
-     "description": "휴지통의 하나를 원래 자리로 되살리는 카드. item 은 look trash 의 휴지N.",
+     "description": "휴지통의 하나를 원래 자리로 되살리는 카드. item 은 look trash 의 휴지NNNN(이 대화에서 본 번호 그대로).",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["item"],
                       "properties": {"item": {"type": "string", "pattern": "^휴지[0-9]+$"}}}},
     {"name": "propose_payroll_entries",
@@ -296,7 +315,7 @@ TOOLS = (
                                      "from": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$"},
                                      "to": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$"}}}},
     {"name": "propose_run_now",
-     "description": "자동 실행 예약 하나를 지금 하는 카드(밀린 예약 등). id 는 list_schedule 의 auto_runs 에서.",
+     "description": "기다리는 자동 실행 예약(밀린 것 — 프로그램이 꺼져 있었거나 다른 작업 중이었던 것)을 지금 하는 카드. id 는 list_schedule 의 auto_runs 에서.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["id"],
                       "properties": {"id": {"type": "string"}}}},
     {"name": "propose_key_test",

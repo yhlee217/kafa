@@ -259,12 +259,15 @@ def _vendors(ctx) -> set[str]:
         out |= {str(v.get("ceo") or "").strip() for v in client_info.load_all().values()}
     except Exception:  # noqa: BLE001
         pass
-    # 결제대행사 · 간편결제 · 밴 · 지로(pg_sites.yaml 에 적은 창구)는 거래처가 아니라 길 이름 — 가리면 look pg 의 창구가 모두 (상호)가 된다(검토 후속)
-    from kafa.lookup.stage2 import UNKNOWN, route_for
+    # 결제대행사(대행사 조회 창구)와 간편결제 · 밴 · 지로 회사(pg_sites.yaml 에 적은 이름)는 거래처가 아니라 길 이름 — 가리면 look pg 의
+    # 창구가 모두 (상호)가 된다(검토 후속). 간편결제 · 밴 · 지로는 이름이 **같을 때만**(낱말 속 일치는 가게 이름 — '오렌지마켓' ⊃ '지마켓')
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    from kafa.security import name_core
     keep = set()
     for v in out:
         try:
-            if route_for(v, config_dir=ctx.config_dir)[0] != UNKNOWN:
+            route, info = route_for(v, config_dir=ctx.config_dir)
+            if route == PG_PAGE or (info.get("창구") and name_core(v).replace(" ", "") == name_core(str(info["창구"])).replace(" ", "")):
                 keep.add(v)
         except Exception:  # noqa: BLE001
             pass
@@ -475,17 +478,17 @@ def call_tool(ctx, names: Names, name: str, args: dict) -> tuple[dict, "Proposal
     raise AssistantError(f"모르는 도구 {name}")
 
 
-_MASKED_RE = re.compile(r"#|\(상호\)|\(가림\)|\d{6,}")
+_MASKED_RE = re.compile(r"#|\(상호\)|\(가림\)")   # 숫자 덩어리는 보지 않는다 — 가린 번호는 # 로 오고, 예약 id(r1a234567) · 금액은 그대로 와서 막으면 안 된다
 
 
 def _no_masked_values(a) -> None:
-    """가린 값(# · (상호) · 6자리 넘는 번호)으로는 바꾸는 일을 만들지 않는다 — 원래 값을 잃는다(설계 1-3 4번)."""
+    """가린 값(# · (상호))으로는 바꾸는 일을 만들지 않는다 — 원래 값을 잃는다(설계 1-3 4번)."""
     vals = a.values() if isinstance(a, dict) else a if isinstance(a, list) else [a]
     for v in vals:
         if isinstance(v, (dict, list)):
             _no_masked_values(v)
         elif isinstance(v, str) and _MASKED_RE.search(v):
-            raise AssistantError("가린 값(# · (상호) · 긴 번호)은 쓸 수 없습니다 — 담당자에게 화면에서 직접 넣으시라고 알려 주세요.")
+            raise AssistantError("가린 값(# · (상호))은 쓸 수 없습니다 — 담당자에게 화면에서 직접 넣으시라고 알려 주세요.")
 
 
 @dataclass
@@ -502,6 +505,8 @@ class Proposal:
     made: float = 0.0              # 카드를 만든 때(유효 시간 — 설정 assistant.proposal_minutes)
     fp: str = ""                   # 만들 때의 자료 모양(지문) — 누를 때 다르면 카드를 새로 고쳐 다시 묻는다
     busy: bool = False             # 적용하는 중(두 번 눌러도 한 번만)
+    refused: bool = False          # 시간이 지나거나 대상이 없어져 그만둠(다시 눌러도 성공으로 보이지 않게)
+    extra: dict = field(default_factory=dict)   # 화면에 넘길 것(계정표가 바뀌어 추천이 달라진 건 changed_keys — 화면이 '확정'을 거둔다)
 
 
 def _describe(tool: str, a: dict, ctx) -> str:
@@ -592,7 +597,9 @@ def apply(ctx, p: Proposal) -> str:
         schedule.remove_run(internal, a["id"])
         return "예약을 지웠습니다"
     if p.tool in TASK_TOOLS:
-        return _tasks.run(p.tool, a, ctx)
+        msg, extra = _tasks.run(p.tool, a, ctx, level=p.level)
+        p.extra = extra
+        return msg
     raise AssistantError("모르는 제안입니다")
 
 
@@ -978,9 +985,9 @@ def _read_proposals(ctx, conv: Conversation, ask_id: str) -> list[Proposal]:
                     args = _tasks.check(tool, args, ctx)
                     text = _tasks.describe(tool, args, ctx)
                     extra["level"] = raise_level(extra["level"], _tasks.level(tool, args, ctx))
-            except (ValueError, KeyError, TypeError, OpsError, AssistantError):
+                fp = _tasks.fingerprint(tool, args, ctx) if tool in TASK_TOOLS else ""
+            except Exception:  # noqa: BLE001 — 카드 하나를 못 만들어도 답은 보인다(깨진 파일 · 지운 대상 …)
                 continue
-            fp = _tasks.fingerprint(tool, args, ctx) if tool in TASK_TOOLS else ""
             p = Proposal(id=str(d["id"]), tool=tool, args=args, text=text, made=_time.time(), fp=fp, **extra)
             conv.proposals[p.id] = p
             out.append(p)
@@ -1107,6 +1114,8 @@ def confirm(ctx, conv: Conversation, pid: str, ok: bool = True) -> dict:
     if p is None:
         raise AssistantError("그 제안을 찾지 못했습니다(프로그램을 다시 켜면 제안이 사라집니다) — 다시 말해 주세요.")
     with _APPLY_GUARD:
+        if p.done and p.refused:
+            raise AssistantError(p.done)
         if p.done:
             return {"ok": True, "message": p.done, "already": True}
         if p.busy:
@@ -1116,8 +1125,9 @@ def confirm(ctx, conv: Conversation, pid: str, ok: bool = True) -> dict:
             return {"ok": True, "message": p.done}
         minutes = settings(ctx.config_dir)["proposal_minutes"]
         if p.made and minutes > 0 and _time.time() - p.made > minutes * 60:
-            p.done = "시간이 지나 그만둠"
-            raise AssistantError(f"카드를 만든 지 {minutes}분이 지났습니다 — 그 사이 자료가 바뀌었을 수 있어 적용하지 않았습니다. 다시 말해 주세요.")
+            p.done, p.refused = f"카드를 만든 지 {minutes}분이 지나 적용하지 않았습니다 — 다시 말해 주세요.", True
+            _log_apply(ctx, p, p.done, ok=False)
+            raise AssistantError(p.done)
         p.busy = True
     try:
         if not enabled(p.tool, ctx.config_dir):       # 제안 뒤에 설정에서 끄거나 '사람만'으로 올렸으면 적용하지 않는다
@@ -1149,7 +1159,7 @@ def confirm(ctx, conv: Conversation, pid: str, ok: bool = True) -> dict:
     finally:
         p.busy = False
     _log_apply(ctx, p, p.done, ok=True)
-    out = {"ok": True, "message": p.done}
+    out = {"ok": True, "message": p.done, **{k: v for k, v in (p.extra or {}).items() if k == "changed_keys"}}
     if p.run_at == "screen":                          # 화면이 허락표(runDirective)로 기존 기능을 부른다
         out["directive"] = {"screen": p.screen, "args": {k: v for k, v in p.args.items() if k in ("screen", "client")}}
     return out
@@ -1165,8 +1175,8 @@ def _recheck(ctx, p: Proposal) -> dict:
         text = _tasks.describe(p.tool, args, ctx)
         lvl = raise_level(card(p.tool, ctx.config_dir)["level"], _tasks.level(p.tool, args, ctx))
     except (ValueError, AssistantError) as e:
-        p.done = "대상이 없어져 그만둠"
-        raise AssistantError(f"그 사이 자료가 바뀌어 적용하지 않았습니다 — {e}") from e
+        p.done, p.refused = f"그 사이 자료가 바뀌어 적용하지 않았습니다 — {e}", True
+        raise AssistantError(p.done) from e
     p.args, p.text, p.level, p.fp, p.made = args, text, lvl, _tasks.fingerprint(p.tool, args, ctx), _time.time()
     return {"ok": False, "recheck": True, "text": p.text, "level": p.level, "verb": p.verb,
             "message": "그 사이 자료가 바뀌어 카드를 새로 고쳤습니다 — 맞으면 다시 눌러 주세요."}

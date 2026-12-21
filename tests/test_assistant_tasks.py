@@ -97,7 +97,9 @@ def test_old_cards_expire_and_busy_cards_do_not_apply_twice(ctx):
     p.made -= 31 * 60
     with pytest.raises(assistant.AssistantError, match="30분"):
         assistant.confirm(ctx, conv, p.id)
-    assert not (_chart("가상상사").get("custom") or {}) and p.done            # 지난 카드는 그만둠(다시 눌러도 안 됨)
+    assert not (_chart("가상상사").get("custom") or {}) and p.done            # 지난 카드는 그만둠
+    with pytest.raises(assistant.AssistantError, match="30분"):
+        assistant.confirm(ctx, conv, p.id)                                   # 다시 눌러도 성공(✓)으로 보이지 않는다
 
 
 def test_trash_restore_by_token_and_lock_held_means_wait(ctx):
@@ -132,7 +134,11 @@ def test_request_sheet_payroll_run_now_and_key_test_cards(ctx):
     r, _, made, _ = _ask_card(ctx, "propose_payroll_entries", {"client": "가상상사", "from": "2026-09", "to": "2026-07"})
     assert r.get("isError") and not made
     # 예약 지금 하기 — 처리하기 예약, 다른 작업이 잠금을 잡고 있으면 기다리지 않고 알림
-    run = schedule.add_run(assistant._paths(ctx).internal, kind="prepare", when={"repeat": "monthly", "day": 5, "time": "09:00"})
+    internal = assistant._paths(ctx).internal
+    run = schedule.add_run(internal, kind="prepare", when={"repeat": "monthly", "day": 5, "time": "09:00"})
+    r, _, made, _ = _ask_card(ctx, "propose_run_now", {"id": run["id"]})
+    assert r.get("isError") and not made                                    # 기다리는 예약만(이미 한 것을 또 하지 않게)
+    schedule.update_run(internal, run["id"], pending="2026-12-05 09:00")
     _, conv, made, _ = _ask_card(ctx, "propose_run_now", {"id": run["id"]})
     assert made and "예약 지금 하기" in made[0].text
     ctx.lock.acquire()
@@ -153,3 +159,37 @@ def test_payment_channels_are_not_masked_as_vendors(ctx):
     """간편결제 · 대행사 이름(pg_sites.yaml 의 창구)은 거래처가 아니다 — (상호)로 가리지 않는다. 일반 가게는 가린다."""
     v = assistant._vendors(ctx)
     assert "네이버파이낸셜" not in v and "가상문구점" in v
+
+
+def test_recheck_keeps_the_card_open_in_the_saved_conversation(ctx):
+    """다시 묻기는 끝이 아니다 — 대화 기록(창을 다시 그릴 때 쓰는 것)에도 새 글로 남고 단추가 살아 있다(검토 후속)."""
+    from kafa import client_accounts
+    from kafa.screen import assistant_actions as AA
+    conv = AA._conv(ctx)
+    _, c2, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "134", "account": "단기대여금"})
+    conv.proposals.update(c2.proposals)
+    conv.turns.append({"role": "assistant", "text": "넣을까요?", "proposals": [{"id": made[0].id, "text": made[0].text, "level": "confirm"}]})
+    client_accounts.add_custom("가상상사", "가지급금", 134)
+    r = AA.confirm(ctx, made[0].id, True)
+    saved = conv.turns[-1]["proposals"][0]
+    assert r["recheck"] and not saved.get("done") and saved["level"] == "danger" and "가지급금" in saved["text"]
+    r2 = AA.confirm(ctx, made[0].id, True)
+    assert r2["ok"] and conv.turns[-1]["proposals"][0]["done"].startswith("계정을 넣었습니다")
+    assert isinstance(r2.get("changed_keys"), list)                          # 화면이 '확정'을 거둘 건(계정표가 바뀌어 추천이 달라진 것)
+
+
+def test_masked_value_guard_lets_ids_and_amounts_through(ctx):
+    """가린 값 검사는 # · (상호)만 — 예약 id(r + 16진) · 금액 숫자는 막지 않는다(검토 후속)."""
+    assistant._no_masked_values({"id": "r1a234567", "title": "부가세 12345678원"})
+    with pytest.raises(assistant.AssistantError):
+        assistant._no_masked_values({"title": "(상호) 방문"})
+
+
+def test_shop_names_containing_a_payment_word_stay_masked(ctx):
+    """간편결제 회사 이름이 낱말 속에 든 가게('오렌지마켓' ⊃ 지마켓)는 거래처 — 가린다. 같은 이름(네이버파이낸셜)만 뺀다."""
+    from kafa.desk import prepare
+    from tests.test_desk import _todo, _xlsx
+    _xlsx(ctx.base / "1_받은자료" / "가상상사" / "4월.xlsx", [_todo(vendor="가상오렌지마켓", bizno="555-55-55556", 일자="04-03", 합계=4400)])
+    prepare(ctx.base)
+    v = assistant._vendors(ctx)
+    assert "가상오렌지마켓" in v and "네이버파이낸셜" not in v
