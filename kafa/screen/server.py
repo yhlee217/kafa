@@ -435,7 +435,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
             "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only), "split": split,
-            "held_rows": rep.held_rows,
+            "held_rows": rep.held_rows, "held_clients": rep.held_clients,
             "failures": [{"file": k, "why": _plain_why(v)} for k, v in rep.failures.items()]
             + [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 이 수임처는 처리하지 않았습니다 — " + x["why"]} for x in split["failed"]]}
 

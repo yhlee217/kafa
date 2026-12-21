@@ -561,11 +561,12 @@ def test_prepare_keeps_review_rows_of_a_file_it_cannot_read(tmp_path):
     ctx = Ctx(base=b)
     now = pg.default_period()
     folder = _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    _drop_in(b, tmp_path, [now, now, now], name="이번달_겹침.xlsx")                   # 같은 거래 — 앞 파일이 막아 한 번만 들어간다
     first = run_prepare(ctx, client="고객A", auto=False)
     n = first["rows"]
-    assert n and not first["failures"]
+    assert n == 3 and not first["failures"]
     (folder / "이번달.xlsx").write_bytes(b"not an excel file")
     again = run_prepare(ctx, client="고객A", auto=False)
     assert again["failures"] and "엑셀 파일이 아니거나 깨졌습니다" in again["failures"][0]["why"]
-    assert again["held_rows"] == n and again["rows"] == n
-    assert len(read_sheet(find_sheet(Paths(b)))) == n                                # 전표 검토 건은 그대로
+    assert again["held_rows"] == n and again["rows"] == n and again["held_clients"] == ["고객A"]
+    assert len(read_sheet(find_sheet(Paths(b)))) == n          # 전표 검토 건은 그대로 — 겹친 파일 건이 두 번 들어오지 않는다(검토 후속)
