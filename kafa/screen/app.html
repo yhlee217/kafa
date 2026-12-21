@@ -6234,6 +6234,13 @@ function renderDapji() {
       || (r.type_chosen && r.type_chosen !== r.type_suggested))).length;
     const what = who ? `${who}의 전표 검토 건을 삭제합니다(다른 수임처는 그대로)` : "모든 수임처의 전표 검토를 삭제합니다";
     if (!await askOk("전표 검토 삭제", `${what}${edited ? ` — 고친 칸이 있는 ${edited}건도 같이 사라집니다` : ""}. 넣은 파일은 그대로 있으니 '처리하기'로 새로 만들 수 있습니다.`, "전표 검토 삭제")) return;
+    if (who) {                                         // 다른 수임처 고침을 잃지 않게 먼저 저장(검토 후속) — 지울 수임처 자신의 고침 · 틀린 칸은 함께 버린다
+      const mine = new Set(S.rows.filter((r) => r.client === who).map((r) => r.key));
+      for (const k of [...S.dirty.keys()]) if (mine.has(k)) S.dirty.delete(k);
+      for (const k of [...S.stuck.keys()]) if (mine.has(k)) S.stuck.delete(k);
+      for (const k of [...S.errs.keys()]) if (mine.has(k)) S.errs.delete(k);
+      if (!(await saveNow())) { banner("bad", "다른 수임처에 저장하지 못한 고침이 있어 멈췄습니다 — 그 칸을 먼저 고쳐 주세요."); return; }
+    }
     try {
       await api("/api/discard-sheet", who ? { client: who } : {}); S.sheet = null; S.dirty.clear(); S.stuck.clear(); S.errs.clear(); refreshOverview();
       await go("home");                                  // 화면을 옮긴 뒤에 알린다(옮기면서 알림을 지웠다)

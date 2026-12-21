@@ -174,3 +174,15 @@ def test_removed_then_restored_file_counts_as_unprocessed(ctx):
     a.trash_restore(ctx, item["id"])
     files = a.waiting_files(ctx, "가상A")
     assert files and not files[0]["processed"]
+
+
+def test_client_discard_copy_restores_only_that_client(ctx):
+    """'…삭제전' 사본을 되살리면 그 수임처 건만 지금 전표 검토에 다시(다른 수임처는 그대로) — 되살릴 수 없었다(검토 후속)."""
+    from kafa.screen import actions as a
+    from kafa.screen.server import sheet_state
+    before = len([r for r in sheet_state(ctx)["rows"] if r["client"] == "가상A"])
+    a.discard_sheet(ctx, "가상A")
+    item = next(i for i in a.trash_list(ctx)["items"] if "삭제전" in i.get("name", ""))
+    r = a.trash_restore(ctx, item["id"])
+    rows = sheet_state(ctx)["rows"]
+    assert r["ok"] and len([x for x in rows if x["client"] == "가상A"]) == before and any(x["client"] == "가상B" for x in rows)

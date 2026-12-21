@@ -669,9 +669,9 @@ def remove_all_waiting(ctx, client: str, preview: bool = False) -> dict:
     if preview:
         return {"ok": True, "preview": True, "files": len(files), **_sheet_rows_of(ctx, names)}
     rows = _drop_sheet_rows(ctx, lambda cl, f: f in names) if files else 0
+    _forget_processed(paths, names)                 # 옮기기 전에(중간에 멈춰도 옮긴 파일이 '처리함'으로 남지 않게 — 검토 후속)
     for f in files:
         _to_trash(ctx, f, f"받은자료/{folder.name}")
-    _forget_processed(paths, names)
     return {"ok": True, "removed": len(files), "sheet_rows": rows}
 
 
@@ -2258,6 +2258,44 @@ def _pg_message(ctx, kind: str) -> str:
 
 # ── 전표 검토 버리기 · 수임처 지우기 · 대행사 조회 파일 지우기 ──
 
+def _restore_client_rows(ctx, copy: Path, dirname: str) -> int:
+    """'…삭제전' 사본에서 그 수임처 건만 지금 전표 검토에 다시 붙인다(칸 이름으로 맞춤, 이미 있는 건은 건너뜀). 붙인 건수."""
+    import openpyxl
+
+    from kafa.desk import SHEET, _txt, find_sheet
+    sheet = find_sheet(_paths(ctx))
+    if sheet is None or sheet.suffix.lower() != ".xlsx":
+        raise ActionError("지금 전표 검토가 옛 형식(.xls)이라 되살리지 못했습니다 — 엑셀에서 .xlsx 로 저장한 뒤 다시 해 주세요.")
+    src_wb = openpyxl.load_workbook(copy)
+    sws = src_wb[SHEET] if SHEET in src_wb.sheetnames else src_wb.worksheets[0]
+    try:
+        wb = openpyxl.load_workbook(sheet)
+    except OSError as e:
+        raise ActionError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 해 주세요.") from e
+    ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
+    shead = {_txt(c.value): c.column for c in sws[1] if _txt(c.value)}
+    head = {_txt(c.value): c.column for c in ws[1] if _txt(c.value)}
+    key = lambda w, h, r: tuple(_txt(w.cell(r, h[k]).value) for k in ("파일", "행") if k in h)
+    have = {key(ws, head, r) for r in range(2, ws.max_row + 1)}
+    n = 0
+    for r in range(2, sws.max_row + 1):
+        cl = _txt(sws.cell(r, shead["수임처"]).value) if "수임처" in shead else ""
+        f = _txt(sws.cell(r, shead["파일"]).value) if "파일" in shead else ""
+        if not (cl == dirname or f.startswith(dirname + "/")) or key(sws, shead, r) in have:
+            continue
+        row = ws.max_row + 1
+        for name, col in head.items():
+            if name in shead:
+                ws.cell(row, col).value = sws.cell(r, shead[name]).value
+        n += 1
+    if n:
+        try:
+            wb.save(sheet)
+        except OSError as e:
+            raise ActionError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 해 주세요.") from e
+    return n
+
+
 def _forget_processed(paths, rels) -> None:
     """처리 기록에서 그 파일들(받은자료 기준 '수임처/파일')을 뺀다 — 그 파일의 전표 검토 건이 없어졌으니 다시 '처리 전'으로 센다."""
     from kafa.jsonstore import load_json
@@ -2281,6 +2319,8 @@ def discard_sheet(ctx, client: str = "") -> dict:
     if sheet is None:
         raise ActionError("삭제할 전표 검토가 없습니다.")
     client = str(client or "").strip()
+    if client and sheet.suffix.lower() == ".xls":       # 옛 형식은 줄을 뺄 수 없다 — 지운 척하지 않는다(검토 후속)
+        raise ActionError("전표 검토가 옛 형식(.xls)이라 수임처 하나만 지울 수 없습니다 — 엑셀에서 .xlsx 로 저장한 뒤 다시 해 주세요.")
     if client:
         import shutil
         import tempfile
@@ -4319,6 +4359,11 @@ def trash_restore(ctx, item_id: str) -> dict:
         return {"ok": True, "what": f"업로드본 '{dest.name}'", "where": "4_업로드본"}
     if sub == "전표검토":
         from kafa.desk import find_sheet
+        m = re.search(r"_(.+)삭제전\.xlsx$", orig)
+        if m and find_sheet(paths) is not None:            # 수임처 하나만 지운 것 — 그 수임처 건만 지금 전표 검토에 다시 넣는다(검토 후속)
+            n = _restore_client_rows(ctx, src, m.group(1))
+            src.unlink(missing_ok=True)
+            return {"ok": True, "what": f"{m.group(1)} 전표 검토 {n}건", "where": "3_전표검토"}
         if find_sheet(paths) is not None:
             raise ActionError("지금 전표 검토가 있어 옛 전표 검토를 되살리지 않았습니다. 지금 것을 먼저 업로드본으로 만들거나 삭제해 주세요.")
         dest = paths.sheet.with_suffix(src.suffix or ".xlsx")
