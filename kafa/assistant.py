@@ -28,6 +28,7 @@ from datetime import date, datetime, timedelta
 TOKEN = "수임처"
 _TOKEN_RE = re.compile(TOKEN + r"(\d+)(?!\d)")
 # 날짜 · 시각은 가리지 않는다 — 2026-12-18 · 2026.12.18 · 2026/12/18(영수증 · 글자 읽기는 점) · 시각(14:23 · 14:23:05)
+_ID_RE = re.compile(r"(?<![0-9A-Za-z])[er][0-9a-f]{8}(?![0-9A-Za-z])")
 _DATE_RE = re.compile(r"(?<![\d./-])(?:19|20)\d{2}([-./])(?:0?[1-9]|1[0-2])(?:\1(?:0?[1-9]|[12]\d|3[01]))?\.?"
                       r"(?:[ T]+(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)?(?![\d/-])")
 HISTORY_KEEP = 20                 # 다음 질문에 함께 보내는 앞 대화(글만) 수
@@ -155,6 +156,7 @@ class Names:
             keep.append(m.group(0))
             return f"\x00{len(keep) - 1}\x00"
         t = _DATE_RE.sub(hold, t)
+        t = _ID_RE.sub(hold, t)          # 일정 · 예약 id(e/r + 16진 8자리) — 숫자가 이어져도 가리지 않는다(가리면 비서가 그 일정을 가리킬 수 없다)
         t = mask_numbers(t)
         return re.sub(r"\x00(\d+)\x00", lambda m: keep[int(m.group(1))], t)
 

@@ -170,3 +170,11 @@ def test_names_file_given_to_the_tool_server_carries_the_conversation_numbers(ct
     monkeypatch.setattr(subprocess, "run", fake_run)
     assistant.ask(ctx, conv, "안녕")
     assert got["names"].to_token == conv.names(ctx).to_token
+
+
+def test_schedule_ids_are_not_masked_even_with_long_digit_runs():
+    """일정 · 예약 id(e/r + 16진 8자리)는 숫자가 이어져도 가리지 않는다 — 가리면 비서가 '그 예약'을 가리킬 수 없다(Windows CI 에서 우연히 드러남)."""
+    n = assistant.Names(["나라상사"])
+    for i in ("r12345678", "e98765432", "r1234567a"):
+        assert n.out(f"예약 {i} 지금") == f"예약 {i} 지금"
+    assert n.out("카드 1234567812345678") != "카드 1234567812345678"          # 진짜 번호는 그대로 가린다
