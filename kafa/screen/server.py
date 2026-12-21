@@ -463,19 +463,22 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
     from kafa.desk import DeskError, finish
     from kafa.screen import actions as a
     only = _only(client)
-    multi = a.multi_month_waiting(ctx, only)
-    if multi:                                       # 여러 달 파일은 한 달 업로드본으로 묶인다(2026-12-19 8월분) — 먼저 달별로
-        raise a.ActionError("여러 달 거래가 든 처리 전 파일이 있어 업로드본을 만들지 않았습니다 — 한 달 업로드본으로 묶이지 않게 먼저 달별로 나눠 주세요"
-                            "(수임처 상세 › 넣은 파일 › '달별로 나누기'): "
-                            + " · ".join(f"{x['client']} '{x['file'].split('/')[-1]}'({x['months'][0]} ~ {x['months'][-1]})" for x in multi[:5])
-                            + (f" 외 {len(multi) - 5}개" if len(multi) > 5 else ""))
-    seen = [str(k) for k in reviewed] if isinstance(reviewed, list) else None
     files, other = None, []
     period = str(period or "").strip()
     if period:
         if not re.fullmatch(r"\d{4}-\d{2}", period):
             raise a.ActionError("달은 'YYYY-MM' 으로 골라 주세요.")
         files, other = a.period_files(ctx, only, period)
+    multi = a.multi_month_waiting(ctx, only)
+    if files is not None:                           # 고른 달 파일만 본다 — 다른 달의 여러 달 파일이 이 달을 막지 않게(검토 후속)
+        multi = [x for x in multi if x["file"] in set(files)]
+    if multi:                                       # 여러 달 파일은 한 달 업로드본으로 묶인다(2026-12-19 8월분) — 먼저 달별로
+        raise a.ActionError("여러 달 거래가 든 처리 전 파일이 있어 업로드본을 만들지 않았습니다 — 한 달 업로드본으로 묶이지 않게 먼저 달별로 나눠 주세요"
+                            "(수임처 상세 › 넣은 파일 › '달별로 나누기'): "
+                            + " · ".join(f"{x['client']} '{x['file'].split('/')[-1]}'({x['months'][0]} ~ {x['months'][-1]})" for x in multi[:5])
+                            + (f" 외 {len(multi) - 5}개" if len(multi) > 5 else ""))
+    seen = [str(k) for k in reviewed] if isinstance(reviewed, list) else None
+    if period:
         if not files:
             raise a.ActionError(f"{period[:4]}년 {int(period[5:])}월분 받은 자료가 없습니다"
                                 + (f" — 다른 달 파일 {len(other)}개는 그대로 두었습니다. 처리할 달을 확인해 주세요" if other else ""))

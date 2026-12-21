@@ -528,3 +528,24 @@ def test_finish_makes_only_the_chosen_month_and_leaves_the_other_month(tmp_path)
     assert (folder / "앞달.xlsx").exists() and not (folder / "이번달.xlsx").exists()
     left = read_sheet(find_sheet(Paths(b)))
     assert left and {str(x["date"])[:7] for x in left} == {prev}                    # 앞 달 건은 전표 검토에 그대로
+
+
+def test_finish_takes_a_late_file_of_an_uploaded_month_where_the_screen_shows_it(tmp_path):
+    """이미 '위하고 올림' 표시한 달에 늦게 온 건 — 화면(작업 화면 · 진행표)은 이번 차례 달에 보이니 그 달 업로드본 만들기에 들어간다
+    (검토 후속 — 화면엔 보이는데 '그 달 받은 자료가 없습니다'로 만들 수 없었다)."""
+    from kafa.screen.server import run_finish
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    y, m = int(now[:4]), int(now[5:])
+    prev = f"{y - (m == 1)}-{(m - 2) % 12 + 1:02d}"
+    pg.set_mark(b / "_내부", prev, "고객A", True)
+    folder = _drop_in(b, tmp_path, [prev, prev], name="늦게온.xlsx")
+    mine, other = a.period_files(ctx, ["고객A"], now)
+    assert mine == ["고객A/늦게온.xlsx"] and not other
+    assert a.period_files(ctx, ["고객A"], prev)[0] == ["고객A/늦게온.xlsx"]          # 원래 달로 골라도 된다
+    from kafa.screen.server import run_prepare
+    run_prepare(ctx, client="고객A", auto=False)
+    out = run_finish(ctx, client="고객A", period=now)
+    assert out["ok"] and [o["period"] for o in out["outcomes"]] == [prev] and not (folder / "늦게온.xlsx").exists()

@@ -1673,6 +1673,8 @@ def test_assistant_red_card_needs_two_presses(screen):
     assert not (client_accounts.load(client) or {}).get("custom")
     card.get_by_role("button", name="네, 바꿉니다").click()
     expect(card.locator(".ok")).to_contain_text("바꿨습니다 — 811")
+    p.evaluate("() => S.asstPanels.forEach((x) => x.box.isConnected && x.draw())")   # 다시 그려도 끝난 카드에 단추가 다시 생기지 않는다(검토 후속)
+    expect(panel.locator(".prop", has_text="바꿨습니다").get_by_role("button")).to_have_count(0)
     assert 811 in (client_accounts.load(client) or {}).get("custom", {}).values()
     assert not screen.errors, screen.errors
 
@@ -1738,6 +1740,40 @@ def test_assistant_low_items_second_walk(screen):
     p.locator(".cl-veil .cl-x, .cl-veil [aria-label='닫기']").first.click()
     panel.get_by_role("button", name="업무 비서 칸 접기").click()
     expect(p.locator("aside.asst")).to_contain_text("업무 비서 열기")
+    assert not screen.errors, screen.errors
+
+
+def test_assistant_home_job_notice_goes_into_its_card(screen):
+    """홈에서 '처리하기 — 모든 수임처' 카드를 누르면 결과 알림은 위쪽 띠가 아니라 그 카드의 '자세히'로(두 번째 써 보기),
+    끝난 카드에 단추가 다시 생기지 않고, 다른 단추의 알림은 예전처럼 띠에(검토 후속)."""
+    from kafa import assistant
+    from kafa.assistant_mcp import Server
+
+    def runner(system, prompt, names, ask_id):
+        srv = Server(ctx=screen.ctx, ask_dir=assistant._ask_dir(screen.ctx, ask_id), ask_id=ask_id)
+        srv.names = names
+        r = srv.call("propose_prepare", {})
+        assert not r.get("isError"), r
+        return {"result": "모두 처리할까요?", "is_error": False}
+    screen.ctx.assistant_runner = runner
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator("textarea").fill("모두 처리해 줘")
+    panel.get_by_role("button", name="보내기").click()
+    card = panel.locator(".prop", has_text="처리하기 — 모든 수임처")
+    yes = card.get_by_role("button").first
+    yes.click()
+    card.get_by_role("button").first.click()                                     # 빨간 카드 — 두 번
+    p.wait_for_function("() => !(S.asstJobs || []).length", timeout=60000)
+    done = panel.locator(".prop", has_text="처리하기 — 모든 수임처")
+    expect(done.locator("details summary")).to_have_text("자세히")
+    expect(done.get_by_role("button")).to_have_count(0)
+    expect(p.locator("#banner-wrap .banner")).to_have_count(0)
+    done.locator("details summary").click()
+    expect(done.locator("details")).to_contain_text("받은 자료")
+    p.evaluate("() => banner('info', '다른 단추 알림')")                           # 다른 알림은 띠에
+    expect(p.locator("#banner-wrap")).to_contain_text("다른 단추 알림")
     assert not screen.errors, screen.errors
 
 
@@ -2218,7 +2254,7 @@ def test_discard_with_a_bad_cell_does_not_ask(screen):
     p.locator("#vh").get_by_role("button", name="전표 검토 삭제").click()
     p.locator(".veil").last.get_by_role("button", name="전표 검토 삭제").click()
     _settled(screen)
-    expect(p.locator("#banner-wrap")).to_contain_text("삭제했습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("전표 검토를 지웠습니다")
     assert p.evaluate("S.route") == "home" and p.locator(".veil").count() == 0
     assert not screen.errors, screen.errors
 

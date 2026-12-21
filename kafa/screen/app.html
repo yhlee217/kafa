@@ -898,9 +898,6 @@ function refreshHomeQuiet() {
 }
 function banner(kind, title, items, acts) {
   // acts: [{label, run}] — 알림 안의 단추(예: [AI 설정]). 글로 '관리 › 설정의 …'라고 길을 말하는 대신(두 번째 써 보기)
-  // 업무 비서 카드가 홈에서 시작한 일의 알림은 위쪽 띠 대신 그 카드 안 '자세히'로(두 번째 써 보기 — 띠가 홈을 밀고 결과가 두 곳이었다)
-  const quiet = S.asstQuiet && title && S.route === "home" && !topVeil();
-  if (quiet) { S.asstQuiet.msgs.push({ kind, title: plain(title), items: (items || []).map(plain) }); return; }
   const wrap = $("banner-wrap");
   wrap.replaceChildren();
   document.querySelectorAll(".veil .veil-msg").forEach((x) => x.remove());
@@ -1542,7 +1539,10 @@ const DIRECTIVES = {
     if (screen === "work") return client ? openWork(client) : go("work");
     if (screen === "review") { if (client) return openReview(client); S.client = ""; return go("dapji"); }
     if (screen === "client") return client ? openClient(client) : go("clients");
-    if (screen === "payroll") { S.clOpenTab = { client, tab: "recon" }; return openClient(client); }   // 급여 맞추기 칸으로 바로(두 번째 써 보기 — 개요가 열렸다)
+    if (screen === "payroll") {                     // 연 뒤(못 열었어도) 지운다 — 다음에 그 수임처를 그냥 열 때 급여 칸으로 가지 않게(검토 후속)
+      S.clOpenTab = { client, tab: "recon" };
+      return Promise.resolve(openClient(client)).finally(() => { S.clOpenTab = null; });
+    }   // 급여 맞추기 칸으로 바로(두 번째 써 보기 — 개요가 열렸다)
     if (screen === "compare") { if (client) S.cmpClient = client; return go("compare"); }
     if (screen === "ai") { S.toAI = true; return go("settings"); }                   // 설정 맨 위가 아니라 AI 칸으로(두 번째 써 보기)
     if (screen === "assistant_settings") { S.toAsst = true; return go("settings"); }
@@ -1550,9 +1550,9 @@ const DIRECTIVES = {
     return route ? go(route) : null;
   },
   // 4단계 — 화면 실행. 화면 단추가 부르는 기존 함수 그대로(확인 창 · 진행 표시 · 잠금). 돌려주는 한 줄은 대화에 결과로 남는다(숫자만)
-  prepare: async ({ client }) => {
-    const r = await doPrepare(null, client || undefined);
-    if (!r) return "처리하지 못했습니다(다른 작업 중이거나 저장 실패 — 화면 알림 확인)";
+  prepare: async ({ client }, say) => {
+    const r = await doPrepare(null, client || undefined, say);
+    if (!r) return "처리하지 못했습니다(다른 작업 중이거나 저장 실패 — 까닭은 알림 · '자세히')";
     const fails = (r.failures || []).length;
     const qn = client && r.own_questions != null ? r.own_questions : r.questions;   // 한 곳 처리는 그곳 몫만(두 번째 써 보기)
     if (r.held) return `처리하지 않았습니다 — 여러 달이 든 파일을 달별로 나누지 못함(자료 넣기에서 나누기 필요)` + (fails ? ` · 문제 파일 ${fails}개` : "");
@@ -1596,23 +1596,26 @@ async function runAsstJob(pid, text, d) {
   panels().forEach((x) => x.draw());
   const timer = setTimeout(() => { if (job.state === "진행 중") { job.state = "오래 걸리는 중"; panels().forEach((x) => x.draw()); } }, 600000);
   let line;
-  // 홈에서 시작하면 그동안의 위쪽 알림은 이 카드 안 '자세히'로 모은다(화면을 밀지 않게). 다른 화면으로 가면 그 화면에 예전처럼
-  const quiet = S.route === "home" ? { pid, msgs: [] } : null;
-  if (quiet) S.asstQuiet = quiet;
-  try { line = await runDirective(d); }
+  // 이 카드가 한 일의 알림만(그 일이 홈에 머물면) 위쪽 띠 대신 이 카드 안 '자세히'로 — 화면을 밀지 않게(두 번째 써 보기).
+  // 다른 단추 · 다른 카드의 알림은 예전처럼 띠에(검토 후속 — 전역으로 모으면 남의 알림까지 삼켰다)
+  const msgs = [];
+  const say = (kind, title, items, acts) => {
+    if (title && S.route === "home" && !topVeil()) msgs.push({ kind, title: plain(title), items: (items || []).map(plain), acts: acts || [] });
+    else banner(kind, title, items, acts);
+  };
+  try { line = await runDirective(d, say); }
   catch (e) { line = "멈춤 — " + (e && e.message || e); }
-  finally { if (S.asstQuiet === quiet) S.asstQuiet = null; }
-  if (quiet && quiet.msgs.length) (S.asstJobMsgs = S.asstJobMsgs || {})[pid] = quiet.msgs;
+  if (msgs.length) (S.asstJobMsgs = S.asstJobMsgs || {})[pid] = msgs;
   clearTimeout(timer);
   S.asstJobs = S.asstJobs.filter((x) => x !== job);
   try { await api("/api/assistant-note", { id: pid, text: String(line || "끝났습니다") }, { bg: true }); } catch (x) { /* 결과 줄만 못 적음 */ }
   if (S.route !== "home") { S.asstUnseen = true; renderNav(); }   // 다른 화면에 있으면 홈 아이콘에 점 — 결과는 홈 비서 칸에(써 보기 점검)
   for (const x of panels()) { if (x.reload) await x.reload(); else x.draw(); }   // 지금 보이는 비서 칸에 결과 줄을 바로
 }
-function runDirective(d) {
+function runDirective(d, say) {
   const f = d && Object.prototype.hasOwnProperty.call(DIRECTIVES, d.screen) ? DIRECTIVES[d.screen] : null;
-  if (!f) { banner("bad", "비서가 모르는 일을 하려 해서 멈췄습니다."); return null; }   // 허락표에 없는 이름은 하지 않는다
-  return f(d.args || {});
+  if (!f) { banner("bad", "비서가 모르는 일을 하려 해서 멈췄습니다."); return "멈춤 — 비서가 모르는 일"; }   // 허락표에 없는 이름은 하지 않는다
+  return f(d.args || {}, say || banner);
 }
 async function go(route) {
   if (route === "manage") route = "clients";                      // '관리' = 수임처 탭부터
@@ -1783,7 +1786,9 @@ function splitNotes(sp) {
   }).concat((sp.processed || []).map((x) => `${x.client} — 이미 처리한 '${x.file}'에 여러 달(${mon(x.months[0])} ~ ${mon(x.months[x.months.length - 1])})이 들어 있습니다. `
     + "업로드본을 만들기 전에 수임처 상세 › 넣은 파일 › '달별로 나누기'로 나눠 주세요(고친 칸이 빠지는 달을 먼저 알려 드립니다)."));
 }
-async function doPrepare(btn, client) {
+async function doPrepare(btn, client, say) {
+  // say: 결과 알림을 보낼 곳(업무 비서 카드가 부르면 그 카드 — 홈에 머물면 카드 안 '자세히'로). 없으면 위쪽 띠
+  const banner = say || window.banner;
   // client 가 있으면 그 수임처만 처리한다(다른 수임처의 전표 검토 행 · 고친 칸은 그대로 — 2026-12-14).
   // 서버 결과를 돌려준다(못 했으면 null) — 비서 카드(화면 실행)가 결과 한 줄을 적는다(겹쳐 눌러도 섞이지 않게 전역 값이 아니라 돌려줌)
   let out = null;
@@ -2116,6 +2121,7 @@ function assistantPanel(a) {
       ? rows.concat([el("button", { class: "link", type: "button", style: "align-self:flex-start;font-size:.85em", text: "접기", onclick: () => { S.asstListAll = false; drawList(); } })])
       : rows;
     const keep = rows.filter((r, i) => i < MAX || r.classList.contains("new"));
+    if (keep.length === rows.length) return rows;      // 숨길 줄이 없으면 '더 보기 (0)'을 두지 않는다(검토 후속)
     return keep.concat([el("button", { class: "link", type: "button", style: "align-self:flex-start;font-size:.85em",
       text: `더 보기 (${rows.length - keep.length})`, onclick: () => { S.asstListAll = true; drawList(); } })]);
   }
@@ -2174,11 +2180,15 @@ function assistantPanel(a) {
           drawLog(); showCard(p.id);
         }
       };
-      if (p.done) card.append(el("span", { class: p.failed ? "bad" : "ok",
-        text: (p.failed ? "✕ " : /^취소/.test(p.done) ? "" : "✓ ") + p.done }));   // 다시 그려도 ✓(써 보기 점검)
-      const more = p.done && (S.asstJobMsgs || {})[p.id];
-      if (more) card.append(el("details", { class: "note", style: "font-size:.85em" }, el("summary", { text: "자세히" }),
-        ...more.map((m) => el("div", {}, el("b", { text: m.title }), m.items.length ? el("ul", { style: "margin:2px 0;padding-left:1.2em" }, m.items.map((t) => el("li", { text: t }))) : null))));
+      if (p.done) {
+        card.append(el("span", { class: p.failed ? "bad" : "ok",
+          text: (p.failed ? "✕ " : /^취소/.test(p.done) ? "" : "✓ ") + p.done }));   // 다시 그려도 ✓(써 보기 점검)
+        const more = (S.asstJobMsgs || {})[p.id];       // 홈에서 한 일의 알림(위쪽 띠 대신) — 단추가 있던 알림은 단추까지
+        if (more) card.append(el("details", { class: "note", style: "font-size:.85em" }, el("summary", { text: "자세히" }),
+          ...more.map((m) => el("div", {}, el("b", { text: m.title }),
+            m.items.length ? el("ul", { style: "margin:2px 0;padding-left:1.2em" }, m.items.map((t) => el("li", { text: t }))) : null,
+            (m.acts || []).length ? el("div", { style: "display:flex;gap:6px" }, m.acts.map((x) => el("button", { class: "btn btn-sec btn-sm", type: "button", text: x.label, onclick: () => x.run() }))) : null))));
+      }
       else if ((S.asstErr || {})[p.id]) card.append(el("span", { class: "bad", role: "alert", text: "✕ " + S.asstErr[p.id] }));
       else if (p.tool === "propose_basics" && (!EXT.ready || !verAtLeast(EXT.version, EXT_CLIENTS))) {
         // 도우미가 없으면 미리 말하고 설치 순서 단추로(두 번째 써 보기 — 눌러 봐야 '못 끝남'이었다)
@@ -6197,10 +6207,11 @@ function flagged(r) { return r.basis.includes("확인:"); }
 function inClient(r) { return (!S.client || r.client === S.client) && inMonth(r); }
 // 처리할 달 — 전표 검토는 고른 달 건만 보인다(2026-12-21 사용자: 처리할 달을 11월로 놓았는데 10월 건이 섞였다).
 // 한 달뿐이면 거르지 않는다. 날짜가 없는 건은 늘 보인다(숨기지 않게)
-function inMonth(r) { return !S.revMonthNow || !r.date || String(r.date).slice(0, 7) === S.revMonthNow; }
+function monthOf(r) { const d = String(r.date || ""); return /^\d{4}-\d{2}/.test(d) ? d.slice(0, 7) : ""; }   // 옛 시트의 날짜 숫자(46329)는 달로 세지 않는다
+function inMonth(r) { if (!S.revMonthNow) return true; const m = monthOf(r); return !m || m === S.revMonthNow; }
 function reviewMonths() {
   const m = {};
-  for (const r of S.rows || []) if (!S.client || r.client === S.client) { const k = String(r.date || "").slice(0, 7); if (k) m[k] = (m[k] || 0) + 1; }
+  for (const r of S.rows || []) if (!S.client || r.client === S.client) { const k = monthOf(r); if (k) m[k] = (m[k] || 0) + 1; }
   return m;
 }
 function pickRevMonth() {
@@ -6240,6 +6251,7 @@ function jumpTo(key) {
   const r = S.rows.find((x) => x.key === key);
   if (!r) return;
   if (r.client !== S.client) S.client = r.client;   // 그 건의 수임처로 옮겨 간다(수임처 하나씩 본다)
+  if (monthOf(r)) { S.revMonth = monthOf(r); pickRevMonth(); }   // 다른 달 건이면 그 달로(고칠 곳 '다음 →' · 고치기 — 검토 후속)
   if (!visible().some((x) => x.key === key)) { S.find = ""; S.src = ""; S.flagOnly = false; }
   if (!visible().some((x) => x.key === key)) S.chip = "all";
   S.sel = key;
@@ -6369,7 +6381,9 @@ function renderDapji() {
     const who = S.client || "";
     const edited = S.rows.filter((r) => (!who || r.client === who) && (S.reviewed.has(r.key) || r.exclude || r.memo || (r.chosen && r.chosen !== r.suggested)
       || (r.type_chosen && r.type_chosen !== r.type_suggested))).length;
-    const what = who ? `${who}의 전표 검토 건을 삭제합니다(다른 수임처는 그대로)` : "모든 수임처의 전표 검토를 삭제합니다";
+    const ms = Object.keys(reviewMonths()).sort();
+    const allMonths = ms.length > 1 ? `(${ms.map((k) => `${Number(k.slice(5))}월분`).join(" · ")} 모두 — 보고 있는 달만이 아닙니다)` : "";
+    const what = (who ? `${who}의 전표 검토 건을 삭제합니다(다른 수임처는 그대로)` : "모든 수임처의 전표 검토를 삭제합니다") + allMonths;
     if (!await askOk("전표 검토 삭제", `${what}${edited ? ` — 고친 칸이 있는 ${edited}건도 같이 사라집니다` : ""}. 넣은 파일은 그대로 있으니 '처리하기'로 새로 만들 수 있습니다.`, "전표 검토 삭제")) return;
     if (who) {                                         // 다른 수임처 고침을 잃지 않게 먼저 저장(검토 후속) — 지울 수임처 자신의 고침 · 틀린 칸은 함께 버린다
       const mine = new Set(S.rows.filter((r) => r.client === who).map((r) => r.key));
@@ -6519,7 +6533,7 @@ function clientPane() {
   const q = S.q.trim();
   for (const c of S.clients) {
     if (q && !c.name.includes(q)) continue;
-    const left = S.rows.filter((r) => r.client === c.name && !S.reviewed.has(r.key)).length;
+    const left = S.rows.filter((r) => r.client === c.name && inMonth(r) && !S.reviewed.has(r.key)).length;
     list.append(el("button", { class: "cl", type: "button", "aria-pressed": String(S.client === c.name), onclick: () => pickClient(c.name) },
       el("span", { text: c.name }), left ? el("span", { class: "n", text: left }) : el("span", { class: "ok", text: "✓" })));
   }
@@ -6648,7 +6662,7 @@ function detailPane() {
   const r = S.rows.find((x) => x.key === S.sel);
   const box = el("aside", { class: "detail card", "aria-label": "고른 건" });
   if (!r) { box.append(el("p", { style: "margin:0;color:var(--fg3)", text: "표에서 한 건을 누르면 여기서 자세히 보고 확정할 수 있습니다." }), keys()); return box; }
-  const same = S.rows.filter((x) => x.client === r.client && x.vendor === r.vendor && x.key !== r.key);
+  const same = S.rows.filter((x) => x.client === r.client && x.vendor === r.vendor && x.key !== r.key && inMonth(x));   // 보이는 달만(숨은 달 건을 바꾸지 않게)
   box.append(el("div", { class: "note", style: "margin:0 0 4px", text: `수임처: ${r.client}` }));   // 어느 수임처 건인지 늘 보이게
   const tag = el("span", { class: SRC[r.source] || "badge b-mute", text: SRC_NAME[r.source] || r.source, title: (CONF_NA[r.source] || [])[1] || "" });
   const acct = acctFind(el("input", { id: "d-acct", class: "big-in", value: r.exclude ? "" : r.chosen, placeholder: "계정 고르기 — 코드(5 · 52 · 830)나 이름 일부", disabled: r.exclude }), r.client);
@@ -7088,7 +7102,7 @@ function confirmRow(r, v) {
     const a = $("d-acct"); if (a && !a.disabled) a.focus();
     return;
   }
-  const targets = [r].concat(v.all ? S.rows.filter((x) => x.client === r.client && x.vendor === r.vendor && x.key !== r.key) : []);
+  const targets = [r].concat(v.all ? S.rows.filter((x) => x.client === r.client && x.vendor === r.vendor && x.key !== r.key && inMonth(x)) : []);
   for (const t of targets) {
     if (v.exclude !== t.exclude) setField(t, "exclude", v.exclude);
     if (!v.exclude && v.chosen !== t.chosen) setField(t, "chosen", v.chosen);
@@ -7374,7 +7388,7 @@ async function saveSettled() {
 async function doFinish(btn, client) {
   // client 가 있으면 그 수임처만 — 그 수임처 건만 보고, 다른 수임처의 고칠 곳 · 빈 계정에 막히지 않는다(2026-12-14)
   const per = finishPeriod();                         // 그 달 파일만 업로드본으로(다른 달은 그대로 — 2026-12-21 사용자)
-  const mine = (r) => (!client || r.client === client) && (!per || !r.date || String(r.date).slice(0, 7) === per);
+  const mine = (r) => (!client || r.client === client) && (!per || !monthOf(r) || monthOf(r) === per);
   // 돌아갈 곳(작업 화면 · 홈)은 이번 한 번만 — 취소 · 막힘 뒤 다른 수임처를 만들 때 엉뚱한 곳으로 가지 않게(4차 검토)
   const back = S.finishBack && (S.finishBack !== "work" || S.cSel === client) ? S.finishBack : null;
   S.finishBack = null;

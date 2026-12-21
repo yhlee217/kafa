@@ -80,13 +80,32 @@ def _band_note(code: int, name: str) -> str:
     from kafa.io_wehago.account_sheet import band_marker
     mark = band_marker(int(code))
     if mark and not name.startswith("(") and _BS_NAME_RE.search(name):
-        return (f"\n({code}번은 비용 자리라 이름 앞에 {mark}이 붙습니다 — {name}{_j(name, '은')} 보통 자산 · 부채 계정이니 코드를 확인해 주세요)")
+        return (f"\n({code}번은 비용 자리라 이름 앞에 {mark}{_j(mark, '이')} 붙습니다 — {name}{_j(name, '은')} 보통 자산 · 부채 계정이니 코드를 확인해 주세요)")
     return ""
 
 
+_NEUTRAL = {"이": "이(가)", "가": "이(가)", "은": "은(는)", "는": "은(는)", "을": "을(를)", "를": "을(를)", "으로": "(으)로", "로": "(으)로"}
+# 숫자 끝의 받침(화면 josa 와 같다): 0영 1일 2이 3삼 4사 5오 6육 7칠 8팔 9구 — 받침 없음은 0, ㄹ 은 8
+_DIGIT_JONG = [21, 8, 0, 16, 0, 0, 1, 8, 8, 0]
+
+
 def _j(word: str, particle: str) -> str:
+    """받침에 맞춘 조사 — 끝의 괄호 · 따옴표는 떼고 본다('(판)' → 판). 숫자면 읽는 소리로, 영문 등 모르면 '이(가)'처럼(검토 후속)."""
     from kafa.assistant import _josa
-    return _josa(word, particle)
+    w = re.sub(r"[\s'\"’”)\]]+$", "", str(word or ""))
+    w = w[:-1] if w.endswith("(") else w
+    if w.startswith("(") and w[1:2]:
+        w = w[1:]
+    ch = w[-1:] if w else ""
+    if "가" <= ch <= "힣":
+        return _josa(w, particle)
+    if ch.isdigit():
+        jong = _DIGIT_JONG[int(ch)]
+        if particle in ("으로", "로"):
+            return "로" if jong in (0, 8) else "으로"
+        pair = {"이": ("이", "가"), "가": ("이", "가"), "은": ("은", "는"), "는": ("은", "는"), "을": ("을", "를"), "를": ("을", "를")}.get(particle)
+        return (pair[0] if jong else pair[1]) if pair else particle
+    return _NEUTRAL.get(particle, particle)
 
 
 def _chart_codes(ctx, client: str) -> dict[str, int]:
@@ -316,9 +335,16 @@ def _file_lines(ctx, client: str, most: int = 4) -> str:
     if not folder.is_dir():
         return ""
     done = A.processed_files(paths)
-    fs = sorted(A._waiting(folder), key=lambda f: f.stat().st_mtime, reverse=True)
-    out = [f"{f.name}({_dt.fromtimestamp(f.stat().st_mtime).strftime('%m-%d')}"
-           + (" · 처리함" if f"{folder.name}/{f.name}" in done else "") + ")" for f in fs[:most]]
+    got = []
+    for f in A._waiting(folder):
+        try:                                           # 그 사이 옮겨지거나 지워진 파일은 건너뛴다(검토 후속)
+            got.append((f, f.stat().st_mtime))
+        except OSError:
+            continue
+    got.sort(key=lambda x: x[1], reverse=True)
+    fs = [f for f, _ in got]
+    out = [f"{f.name}({_dt.fromtimestamp(t).strftime('%m-%d')}"
+           + (" · 처리함" if f"{folder.name}/{f.name}" in done else "") + ")" for f, t in got[:most]]
     return " · ".join(out) + (f" 외 {len(fs) - most}개" if len(fs) > most else "")
 
 

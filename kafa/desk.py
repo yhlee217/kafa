@@ -905,7 +905,8 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
         if not list_inbox(paths.inbox, paths.internal, only, keep):
             # 받은 파일이 없는데 전표 검토에 행이 있으면(이름이 폴더와 다르거나 파일을 옮겼다) — 행을 꺼내지 않고 멈춘다
             raise DeskError(f"{', '.join(sorted(only)) + ' 의 ' if only else '그 달 '}받은 자료 파일이 없습니다. '자료 넣기'에서 파일을 넣고 '처리하기'를 눌러 주세요."
-                            + (" (전표 검토의 그 수임처 건은 그대로 두었습니다.)" if rows_now else ""))
+                            + ((" (전표 검토의 그 수임처 건은 그대로 두었습니다.)" if only else " (전표 검토의 그 달 건은 그대로 두었습니다.)")
+                               if rows_now else ""))
     answers = _answers_from_sheet(rows_now, config_dir)
     seen = None if reviewed is None else {str(k) for k in reviewed}
     rep = FinishReport(answered=sum(1 for a in answers.values() if a["name"]),
