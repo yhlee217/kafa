@@ -152,3 +152,37 @@ def test_prepare_card_tells_no_files_apart_from_already_processed(ctx):
     assert "받은 자료가 없습니다" in made[0].text
     _, made = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
     assert "이미 처리한 자료를 다시 읽습니다" in made[0].text
+
+
+def test_client_screen_discard_removes_only_that_client(ctx):
+    """수임처 화면의 '전표 검토 삭제'는 그 수임처 건만 — 모든 수임처가 지워졌다(두 번째 써 보기). 빼기 전 전체를 휴지통에 복사."""
+    from kafa.screen import actions as a
+    from kafa.screen.server import sheet_state
+    r = a.discard_sheet(ctx, "가상A")
+    left = {row["client"] for row in sheet_state(ctx)["rows"]}
+    assert "가상A" not in left and "가상B" in left and r["sheet_rows"] >= 1
+    assert any(i["kind"] for i in a.trash_list(ctx)["items"] if "삭제전" in i.get("name", ""))
+    done = a.processed_files(a._paths(ctx))
+    assert not any(k.startswith("가상A/") for k in done) and any(k.startswith("가상B/") for k in done)
+
+
+def test_removed_then_restored_file_counts_as_unprocessed(ctx):
+    """파일을 지웠다 되살리면 다시 '처리 전' — 처리 기록이 남아 보드가 '자료 없음'으로 보였다(두 번째 써 보기)."""
+    from kafa.screen import actions as a
+    a.remove_waiting(ctx, "가상A", "3월.xlsx")
+    item = next(i for i in a.trash_list(ctx)["items"] if i.get("name") == "3월.xlsx")
+    a.trash_restore(ctx, item["id"])
+    files = a.waiting_files(ctx, "가상A")
+    assert files and not files[0]["processed"]
+
+
+def test_client_discard_copy_restores_only_that_client(ctx):
+    """'…삭제전' 사본을 되살리면 그 수임처 건만 지금 전표 검토에 다시(다른 수임처는 그대로) — 되살릴 수 없었다(검토 후속)."""
+    from kafa.screen import actions as a
+    from kafa.screen.server import sheet_state
+    before = len([r for r in sheet_state(ctx)["rows"] if r["client"] == "가상A"])
+    a.discard_sheet(ctx, "가상A")
+    item = next(i for i in a.trash_list(ctx)["items"] if "삭제전" in i.get("name", ""))
+    r = a.trash_restore(ctx, item["id"])
+    rows = sheet_state(ctx)["rows"]
+    assert r["ok"] and len([x for x in rows if x["client"] == "가상A"]) == before and any(x["client"] == "가상B" for x in rows)
