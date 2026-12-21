@@ -185,12 +185,51 @@ def check(tool: str, a: dict, ctx) -> dict:
         return {"id": run["id"]}
     if tool == "propose_key_test":
         return {}
+    # 4단계 — 화면 실행
+    if tool == "propose_prepare":
+        c = str(a.get("client") or "").strip()
+        return {"client": _client(ctx, c) if c else ""}
+    if tool == "propose_ai_ask":
+        return {}
+    if tool == "propose_basics":
+        return {"client": _client(ctx, a.get("client"))}
+    if tool == "propose_finish":
+        client = _client(ctx, a.get("client"))
+        _finish_ready(ctx, client)
+        return {"client": client}
+    if tool == "propose_grid_read":
+        purpose = str(a.get("purpose") or "intake")
+        if purpose not in ("intake", "compare"):
+            raise TaskError("purpose 는 intake(결제 카드 — 대행사 조회) · compare(대조표)")
+        period = str(a.get("period") or "").strip()
+        if period and not MONTH_RE.match(period):
+            raise TaskError("달은 YYYY-MM 으로")
+        if purpose == "compare" and not period:
+            raise TaskError("대조표는 달(period)이 필요합니다")
+        return {"client": _client(ctx, a.get("client")), "period": period, "purpose": purpose}
     raise TaskError("모르는 일")
+
+
+def _finish_ready(ctx, client: str) -> None:
+    """업로드본 카드는 처리하기를 마친 수임처만 — 처리하지 않은 받은 자료가 있거나 전표 검토에 그 수임처 건이 없으면 만들지 않는다
+    (그대로 두면 확인 창이 '전표 0건'으로 열리고, 만들기를 누르면 검토 없이 위하고 1차 분류 그대로 업로드본이 된다 — 검토 후속)."""
+    from kafa.screen import actions as A
+    from kafa.screen.server import sheet_state
+    paths = A._paths(ctx)
+    folder = paths.inbox / A._client_dir_name(client)
+    done = A.processed_files(paths)                 # 처리하기가 읽은 뒤 바뀌지 않은 파일(작업 화면의 '새 자료'와 같은 기준)
+    fresh = [f for f in (A._waiting(folder) if folder.is_dir() else []) if f"{folder.name}/{f.name}" not in done]
+    if fresh:
+        raise TaskError(f"처리하지 않은 받은 자료가 {len(fresh)}개 있습니다 — 먼저 처리하기(propose_prepare)를 제안하세요")
+    if not any(r.get("client") == client for r in sheet_state(ctx)["rows"]):
+        raise TaskError("전표 검토에 그 수임처 건이 없습니다 — 처리하기를 먼저 하거나, 위하고가 모두 정한 곳이면 수임처 작업 화면에서 직접 만드세요")
 
 
 def level(tool: str, a: dict, ctx) -> str:
     """그 값 때문에 올라가는 등급(없으면 '') — 같은 코드를 다른 계정이 쓰고 있으면 덮어쓰기라 빨강(설계 2-9)."""
     if tool == "propose_account_add" and _same_code(ctx, a["client"], int(a["code"]), a["account"]):
+        return "danger"
+    if tool == "propose_prepare" and not a.get("client"):        # 모든 수임처 — 한 단계 올림(설계 1-4 ⑥)
         return "danger"
     return ""
 
@@ -219,6 +258,17 @@ def describe(tool: str, a: dict, ctx) -> str:
         return "예약 지금 하기 — " + schedule.describe_run(_run(ctx, a["id"]))
     if tool == "propose_key_test":
         return "AI 키 시험 — 설정의 AI 자동 묻기 키가 맞는지"
+    if tool == "propose_prepare":
+        return f"처리하기 — {a['client']}" if a["client"] else "처리하기 — 모든 수임처(받은 자료 전부)"
+    if tool == "propose_ai_ask":
+        return "AI 자동 묻기 — 모든 수임처를 다시 처리하며 처음 보는 가맹점을 AI 에 묻고 전표 검토에 채움(이름 · 번호 없는 특징만 보냄)"
+    if tool == "propose_basics":
+        return f"기초정보 수집 창 열기 — {a['client']}(도우미로 위하고 거래처등록 · 계정과목을 읽음)"
+    if tool == "propose_grid_read":
+        what = f"{a['period']} 대조표" if a["purpose"] == "compare" else "결제 카드(대행사 조회)"
+        return f"위하고 표 읽기 — {a['client']} → {what}(읽기만, 위하고는 바꾸지 않음)"
+    if tool == "propose_finish":
+        return f"업로드본 만들기 — {a['client']}(확인 창에서 '만들기'를 누르면 만듭니다)"
     raise TaskError("모르는 일")
 
 
@@ -321,4 +371,28 @@ TOOLS = (
     {"name": "propose_key_test",
      "description": "설정의 AI 자동 묻기 키(API 키)가 맞는지 시험하는 카드. 키 자체는 보지도 넣지도 않는다(키 넣기는 사람만).",
      "input_schema": {"type": "object", "additionalProperties": False, "properties": {}}},
+    # 4단계 — 화면 실행 카드(누르면 화면이 기존 단추 기능을 부른다 — 확인 창 · 진행 표시가 그대로)
+    {"name": "propose_prepare",
+     "description": "처리하기 카드 — 받은 자료를 분류해 전표 검토를 만든다. client 를 주면 그 수임처만(다른 곳의 고친 칸은 그대로), "
+                    "비우면 모든 수임처(빨간 카드 — 두 번 눌러야). 담당자가 누르면 화면이 처리하고 결과는 대화에 한 줄로 남는다.",
+     "input_schema": {"type": "object", "additionalProperties": False, "properties": {"client": {"type": "string"}}}},
+    {"name": "propose_ai_ask",
+     "description": "AI 자동 묻기 카드 — 모든 수임처 처리하기를 다시 하면서 처음 보는 가맹점을 AI API 로 묻고 전표 검토에 채운다(키가 있을 때, "
+                    "이름 · 번호 없는 특징만). 모든 수임처라 빨간 카드(두 번 눌러야).",
+     "input_schema": {"type": "object", "additionalProperties": False, "properties": {}}},
+    {"name": "propose_basics",
+     "description": "기초정보 수집 창을 여는 카드 — 그 수임처의 위하고 거래처등록 · 계정과목을 kafa 도우미로 읽는 창(시작은 담당자가 창에서).",
+     "input_schema": {"type": "object", "additionalProperties": False, "required": ["client"],
+                      "properties": {"client": {"type": "string"}}}},
+    {"name": "propose_grid_read",
+     "description": "위하고 신용카드 표 읽기 카드(읽기만 — 위하고는 바꾸지 않는다). purpose: intake(결제 카드 — 대행사 조회) · "
+                    "compare(그 달 대조표의 '고친 뒤' — period 필요).",
+     "input_schema": {"type": "object", "additionalProperties": False, "required": ["client"],
+                      "properties": {"client": {"type": "string"}, "period": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$"},
+                                     "purpose": {"type": "string", "enum": ["intake", "compare"]}}}},
+    {"name": "propose_finish",
+     "description": "업로드본 만들기 카드 — 누르면 그 수임처 전표 검토로 가서 업로드본 만들기 확인 창을 연다(고칠 곳이 있으면 그 건으로). "
+                    "처리하기를 마친 수임처만(처리하지 않은 자료가 있으면 먼저 처리하기). 만드는 것은 확인 창에서 담당자가. 위하고에 올리는 것은 사람만.",
+     "input_schema": {"type": "object", "additionalProperties": False, "required": ["client"],
+                      "properties": {"client": {"type": "string"}}}},
 )

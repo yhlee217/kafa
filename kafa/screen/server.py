@@ -667,6 +667,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/assistant-file-forget": lambda: asst.file_forget(ctx, body.get("sig", "")),
              "/api/assistant-confirm": lambda: asst.confirm(ctx, body.get("id", ""), body.get("ok", True) is not False),
              "/api/assistant-mentions": lambda: asst.mentions(ctx, body.get("text", "")),
+             "/api/assistant-note": lambda: asst.note(ctx, body.get("id", ""), body.get("text", "")),
              "/api/assistant-alias": lambda: asst.alias(ctx, body.get("word", ""), body.get("client", "")),
              "/api/assistant-reset": lambda: asst.reset(ctx),
              "/api/assistant-login": lambda: asst.login(ctx),

@@ -25,6 +25,7 @@ class Op:
     run_at: str             # server · screen
     screen: str = ""        # run_at == screen 일 때 화면 허락표(runDirective)의 이름
     what: str = ""          # 사람에게 보일 설명(설정 · 점검 화면)
+    args: tuple = ()        # run_at == screen — 화면 허락표에 넘길 값 이름(이것만 넘긴다)
     lock: bool = False      # 적용할 때 앱 잠금(ctx.lock)을 비차단으로 잡나 — 화면에서 그 단추가 잠금을 잡는 길(heavy)이면 같게.
                             # 안에서 스스로 잠그는 일(계정 바꾸기 → 전표 검토 다시 맞추기 · 예약 지금 하기)은 False(같은 잠금을 두 번 잡지 않게)
 
@@ -35,7 +36,8 @@ REGISTRY: dict[str, Op] = {op.id: op for op in (
     Op("propose_cancel_event", "confirm", "지우기", "server", what="일정 지우기"),
     Op("propose_add_run", "confirm", "예약하기", "server", what="자동 실행 예약"),
     Op("propose_cancel_run", "confirm", "지우기", "server", what="자동 실행 예약 지우기"),
-    Op("propose_open", "open", "열기", "screen", screen="open", what="kafa 화면 열기(홈 · 자료 넣기 · 전표 검토 · 수임처 …)"),
+    Op("propose_open", "open", "열기", "screen", screen="open", args=("screen", "client"),
+       what="kafa 화면 열기(홈 · 자료 넣기 · 전표 검토 · 수임처 …)"),
     # 2단계 — 가벼운 제안(서버 실행, kafa/assistant_tasks.py). 화면 단추가 부르는 같은 함수
     Op("propose_account_add", "confirm", "넣기", "server", what="수임처 계정표에 계정 넣기(같은 코드를 덮어쓰면 빨강)"),
     Op("propose_account_remove", "confirm", "지우기", "server", what="직접 추가한 계정 지우기"),
@@ -44,6 +46,14 @@ REGISTRY: dict[str, Op] = {op.id: op for op in (
     Op("propose_payroll_entries", "confirm", "만들기", "server", what="4대보험 회사분 전표 엑셀 만들기"),
     Op("propose_run_now", "confirm", "지금 하기", "server", what="자동 실행 예약 지금 하기"),
     Op("propose_key_test", "confirm", "시험", "server", what="AI 자동 묻기 키 시험"),
+    # 4단계 — 화면 실행(화면 단추가 부르는 기존 함수 — 확인 창 · 진행 표시 · 잠금(409)이 그대로). 모든 수임처 처리하기는 빨강
+    Op("propose_prepare", "confirm", "처리하기", "screen", screen="prepare", args=("client",), what="처리하기(한 곳 · 모두)"),
+    # AI 자동 묻기는 서버에서 '모든 수임처 처리하기 + 묻기'(run_prepare auto) — 모두 처리하기와 같은 빨강(검토 후속)
+    Op("propose_ai_ask", "danger", "묻기", "screen", screen="ai_ask", what="AI 자동 묻기(모든 수임처 처리하기와 함께)"),
+    Op("propose_basics", "open", "열기", "screen", screen="basics", args=("client",), what="기초정보 수집 창 열기(도우미)"),
+    Op("propose_grid_read", "confirm", "읽기", "screen", screen="grid_read", args=("client", "period", "purpose"),
+       what="위하고 표 읽기(도우미 — 읽기만)"),
+    Op("propose_finish", "confirm", "열기", "screen", screen="finish", args=("client",), what="업로드본 만들기 확인 창 열기"),
 )}
 
 # 비서가 하지 않는 일 — 사람만(그 화면을 열어 주기까지만). 시스템 프롬프트 · 점검에 쓴다(설계 1-4 ②)

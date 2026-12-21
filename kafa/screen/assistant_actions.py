@@ -315,6 +315,12 @@ def confirm(ctx, pid: str, ok: bool) -> dict:
     return r
 
 
+def note(ctx, pid: str, text: str) -> dict:
+    """화면에서 한 일(카드)의 결과 한 줄 — 대화에 남겨 다음 질문에서 비서가 안다."""
+    from kafa import assistant
+    return assistant.add_note(ctx, _conv(ctx), pid, text)
+
+
 def reset(ctx) -> dict:
     from kafa.assistant import Conversation
     ctx.assistant = Conversation()
