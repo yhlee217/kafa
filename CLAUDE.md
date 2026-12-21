@@ -117,6 +117,9 @@ kafa/
   assistant_mcp.py    업무 비서 전용 MCP 서버(stdio, 의존 패키지 없음) — 질문마다 작업 폴더(_내부/업무비서/<질문>/, 끝나면 지움)
   assistant_ops.py    업무 비서가 할 수 있는 일의 등록부 — 바닥 등급(now · open · confirm · danger · human) · 단추 · 실행 자리.
                       config/assistant_actions.yaml 은 끄기 · 올리기만. 읽기 look · 화면 열기 propose_open(화면 허락표 DIRECTIVES). 설계 docs/proposals/업무비서_전체지시_설계.md
+  assistant_tasks.py  업무 비서 2단계 — 가벼운 제안(서버 실행): 계정 넣기 · 지우기, 자료요청서, 휴지통 되살리기(휴지N), 4대보험 전표 엑셀, 예약 지금 하기, AI 키 시험.
+                      화면 단추와 같은 함수를 부른다. 카드 유효 시간(rules.yaml assistant.proposal_minutes) · 지문(바뀌면 카드를 새로 고쳐 다시 묻기) ·
+                      두 번 눌러도 한 번 · 화면이 잠그는 일은 잠금 비차단 · 적용 기록 _내부/업무비서_기록.jsonl
   schedule.py         사무실 일정 · 자동 실행 예약(_내부/schedule.json). screen/scheduler.py 가 켜져 있는 동안 30초마다 실행
                       (처리하기는 사람 없이, 위하고 자동 받기는 창이 열려 있을 때만 — 아니면 홈 '지금 하기'). 7일 안 따라잡기
   winapp.py           Windows — kafa 창(Edge 앱 창)을 작업 표시줄에서 kafa 로 묶기(AppUserModelID · 다시 열기 명령 — 우클릭에 Edge 가 안 보이게)

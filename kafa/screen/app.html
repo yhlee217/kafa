@@ -2010,6 +2010,16 @@ function assistantPanel(a) {
         btns.forEach((b) => { b.disabled = true; });
         try {
           const r = await api("/api/assistant-confirm", { id: p.id, ok });
+          if (r.recheck) {                 // 그 사이 자료가 바뀜 — 서버가 카드를 새로 고쳤다(적용 안 함). 새 글을 보고 다시 누른다
+            p.text = r.text; p.level = r.level; card.querySelector("strong").textContent = r.text;
+            card.dataset.level = r.level || "";
+            const yes = btns[0];
+            yes.className = "btn btn-sm " + (r.level === "danger" ? "btn-danger" : "btn-pri");
+            delete yes.dataset.sure; yes.textContent = p.verb || "확인";
+            btns.forEach((b) => { b.disabled = false; });
+            banner("info", r.message);
+            return;
+          }
           p.done = r.message; fresh = ok && p.run_at !== "screen" ? p.text.replace(/^[^—]*— /, "").split(" · ")[0] : null;
           btns.forEach((b) => b.remove()); card.append(el("span", { class: "ok", text: (ok ? "✓ " : "") + r.message }));
           if (ok && r.directive) { runDirective(r.directive); return; }   // 화면에서 하는 일 — 허락표의 기존 기능만
