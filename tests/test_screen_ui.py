@@ -1555,6 +1555,21 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     expect(p.locator(".veil h2")).to_contain_text("신고 기한 · 일정")
 
 
+def test_review_detail_does_not_keep_another_clients_row(screen):
+    """표 보기에서 다른 수임처로 바꾸면 오른쪽 상세에 앞 수임처 건이 남지 않는다 — 남으면 다른 수임처 건을 확정할 수 있었다(써 보기 점검)."""
+    _prepare(screen)
+    p = screen.page
+    _open(screen, "dapji")
+    clients = p.evaluate("() => [...new Set(S.rows.map((r) => r.client))]")
+    assert len(clients) >= 2, clients
+    a, b = clients[0], clients[1]
+    p.evaluate(f"() => {{ S.client = {a!r}; S.one = false; S.sel = S.rows.find((r) => r.client === {a!r}).key; renderDapji(); }}")
+    expect(p.locator("aside.detail")).to_contain_text(f"수임처: {a}")
+    p.evaluate(f"() => {{ S.client = {b!r}; S.one = false; renderDapji(); }}")
+    expect(p.locator("aside.detail")).not_to_contain_text(f"수임처: {a}")
+    assert not screen.errors, screen.errors
+
+
 def test_assistant_asks_which_client_before_sending(screen):
     """업무 비서 3단계 — 수임처 이름이 한 글자 틀리면 보내기 전에 어느 곳인지 묻고, 고른 곳의 번호로 가려 보낸다(틀린 말도 안 나감)."""
     seen = {}
@@ -1627,14 +1642,16 @@ def test_assistant_red_card_needs_two_presses(screen):
     panel.locator("textarea").fill("811 에 주주임원단기대여금 넣어 줘")
     panel.get_by_role("button", name="보내기").click()
     card = panel.locator(".prop")
-    expect(card).to_contain_text("이 이름으로 바꿉니다")
-    yes = card.get_by_role("button", name="넣기")
+    expect(card).to_contain_text("계정 바꾸기")
+    expect(card).to_contain_text("바뀐 뒤: 주주임원단기대여금")
+    expect(card).to_have_class(re.compile("danger"))                            # 카드째 빨강(써 보기 점검)
+    yes = card.get_by_role("button", name="바꾸기")
     expect(yes).to_have_class(re.compile("btn-danger"))
     yes.click()
-    expect(card.get_by_role("button", name="정말 넣기?")).to_be_visible()      # 아직 안 들어감
+    expect(card.get_by_role("button", name="정말 바꾸기?")).to_be_visible()      # 아직 안 들어감
     from kafa import client_accounts
     assert not (client_accounts.load(client) or {}).get("custom")
-    card.get_by_role("button", name="정말 넣기?").click()
+    card.get_by_role("button", name="정말 바꾸기?").click()
     expect(card.locator(".ok")).to_contain_text("계정을 넣었습니다")
     assert 811 in (client_accounts.load(client) or {}).get("custom", {}).values()
     assert not screen.errors, screen.errors

@@ -63,11 +63,22 @@ def _two_re(v: str) -> str:
     return rf"(?<![가-힣]){re.escape(v)}(?=$|[^가-힣]|(?:{_PARTICLE})+(?![가-힣]))"
 
 
-def _spans(t: str, pairs) -> list[tuple[int, int, str]]:
-    """가릴 말이 있는 자리(긴 말부터, 겹치면 먼저 잡은 것) → [(시작, 끝, 바꿀 것)]. 두 글자는 낱말 속이 아닐 때만(뒤 조사는 됨)."""
+def _spaced(v: str) -> str:
+    """'다온인쇄' → 글자 사이 띄어쓰기를 허락하는 꼴('다온 인쇄' · '다 온인쇄'도) — 띄어 써도 가린다(써 보기 점검: 그대로 나갔다)."""
+    chars = [c for c in v if not c.isspace()]
+    return r"\s*".join(re.escape(c) for c in chars)
+
+
+def _spans(t: str, pairs, *, word_end: bool = False) -> list[tuple[int, int, str]]:
+    """가릴 말이 있는 자리(긴 말부터, 겹치면 먼저 잡은 것) → [(시작, 끝, 바꿀 것)]. 두 글자는 낱말 속이 아닐 때만(뒤 조사는 됨).
+    세 글자 이상은 띄어 써도 맞춘다. word_end: 낱말 끝에서만(뒤에 조사만 붙은 경우) — 별칭이 다른 가게 이름 속에서 맞지 않게."""
     taken: list[tuple[int, int, str]] = []
     for v, tok in pairs:
-        it = re.finditer(_two_re(v), t) if len(v) == 2 else re.finditer(re.escape(v), t)
+        if len(v) == 2 or word_end:
+            pat = rf"(?<![가-힣]){_spaced(v)}(?=$|[^가-힣]|(?:{_PARTICLE})+(?![가-힣]))"
+        else:
+            pat = _spaced(v)
+        it = re.finditer(pat, t)
         for m in it:
             if not any(a < m.end() and m.start() < b for a, b, _ in taken):
                 taken.append((m.start(), m.end(), tok))
@@ -143,7 +154,7 @@ class Names:
         from kafa.security import mask_names
         t = _apply(str(text or ""), _spans(str(text or ""), self._client_pairs()))
         t = mask_names(t, self.vendors)
-        return _apply(t, _spans(t, self._alias_pairs()))
+        return _apply(t, _spans(t, self._alias_pairs(), word_end=True))
 
     def out(self, text) -> str:
         """밖으로 — 수임처 이름 → 수임처N, 거래처 이름 → (상호), 번호 덩어리 → #."""
@@ -254,6 +265,16 @@ def save_not_client(word: str) -> None:
     _write_alias_file(data)
 
 
+def remove_alias(word: str) -> None:
+    """기억한 말 하나를 지운다(별칭이든 '수임처 아님'이든) — 관리 › 설정 › 업무 비서가 기억한 이름."""
+    w = str(word or "")
+    data = load_aliases()
+    nots = load_not_clients()
+    data.pop(w, None)
+    nots.discard(w)
+    _write_alias_file({"aliases": data, "not_clients": sorted(nots)})
+
+
 def follow_client_change(old: str, new: str = "") -> None:
     """수임처 이름 바꾸기 · 합치기(new) · 삭제(new 없음)를 별칭이 따라간다."""
     data = load_aliases()
@@ -264,7 +285,10 @@ def follow_client_change(old: str, new: str = "") -> None:
 
 _STOP = {"수임처", "거래처", "처리", "처리하기", "전표", "전표검토", "업로드", "업로드본", "위하고", "계정", "계정과목", "일정", "예약",
          "자료", "파일", "이번", "지난", "다음", "모두", "전부", "오늘", "내일", "어제", "이번달", "지난달", "부가세", "신고", "급여",
-         "대행사", "조회", "휴지통", "카드", "개인카드", "법인카드", "사업자", "대표", "대표님", "사장님", "본점", "지점", "상사", "식당"}
+         "대행사", "조회", "휴지통", "카드", "개인카드", "법인카드", "사업자", "대표", "대표님", "사장님", "본점", "지점", "상사", "식당",
+         # 두 글자 줄임을 물을 때 흔한 낱말은 빼고(수임처 이름 앞부분과 겹쳐도) — 그래도 겹치면 칩의 '수임처 아님 + 기억'
+         "하나", "나라", "우리", "그거", "이거", "저거", "지금", "먼저", "다시", "정리", "확인", "계산", "세금", "은행", "통장", "미팅",
+         "방문", "전화", "회의", "매출", "매입", "비용", "경비", "식대", "급여", "월급", "보험", "세무", "회계", "상황", "어때", "얼마"}
 
 
 def _lev1(a: str, b: str) -> bool:
@@ -286,17 +310,24 @@ def mentions(text: str, names: "Names", *, stop=()) -> list[dict]:
     cores = {c: name_core(c).replace(" ", "") for c in names.clients}
     stop = _STOP | set(stop or ())
     out = []
+    # 글 전체에서 가려지는 자리(띄어 쓴 이름 '다온 인쇄'처럼 낱말 둘에 걸친 것도) — 그 안의 낱말은 묻지 않는다
+    covered = _spans(text, names._client_pairs()) + _spans(text, names._alias_pairs(), word_end=True)
     for m in re.finditer(r"[가-힣A-Za-z0-9&]+", text):
         word = m.group(0)
+        if any(a < m.end() and m.start() < b for a, b, _ in covered):
+            continue
         if _TOKEN_RE.fullmatch(word) or names.names_only(word) != word:      # 번호이거나 이미 가려지는 말
             continue
         # 낱말 그대로 먼저, 그다음 뒤의 조사(겹쳐도)를 뗀 앞부분 — 긴 것부터('가나상서'의 '서'를 조사로 떼어 '가나상'을 묻지 않게)
         bases = [word] + [word[:i] for i in range(len(word) - 1, 2, -1) if re.fullmatch(rf"(?:{_PARTICLE})+", word[i:])]
         for base in bases:
-            if len(base) < 3 or base in stop:
+            if len(base) < 2 or base in stop:
                 continue
-            opts = [c for c, core in cores.items()
-                    if base != core and ((base in core) or (len(core) >= 3 and _lev1(base, core)))]
+            if len(base) == 2:                       # 앞 두 글자만 쓴 줄임('다온 자료' · '가나 미팅') — 이름 앞부분과 같을 때만
+                opts = [c for c, core in cores.items() if len(core) >= 3 and core.startswith(base)]
+            else:
+                opts = [c for c, core in cores.items()
+                        if base != core and ((base in core) or (len(core) >= 3 and _lev1(base, core)))]
             if opts:
                 if len(opts) <= 8:
                     out.append({"word": base, "start": m.start(), "end": m.start() + len(base), "options": opts})
@@ -408,6 +439,13 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
            if web else "3. 세무 · 세법 질문 — 아는 범위에서 근거 조문을 들어 답한다. ")
         + "확실하지 않으면 그렇다고 말한다. 세법 답의 끝에는 '참고용 — 최종 판단은 담당자' 를 붙인다.\n"
         "그 밖의 일(파일 읽기 · 명령 실행 · 다른 사이트)은 하지 않는다. 마크다운 표 · 굵은 글씨 없이 평범한 글로 쓴다.\n"
+        "답하는 법(2026-12-21 써 보기 점검):\n"
+        "- 한 번에 여러 가지를 물으면 1. 2. 3. 번호를 매겨 빠짐없이 하나씩 답한다. 세무 질문을 건너뛰고 단추만 내놓지 않는다 — 단추는 답 끝에 덧붙인다.\n"
+        "- 다음 할 일이 분명하면 '띄워 드릴까요?'라고 되묻지 말고 그 단추를 바로 띄운다(누르기 전에는 아무것도 바뀌지 않는다). "
+        "여러 곳이면 곳마다 띄운다.\n"
+        "- 화면에서는 제안을 '아래 단추'라고 부른다('카드'는 신용카드와 헷갈린다). 단추 이름은 도구가 돌려준 button 글자 그대로 쓴다.\n"
+        "- 수임처를 모르겠으면 '수임처 이름을 알려 주세요'라고 묻는다(담당자 화면에는 번호가 보이지 않는다 — '번호'라고 하지 않는다).\n"
+        "- 모르는 것은 짧게 한 번만 말하고, 묻지 않은 짐작은 늘어놓지 않는다.\n"
         f"수임처 이름은 개인정보라 '{TOKEN}1' 같은 번호로 바뀌어 보인다. 그 번호를 그대로 쓰면 화면에서 이름으로 돌아간다. "
         "(상호) · # 는 가린 이름 · 번호다 — 알아내려 하지 않는다.\n"
         "kafa 프로그램 사용법: 자료 넣기 → 처리하기 → 전표 검토 → 업로드본 만들기 → 위하고에 올리고 '올렸음 표시'."
@@ -672,7 +710,10 @@ def call_tool(ctx, names: Names, name: str, args: dict) -> tuple[dict, "Proposal
             _check(name, real, ctx)
             text = _describe(name, real, ctx)
         p = Proposal(id="p" + uuid.uuid4().hex[:8], tool=name, args=real, text=text, **card(name, ctx.config_dir))
-        return {"proposal": p.id, "status": "제안을 화면에 띄웠습니다 — 담당자가 확인 단추를 눌러야 적용됩니다."}, p
+        if name in TASK_TOOLS:
+            p.verb = _tasks.verb(name, real, ctx) or p.verb
+        return {"proposal": p.id, "button": p.verb,
+                "status": f"화면에 '{p.verb}' 단추를 띄웠습니다 — 담당자가 눌러야 적용됩니다."}, p
     raise AssistantError(f"모르는 도구 {name}")
 
 
@@ -1211,6 +1252,7 @@ def _read_proposals(ctx, conv: Conversation, ask_id: str) -> list[Proposal]:
                     args = _tasks.check(tool, args, ctx)
                     text = _tasks.describe(tool, args, ctx)
                     extra["level"] = raise_level(extra["level"], _tasks.level(tool, args, ctx))
+                    extra["verb"] = _tasks.verb(tool, args, ctx) or extra["verb"]
                 fp = _tasks.fingerprint(tool, args, ctx) if tool in TASK_TOOLS else ""
             except Exception:  # noqa: BLE001 — 카드 하나를 못 만들어도 답은 보인다(깨진 파일 · 지운 대상 …)
                 continue
@@ -1393,11 +1435,14 @@ def confirm(ctx, conv: Conversation, pid: str, ok: bool = True) -> dict:
     except Exception as e:  # noqa: BLE001 — 쉬운 말로(설계 0단계)
         from kafa.desk import DeskError
         from kafa.screen.actions import ActionError
-        msg = (str(e) if isinstance(e, (ValueError, ActionError, DeskError))  # ScheduleError · TaskError · ActionError · DeskError — 화면에 그대로 보일 말
+        domain = isinstance(e, (ValueError, ActionError, DeskError))       # ScheduleError · TaskError · ActionError · DeskError — 화면에 그대로 보일 말
+        msg = (str(e) if domain
                else f"적용하지 못했습니다 — 파일을 쓰지 못했습니다({type(e).__name__}). 잠시 뒤 다시 눌러 주세요." if isinstance(e, OSError)
                else f"적용하지 못했습니다({type(e).__name__}).")
+        if domain:                                    # 다시 눌러도 같은 까닭 — 카드 안에 결과로 남기고 잠근다(써 보기 점검: 실패가 화면 맨 위에만 떴다)
+            p.done, p.refused = f"못 했습니다 — {msg}", True
         _log_apply(ctx, p, msg, ok=False)
-        raise AssistantError(msg) from e
+        raise AssistantError(p.done if domain else msg) from e
     finally:
         p.busy = False
     _log_apply(ctx, p, p.done, ok=True)
@@ -1421,6 +1466,7 @@ def _recheck(ctx, p: Proposal) -> dict:
         p.done, p.refused = f"그 사이 자료가 바뀌어 적용하지 않았습니다 — {e}", True
         raise AssistantError(p.done) from e
     p.args, p.text, p.level, p.fp, p.made = args, text, lvl, _tasks.fingerprint(p.tool, args, ctx), _time.time()
+    p.verb = _tasks.verb(p.tool, args, ctx) or card(p.tool, ctx.config_dir)["verb"]
     return {"ok": False, "recheck": True, "text": p.text, "level": p.level, "verb": p.verb,
             "message": "그 사이 자료가 바뀌어 카드를 새로 고쳤습니다 — 맞으면 다시 눌러 주세요."}
 

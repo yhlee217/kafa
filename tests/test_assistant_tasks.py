@@ -50,7 +50,7 @@ def _chart(client):
 def test_account_card_changes_nothing_until_pressed_then_uses_the_screen_function(ctx):
     r, conv, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "134", "account": "주주임원단기대여금"})
     assert not r.get("isError"), r
-    assert len(made) == 1 and made[0].verb == "넣기" and "134" in made[0].text and "가상상사" in made[0].text
+    assert len(made) == 1 and made[0].verb == "바꾸기" and "134" in made[0].text and "가상상사" in made[0].text   # 기본 134 는 가지급금 — 바꾸기
     assert not (_chart("가상상사").get("custom") or {})                        # 카드만으로는 아무것도 바뀌지 않는다
     out = assistant.confirm(ctx, conv, made[0].id)
     assert out["ok"] and "134" in out["message"]
@@ -71,7 +71,9 @@ def test_account_card_rules_known_names_only_overwrite_is_red_masked_values_refu
     r, _, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "#", "account": "가지급금"})
     assert r.get("isError") and not made                                    # 가린 값으로는 못 만든다
     r, _, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "811", "account": "주주임원단기대여금"})
-    assert not r.get("isError") and made and made[0].level == "danger" and "바꿉니다" in made[0].text   # 기본 811 을 덮어씀 → 빨강
+    assert not r.get("isError") and made and made[0].level == "danger" and made[0].verb == "바꾸기"   # 기본 811 을 덮어씀 → 빨강 · '바꾸기'
+    assert made[0].text.startswith("계정 바꾸기 — 가상상사 811") and "지금: (판)복리후생비" in made[0].text and "바뀐 뒤: 주주임원단기대여금" in made[0].text
+    assert json.loads(r["content"][0]["text"])["button"] == "바꾸기"                  # 비서가 단추 이름을 그대로 말하게
     r, _, made, _ = _ask_card(ctx, "propose_account_remove", {"client": "가상상사", "code": "811"})
     assert r.get("isError") and "직접 추가한" in r["content"][0]["text"]     # 직접 추가한 것만 지운다
 
@@ -127,10 +129,9 @@ def test_request_sheet_payroll_run_now_and_key_test_cards(ctx):
     assert made and "1건" in made[0].text
     out = assistant.confirm(ctx, conv, made[0].id)
     assert "자료요청서" in out["message"] and list((ctx.base / "5_대행사조회" / "자료요청").glob("*.xlsx"))
-    # 4대보험 — 고지를 넣은 달이 없으면 만든 것이 없다고(파일 없이)
-    _, conv, made, _ = _ask_card(ctx, "propose_payroll_entries", {"client": "가상상사", "from": "2026-07", "to": "2026-09"})
-    with pytest.raises(assistant.AssistantError, match="만든 달이 없습니다"):
-        assistant.confirm(ctx, conv, made[0].id)
+    # 4대보험 — 고지를 넣은 달이 없으면 카드를 띄우기 전에 까닭을(써 보기 점검: 눌러 봐야 실패를 알았다)
+    r, _, made, _ = _ask_card(ctx, "propose_payroll_entries", {"client": "가상상사", "from": "2026-07", "to": "2026-09"})
+    assert r.get("isError") and "고지" in r["content"][0]["text"] and not made
     r, _, made, _ = _ask_card(ctx, "propose_payroll_entries", {"client": "가상상사", "from": "2026-09", "to": "2026-07"})
     assert r.get("isError") and not made
     # 예약 지금 하기 — 처리하기 예약, 다른 작업이 잠금을 잡고 있으면 기다리지 않고 알림
@@ -147,12 +148,11 @@ def test_request_sheet_payroll_run_now_and_key_test_cards(ctx):
             assistant.confirm(ctx, conv, made[0].id)
     finally:
         ctx.lock.release()
-    # 키 시험 — 키가 없으면 그 말을 그대로
-    _, conv, made, _ = _ask_card(ctx, "propose_key_test", {})
-    with pytest.raises(assistant.AssistantError):
-        assistant.confirm(ctx, conv, made[0].id)
+    # 키 시험 — 키가 없으면 카드 전에 까닭(키 넣기는 사람만 — 설정을 열어 드리라고)
+    r, _, made, _ = _ask_card(ctx, "propose_key_test", {})
+    assert r.get("isError") and "API 키" in r["content"][0]["text"] and not made
     log = [json.loads(x) for x in (assistant._paths(ctx).internal / assistant.APPLY_LOG).read_text(encoding="utf-8").splitlines()]
-    assert [x["ok"] for x in log].count(False) >= 3                          # 못 한 것도 기록
+    assert [x["ok"] for x in log].count(False) >= 1                          # 못 한 것도 기록
 
 
 def test_payment_channels_are_not_masked_as_vendors(ctx):
@@ -193,3 +193,27 @@ def test_shop_names_containing_a_payment_word_stay_masked(ctx):
     prepare(ctx.base)
     v = assistant._vendors(ctx)
     assert "가상오렌지마켓" in v and "네이버파이낸셜" not in v
+
+
+def test_failed_card_keeps_the_reason_and_cannot_be_pressed_again(ctx):
+    """적용에서 막힌 카드(같은 까닭이면 다시 해도 안 됨)는 카드 안에 까닭을 남기고 잠근다(써 보기 점검: 실패가 화면 맨 위에만 떴다)."""
+    from kafa import client_accounts
+    client_accounts.add_custom("가상상사", "테스트계정", 777)
+    _, conv, made, _ = _ask_card(ctx, "propose_account_remove", {"client": "가상상사", "code": "777"})
+    for name in list((client_accounts.load("가상상사") or {}).get("custom") or {}):   # 그 사이 화면에서 지웠다(앞 표시는 코드대로 붙는다)
+        client_accounts.remove_custom("가상상사", name)
+    p = made[0]
+    p.fp = assistant._tasks.fingerprint(p.tool, p.args, ctx)                 # 지문은 맞춰 두고(다시 묻기가 아니라) 실행에서 막히게
+    with pytest.raises(assistant.AssistantError, match="못 했습니다"):
+        assistant.confirm(ctx, conv, p.id)
+    assert p.refused and p.done.startswith("못 했습니다")
+    with pytest.raises(assistant.AssistantError, match="못 했습니다"):
+        assistant.confirm(ctx, conv, p.id)
+
+
+def test_request_sheet_refusal_explains_the_rule(ctx):
+    """자료요청서를 못 만들면 왜인지(간편결제만 올림 · 대행사 건은 대행사 조회) 말한다(써 보기 점검)."""
+    from kafa.screen import actions as A
+    A.client_save(ctx, "가상하나", {}, new=True)
+    r, _, made, _ = _ask_card(ctx, "propose_request_sheet", {"client": "가상하나"})
+    assert r.get("isError") and "간편결제" in r["content"][0]["text"] and not made

@@ -124,6 +124,21 @@ def _ask_count(ctx, client: str) -> int:
     return len(c.항목) if c else 0
 
 
+def _pg_count(ctx, client: str) -> int:
+    """전표 검토의 그 수임처 결제대행사 건(대행사 조회 대상) 수."""
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    from kafa.screen.server import sheet_state
+    return sum(1 for r in sheet_state(ctx)["rows"] if r.get("client") == client and not r.get("exclude")
+               and route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[0] == PG_PAGE)
+
+
+def _need_key(ctx) -> None:
+    from kafa.screen import actions as A
+    if not A.claude_auto_ready(ctx):
+        raise TaskError("AI API 키가 등록되지 않았습니다(또는 AI 자동 묻기가 꺼져 있음) — 키 넣기는 사람만 합니다. "
+                        "관리 › 설정의 AI 칸을 propose_open(settings)으로 열어 드리세요")
+
+
 def _run(ctx, id_) -> dict:
     from kafa import schedule
     from kafa.assistant import _paths
@@ -160,7 +175,10 @@ def check(tool: str, a: dict, ctx) -> dict:
     if tool == "propose_request_sheet":
         client = _client(ctx, a.get("client"))
         if not _ask_count(ctx, client):
-            raise TaskError("그 수임처에 물어볼 결제(간편결제 · 대행사 건)가 없습니다")
+            pg = _pg_count(ctx, client)
+            raise TaskError("자료요청서에는 카드번호로 조회할 수 없는 간편결제(네이버페이 · 카카오페이 · 쿠팡 …) 건 중 계정을 아직 안 고른 것만 "
+                            "올립니다 — 지금 그런 건이 없습니다." + (f" 결제대행사 건 {pg}건은 요청서 대상이 아니라 '대행사 조회'에서 "
+                                                                    "조회하는 건입니다(조회 화면을 열어 드리세요)." if pg else ""))
         return {"client": client}
     if tool == "propose_trash_restore":
         # 앱에서 다시 볼 때는 MCP 가 고른 실제 항목(id)으로 — 그 사이 휴지 번호가 밀려도 다른 것을 가리키지 않게
@@ -171,6 +189,11 @@ def check(tool: str, a: dict, ctx) -> dict:
     if tool == "propose_payroll_entries":
         client = _client(ctx, a.get("client"))
         f, t = _months(a)
+        from kafa.payroll import store
+        recon = store.load(client)["recon"]
+        if not any(f <= m <= t and (v or {}).get("bill") for m, v in recon.items()):
+            raise TaskError(f"{f}~{t} 에 4대보험 고지 금액을 넣은 달이 없어 만들 수 없습니다 — 수임처 상세 › 급여 › 급여 맞추기에서 "
+                            "고지(전체)를 먼저 넣어야 합니다. 그 화면을 propose_open(client)로 열어 드리세요")
         return {"client": client, "from": f, "to": t}
     if tool == "propose_run_now":
         from kafa import schedule
@@ -184,12 +207,14 @@ def check(tool: str, a: dict, ctx) -> dict:
             raise TaskError("그 예약은 기다리는 중이 아닙니다 — 지금 할 것이 없습니다(밀린 예약만 지금 할 수 있습니다)")
         return {"id": run["id"]}
     if tool == "propose_key_test":
+        _need_key(ctx)
         return {}
     # 4단계 — 화면 실행
     if tool == "propose_prepare":
         c = str(a.get("client") or "").strip()
         return {"client": _client(ctx, c) if c else ""}
     if tool == "propose_ai_ask":
+        _need_key(ctx)                             # 키가 없으면 처리하기를 다 돌린 뒤에야 '못 함'이 됐다(써 보기 점검) — 카드 전에 막는다
         return {}
     if tool == "propose_basics":
         return {"client": _client(ctx, a.get("client"))}
@@ -234,12 +259,20 @@ def level(tool: str, a: dict, ctx) -> str:
     return ""
 
 
+def verb(tool: str, a: dict, ctx) -> str:
+    """그 값 때문에 바뀌는 단추 글자(없으면 '' — 등록부 그대로). 같은 코드를 덮어쓰면 '넣기'가 아니라 '바꾸기'."""
+    if tool == "propose_account_add" and _same_code(ctx, a["client"], int(a["code"]), a["account"]):
+        return "바꾸기"
+    return ""
+
+
 def describe(tool: str, a: dict, ctx) -> str:
     if tool == "propose_account_add":
         old = _same_code(ctx, a["client"], int(a["code"]), a["account"])
-        return (f"계정 추가 — {a['client']}: {a['code']} {a['account']}"
-                + ("" if _is_known_name(ctx, a["client"], a["account"]) else " (처음 보는 이름 — 글자를 확인해 주세요)")
-                + (f" (지금 {a['code']} 은 '{old}' — 이 이름으로 바꿉니다)" if old else ""))
+        new_note = "" if _is_known_name(ctx, a["client"], a["account"]) else "\n(처음 보는 이름 — 글자를 확인해 주세요)"
+        if old:                                   # 덮어쓰기 — 제목부터 '바꾸기', 지금 / 바뀐 뒤를 두 줄로(써 보기 점검)
+            return (f"계정 바꾸기 — {a['client']} {a['code']}\n지금: {old}\n바뀐 뒤: {a['account']}" + new_note)
+        return f"계정 추가 — {a['client']}: {a['code']} {a['account']}" + new_note
     if tool == "propose_account_remove":
         return f"계정 지우기 — {a['client']}: {a['code']} {_custom_by_code(a['client'], int(a['code']))}(직접 추가한 것)"
     if tool == "propose_request_sheet":

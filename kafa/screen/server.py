@@ -542,7 +542,8 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/cards": lambda: a.cards_of(ctx, q.get("client", "")),
             "/api/collect": lambda: a.collect_state(ctx),
             "/api/browser-mode": lambda: a.browser_mode(ctx),
-            "/api/assistant": lambda: asst.state(ctx)}
+            "/api/assistant": lambda: asst.state(ctx),
+            "/api/assistant-aliases": lambda: asst.aliases(ctx)}
 
 
 def _post_routes(ctx: Ctx, body: dict):
@@ -668,6 +669,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/assistant-confirm": lambda: asst.confirm(ctx, body.get("id", ""), body.get("ok", True) is not False),
              "/api/assistant-mentions": lambda: asst.mentions(ctx, body.get("text", "")),
              "/api/assistant-note": lambda: asst.note(ctx, body.get("id", ""), body.get("text", "")),
+             "/api/assistant-alias-remove": lambda: asst.alias_remove(ctx, body.get("word", "")),
              "/api/assistant-alias": lambda: asst.alias(ctx, body.get("word", ""), body.get("client", "")),
              "/api/assistant-reset": lambda: asst.reset(ctx),
              "/api/assistant-login": lambda: asst.login(ctx),

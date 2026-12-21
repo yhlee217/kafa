@@ -306,13 +306,26 @@ def confirm(ctx, pid: str, ok: bool) -> dict:
     except assistant.AssistantError:
         sp = conv.proposals.get(str(pid))
         if sp is not None and sp.done:
-            mark(done="그만둠 — " + sp.done)
+            mark(done=sp.done, failed=True)     # 카드 안에 까닭으로 남는다(다시 그려도 누를 단추 없이)
         raise
     if r.get("recheck"):
         mark(text=r["text"], level=r["level"])
     else:
         mark(done=r["message"])
     return r
+
+
+def aliases(ctx) -> dict:
+    """업무 비서가 기억한 이름(별칭 → 수임처, '수임처 아님') — 관리 › 설정에서 보고 지운다(이 PC 에만)."""
+    from kafa import assistant
+    return {"aliases": [{"word": k, "client": v} for k, v in sorted(assistant.load_aliases().items())],
+            "not_clients": sorted(assistant.load_not_clients())}
+
+
+def alias_remove(ctx, word: str) -> dict:
+    from kafa import assistant
+    assistant.remove_alias(word)
+    return {"ok": True, **aliases(ctx)}
 
 
 def note(ctx, pid: str, text: str) -> dict:

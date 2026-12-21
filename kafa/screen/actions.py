@@ -2269,6 +2269,14 @@ def discard_sheet(ctx) -> dict:
     for p in (paths.sheet, paths.sheet.with_suffix(".xls"), legacy, legacy.with_suffix(".xls")):
         if p.exists():
             _to_trash(ctx, p, "전표검토")
+    # 받은 파일은 다시 '처리 전'으로(처리 기록을 비움 — 홈 보드가 '자료 없음'으로 보이고 같은 파일을 다시 넣게 만들었다),
+    # 그 전표 검토에서 나온 AI 질문지도 비운다(처리하기가 다시 만든다 — 써 보기 점검)
+    from kafa.desk import QUESTION_FILE
+    for p in (paths.internal / PROCESSED_FILE, paths.claude / QUESTION_FILE):
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
     return {"ok": True, "trash": dest.name}
 
 
