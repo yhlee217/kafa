@@ -288,10 +288,8 @@ def mentions(text: str, names: "Names", *, stop=()) -> list[dict]:
         word = m.group(0)
         if _TOKEN_RE.fullmatch(word) or names.names_only(word) != word:      # 번호이거나 이미 가려지는 말
             continue
-        bases = [word]
-        sm = re.match(rf"^(.{{2,}}?)(?:{_PARTICLE})+$", word)
-        if sm and len(sm.group(1)) >= 3:
-            bases.insert(0, sm.group(1))
+        # 낱말 그대로 먼저, 그다음 뒤의 조사(겹쳐도)를 뗀 앞부분 — 긴 것부터('가나상서'의 '서'를 조사로 떼어 '가나상'을 묻지 않게)
+        bases = [word] + [word[:i] for i in range(len(word) - 1, 2, -1) if re.fullmatch(rf"(?:{_PARTICLE})+", word[i:])]
         for base in bases:
             if len(base) < 3 or base in stop:
                 continue

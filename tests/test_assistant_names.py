@@ -60,8 +60,10 @@ def test_mentions_ask_for_nicknames_typos_and_shared_words_not_exact_names(ctx):
     assert assistant.mentions("나라 경제 · 하나 더", assistant.Names(["나라상사", "하나로"])) == []   # 두 글자 낱말은 묻지 않는다
     typo = assistant.mentions("서울세무상서에 연락", names)
     assert typo and typo[0]["options"] == ["서울세무상사"]
-    for t in ("갈비왕에서는 매출", "갈비왕에게 연락", "서울세무상서까지", "서울세무상서에게 연락"):   # 겹친 조사도 떼고 본다
-        assert assistant.mentions(t, names), t
+    for t, w in (("갈비왕에서는 매출", "갈비왕"), ("갈비왕에게 연락", "갈비왕"), ("서울세무상서까지", "서울세무상서"),
+                 ("서울세무상서에게 연락", "서울세무상서"), ("서울세무상서 자료", "서울세무상서")):   # 겹친 조사도 떼고 · 낱말 끝 '서'는 그대로
+        got = assistant.mentions(t, names)
+        assert got and got[0]["word"] == w, (t, got)
     assert assistant.mentions("수임처3 자료", names) == []                     # 이미 번호
     assistant.save_alias("갈비집", "갈비왕 본점")
     assert assistant.mentions("갈비집 매출", assistant.Names(clients, aliases=assistant.load_aliases())) == []
