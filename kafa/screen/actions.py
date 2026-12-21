@@ -852,6 +852,29 @@ def multi_month_waiting(ctx, only=None) -> list[dict]:
     return out
 
 
+def period_files(ctx, only, period: str) -> tuple[list[str], list[str]]:
+    """업로드본을 고른 달만 만들 때 — (그 달 받은 파일, 다른 달 받은 파일), 받은자료 기준 '수임처/파일'.
+    파일의 달은 거래가 가장 많은 달(file_month — 업로드본 기간과 같은 기준). 화면(작업 화면 · 진행표)이 그 파일을 보이는 달
+    (count_month — 이번 차례보다 뒤 달 · 이미 올린 달은 이번 차례 달로)이어도 그 달 쪽에 넣는다(검토 후속 — 화면엔 11월로 보이는데
+    만들 수 없었다). 달을 모르는 파일도 그 달 쪽에(예전처럼 함께 만든다). 2026-12-21 사용자: 처리할 달을 11월로 놓았는데 10월 건이 섞였다."""
+    from kafa import progress as pg
+    from kafa.pipeline.runner import list_inbox, resolve_client
+    paths = _paths(ctx)
+    current = pg.default_period()
+    marks = pg.load_marks(paths.internal)
+    mine: list[str] = []
+    other: list[str] = []
+    if not paths.inbox.is_dir():
+        return mine, other
+    for f in list_inbox(paths.inbox, paths.internal, clients=only):
+        m = file_month(paths, f)
+        who = resolve_client(paths.inbox, f)
+        done = {p for p, x in marks.items() if x.get(who)}
+        shown = count_month(m, current, done)
+        (mine if not m or period in (m, shown) else other).append(f.relative_to(paths.inbox).as_posix())
+    return mine, other
+
+
 def _drop_made(made) -> None:
     for f in made:
         try:

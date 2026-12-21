@@ -462,9 +462,10 @@ TOOLS = [
      "description": "kafa 화면 열기를 제안한다(담당자가 '열기'를 누르면 그 화면으로 간다 — 화면을 저절로 옮기지 않는다). "
                     "screen: home(홈) · work(수임처 작업 — client 필요) · intake(자료 넣기) · review(전표 검토 — client 를 주면 그 수임처) · "
                     "pg(대행사 조회) · uploads(업로드본) · compare(대조표 — client) · clients(수임처 관리) · client(수임처 상세 — client 필요) · "
-                    "settings(설정) · trash(휴지통) · ai(설정의 AI 칸 — AI 키 · 자동 묻기) · assistant_settings(설정의 업무 비서 — 기억한 이름). 처리하기 · 업로드본 만들기 같은 일은 아직 비서가 하지 않는다 — 그 화면을 열어 주고 단추를 알려 준다.",
+                    "settings(설정) · trash(휴지통) · ai(설정의 AI 칸 — AI 키 · 자동 묻기) · assistant_settings(설정의 업무 비서 — 기억한 이름) · "
+                    "payroll(수임처 상세 › 급여 맞추기 — client 필요, 4대보험 고지 넣기). 처리하기 · 업로드본 만들기 같은 일은 아직 비서가 하지 않는다 — 그 화면을 열어 주고 단추를 알려 준다.",
      "input_schema": _obj({"screen": {"type": "string", "enum": ["home", "work", "intake", "review", "pg", "uploads", "compare",
-                                                                 "clients", "client", "settings", "trash", "ai", "assistant_settings"]},
+                                                                 "clients", "client", "settings", "trash", "ai", "assistant_settings", "payroll"]},
                            "client": {**_S, "description": "수임처(수임처N), 없으면 빈 글"}}, ["screen"])},
 ]
 from kafa import assistant_tasks as _tasks  # noqa: E402 — 2단계 가벼운 제안(계정 · 자료요청서 · 휴지통 · 4대보험 · 예약 · 키)
@@ -513,8 +514,13 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "- 수임처를 모르겠으면 '수임처 이름을 알려 주세요'라고 묻는다(담당자 화면에는 번호가 보이지 않는다 — '번호'라고 하지 않는다).\n"
         "- 빨간 단추(덮어쓰기 · 모두 처리하기)는 그 자체가 확인이다(두 번 눌러야 한다) — 글로 '그대로 해 줘'를 먼저 받지 말고 경고와 함께 바로 띄운다.\n"
         "- 부탁한 일을 지금 할 수 없으면(업로드본인데 아직 처리 전 등) 한 줄로 까닭과 먼저 할 일을 말하고 그 단추만 띄운다 — 길게 설명하지 않는다.\n"
-        "- 모르는 것은 짧게 한 번만 말하고, 묻지 않은 짐작은 늘어놓지 않는다. 가린 것(파일 이름 · 거래처)은 담당자 화면의 단추에는 보인다 — "
-        "'볼 수 없다'고 하지 말고 '아래 단추의 이름이 맞는지 봐 주세요'라고 한다.\n"
+        "- 모르는 것은 짧게 한 번만 말하고, 묻지 않은 짐작은 늘어놓지 않는다. 가린 것(파일 이름 · 거래처)은 담당자 화면의 단추 칸 글에는 보인다 — "
+        "'볼 수 없다'고 하지 말고 '아래 단추 칸에 적힌 이름이 맞는지 봐 주세요'라고 한다.\n"
+        "- 자료가 다 왔는지는 kafa 가 알 수 없다 — '알 수 없습니다'로 끝내지 말고 '받은 파일은 N개입니다(waiting_files) — 빠진 게 있으면 "
+        "위하고에서 더 받아 넣으세요'처럼 할 일로 말한다.\n"
+        "- '이번 달'은 달력의 달이 아니라 화면의 처리할 달이다 — office_status 의 period(질문에 'N월분'이 있으면 그 달)로 읽고 'N월분'이라고 쓴다. "
+        "남은 일(처리 · 업로드본)이 있으면 그 단추를 덧붙인다.\n"
+        "- 날짜는 '1월 25일(월)'처럼 쓴다(2027-01-25 모양은 쓰지 않는다).\n"
         "- '화면:' 줄은 담당자가 화면에서 한 일(전표 검토 지우기 · 되살리기 · 처리하기 …)이다 — 그것을 알고 답한다.\n"
         f"수임처 이름은 개인정보라 '{TOKEN}1' 같은 번호로 바뀌어 보인다. 그 번호를 그대로 쓰면 화면에서 이름으로 돌아간다. "
         "(상호) · # 는 가린 이름 · 번호다 — 알아내려 하지 않는다.\n"
@@ -846,7 +852,14 @@ def _describe(tool: str, a: dict, ctx) -> str:
         run = {"kind": a.get("kind"), "when": _when_of(a), "clients": a.get("clients") or [], "parts": a.get("parts") or []}
         what = ("그때 받은 자료를 사람 없이 분류해 전표 검토를 만듭니다" if a.get("kind") == "prepare"
                 else "그때 위하고 창이 열려 있으면 자료를 받습니다(로그인은 사람이)")
-        return "예약 — " + schedule.describe_run(run) + f"\n{what} · kafa 가 켜져 있어야 돕니다"   # 무엇이 저절로 일어나는지(써 보기 점검)
+        first = ""
+        try:                                       # 첫 실행 날 — 카드만 보고 언제 도는지 알게(두 번째 써 보기)
+            nxt = schedule.next_due(run, datetime.now())
+            if nxt:
+                first = f" · 첫 실행 {nxt.strftime('%m-%d')}({'월화수목금토일'[nxt.weekday()]}) {nxt.strftime('%H:%M')}"
+        except (KeyError, TypeError, ValueError):
+            pass
+        return "예약 — " + schedule.describe_run(run) + f"\n{what} · kafa 가 켜져 있어야 돌아갑니다{first}"   # 무엇이 저절로 일어나는지(써 보기 점검)
     if tool == "propose_cancel_run":
         run = next((r for r in schedule.load(_paths(ctx).internal)["runs"] if r.get("id") == a.get("id")), None)
         if run is None:
@@ -855,6 +868,8 @@ def _describe(tool: str, a: dict, ctx) -> str:
     if tool == "propose_open":
         from kafa.assistant_ops import OPEN_SCREENS
         c = str(a.get("client") or "").strip()
+        if a["screen"] == "payroll":               # '수임처 상세 · 가나상사'가 아니라 그 칸 이름까지(두 번째 써 보기 — 개요가 열렸다)
+            return f"화면 열기 — {c} › 급여 맞추기"
         return f"화면 열기 — {OPEN_SCREENS[a['screen']]}" + (f" · {c}" if c else "")
     raise AssistantError("모르는 도구")
 

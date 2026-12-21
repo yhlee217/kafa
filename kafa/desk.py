@@ -650,6 +650,7 @@ class PrepareReport:
     ai_filled: int = 0         # AI 답으로 채운 행
     kept: int = 0              # 아버님이 이미 고친 칸을 살린 행
     questions: int = 0         # AI에게 새로 물을 것(가지)
+    own_questions: int = 0     # 그중 이번에 처리한 수임처 몫(수임처 하나 처리 — 2026-12-21 두 번째 써 보기)
     claude_notes: list = field(default_factory=list)
     sheet: Path | None = None
     dup_skipped: int = 0       # 이미 업로드본을 만들었거나 다른 파일과 겹쳐서 전표 검토에서 뺀 행
@@ -725,7 +726,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     only = set(clients) if clients else None
     res = prepare_questions(paths.inbox, paths.internal, config_dir=config_dir, on_file=on_file,
                             row_hook=_found_hook(paths, config_dir), clients=only)
-    rep.files, rep.failures, rep.questions = res.files, res.failures, res.new
+    rep.files, rep.failures, rep.questions, rep.own_questions = res.files, res.failures, res.new, res.own
     if approvals_seen:                              # 담당자가 전표 검토에 적은 승인번호는 덮지 않는다
         from kafa.lookup import approvals
         approvals.put(paths.internal, approvals_seen, overwrite=False)
@@ -871,14 +872,24 @@ def _same_amount(a: str, b) -> bool:
         return False
 
 
-def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=None) -> FinishReport:
+def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=None, files=None) -> FinishReport:
     """업로드본 만들기. clients 가 있으면 그 수임처만 — 그 수임처의 전표 검토 행만 보고(다른 수임처의 고칠 곳에 막히지 않는다),
     그 수임처의 받은 자료만 처리 · 보관하고, 전표 검토에서 그 수임처 행만 꺼내 _반영됨 에 따로 남긴다(2026-12-14).
 
     reviewed: 화면에서 '확정'을 누른 행의 키("파일#행") — 주면(화면) 손대지 않고 확정도 안 한 추천은 그대로 올리되 처리 이력에
     '추천'으로 남긴다(담당자 판단으로 배우지 않게). None 이면(kafa-desk 명령) 예전처럼 전부 담당자가 정한 것으로 본다.
-    확정 계정 칸을 비운 행은 어느 쪽이든 계정 없이 올라간다(다시 추천하지 않는다 — 2026-12-15 설계 점검)."""
+    확정 계정 칸을 비운 행은 어느 쪽이든 계정 없이 올라간다(다시 추천하지 않는다 — 2026-12-15 설계 점검).
+
+    files: 받은자료 기준 '수임처/파일' — 주면 그 파일만 업로드본을 만들고 그 행만 꺼낸다(고른 달만 — 2026-12-21 사용자:
+    처리할 달을 11월로 놓았는데 10월 건이 섞였다). 다른 달 파일 · 행은 받은자료 · 전표 검토에 그대로."""
     from kafa.pipeline.runner import run_pipeline
+
+    keep = None if files is None else {str(x).replace("\\", "/") for x in files}
+
+    def picked(r) -> bool:
+        if only and not _of(r, only):
+            return False
+        return keep is None or str(r.file if isinstance(r, SheetRow) else r.get("file") or "") in keep
 
     paths = Paths(base_dir(base)).ensure()
     sheet = find_sheet(paths)
@@ -886,13 +897,16 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
         raise DeskError("전표 검토가 없습니다. 먼저 '처리하기'를 눌러 만들어 주세요.")
     only = set(clients) if clients else None
     rows_now = read_sheet(sheet)
-    if only:
+    if keep is not None and not keep:
+        raise DeskError("그 달 받은 자료 파일이 없습니다 — 처리할 달을 확인해 주세요(다른 달 건은 그대로 두었습니다).")
+    if only or keep is not None:
         from kafa.pipeline.runner import list_inbox
-        rows_now = [r for r in rows_now if _of(r, only)]
-        if not list_inbox(paths.inbox, paths.internal, only):
+        rows_now = [r for r in rows_now if picked(r)]
+        if not list_inbox(paths.inbox, paths.internal, only, keep):
             # 받은 파일이 없는데 전표 검토에 행이 있으면(이름이 폴더와 다르거나 파일을 옮겼다) — 행을 꺼내지 않고 멈춘다
-            raise DeskError(f"{', '.join(sorted(only))} 의 받은 자료 파일이 없습니다. '자료 넣기'에서 파일을 넣고 '처리하기'를 눌러 주세요."
-                            + (" (전표 검토의 그 수임처 건은 그대로 두었습니다.)" if rows_now else ""))
+            raise DeskError(f"{', '.join(sorted(only)) + ' 의 ' if only else '그 달 '}받은 자료 파일이 없습니다. '자료 넣기'에서 파일을 넣고 '처리하기'를 눌러 주세요."
+                            + ((" (전표 검토의 그 수임처 건은 그대로 두었습니다.)" if only else " (전표 검토의 그 달 건은 그대로 두었습니다.)")
+                               if rows_now else ""))
     answers = _answers_from_sheet(rows_now, config_dir)
     seen = None if reviewed is None else {str(k) for k in reviewed}
     rep = FinishReport(answered=sum(1 for a in answers.values() if a["name"]),
@@ -930,7 +944,7 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                 rows[i] = replace(row, 차변계정=a["name"], 전표상태=desk_status,
                                   유형=a.get("type") or row.유형)
 
-    rep.result = run_pipeline(paths.inbox, paths.internal, row_hook=hook, config_dir=config_dir, clients=only)
+    rep.result = run_pipeline(paths.inbox, paths.internal, row_hook=hook, config_dir=config_dir, clients=only, files=keep)
     for o in rep.result.outcomes:
         src = paths.internal / o.client / o.period
         dest = paths.uploads / o.client / o.period
@@ -950,8 +964,9 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
     if rep.result.ok:
         done = paths.sheets / DONE
         done.mkdir(exist_ok=True)
-        full = read_sheet_rows(sheet) if only else []
-        rest = [r for r in full if not _of(r, only)] if only else []
+        partial = bool(only) or keep is not None
+        full = read_sheet_rows(sheet) if partial else []
+        rest = [r for r in full if not picked(r)] if partial else []
         if not rest:                               # 전부(또는 남은 수임처가 없다) — 전표 검토를 통째로 _반영됨 으로
             rep.archived = done / f"전표검토_{_stamp()}{sheet.suffix}"
             try:
@@ -960,8 +975,8 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                 rep.archived = None                # 엑셀에서 열려 있다 — 다음 '처리하기' 가 새로 만든다
         else:                                      # 이 수임처 행만 꺼내 따로 남기고, 다른 수임처 행은 전표 검토에 그대로
             usage = _usage(paths)
-            gone = [r for r in full if _of(r, only)]
-            tag = "_".join(sorted(only))[:40]
+            gone = [r for r in full if picked(r)]
+            tag = "_".join(sorted(only))[:40] if only else "고른달"
             rep.archived = write_sheet(done / f"전표검토_{_stamp()}_{tag}.xlsx", gone,
                                        sheet_accounts(config_dir, usage, {r.client for r in gone}))
             try:

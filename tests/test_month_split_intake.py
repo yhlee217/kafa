@@ -501,3 +501,51 @@ def test_undo_keeps_rows_the_reviewer_left_out(tmp_path):
     assert r["kept_out"] == 1
     sp = a.auto_split_waiting(ctx)["split"][0]
     assert [k["month"] for k in sp["kept"]] == [now]                             # 3월은 신고 지난 달로 빠지고(뺄가게 포함)
+
+
+def test_finish_makes_only_the_chosen_month_and_leaves_the_other_month(tmp_path):
+    """처리할 달을 고르면 업로드본은 그 달 파일만 — 다른 달 파일은 받은자료에, 그 달 전표 검토 건은 그대로
+    (2026-12-21 사용자: 처리할 달을 11월로 놓았는데 10월 건이 섞였다)."""
+    from kafa.desk import find_sheet, read_sheet
+    from kafa.screen.server import run_finish, run_prepare
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    y, m = int(now[:4]), int(now[5:])
+    prev = f"{y - (m == 1)}-{(m - 2) % 12 + 1:02d}"
+    folder = _drop_in(b, tmp_path, [prev, prev], name="앞달.xlsx")
+    _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    r = run_prepare(ctx, auto=False)
+    assert r["files"] == 2 and not r["failures"]
+    months = {str(x["date"])[:7] for x in read_sheet(find_sheet(Paths(b)))}
+    assert months == {prev, now}
+    with pytest.raises(a.ActionError) as e:
+        run_finish(ctx, period="2099-01")
+    assert "받은 자료가 없습니다" in str(e.value) and "다른 달 파일 2개" in str(e.value)
+    out = run_finish(ctx, period=now)
+    assert out["ok"] and [o["period"] for o in out["outcomes"]] == [now] and out["other_months"] == 1
+    assert (folder / "앞달.xlsx").exists() and not (folder / "이번달.xlsx").exists()
+    left = read_sheet(find_sheet(Paths(b)))
+    assert left and {str(x["date"])[:7] for x in left} == {prev}                    # 앞 달 건은 전표 검토에 그대로
+
+
+def test_finish_takes_a_late_file_of_an_uploaded_month_where_the_screen_shows_it(tmp_path):
+    """이미 '위하고 올림' 표시한 달에 늦게 온 건 — 화면(작업 화면 · 진행표)은 이번 차례 달에 보이니 그 달 업로드본 만들기에 들어간다
+    (검토 후속 — 화면엔 보이는데 '그 달 받은 자료가 없습니다'로 만들 수 없었다)."""
+    from kafa.screen.server import run_finish
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    y, m = int(now[:4]), int(now[5:])
+    prev = f"{y - (m == 1)}-{(m - 2) % 12 + 1:02d}"
+    pg.set_mark(b / "_내부", prev, "고객A", True)
+    folder = _drop_in(b, tmp_path, [prev, prev], name="늦게온.xlsx")
+    mine, other = a.period_files(ctx, ["고객A"], now)
+    assert mine == ["고객A/늦게온.xlsx"] and not other
+    assert a.period_files(ctx, ["고객A"], prev)[0] == ["고객A/늦게온.xlsx"]          # 원래 달로 골라도 된다
+    from kafa.screen.server import run_prepare
+    run_prepare(ctx, client="고객A", auto=False)
+    out = run_finish(ctx, client="고객A", period=now)
+    assert out["ok"] and [o["period"] for o in out["outcomes"]] == [prev] and not (folder / "늦게온.xlsx").exists()

@@ -17,6 +17,7 @@ class PrepareResult:
     path: Path | None = None          # 질문지
     merged: object = None                # host_picks.MergeResult(새 답지를 먼저 합쳤으면)
     failures: dict[str, str] = field(default_factory=dict)
+    own: int = 0                         # 이번에 처리한 파일에서 나온 물을 것(수임처 하나 처리 — 다른 수임처의 남은 질문은 빼고)
 
     @property
     def new(self) -> int:
@@ -78,6 +79,7 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
         usage = db.account_usage()
     finally:
         db.close()
+    res.own = len(qs.questions)
     if clients:                  # 수임처 하나만 처리 — 다른 수임처의 아직 답을 받지 않은 질문은 남긴다(답이 버려지지 않게)
         import json
 
