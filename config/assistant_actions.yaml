@@ -1,0 +1,8 @@
+# 업무 비서가 할 수 있는 일 — 켜고 끄기 · 등급 올리기만(kafa/assistant_ops.py 의 등록부가 바닥 등급을 정한다).
+# 등급: now(바로) · open(열기 단추) · confirm(카드로 확인) · danger(확인 · 빨강) · human(사람만)
+# 바닥보다 낮은 등급 · 모르는 값은 쓸 수 없다 — 틀리면 바꾸는 일을 모두 끄고 비서 답에 알린다(읽기는 그대로). 예)
+#   propose_open: false                       # 비서가 화면을 열어 주지 않게({enabled: false} 와 같다)
+#   propose_add_run: {level: human}           # 예약은 사람만 — 비서는 제안하지 않는다
+#   propose_cancel_event: {level: danger}     # 일정 지우기를 빨간 카드로
+# 설계 docs/proposals/업무비서_전체지시_설계.md
+actions: {}

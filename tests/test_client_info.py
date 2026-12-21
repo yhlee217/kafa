@@ -19,6 +19,15 @@ def test_clean_formats_and_warns_without_blocking():
     assert ci.masked({"ceo_rrn": "900101-1234567"})["ceo_rrn"] == "900101-1******"
 
 
+def _only_in_vendor_mask(root, module: str) -> None:
+    """업무 비서(assistant.py)는 이 모듈을 가릴 이름 모으기(_vendors) 안에서만 쓴다 — 읽은 이름은 가리는 데만, 밖으로는 안 나간다."""
+    import inspect
+    from kafa import assistant
+    src = (root / "assistant.py").read_text(encoding="utf-8")
+    body = inspect.getsource(assistant._vendors)
+    assert src.count(module) == body.count(module) > 0, module
+
+
 def test_saved_on_this_pc_only_and_not_used_by_processing():
     ci.save("가나상사", {"bizno": "2222222227", "ceo_rrn": RRN})
     p = ci.info_path()
@@ -26,7 +35,8 @@ def test_saved_on_this_pc_only_and_not_used_by_processing():
     root = Path(__file__).resolve().parents[1] / "kafa"
     users = [f.relative_to(root).as_posix() for f in root.rglob("*.py")
              if "client_info" in f.read_text(encoding="utf-8") and f.name != "client_info.py"]
-    assert users and all(u.startswith("screen/") for u in users)          # 화면만 — 처리 · 추천 · 클로드는 읽지 않는다
+    assert users and all(u.startswith("screen/") or u == "assistant.py" for u in users)   # 화면만 — 처리 · 추천 · 클로드는 읽지 않는다
+    _only_in_vendor_mask(root, "client_info")                             # 업무 비서는 대표자 이름을 '가리려고'만(보내지 않는다)
     assert ci.rename("가나상사", "가나상사(주)") and ci.get("가나상사") == {}
     gone = ci.remove("가나상사(주)")
     assert "ceo_rrn" not in gone and gone["bizno"] == "222-22-22227" and ci.load_all() == {}

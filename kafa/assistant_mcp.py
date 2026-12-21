@@ -45,8 +45,12 @@ class Server:
         return self._ctx
 
     def tools(self) -> list[dict]:
-        from kafa.assistant import TOOLS
-        return [{"name": t["name"], "description": t["description"], "inputSchema": t["input_schema"]} for t in TOOLS]
+        from kafa.assistant import tools_for
+        try:
+            cfg = self.ctx.config_dir
+        except Exception:  # noqa: BLE001 — 설정을 못 읽어도 도구 목록은(끈 일은 call 에서 다시 막는다)
+            cfg = None
+        return [{"name": t["name"], "description": t["description"], "inputSchema": t["input_schema"]} for t in tools_for(cfg)]
 
     def call(self, name: str, args: dict) -> dict:
         from kafa.assistant import call_tool

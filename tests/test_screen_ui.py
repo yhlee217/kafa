@@ -1555,6 +1555,29 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     expect(p.locator(".veil h2")).to_contain_text("신고 기한 · 일정")
 
 
+def test_assistant_open_card_moves_to_the_screen(screen):
+    """업무 비서 1단계 — 비서가 '열기' 카드를 띄우고, 담당자가 '열기'를 누르면 그 화면으로(저절로 옮기지 않는다). 단추 글자는 서버가 정한 것."""
+    from kafa.assistant_mcp import Server
+
+    def runner(system, prompt, names, ask_id):
+        from kafa import assistant
+        srv = Server(ctx=screen.ctx, ask_dir=assistant._ask_dir(screen.ctx, ask_id), ask_id=ask_id)   # 운영과 같은 질문 폴더
+        srv.names = names
+        srv.call("propose_open", {"screen": "intake"})
+        return {"result": "자료 넣기 화면을 열까요?", "is_error": False}
+    screen.ctx.assistant_runner = runner
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator("textarea").fill("자료 넣는 화면 열어 줘")
+    panel.get_by_role("button", name="보내기").click()
+    card = panel.locator(".prop")
+    expect(card).to_contain_text("화면 열기 — 자료 넣기")
+    card.get_by_role("button", name="열기").click()
+    expect(p.locator("#vh h1")).to_have_text("자료 넣기")
+    assert not screen.errors, screen.errors
+
+
 def test_wehago_button_asks_twice_before_closing_a_plain_browser(screen):
     """위 띠 파란 'Wehago' — 일반 브라우저에 위하고가 켜져 있으면 ① 알림(진행 · 취소) ② 닫힘 경고(닫고 진행 · 취소) 뒤에만 닫고 연다."""
     class Page:

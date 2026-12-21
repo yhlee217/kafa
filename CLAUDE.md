@@ -114,7 +114,9 @@ kafa/
                       (law.go.kr · nts.go.kr 만)과 assistant_mcp.py(일정 · 예약 보기 · 진행 · 처리 건수 · 바꾸는 일은 '제안'만)뿐.
                       보내는 글: 수임처 → 수임처N(되돌림), 거래처 → (상호), 번호 → #(날짜 · 시각은 남김). 제안은 화면 단추로만 적용
                       사진 넣기: 사진 · 스캔은 이 PC 에서 글자 읽기(ocr.py) → 같은 가림 → 화면에 먼저 보이고 보내기를 눌러야 그 글만(사진은 안 보냄)
-  assistant_mcp.py    업무 비서 전용 MCP 서버(stdio, 의존 패키지 없음) — 질문마다 names.json · 제안 파일(_내부/업무비서/)
+  assistant_mcp.py    업무 비서 전용 MCP 서버(stdio, 의존 패키지 없음) — 질문마다 작업 폴더(_내부/업무비서/<질문>/, 끝나면 지움)
+  assistant_ops.py    업무 비서가 할 수 있는 일의 등록부 — 바닥 등급(now · open · confirm · danger · human) · 단추 · 실행 자리.
+                      config/assistant_actions.yaml 은 끄기 · 올리기만. 읽기 look · 화면 열기 propose_open(화면 허락표 DIRECTIVES). 설계 docs/proposals/업무비서_전체지시_설계.md
   schedule.py         사무실 일정 · 자동 실행 예약(_내부/schedule.json). screen/scheduler.py 가 켜져 있는 동안 30초마다 실행
                       (처리하기는 사람 없이, 위하고 자동 받기는 창이 열려 있을 때만 — 아니면 홈 '지금 하기'). 7일 안 따라잡기
   winapp.py           Windows — kafa 창(Edge 앱 창)을 작업 표시줄에서 kafa 로 묶기(AppUserModelID · 다시 열기 명령 — 우클릭에 Edge 가 안 보이게)

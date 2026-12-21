@@ -198,7 +198,11 @@ def test_cli_args_restrict_tools(ctx, monkeypatch):
     got = {}
 
     def fake_run(args, **kw):
+        from pathlib import Path
         got["args"], got["kw"] = args, kw
+        got["mcp"] = (Path(kw["cwd"]) / "mcp.json").read_text(encoding="utf-8")         # 질문 중에만 있는 질문 폴더
+        got["names"] = (Path(kw["cwd"]) / "names.json").exists()
+        got["cwd"] = Path(kw["cwd"])
         return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"result": "네", "is_error": False}), stderr="")
     monkeypatch.setattr(assistant, "find_cli", lambda cfg: "claude")
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -209,8 +213,9 @@ def test_cli_args_restrict_tools(ctx, monkeypatch):
     assert a[a.index("--permission-mode") + 1] == "dontAsk"
     assert "--strict-mcp-config" in a and "WebFetch(domain:law.go.kr)" in a and "mcp__kafa" in a
     assert got["kw"]["input"].endswith("지금 질문: 안녕")
-    mcp = json.loads((assistant._work_dir(ctx) / "mcp.json").read_text(encoding="utf-8"))
+    mcp = json.loads(got["mcp"])
     assert mcp["mcpServers"]["kafa"]["args"] == ["-m", "kafa.assistant_mcp"]
+    assert got["names"] and not got["cwd"].exists()                              # 질문이 끝나면 폴더째(실명 목록 names.json 까지) 지운다
 
 
 def test_panel_asks_for_login_when_cli_is_not_logged_in(ctx, monkeypatch):
