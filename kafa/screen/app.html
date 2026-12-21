@@ -2143,7 +2143,7 @@ function assistantPanel(a) {
       const pick = new Map();
       const chipBox = el("div", { class: "asst-chips", role: "group", "aria-label": "어느 수임처인가요" });
       const finish = (ok) => {
-        chipBox.remove(); sendBtn.disabled = false; input.disabled = false;
+        chipBox.remove();
         if (!ok) return done(null);
         let t = q;
         for (const m of [...ms].sort((x, y) => y.start - x.start)) {
@@ -2160,30 +2160,32 @@ function assistantPanel(a) {
         btns.forEach((b) => row.append(el("button", { class: "btn btn-sec btn-sm", type: "button", text: b.label, onclick: async (e) => {
           pick.set(m, b);
           row.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === e.currentTarget));
-          if (b.name && remember.checked) { try { await api("/api/assistant-alias", { word: m.word, client: b.name }); } catch (err) { banner("bad", err.message); } }
+          // '기억' — 고른 곳이면 별칭으로, '수임처 아님'이면 다음부터 그 말은 묻지 않게
+          if (remember.checked) { try { await api("/api/assistant-alias", { word: m.word, client: b.name }); } catch (err) { banner("bad", err.message); } }
           if (pick.size === ms.length) finish(true);
         } })));
         row.append(el("label", { class: "note" }, remember, " 기억"));
         return row;
       });
       chipBox.append(...rows, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "그만(보내지 않음)", onclick: () => finish(false) }));
-      sendBtn.disabled = true; input.disabled = true;
       input.closest("form").before(chipBox);
     });
   }
   async function send(text) {
     let q = (text || input.value).trim();
-    const attach = att && !text ? attText.value.trim() : "";
-    if ((!q && !attach) || sendBtn.disabled) return;
+    if ((!q && !(att && !text)) || sendBtn.disabled) return;
+    // 이름 되묻기 동안에도 잠근다 — 두 번 눌러 두 번 가지 않게, 칸을 다시 그려 칩이 사라지지 않게(S.asstAsking, 검토 후속)
+    sendBtn.disabled = true; input.disabled = true; S.asstAsking = true;
     if (q && !text) {
       let ms = [];
       try { ms = (await api("/api/assistant-mentions", { text: q }, { bg: true })).mentions || []; } catch (e) { ms = []; }
       if (ms.length) {
         const fixed = await pickMentions(q, ms);
-        if (fixed == null) { input.focus(); return; }       // 그만 — 쓴 글은 입력 칸에 그대로
+        if (fixed == null) { sendBtn.disabled = false; input.disabled = false; S.asstAsking = false; input.focus(); return; }   // 그만 — 쓴 글은 입력 칸에 그대로
         q = fixed;
       }
     }
+    const attach = att && !text ? attText.value.trim() : "";
     input.value = ""; draft.q = "";
     const kept = attach ? { ...att, text: attach } : null;   // 보내기가 실패하면 사진 글을 되돌린다(다시 읽지 않게)
     if (attach) dropAtt();
@@ -2192,7 +2194,6 @@ function assistantPanel(a) {
     drawLog();
     const wait = el("div", { class: "ai note", text: "생각하는 중…" });
     log.append(wait); log.scrollTop = log.scrollHeight;
-    sendBtn.disabled = true; input.disabled = true; S.asstAsking = true;
     try {
       const r = await api("/api/assistant-ask", { text: q, attach, attach_kind: attKind });
       a.turns.push({ role: "assistant", text: r.text, sources: r.sources, proposals: r.proposals });
@@ -2220,7 +2221,7 @@ function assistantPanel(a) {
       el("button", { class: "btn btn-sec btn-sm", type: "button", text: "점검", title: "업무 비서가 안 될 때 — 어느 단계에서 막히는지 봅니다",
         onclick: (e) => checkAssistant(e.currentTarget) }),
       el("button", { class: "btn btn-sec btn-sm", type: "button", text: "새 대화", title: "대화를 비웁니다(일정 · 예약은 그대로)",
-        onclick: async () => { await api("/api/assistant-reset", {}); a.turns = []; S.asstFiles = []; drawLog(); } }),
+        onclick: async () => { await api("/api/assistant-reset", {}); a.turns = []; S.asstFiles = []; if (att) dropAtt(); drawLog(); } }),   // 붙여 둔 사진 글은 옛 대화 번호로 가려져 있다 — 함께 비운다
       el("button", { class: "btn btn-sec btn-sm", type: "button", "aria-label": "업무 비서 칸 접기", title: "칸 접기", text: "›",
         onclick: () => { store.set("kafa-asst-shut", true); sameView(viewHome); } })),
     list, log,

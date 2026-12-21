@@ -51,20 +51,54 @@ def settings(config_dir: str | None = None) -> dict:
 
 # ── 이름 가리기 ──
 
-# 두 글자 이름 뒤에 붙어도 이름으로 보는 조사(그 뒤는 낱말이 끝나야) — '가나에서' · '가나는'은 가리고 '가나안'은 그대로
-_PARTICLE = r"(?:에서|으로|한테|이랑|하고|께서|은|는|이|가|을|를|에|의|도|와|과|랑|로|만|께|네|님)"
+# 두 글자 이름 뒤에 붙어도 이름으로 보는 조사 · 어미(겹쳐도 — '가나에서는' · '가나한테는요'), 그 뒤는 낱말이 끝나야.
+# '가나안'처럼 다른 글자가 이어지면 낱말 속이라 그대로(검토 후속 — 목록에 없는 · 겹친 조사로 이름이 나갔다)
+_PARTICLE = (r"(?:에게서|한테서|으로서|으로써|에서|에게|한테|께서|까지|부터|처럼|보다|마다|이다|이요|으로|이랑|하고|이나|이며|"
+             r"은|는|이|가|을|를|에|의|도|와|과|랑|로|만|께|네|님|요|서|야|고|나|며)")
+_CORP = ("주식회사", "주식회사 ", "(주)", "㈜", "(유)", "유한회사", "유한회사 ")
+
+
+def _two_re(v: str) -> str:
+    return rf"(?<![가-힣]){re.escape(v)}(?=$|[^가-힣]|(?:{_PARTICLE})+(?![가-힣]))"
+
+
+def _spans(t: str, pairs) -> list[tuple[int, int, str]]:
+    """가릴 말이 있는 자리(긴 말부터, 겹치면 먼저 잡은 것) → [(시작, 끝, 바꿀 것)]. 두 글자는 낱말 속이 아닐 때만(뒤 조사는 됨)."""
+    taken: list[tuple[int, int, str]] = []
+    for v, tok in pairs:
+        it = re.finditer(_two_re(v), t) if len(v) == 2 else re.finditer(re.escape(v), t)
+        for m in it:
+            if not any(a < m.end() and m.start() < b for a, b, _ in taken):
+                taken.append((m.start(), m.end(), tok))
+    return sorted(taken)
+
+
+def _apply(t: str, spans) -> str:
+    out, i = [], 0
+    for a, b, tok in spans:
+        out.append(t[i:a] + tok)
+        i = b
+    return "".join(out) + t[i:]
 
 
 class Names:
     """수임처 이름 ↔ '수임처N'. 번호는 대화 동안 고정한다(fixed — 대화의 번호표, 새 대화에서만 다시 매김). 처음 보는 수임처는 다음 번호.
-    번호표에 있는 옛 이름(이름을 바꾸거나 합쳐 없어진 것 — 앞 대화 글에 남아 있다)과 기억한 별칭(aliases — 담당자가 칩에서 '기억'을
-    누른 말)도 그 번호로 가린다(설계 3장 3번)."""
+    번호표에 있는 옛 이름(이름을 바꾸거나 합쳐 없어진 것 — 앞 대화 글에 남아 있다), 기억한 별칭(aliases — 담당자가 칩에서 '기억'을
+    누른 말), 이 대화에서 쓴 별칭 · 옛 이름(extra — 지금은 없어도 앞 대화 글에 남은 말)도 그 번호로 가린다(설계 3장 3번)."""
 
-    def __init__(self, clients=(), vendors=(), fixed: dict | None = None, aliases: dict | None = None):
+    def __init__(self, clients=(), vendors=(), fixed: dict | None = None, aliases: dict | None = None,
+                 extra: dict | None = None):
         self.clients = sorted({str(c).strip() for c in clients if str(c or "").strip()})
         fixed = {str(k): str(v) for k, v in (fixed or {}).items() if str(k).strip() and _TOKEN_RE.fullmatch(str(v))}
-        self.to_token: dict[str, str] = {c: fixed[c] for c in self.clients if c in fixed}
-        n = max((int(t[len(TOKEN):]) for t in fixed.values()), default=0)
+        self.to_token: dict[str, str] = {}
+        used: set[str] = set()
+        for c in self.clients:                          # 번호표의 번호 — 한 번호는 한 곳만(겹치면 뒤의 것은 새 번호)
+            t = fixed.get(c)
+            if t and t not in used:
+                self.to_token[c] = t
+                used.add(t)
+        n = max((int(t[len(TOKEN):]) for t in list(fixed.values()) + list((extra or {}).values())
+                 if _TOKEN_RE.fullmatch(str(t))), default=0)
         for c in self.clients:
             if c not in self.to_token:
                 n += 1
@@ -75,31 +109,45 @@ class Names:
             self.to_name.setdefault(t, k)
         self.aliases = {str(a).strip(): str(c) for a, c in (aliases or {}).items()
                         if str(a or "").strip() and str(c) in self.to_token}
+        self.extra = {str(k): str(v) for k, v in (extra or {}).items()
+                      if str(k).strip() and _TOKEN_RE.fullmatch(str(v)) and str(k) not in self.to_token}
         self.vendors = {str(v).strip() for v in vendors if str(v or "").strip()} - set(self.clients) - set(self.old)
 
-    def mask_pairs(self) -> list[tuple[str, str]]:
-        """가릴 말 → 번호(긴 것부터) — 지금 이름 · 법인 표기 뗀 이름 · 옛 이름 · 별칭."""
+    def _client_pairs(self) -> list[tuple[str, str]]:
+        """수임처 이름 → 번호(긴 것부터) — 지금 이름 · 법인 표기 뗀 이름(두 글자면 '주식회사가나' 같은 꼴도) · 옛 이름."""
         from kafa.security import name_core
-        pairs = {}
+        pairs: dict[str, str] = {}
         for c, tok in list(self.to_token.items()) + list(self.old.items()):
             for v in {c, name_core(c)}:
                 if len(v) >= 2:
                     pairs.setdefault(v, tok)
-        for a, c in self.aliases.items():
-            if len(a) >= 2:
-                pairs.setdefault(a, self.to_token[c])
+                if len(v) == 2:
+                    for corp in _CORP:
+                        pairs.setdefault(corp + v, tok)
+                        pairs.setdefault(v + corp.strip(), tok)
         return sorted(pairs.items(), key=lambda p: len(p[0]), reverse=True)
+
+    def _alias_pairs(self) -> list[tuple[str, str]]:
+        pairs = {a: self.to_token[c] for a, c in self.aliases.items() if len(a) >= 2}
+        for k, t in self.extra.items():
+            if len(k) >= 2:
+                pairs.setdefault(k, t)
+        return sorted(pairs.items(), key=lambda p: len(p[0]), reverse=True)
+
+    def mask_pairs(self) -> list[tuple[str, str]]:
+        return sorted(self._client_pairs() + self._alias_pairs(), key=lambda p: len(p[0]), reverse=True)
+
+    def names_only(self, text) -> str:
+        """이름만 가린다(번호 덩어리는 그대로) — 수임처 이름 → 번호, 거래처 → (상호), 그다음 별칭(거래처 이름 속 별칭을 깨지 않게)."""
+        from kafa.security import mask_names
+        t = _apply(str(text or ""), _spans(str(text or ""), self._client_pairs()))
+        t = mask_names(t, self.vendors)
+        return _apply(t, _spans(t, self._alias_pairs()))
 
     def out(self, text) -> str:
         """밖으로 — 수임처 이름 → 수임처N, 거래처 이름 → (상호), 번호 덩어리 → #."""
-        from kafa.security import mask_names, mask_numbers
-        t = str(text or "")
-        for v, tok in self.mask_pairs():
-            if len(v) == 2:            # 두 글자 이름은 낱말 속이 아닐 때만(뒤에 조사는 붙어도 된다)
-                t = re.sub(rf"(?<![가-힣]){re.escape(v)}(?=$|[^가-힣]|{_PARTICLE}(?![가-힣]))", tok, t)
-            else:
-                t = t.replace(v, tok)
-        t = mask_names(t, self.vendors)
+        from kafa.security import mask_numbers
+        t = self.names_only(text)
         # 날짜(2026-12-18 · 2026-12) · 시각(10:00)은 번호가 아니다 — 가리지 않게 잠시 빼 두었다가 되돌린다
         keep: list[str] = []
 
@@ -150,13 +198,20 @@ def load_aliases() -> dict[str, str]:
 
 
 def _save_aliases(data: dict[str, str]) -> None:
+    _write_alias_file({"aliases": dict(sorted(data.items())), "not_clients": sorted(load_not_clients())})
+
+
+def _write_alias_file(data: dict) -> None:
     import os
 
     import yaml
     p = aliases_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("# 업무 비서 — 담당자가 수임처를 부르는 말(칩에서 '기억'을 누른 것). 이 PC 에만 둔다. 보낼 때 그 수임처 번호로 가린다.\n"
-                 + yaml.safe_dump({"aliases": dict(sorted(data.items()))}, allow_unicode=True), encoding="utf-8")
+    p.write_text("# 업무 비서 — 담당자가 수임처를 부르는 말(aliases — 칩에서 '기억'을 누른 것)과 수임처가 아닌 말(not_clients).\n"
+                 "# 이 PC 에만 둔다. 별칭은 보낼 때 그 수임처 번호로 가린다.\n"
+                 + yaml.safe_dump({"aliases": dict(data["aliases"] or {}) if "aliases" in data else load_aliases(),
+                                   "not_clients": list(data.get("not_clients") or [])},
+                                  allow_unicode=True), encoding="utf-8")
     try:
         os.chmod(p, 0o600)
     except OSError:
@@ -171,6 +226,30 @@ def save_alias(alias: str, client: str) -> dict[str, str]:
     data[a] = str(client)
     _save_aliases(data)
     return data
+
+
+def load_not_clients() -> set[str]:
+    """칩에서 '수임처 아님' + '기억'을 누른 말 — 다음부터 묻지 않는다."""
+    import yaml
+    try:
+        data = yaml.safe_load(aliases_path().read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError, yaml.YAMLError):
+        return set()
+    return {str(x) for x in data.get("not_clients") or [] if str(x).strip()}
+
+
+def save_not_client(word: str) -> None:
+    import yaml
+    w = " ".join(str(word or "").split())
+    if not (2 <= len(w) <= 20):
+        raise AssistantError("기억할 말은 2~20자로")
+    p = aliases_path()
+    try:
+        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError, yaml.YAMLError):
+        data = {}
+    data["not_clients"] = sorted(set(data.get("not_clients") or []) | {w})
+    _write_alias_file(data)
 
 
 def follow_client_change(old: str, new: str = "") -> None:
@@ -196,39 +275,32 @@ def _lev1(a: str, b: str) -> bool:
     return any(long_[:i] + long_[i + 1:] == short for i in range(len(long_)))
 
 
-def mentions(text: str, clients, aliases: dict | None = None, *, stop=()) -> list[dict]:
-    """보내기 전에 되물을 이름 — 수임처 이름과 정확히 같지 않은데 수임처를 가리키는 듯한 말(줄임말 · 한 글자 틀림 · 여러 곳에 걸치는 말).
-    정확한 이름 · 법인 표기 뗀 이름 · 기억한 별칭은 묻지 않는다(그대로 가린다). → [{word, start, end, options: [수임처 …]}]
-    (이 PC 에서만 — AI 를 부르지 않는다, 설계 3장 3번)."""
+def mentions(text: str, names: "Names", *, stop=()) -> list[dict]:
+    """보내기 전에 되물을 이름 — 가리지 못하는 말인데(names.names_only 가 그대로 두는 말) 수임처를 가리키는 듯한 것:
+    여러 곳에 걸치는 줄임말(세 글자 이상) · 한 글자 틀림(세 글자 이상). 뒤의 조사는 겹쳐도 떼고 본다.
+    → [{word, start, end, options: [수임처 …]}] (이 PC 에서만 — AI 를 부르지 않는다, 설계 3장 3번)."""
     from kafa.security import name_core
     text = str(text or "")
-    clients = sorted({str(c) for c in clients if str(c or "").strip()})
-    cores = {c: name_core(c).replace(" ", "") for c in clients}
-    exact = {c for c in clients} | {v for v in cores.values() if len(v) >= 2} | {a for a in (aliases or {}) if len(a) >= 2}
-    covered: list[tuple[int, int]] = []
-    for v in sorted(exact, key=len, reverse=True):
-        for m in re.finditer(re.escape(v), text):
-            covered.append((m.start(), m.end()))
+    cores = {c: name_core(c).replace(" ", "") for c in names.clients}
     stop = _STOP | set(stop or ())
     out = []
     for m in re.finditer(r"[가-힣A-Za-z0-9&]+", text):
-        if any(a < m.end() and m.start() < b for a, b in covered) or _TOKEN_RE.fullmatch(m.group(0)):
-            continue
         word = m.group(0)
-        base = re.sub(_PARTICLE + "$", "", word) if len(word) > 2 else word
-        if len(base) < 2 or base in stop:
+        if _TOKEN_RE.fullmatch(word) or names.names_only(word) != word:      # 번호이거나 이미 가려지는 말
             continue
-        opts = []
-        for c in clients:
-            core = cores[c]
-            if len(core) < 2 or base == core:
+        bases = [word]
+        sm = re.match(rf"^(.{{2,}}?)(?:{_PARTICLE})+$", word)
+        if sm and len(sm.group(1)) >= 3:
+            bases.insert(0, sm.group(1))
+        for base in bases:
+            if len(base) < 3 or base in stop:
                 continue
-            part = base in core and (len(base) >= 3 or (len(base) / len(core) >= 0.5 and core.startswith(base)))
-            typo = len(core) >= 3 and _lev1(base, core)
-            if part or typo:
-                opts.append(c)
-        if opts and len(opts) <= 8:
-            out.append({"word": base, "start": m.start(), "end": m.start() + len(base), "options": opts})
+            opts = [c for c, core in cores.items()
+                    if base != core and ((base in core) or (len(core) >= 3 and _lev1(base, core)))]
+            if opts:
+                if len(opts) <= 8:
+                    out.append({"word": base, "start": m.start(), "end": m.start() + len(base), "options": opts})
+                break
     return out
 
 
@@ -742,17 +814,23 @@ class Conversation:
     proposals: dict = field(default_factory=dict)       # id → Proposal
     lock: threading.Lock = field(default_factory=threading.Lock)
     tokens: dict = field(default_factory=dict)          # 수임처 이름 → 수임처N(대화 동안 고정 — 새 대화에서만 다시 매김, 설계 3장 3번)
+    retired: dict = field(default_factory=dict)         # 이 대화에서 쓴 말 중 지금은 없는 것(바꾼 옛 이름 · 별칭) → 번호(앞 대화 글을 계속 가린다)
 
     def names(self, ctx) -> "Names":
-        """이 대화의 이름 가림 — 번호표를 이어 쓰고, 새로 본 수임처는 다음 번호로 적어 둔다."""
-        n = Names(_clients(ctx), _vendors(ctx), fixed=self.tokens, aliases=load_aliases())
+        """이 대화의 이름 가림 — 번호표를 이어 쓰고, 새로 본 수임처는 다음 번호로 적어 둔다. 쓴 별칭도 적어 둔다(지운 뒤에도 가리게)."""
+        n = Names(_clients(ctx), _vendors(ctx), fixed=self.tokens, aliases=load_aliases(), extra=self.retired)
         self.tokens.update(n.to_token)
+        for a, c in n.aliases.items():
+            self.retired[a] = n.to_token[c]
         return n
 
     def rename(self, old: str, new: str) -> None:
-        """수임처 이름이 바뀜 — 같은 번호를 새 이름이 잇는다(옛 이름은 앞 대화 글에 남아 있어 그 번호로 계속 가린다)."""
+        """수임처 이름이 바뀜 — 같은 번호를 새 이름이 잇는다. 옛 이름은 번호표에서 빼고(같은 이름의 새 수임처가 생겨도 번호가 겹치지 않게)
+        가리기만 하는 말로 남긴다(앞 대화 글에 남아 있어서)."""
         if old in self.tokens:
-            self.tokens[new] = self.tokens[old]
+            tok = self.tokens.pop(old)
+            self.tokens[new] = tok
+            self.retired[old] = tok
 
 
 def find_cli(cfg: dict) -> str:
@@ -986,7 +1064,8 @@ def _run_cli(ctx, cfg: dict, *, system: str, prompt: str, names: Names, ask_id: 
     work = _ask_dir(ctx, ask_id)                         # 질문마다 따로(질문이 끝나면 통째로 지운다 — 실명 목록 names.json 이 남지 않게, 설계 0단계)
     (work / "system.txt").write_text(system, encoding="utf-8")
     (work / "names.json").write_text(json.dumps({"clients": names.clients, "vendors": sorted(names.vendors),
-                                                 "tokens": {**names.old, **names.to_token}, "aliases": names.aliases},
+                                                 "tokens": {**names.old, **names.to_token}, "aliases": names.aliases,
+                                                 "extra": names.extra},
                                                 ensure_ascii=False), encoding="utf-8")
     env = {"KAFA_BASE": str(ctx.base), "KAFA_ASK_DIR": str(work), "KAFA_ASK_ID": ask_id,
            "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}

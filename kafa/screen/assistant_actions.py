@@ -117,15 +117,26 @@ def _who(args: dict) -> str:
 def mentions(ctx, text: str) -> dict:
     """보내기 전 이름 되묻기 — 수임처 이름과 정확히 같지 않은데 수임처를 가리키는 듯한 말과 고를 곳(실명 · 사업자 끝 4자리, 이 PC 화면만)."""
     from kafa import assistant
-    got = assistant.mentions(text, assistant._clients(ctx), assistant.load_aliases())
+    from kafa.config_loader import load_rules
+    if not (load_rules(ctx.config_dir).get("assistant") or {}).get("mention_chips", True):
+        return {"mentions": []}                    # 설정에서 끔(설계 4장 3단계 되돌리기)
+    text = str(text or "")
+    got = assistant.mentions(text, assistant._names_for(ctx), stop=assistant.load_not_clients())
     for m in got:
         m["options"] = [{"name": c, "tail": _tail4(c)} for c in m["options"]]
+        # 화면(JS)은 UTF-16 단위로 자른다 — 이모지 같은 글자가 앞에 있으면 파이썬 글자 수와 달라진다(검토 후속)
+        m["start"] = len(text[:m["start"]].encode("utf-16-le")) // 2
+        m["end"] = len(text[:m["end"]].encode("utf-16-le")) // 2
     return {"mentions": got}
 
 
 def alias(ctx, word: str, client: str) -> dict:
-    """칩에서 '기억'을 누름 — 이 말은 이 수임처(~/.kafa/assistant_aliases.yaml). 다음부터 묻지 않고 그 번호로 가린다."""
+    """칩에서 '기억'을 누름 — 이 말은 이 수임처(~/.kafa/assistant_aliases.yaml). 다음부터 묻지 않고 그 번호로 가린다.
+    client 가 비면 '수임처 아님'을 기억(다음부터 그 말은 묻지 않는다)."""
     from kafa import assistant
+    if not str(client or "").strip():
+        assistant.save_not_client(word)
+        return {"ok": True}
     if str(client) not in set(assistant._clients(ctx)):
         raise assistant.AssistantError("모르는 수임처입니다.")
     assistant.save_alias(word, client)
