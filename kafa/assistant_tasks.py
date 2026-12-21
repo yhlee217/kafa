@@ -89,11 +89,16 @@ def _after_remove(ctx, client: str, code: int) -> str:
     from kafa import client_accounts
     from kafa.config_loader import _base_account_codes
     chart = client_accounts.load(client) or {}
-    for names in ((chart.get("accounts") or {}), _base_account_codes(ctx.config_dir)):
-        hit = sorted({n for n, c in names.items() if int(c) == code and str(n).startswith("(")} or {n for n, c in names.items() if int(c) == code})
-        if hit:
-            return hit[0]
-    return ""
+    imported = chart.get("accounts") or {}                 # 가져온 계정표는 {코드: 이름}(검토 후속 — 거꾸로 읽어 카드가 깨졌다)
+    for k, v in imported.items():
+        try:
+            if int(k) == code and str(v).strip():
+                return str(v)
+        except (TypeError, ValueError):
+            continue
+    base = _base_account_codes(ctx.config_dir)              # 기본 계정표는 {이름: 코드}
+    hit = sorted({n for n, c in base.items() if int(c) == code and str(n).startswith("(")} or {n for n, c in base.items() if int(c) == code})
+    return hit[0] if hit else ""
 
 
 def _custom_by_code(client: str, code: int) -> str:

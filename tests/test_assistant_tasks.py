@@ -250,3 +250,14 @@ def test_remove_card_says_what_the_code_returns_to(ctx):
     assert "지우면 811은 (판)복리후생비(으)로 돌아갑니다" in made[0].text
     out = assistant.confirm(ctx, conv, made[0].id)
     assert "811은 이제 (판)복리후생비" in out["message"]
+
+
+def test_remove_card_with_an_imported_chart(ctx):
+    """가져온 계정표({코드: 이름})가 있는 수임처도 지우기 카드가 된다 — 거꾸로 읽어 카드가 사라지던 것(검토 후속)."""
+    from kafa import client_accounts
+    client_accounts.save("가상상사", {"source": "가상", "imported_at": "", "kind": "", "accounts": {811: "(판)가상복리비", 134: "가지급금"},
+                                      "credit": [], "custom": {}})
+    client_accounts.add_custom("가상상사", "주주임원단기대여금", 811)
+    _, conv, made, _ = _ask_card(ctx, "propose_account_remove", {"client": "가상상사", "code": "811"})
+    assert made and "지우면 811은 (판)가상복리비(으)로 돌아갑니다" in made[0].text
+    assert "811은 이제 (판)가상복리비" in assistant.confirm(ctx, conv, made[0].id)["message"]

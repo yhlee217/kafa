@@ -1842,7 +1842,6 @@ function prepBtn(label, client) {
 
 // ── 홈 ──
 async function viewHome() {
-  if (S.asstUnseen) { S.asstUnseen = false; renderNav(); }   // 홈에 오면 비서 칸이 보인다 — 점을 지운다
   // 홈 — 위: 먼저 할 것(급한 것 · 신고 준비 · 설정) · 한꺼번에 할 일(대행사 조회 · 수임처 확인 요청 · AI) · 다가오는 신고,
   // 아래: 수임처 보드 — 단계별 칸에 수임처 카드, 카드의 단추가 그 곳의 다음 할 일(2026-12-14 화면 개편, docs/decisions.md)
   const my = S.homeSeq = (S.homeSeq || 0) + 1;          // 달을 빨리 두 번 바꾸면 늦게 온 앞 달이 덮지 않게
@@ -1939,11 +1938,14 @@ function assistantPanel(a) {
   const tooNarrow = window.innerWidth - 78 - 760 < 280;
   const shut = (tooNarrow && !S.asstOpenNarrow) || store.get("kafa-asst-shut", window.innerWidth < 1300);
   const box = el("aside", { class: "asst" + (shut ? " shut" : ""), "aria-label": "업무 비서" });
-  if (shut) {
+  if (shut) {                                          // 접혀 있으면 새 답 · 결과 표시(●)를 단추에 — 점은 펼쳐 볼 때 지운다(검토 후속)
     box.append(el("button", { class: "btn btn-sec btn-sm", type: "button", style: "margin:10px 6px;writing-mode:vertical-rl;padding:10px 4px",
-      title: "업무 비서 칸 펼치기", onclick: () => { store.set("kafa-asst-shut", false); if (tooNarrow) S.asstOpenNarrow = true; sameView(viewHome); } }, "업무 비서 ‹"));
+      title: S.asstUnseen ? "업무 비서 칸 펼치기 — 새 답 · 결과가 있습니다" : "업무 비서 칸 펼치기",
+      onclick: () => { store.set("kafa-asst-shut", false); if (tooNarrow) S.asstOpenNarrow = true; sameView(viewHome); } },
+      "업무 비서 ‹" + (S.asstUnseen ? " ●" : "")));
     return box;
   }
+  if (S.asstUnseen) { S.asstUnseen = false; setTimeout(renderNav, 0); }   // 칸이 보인다 — 홈 아이콘 점을 지운다
   // 너비 — 끌어서 조절하고 기억한다(이 PC 의 이 화면에만)
   const ASST_W = 350;
   const clampW = (w) => Math.round(Math.max(280, Math.min(w, 900, window.innerWidth * 0.6, window.innerWidth - 78 - 760)));   // 보드 자리(약 760px)는 남긴다
@@ -2080,7 +2082,7 @@ function assistantPanel(a) {
           const r = await api("/api/assistant-confirm", { id: p.id, ok });
           if (r.recheck) {                 // 그 사이 자료가 바뀜 — 서버가 카드를 새로 고쳤다(적용 안 함). 새 글을 보고 다시 누른다
             p.text = r.text; p.level = r.level; p.verb = r.verb || p.verb; p.warn = r.warn || ""; p.yes = r.yes || ""; card.querySelector("strong").textContent = r.text;
-            card.querySelectorAll(".warn-line").forEach((x) => x.remove());
+            card.querySelectorAll(".warn-line").forEach((x) => x.remove()); clearTimeout(btns[0]._revert);   // 남은 되돌리기 타이머도(검토 후속)
             card.dataset.level = r.level || ""; card.classList.toggle("danger", r.level === "danger");   // 바뀐 등급 · 단추 글자(넣기 → 바꾸기)
             const yes = btns[0];
             yes.className = "btn btn-sm " + (r.level === "danger" ? "btn-danger" : "btn-pri");
@@ -2118,7 +2120,8 @@ function assistantPanel(a) {
             yes.dataset.sure = "1"; yes.textContent = p.yes || ("정말 " + (p.verb || "확인") + "?");
             const w = el("div", { class: "bad warn-line", role: "alert", text: "⚠ " + (p.warn || "되돌리기 어려운 일입니다 — 한 번 더 누르면 합니다") });
             card.querySelector(".row").before(w);
-            setTimeout(() => { if (yes.isConnected && !yes.disabled) { delete yes.dataset.sure; yes.textContent = p.verb || "확인"; w.remove(); } }, 8000);
+            clearTimeout(yes._revert);
+            yes._revert = setTimeout(() => { if (yes.isConnected && !yes.disabled) { delete yes.dataset.sure; yes.textContent = p.verb || "확인"; w.remove(); } }, 8000);
             return;
           }
           settle(true, [yes, no]);
@@ -2280,7 +2283,7 @@ function assistantPanel(a) {
       }
     }
     const attach = att && !text ? attText.value.trim() : "";
-    input.value = ""; draft.q = "";
+    input.value = ""; draft.q = ""; grow();          // 보낸 뒤 칸을 한 줄로(검토 후속 — 늘어난 채 남았다)
     const kept = attach ? { ...att, text: attach } : null;   // 보내기가 실패하면 사진 글을 되돌린다(다시 읽지 않게)
     if (attach) dropAtt();
     const attKind = kept && kept.kind === "file" ? "file" : "photo";
@@ -2291,16 +2294,17 @@ function assistantPanel(a) {
     try {
       const r = await api("/api/assistant-ask", { text: q, attach, attach_kind: attKind, keep: keepWords }, { bg: true });   // 위 한 줄 '처리 중…' 대신 칸의 '생각하는 중…'(처리하기가 도는 줄 오해 — 써 보기 점검)
       a.turns.push({ role: "assistant", text: r.text, sources: r.sources, proposals: r.proposals });
+      try { await reload(); } catch (x) { /* 서버 대화(기억 · 화면 줄 포함)로 맞추기만 못 함 */ }   // '기억했습니다' 줄 등이 바로 보이게(검토 후속)
       if (S.route !== "home" || !box.isConnected) { S.asstUnseen = true; renderNav(); }   // 기다리는 사이 다른 화면으로 갔으면 홈 아이콘에 점
     } catch (e) {
       a.turns.push({ role: "assistant", text: "⚠ " + e.message + (kept ? " — 사진 글은 입력 칸 위에 그대로 두었습니다." : "") });
-      if (kept && !att) { att = kept; drawAtt(); attText.value = kept.text; input.value = q; draft.q = q; }
+      if (kept && !att) { att = kept; drawAtt(); attText.value = kept.text; input.value = q; draft.q = q; grow(); }
     }
     sendBtn.disabled = false; input.disabled = false; input.focus(); S.asstAsking = false;
     drawLog();
   }
   const quick = (t) => el("button", { type: "button", text: t, disabled: !a.ready, onclick: () => send(t) });
-  if (draft.q && !input.disabled) input.value = draft.q;
+  if (draft.q && !input.disabled) { input.value = draft.q; requestAnimationFrame(grow); }   // 쓰던 긴 글은 붙은 뒤 늘린다(검토 후속)
   if (draft.att) { att = draft.att; drawAtt(); }
   // 다음 할 일은 홈을 다시 그릴 때마다 새로(처리하기 · 업로드본 · 올림 표시를 한 뒤 옛 단추가 남지 않게 — 검토 후속). 최근 카드 몇 장만
   for (const it of (S.asstFiles || []).filter((x) => x.next && !x.next.wait && Date.now() - (x.next.at || 0) > 1500).slice(-3)) {

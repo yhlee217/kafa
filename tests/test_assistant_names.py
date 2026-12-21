@@ -238,6 +238,8 @@ def test_particles_after_real_names_follow_the_last_syllable():
     t = n.back(f"{n.to_token['가나상사']}은 끝, {n.to_token['가나상점']}는 덜, {n.to_token['서울']}으로 가고 {n.to_token['다온인쇄']}과 "
                f"{n.to_token['가나상사']}이번 달")
     assert t == "가나상사는 끝, 가나상점은 덜, 서울로 가고 다온인쇄와 가나상사이번 달"
+    tok = n.to_token                                                         # 겹친 조사(로는 · 과의 · 은요)도(검토 후속)
+    assert n.back(f"{tok['가나상점']}로는, {tok['다온인쇄']}과의, {tok['가나상사']}은요") == "가나상점으로는, 다온인쇄와의, 가나상사는요"
 
 
 def test_screen_actions_are_noted_for_the_assistant(ctx):
@@ -251,3 +253,29 @@ def test_screen_actions_are_noted_for_the_assistant(ctx):
     assert [t["text"] for t in conv.turns if t["role"] == "note"] == ["담당자가 전표 검토를 지웠습니다(받은 파일은 그대로 — 처리하기를 하면 다시 만듭니다)"]
     AA.alias(ctx, "갈비집", "갈비왕 본점")
     assert "기억했습니다 — '갈비집' → 갈비왕 본점" in conv.turns[-1]["text"]
+
+
+def test_screen_notes_tell_failures_and_light_routes(ctx):
+    """업로드본 만들기가 안 됐으면 '만들지 못했습니다', 파일 지우기(가벼운 길)도 알림(검토 후속)."""
+    from kafa.screen import assistant_actions as AA
+    from kafa.screen.server import _screen_note
+    conv = AA._conv(ctx)
+    _screen_note(ctx, "/api/finish", {"client": "나라상사"}, {"ok": False, "failures": ["x"]})
+    _screen_note(ctx, "/api/remove-file", {"client": "나라상사"}, {"ok": True})
+    notes = [t["text"] for t in conv.turns if t["role"] == "note"]
+    assert "만들지 못했습니다" in notes[0] and "파일 하나를 지웠습니다" in notes[1]
+
+
+def test_held_prepare_result_is_not_shown_as_success(ctx):
+    from kafa.assistant_mcp import Server
+    from kafa.screen import assistant_actions as AA
+    conv = AA._conv(ctx)
+    names = conv.names(ctx)
+    srv = Server(ctx=ctx, ask_dir=Path(assistant._ask_dir(ctx, "a00000000e5")), ask_id="a00000000e5")
+    srv.names = names
+    srv.call("propose_prepare", {"client": names.to_token["나라상사"]})
+    made = assistant._read_proposals(ctx, conv, "a00000000e5")
+    assistant._drop_ask_dir(ctx, "a00000000e5")
+    assistant.confirm(ctx, conv, made[0].id)
+    r = assistant.add_note(ctx, conv, made[0].id, "처리하지 않았습니다 — 여러 달이 든 파일을 달별로 나누지 못함")
+    assert r["failed"] and r["done"].startswith("못 끝남")

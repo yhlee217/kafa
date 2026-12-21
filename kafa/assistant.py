@@ -110,7 +110,8 @@ _JOSA = {"은": ("은", "는"), "는": ("은", "는"), "이": ("이", "가"), "�
          "과": ("과", "와"), "와": ("과", "와"), "으로": ("으로", "로"), "로": ("으로", "로"), "이랑": ("이랑", "랑"), "랑": ("이랑", "랑"),
          "이나": ("이나", "나"), "나": ("이나", "나")}
 # 수임처N + 바로 뒤 조사(뒤가 낱말로 이어지면 조사가 아니다 — '수임처1이번'은 그대로)
-_BACK_RE = re.compile("(" + TOKEN + r"\d+)(?!\d)(으로|이랑|이나|은|는|이|가|을|를|과|와|로|랑|나)?(?(2)(?![가-힣]))")
+_BACK_RE = re.compile("(" + TOKEN + r"\d+)(?!\d)(으로|이랑|이나|은|는|이|가|을|를|과|와|로|랑|나)?"
+                      r"(?(2)(?=(?:는|도|의|요|만|부터|까지|라도)?(?![가-힣])))")   # '로는 · 과의 · 은요'처럼 겹친 조사도(검토 후속)
 
 
 def _josa(name: str, particle: str) -> str:
@@ -1452,7 +1453,8 @@ def add_note(ctx, conv: Conversation, pid: str, text: str) -> dict:
         return {"ok": True, "already": True}
     line = " ".join(str(text or "").split())[:300] or "끝났습니다"
     p.noted = True
-    failed = line.startswith(("멈춤", "못 ", "처리하지 못", "하지 못", "열지 못", "읽지 못", "묻지 못"))
+    failed = (line.startswith(("멈춤", "못 ", "처리하지 못", "처리하지 않", "하지 못", "열지 못", "읽지 못", "묻지 못"))
+              or "못 함" in line)                       # 일부만 됨(처리는 함 · AI 묻기는 못 함)도 성공 색으로 보이지 않게(검토 후속)
     p.done = ("못 끝남 — " if failed else "끝남 — ") + line          # 카드 안에도 결과를('화면에서 합니다'로 남아 하는 중처럼 보였다)
     conv.turns.append({"role": "note", "text": f"{p.text} → {line}"})
     return {"ok": True, "done": p.done, "failed": failed}

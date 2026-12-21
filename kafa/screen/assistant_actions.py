@@ -312,7 +312,7 @@ def confirm(ctx, pid: str, ok: bool) -> dict:
             mark(done=sp.done, failed=True)     # 카드 안에 까닭으로 남는다(다시 그려도 누를 단추 없이)
         raise
     if r.get("recheck"):
-        mark(text=r["text"], level=r["level"], verb=r.get("verb"))
+        mark(text=r["text"], level=r["level"], verb=r.get("verb"), warn=r.get("warn", ""), yes=r.get("yes", ""))
     else:
         mark(done=r["message"])
     return r

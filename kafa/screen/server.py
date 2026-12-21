@@ -694,7 +694,8 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
             "/api/trash-restore": "담당자가 휴지통에서 되살렸습니다" + (f" — {data.get('what')}" if data.get("what") else ""),
             "/api/remove-file": "" if data.get("preview") else f"담당자가 {client or '받은'} 파일 하나를 지웠습니다(휴지통)",
             "/api/remove-upload": f"담당자가 {client or ''} 업로드본을 지웠습니다(휴지통)",
-            "/api/finish": f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다"}.get(path)
+            "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다" if data.get("ok")
+                            else f"담당자가 {client or '모든 수임처'} 업로드본 만들기를 눌렀지만 만들지 못했습니다(화면 알림의 까닭)")}.get(path)
     if line:
         try:
             conv.turns.append({"role": "note", "text": line})
@@ -777,7 +778,10 @@ def make_handler(ctx: Ctx):
             heavy, light = _post_routes(ctx, body)
             if self.path in light:
                 try:
-                    return self._json(200, light[self.path]())
+                    data = light[self.path]()
+                    if isinstance(data, dict) and not data.get("errors"):
+                        _screen_note(ctx, self.path, body, data)       # 파일 · 업로드본 지우기는 가벼운 길(검토 후속 — 알림이 빠졌다)
+                    return self._json(200, data)
                 except Exception as e:  # noqa: BLE001
                     return self._json(400, _fail(ctx, e))
             route = heavy.get(self.path)
