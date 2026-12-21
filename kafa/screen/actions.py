@@ -656,6 +656,7 @@ def remove_waiting(ctx, client: str, filename: str, preview: bool = False) -> di
         return {"ok": True, "preview": True, **_sheet_rows_of(ctx, {rel})}
     rows = _drop_sheet_rows(ctx, lambda cl, f: f == rel)
     _to_trash(ctx, target, f"받은자료/{folder.name}")
+    _forget_processed(paths, {rel})                 # 되살리면 다시 '처리 전'으로 보이게(두 번째 써 보기 — 보드가 '자료 없음'으로 남았다)
     return {"ok": True, "sheet_rows": rows}
 
 
@@ -670,6 +671,7 @@ def remove_all_waiting(ctx, client: str, preview: bool = False) -> dict:
     rows = _drop_sheet_rows(ctx, lambda cl, f: f in names) if files else 0
     for f in files:
         _to_trash(ctx, f, f"받은자료/{folder.name}")
+    _forget_processed(paths, names)
     return {"ok": True, "removed": len(files), "sheet_rows": rows}
 
 
@@ -2256,13 +2258,42 @@ def _pg_message(ctx, kind: str) -> str:
 
 # ── 전표 검토 버리기 · 수임처 지우기 · 대행사 조회 파일 지우기 ──
 
-def discard_sheet(ctx) -> dict:
-    """지금 전표 검토를 삭제한다(휴지통으로). 넣은 파일은 그대로라 '처리하기'로 다시 만든다."""
+def _forget_processed(paths, rels) -> None:
+    """처리 기록에서 그 파일들(받은자료 기준 '수임처/파일')을 뺀다 — 그 파일의 전표 검토 건이 없어졌으니 다시 '처리 전'으로 센다."""
+    from kafa.jsonstore import load_json
+    store = paths.internal / PROCESSED_FILE
+    data = load_json(store, {}) or {}
+    keep = {k: v for k, v in data.items() if k not in rels}
+    if len(keep) != len(data):
+        try:
+            store.write_text(json.dumps(keep, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+
+
+def discard_sheet(ctx, client: str = "") -> dict:
+    """지금 전표 검토를 삭제한다(휴지통으로). 넣은 파일은 그대로라 '처리하기'로 다시 만든다.
+    client 가 있으면 그 수임처 건만 뺀다 — 수임처 화면에서 누른 삭제가 모든 수임처를 지웠다(두 번째 써 보기). 빼기 전 전표 검토 전체를
+    휴지통에 복사해 둔다(되살릴 수 있게)."""
     from kafa.desk import OLD_SHEET_FILE, OLD_SHEETS, find_sheet
     paths = _paths(ctx)
     sheet = find_sheet(paths)
     if sheet is None:
         raise ActionError("삭제할 전표 검토가 없습니다.")
+    client = str(client or "").strip()
+    if client:
+        import shutil
+        import tempfile
+        dirname = _client_dir_name(client)
+        with tempfile.TemporaryDirectory(dir=str(paths.internal)) as tmp:
+            copy = Path(tmp) / f"{sheet.stem}_{dirname}삭제전{sheet.suffix}"
+            shutil.copy2(sheet, copy)
+            rows = _drop_sheet_rows(ctx, lambda cl, f: cl in (client, dirname) or f.startswith(dirname + "/"))
+            dest = _to_trash(ctx, copy, "전표검토")
+        from kafa.jsonstore import load_json
+        done = load_json(paths.internal / PROCESSED_FILE, {}) or {}
+        _forget_processed(paths, {k for k in done if k.startswith(dirname + "/")})
+        return {"ok": True, "trash": dest.name, "client": client, "sheet_rows": rows}
     dest = _to_trash(ctx, sheet, "전표검토")
     # 엑셀에서 다른 형식으로 저장한 것 · 옛 이름(3_답지)도 — 남아 있으면 그것이 '지금 전표 검토'로 되살아난다
     legacy = paths.base / OLD_SHEETS / OLD_SHEET_FILE

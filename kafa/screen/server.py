@@ -560,7 +560,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/wehago-clients-import": lambda: a.wehago_clients_import(ctx, body.get("filename", ""), body.get("data", ""),
                                                                          add_new=bool(body.get("add_new", True)),
                                                                          include_closed=bool(body.get("include_closed"))),
-             "/api/discard-sheet": lambda: a.discard_sheet(ctx),
+             "/api/discard-sheet": lambda: a.discard_sheet(ctx, body.get("client", "")),
              "/api/client-rename": lambda: a.rename_client(ctx, body.get("client", ""), body.get("new", "")),
              "/api/client-merge": lambda: a.merge_clients(ctx, body.get("drop", ""), body.get("keep", "")),
              "/api/claude-auto": lambda: run_prepare(ctx, auto=True),
@@ -690,7 +690,8 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
     if conv is None:
         return
     client = str(body.get("client") or "")
-    line = {"/api/discard-sheet": "담당자가 전표 검토를 지웠습니다(받은 파일은 그대로 — 처리하기를 하면 다시 만듭니다)",
+    line = {"/api/discard-sheet": (f"담당자가 {client} 전표 검토 건을 지웠습니다(다른 수임처는 그대로 · 받은 파일도 그대로)" if client
+                                   else "담당자가 전표 검토를 지웠습니다(받은 파일은 그대로 — 처리하기를 하면 다시 만듭니다)"),
             "/api/trash-restore": "담당자가 휴지통에서 되살렸습니다" + (f" — {data.get('what')}" if data.get("what") else ""),
             "/api/remove-file": "" if data.get("preview") else f"담당자가 {client or '받은'} 파일 하나를 지웠습니다(휴지통)",
             "/api/remove-upload": f"담당자가 {client or ''} 업로드본을 지웠습니다(휴지통)",
