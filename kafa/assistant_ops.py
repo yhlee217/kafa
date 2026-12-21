@@ -69,6 +69,7 @@ HUMAN_ONLY = (
 OPEN_SCREENS = {
     "home": "홈", "work": "수임처 작업", "intake": "자료 넣기", "review": "전표 검토", "pg": "대행사 조회",
     "uploads": "업로드본", "compare": "대조표", "clients": "수임처 관리", "client": "수임처 상세", "settings": "설정", "trash": "휴지통",
+    "ai": "설정 › AI 칸(AI 키 · 자동 묻기)", "assistant_settings": "설정 › 업무 비서(기억한 이름)",
 }
 NEEDS_CLIENT = {"work", "client"}            # 수임처를 꼭 받는 곳(전표 검토 · 대조표는 없으면 전체)
 

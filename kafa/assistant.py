@@ -47,6 +47,7 @@ def settings(config_dir: str | None = None) -> dict:
             "model": str(cfg.get("model") or ""), "effort": str(cfg.get("effort") or ""),
             "timeout": int(cfg.get("timeout", 240)),
             "proposal_minutes": int(cfg.get("proposal_minutes", 30)),
+            "office_rules": [str(x) for x in (cfg.get("office_rules") or []) if str(x).strip()],
             "web": bool(web.get("enabled", True)),
             "domains": [str(d) for d in (web.get("allowed_domains") or ["law.go.kr", "nts.go.kr"])]}
 
@@ -369,14 +370,19 @@ def mentions(text: str, names: "Names", *, stop=()) -> list[dict]:
             a, b, tok = inner[0]
             rest = text[b:m.end()]
             if a > m.start() or (rest and not re.fullmatch(rf"(?:{_PARTICLE})+", rest)):
+                # 묻는 말 · 기억할 말은 뒤 조사를 뗀 낱말('가나상회에서' → '가나상회') — 조사째 기억해 같은 가게를 또 물었다(두 번째 써 보기)
+                lo = max(2, b - m.start() + 1)              # 별칭보다 긴 가장 짧은 앞부분 + 뒤가 조사뿐인 자리('가나상회' + '에서')
+                core = next((word[:i] for i in range(lo, len(word)) if re.fullmatch(rf"(?:{_PARTICLE})+", word[i:])), word)
                 c = names.to_name.get(tok)
-                if c in names.to_token:
-                    out.append({"word": word, "start": m.start(), "end": m.end(), "options": [c], "alias": True})
+                if c in names.to_token and core not in names.keep and core not in stop:
+                    out.append({"word": core, "start": m.start(), "end": m.start() + len(core), "options": [c], "alias": True})
             continue
         if _TOKEN_RE.fullmatch(word) or names.names_only(word) != word:      # 번호이거나 이미 가려지는 말
             continue
         # 낱말 그대로 먼저, 그다음 뒤의 조사(겹쳐도)를 뗀 앞부분 — 긴 것부터('가나상서'의 '서'를 조사로 떼어 '가나상'을 묻지 않게)
         bases = [word] + [word[:i] for i in range(len(word) - 1, 1, -1) if re.fullmatch(rf"(?:{_PARTICLE})+", word[i:])]
+        if any(b_ in names.keep for b_ in bases):      # '수임처 아님'으로 기억한 말(조사가 달라도) — 한 글자 틀림으로도 다시 묻지 않는다
+            continue
         for base in bases:
             if len(base) < 2 or base in stop:
                 continue
@@ -453,9 +459,9 @@ TOOLS = [
      "description": "kafa 화면 열기를 제안한다(담당자가 '열기'를 누르면 그 화면으로 간다 — 화면을 저절로 옮기지 않는다). "
                     "screen: home(홈) · work(수임처 작업 — client 필요) · intake(자료 넣기) · review(전표 검토 — client 를 주면 그 수임처) · "
                     "pg(대행사 조회) · uploads(업로드본) · compare(대조표 — client) · clients(수임처 관리) · client(수임처 상세 — client 필요) · "
-                    "settings(설정) · trash(휴지통). 처리하기 · 업로드본 만들기 같은 일은 아직 비서가 하지 않는다 — 그 화면을 열어 주고 단추를 알려 준다.",
+                    "settings(설정) · trash(휴지통) · ai(설정의 AI 칸 — AI 키 · 자동 묻기) · assistant_settings(설정의 업무 비서 — 기억한 이름). 처리하기 · 업로드본 만들기 같은 일은 아직 비서가 하지 않는다 — 그 화면을 열어 주고 단추를 알려 준다.",
      "input_schema": _obj({"screen": {"type": "string", "enum": ["home", "work", "intake", "review", "pg", "uploads", "compare",
-                                                                 "clients", "client", "settings", "trash"]},
+                                                                 "clients", "client", "settings", "trash", "ai", "assistant_settings"]},
                            "client": {**_S, "description": "수임처(수임처N), 없으면 빈 글"}}, ["screen"])},
 ]
 from kafa import assistant_tasks as _tasks  # noqa: E402 — 2단계 가벼운 제안(계정 · 자료요청서 · 휴지통 · 4대보험 · 예약 · 키)
@@ -473,7 +479,7 @@ def tools_for(config_dir: str | None = None) -> list[dict]:
 from kafa.assistant_ops import HUMAN_ONLY as HUMAN_ONLY_TEXT  # noqa: E402 — 사람만 하는 일(프롬프트에 그대로)
 
 
-def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("law.go.kr", "nts.go.kr")) -> str:
+def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("law.go.kr", "nts.go.kr"), rules=()) -> str:
     week = "월화수목금토일"[today.weekday()]
     return (
         f"당신은 한국 세무사 사무실{f'({office})' if office else ''}의 업무 비서다. 오늘은 {today.isoformat()}({week}). "
@@ -509,7 +515,11 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "- '화면:' 줄은 담당자가 화면에서 한 일(전표 검토 지우기 · 되살리기 · 처리하기 …)이다 — 그것을 알고 답한다.\n"
         f"수임처 이름은 개인정보라 '{TOKEN}1' 같은 번호로 바뀌어 보인다. 그 번호를 그대로 쓰면 화면에서 이름으로 돌아간다. "
         "(상호) · # 는 가린 이름 · 번호다 — 알아내려 하지 않는다.\n"
-        "kafa 프로그램 사용법: 자료 넣기 → 처리하기 → 전표 검토 → 업로드본 만들기 → 위하고에 올리고 '올렸음 표시'."
+        "kafa 프로그램 사용법: 자료 넣기 → 처리하기 → 전표 검토 → 업로드본 만들기 → 위하고에 올리고 '올렸음 표시'.\n"
+        "결제대행사 건은 둘로 나눠 말한다 — '대행사 조회'(카드번호로 조회하는 건, look pg 의 lookup_left · by_site)와 "
+        "'간편결제'(네이버페이 · 쿠팡 등 수임처에 물어볼 건, look review 의 app_order · 자료요청서). 화면과 같은 이름 · 같은 기준으로 센다.\n"
+        + (("우리 사무실 처리 기준(세무 질문이 여기에 닿으면 '우리 사무실은 …(프로그램도 그렇게 표시)'를 먼저 말하고 법 해석은 그다음에): "
+            + " / ".join(rules) + "\n") if rules else "")
     )
 
 
@@ -670,7 +680,7 @@ def _look(ctx, a: dict) -> dict:
                 "waiting_files": row.get("waiting", 0), "cards": row.get("cards", 0),
                 "basics": row.get("basics") or {}, "own_account_chart": bool(chart.get("accounts")),
                 "own_accounts": len(chart.get("accounts") or {}) + len(chart.get("custom") or {}),
-                "review": st.get(client, {"rows": 0, "no_account": 0, "problems": 0, "pg": 0})}
+                "review": st.get(client, {"rows": 0, "no_account": 0, "problems": 0, "pg": 0, "app_order": 0})}
     if what == "files":
         rows = []
         for c in A.clients_overview(ctx):
@@ -735,14 +745,15 @@ def _known_rows(ctx, rows: list[dict]) -> list[dict]:
 
 def _review_counts(ctx, client: str = "") -> dict:
     """전표 검토 수임처별 건수 — 남은(계정 없음) · 고칠 곳 · 결제대행사 건. 행 · 거래처는 주지 않는다."""
-    from kafa.lookup.stage2 import PG_PAGE, route_for
+    from kafa.lookup.stage2 import APP_ORDER, PG_PAGE, route_for
     from kafa.screen.server import sheet_state
     out: dict[str, dict] = {}
     for r in sheet_state(ctx)["rows"]:
         c = r.get("client") or ""
         if client and c != client:
             continue
-        d = out.setdefault(c, {"rows": 0, "no_account": 0, "problems": 0, "pg": 0, "excluded": 0})
+        d = out.setdefault(c, {"rows": 0, "no_account": 0, "problems": 0, "pg": 0, "app_order": 0, "excluded": 0})
+        d["app_order"] += route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[0] == APP_ORDER and not r.get("exclude")
         d["rows"] += 1
         d["excluded"] += bool(r.get("exclude"))
         d["no_account"] += not r.get("chosen") and not r.get("exclude")
@@ -1364,7 +1375,7 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
         office = str(load_name() or "")
     except Exception:  # noqa: BLE001
         office = ""
-    system = system_prompt(today, names.out(office), web=cfg["web"], domains=cfg["domains"])
+    system = system_prompt(today, names.out(office), web=cfg["web"], domains=cfg["domains"], rules=cfg["office_rules"])
     ask_id = "a" + uuid.uuid4().hex[:10]
     with conv.lock:
         prompt = _prompt(conv, names, text, attach, kind)
@@ -1383,7 +1394,7 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
         if s_["url"] not in seen:
             seen.add(s_["url"])
             uniq.append(s_)
-    props = [{"id": p.id, "text": p.text, "verb": p.verb, "level": p.level, "run_at": p.run_at, "warn": p.warn, "yes": p.yes}
+    props = [{"id": p.id, "tool": p.tool, "text": p.text, "verb": p.verb, "level": p.level, "run_at": p.run_at, "warn": p.warn, "yes": p.yes}
              for p in made]
     if not made and _CLAIMED_RE.search(answer):
         answer += "\n(아직 아무것도 바꾸지 않았습니다 — 바꾸는 일은 확인 카드의 단추를 눌러야 됩니다.)"   # '했다고 말하기' 막기(설계 1-3 ⑦)
@@ -1447,6 +1458,21 @@ def map_columns(ctx, conv: Conversation, summary: str, target: str, request: str
     return got
 
 
+def _settle_twins(conv: Conversation, p: Proposal, done: str) -> list[str]:
+    """같은 일(같은 도구 · 같은 값)의 다른 열린 카드를 '이미 했습니다'로 닫는다 — 대화에 남은 옛 카드를 다시 눌러 또 처리했다(두 번째 써 보기).
+    닫은 카드 id 목록(화면 대화 기록도 같이 고치게)."""
+    closed = []
+    for q in conv.proposals.values():
+        if q is not p and not q.done and q.tool == p.tool and q.args == p.args:
+            q.done, q.refused = done, True
+            closed.append(q.id)
+    for t in conv.turns:
+        for d in t.get("proposals") or []:
+            if d.get("id") in closed:
+                d["done"] = done
+    return closed
+
+
 def add_note(ctx, conv: Conversation, pid: str, text: str) -> dict:
     """화면에서 한 일(카드 → 기존 기능)의 결과 한 줄을 대화에 남긴다 — 다음 질문에서 비서가 결과를 안다(설계 4장 4단계 '시스템 턴').
     그 대화에서 적용한(누른) 화면 실행 카드에만, 한 번만, 300자까지(보낼 때는 다른 글처럼 가린다)."""
@@ -1461,8 +1487,10 @@ def add_note(ctx, conv: Conversation, pid: str, text: str) -> dict:
     p.noted = True
     failed = (line.startswith(("멈춤", "못 ", "처리하지 못", "처리하지 않", "하지 못", "열지 못", "읽지 못", "묻지 못"))
               or "못 함" in line)                       # 일부만 됨(처리는 함 · AI 묻기는 못 함)도 성공 색으로 보이지 않게(검토 후속)
-    p.done = ("못 끝남 — " if failed else "끝남 — ") + line          # 카드 안에도 결과를('화면에서 합니다'로 남아 하는 중처럼 보였다)
-    conv.turns.append({"role": "note", "text": f"{p.text} → {line}"})
+    opened = line.startswith("확인 창을 열었음")          # 업로드본 — 창만 열었다(만든 것이 아니다, 두 번째 써 보기)
+    p.done = ("못 끝남 — " if failed else "" if opened else "끝남 — ") + line   # 카드 안에도 결과를('화면에서 합니다'로 남아 하는 중처럼 보였다)
+    conv.turns.append({"role": "note", "text": f"{p.text.splitlines()[0]} → {line}", "card": True})   # 비서에게 가는 기록(화면에는 카드 안 결과만)
+    _settle_twins(conv, p, f"이미 했습니다({datetime.now().strftime('%H:%M')}) — 같은 일")
     return {"ok": True, "done": p.done, "failed": failed}
 
 
@@ -1528,6 +1556,8 @@ def confirm(ctx, conv: Conversation, pid: str, ok: bool = True) -> dict:
     finally:
         p.busy = False
     _log_apply(ctx, p, p.done, ok=True)
+    if p.run_at == "server":
+        _settle_twins(conv, p, f"이미 했습니다({datetime.now().strftime('%H:%M')}) — 같은 일")
     out = {"ok": True, "message": p.done, **{k: v for k, v in (p.extra or {}).items() if k == "changed_keys"}}
     if p.run_at == "screen":                          # 화면이 허락표(runDirective)로 기존 기능을 부른다 — 등록부에 적은 값만 넘긴다
         keep = (op.args if op is not None else ()) or ()

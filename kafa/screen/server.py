@@ -699,7 +699,16 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
                             else f"담당자가 {client or '모든 수임처'} 업로드본 만들기를 눌렀지만 만들지 못했습니다(화면 알림의 까닭)")}.get(path)
     if line:
         try:
-            conv.turns.append({"role": "note", "text": line})
+            conv.turns.append({"role": "note", "text": line, "human": True})
+            if path == "/api/finish" and data.get("ok"):   # 열어 둔 '업로드본 만들기' 카드를 결과로(두 번째 써 보기 — '끝남'이 창만 연 것이었다)
+                from datetime import datetime
+                for p in conv.proposals.values():
+                    if p.tool == "propose_finish" and (not client or p.args.get("client") == client) and (not p.done or not p.refused):
+                        p.done, p.refused = f"업로드본을 만들었습니다({datetime.now().strftime('%H:%M')})", True
+                        for t in conv.turns:
+                            for d in t.get("proposals") or []:
+                                if d.get("id") == p.id:
+                                    d["done"], d["failed"] = p.done, False
         except Exception:  # noqa: BLE001
             pass
 

@@ -205,8 +205,8 @@ def test_remembered_nickname_inside_another_word_is_masked_and_asked(ctx):
     assert n.out("가나상에 연락") == "수임처1에 연락" and "김사장" not in n.out("김사장측 자료 · 김사장꺼")
     assert "가나상" not in n.out("가나상회에서 산 사무용품")
     m = assistant.mentions("가나상회에서 산 사무용품", n)
-    assert m and m[0]["word"] == "가나상회에서" and m[0]["options"] == ["가나상사"] and m[0].get("alias")
-    kept = assistant.Names(["가나상사"], aliases={"가나상": "가나상사"}, keep={"가나상회에서"})
+    assert m and m[0]["word"] == "가나상회" and m[0]["options"] == ["가나상사"] and m[0].get("alias")   # 조사 뗀 낱말로(두 번째 써 보기)
+    kept = assistant.Names(["가나상사"], aliases={"가나상": "가나상사"}, keep={"가나상회"})
     assert kept.out("가나상회에서 산 사무용품") == "가나상회에서 산 사무용품" and kept.out("가나상 자료") == "수임처1 자료"
     assert assistant.Names(["가나상사"], keep={"가나상사"}).out("가나상사") == "수임처1"    # 수임처 이름 그대로는 keep 으로 못 뺀다
 
@@ -303,3 +303,16 @@ def test_fixed_words_are_kept_for_the_screen_only(ctx):
     conv = assistant.Conversation()
     assistant.ask(ctx, conv, "나라상사 자료 왔어?", runner=runner, fixes=["나라상서 → 나라상사"])
     assert conv.turns[0]["fixes"] == ["나라상서 → 나라상사"] and "나라상서" not in seen["prompt"]
+
+
+def test_not_a_client_memory_stops_asking_about_the_shop(ctx):
+    """'수임처 아님'으로 기억한 가게는 조사가 달라져도 다시 묻지 않는다 — 조사째 기억해 또 물었다(두 번째 써 보기)."""
+    n = assistant.Names(["가나상사"], aliases={"가나상": "가나상사"}, keep={"가나상회"})
+    for t in ("가나상회에서 산 볼펜", "가나상회 영수증", "가나상회랑 거래"):
+        assert assistant.mentions(t, n) == [], t
+        assert "가나상회" in n.out(t)
+
+
+def test_office_rules_go_into_the_prompt(ctx):
+    t = assistant.system_prompt(__import__("datetime").date(2026, 12, 21), rules=["직원이 없는 수임처의 복리후생비는 '확인 · 불공제'"])
+    assert "우리 사무실 처리 기준" in t and "복리후생비" in t and "간편결제" in t

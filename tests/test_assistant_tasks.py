@@ -261,3 +261,15 @@ def test_remove_card_with_an_imported_chart(ctx):
     _, conv, made, _ = _ask_card(ctx, "propose_account_remove", {"client": "가상상사", "code": "811"})
     assert made and "지우면 811은 (판)가상복리비(으)로 돌아갑니다" in made[0].text
     assert "811은 이제 (판)가상복리비" in assistant.confirm(ctx, conv, made[0].id)["message"]
+
+
+def test_same_work_cards_close_when_one_is_done(ctx):
+    """같은 일의 카드가 여러 장이면 하나를 누른 뒤 나머지는 '이미 했습니다'로 닫힌다(두 번째 써 보기 — 옛 카드를 또 눌렀다)."""
+    _, conv, made, _ = _ask_card(ctx, "propose_request_sheet", {"client": "가상상사"})
+    first = made[0]
+    _, conv2, made2, _ = _ask_card(ctx, "propose_request_sheet", {"client": "가상상사"})
+    conv.proposals.update(conv2.proposals)
+    assistant.confirm(ctx, conv, first.id)
+    assert made2[0].done.startswith("이미 했습니다") and made2[0].refused
+    r, _, made3, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "811", "account": "복리후생비"})
+    assert r.get("isError") and "이미" in r["content"][0]["text"] and not made3     # 이미 그렇게 되어 있으면 카드 없음
