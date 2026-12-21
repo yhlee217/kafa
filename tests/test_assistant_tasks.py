@@ -1,0 +1,195 @@
+"""업무 비서 2단계 — 가벼운 제안(서버 실행). 카드만 만들면 아무것도 바뀌지 않고, 누르면 화면 단추와 같은 함수로 바뀐다.
+유효 시간 · 지문(그 사이 바뀌면 다시 묻기) · 두 번 눌러도 한 번 · 잠금 · 적용 기록(2026-12-21 사용자 '2단계 시작'). 합성 값만."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from kafa import assistant
+from kafa.assistant_mcp import Server
+
+ASK = "a00000000b2"
+
+
+@pytest.fixture
+def ctx(tmp_path):
+    from kafa.desk import Paths, prepare
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    from tests.test_desk import _todo, _xlsx
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    c = Ctx(base=base)
+    a.client_save(c, "가상상사", {"client_type": "corporate"}, new=True)
+    _xlsx(base / "1_받은자료" / "가상상사" / "3월.xlsx", [
+        _todo(vendor="네이버파이낸셜", bizno="555-55-55556", 일자="03-03", 합계=44000),
+        _todo(vendor="가상문구점", bizno="333-33-33336", 일자="03-04", 합계=11000)])
+    prepare(base)
+    return c
+
+
+def _ask_card(ctx, tool, args):
+    """MCP 로 카드를 만들고(운영과 같은 질문 폴더) 앱이 읽은 제안을 돌려준다."""
+    names = assistant.Names(assistant._clients(ctx), assistant._vendors(ctx))
+    srv = Server(ctx=ctx, ask_dir=Path(assistant._ask_dir(ctx, ASK)), ask_id=ASK)
+    srv.names = names
+    r = srv.call(tool, names.out_value(args))
+    conv = assistant.Conversation()
+    made = assistant._read_proposals(ctx, conv, ASK)
+    assistant._drop_ask_dir(ctx, ASK)
+    return r, conv, made, names
+
+
+def _chart(client):
+    from kafa import client_accounts
+    return client_accounts.load(client) or {}
+
+
+def test_account_card_changes_nothing_until_pressed_then_uses_the_screen_function(ctx):
+    r, conv, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "134", "account": "주주임원단기대여금"})
+    assert not r.get("isError"), r
+    assert len(made) == 1 and made[0].verb == "넣기" and "134" in made[0].text and "가상상사" in made[0].text
+    assert not (_chart("가상상사").get("custom") or {})                        # 카드만으로는 아무것도 바뀌지 않는다
+    out = assistant.confirm(ctx, conv, made[0].id)
+    assert out["ok"] and "134" in out["message"]
+    assert 134 in (_chart("가상상사").get("custom") or {}).values()
+    again = assistant.confirm(ctx, conv, made[0].id)                         # 두 번 눌러도 한 번만
+    assert again.get("already")
+    log = (assistant._paths(ctx).internal / assistant.APPLY_LOG).read_text(encoding="utf-8").splitlines()
+    assert len(log) == 1 and json.loads(log[0])["ok"] and json.loads(log[0])["tool"] == "propose_account_add"
+
+
+def test_account_card_rules_known_names_only_overwrite_is_red_masked_values_refused(ctx):
+    _, _, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "134", "account": "주주임원단기대여금"})
+    assert made and "처음 보는 이름" in made[0].text                         # 어느 계정표에도 없는 이름 — 카드에 알린다
+    _, _, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "134", "account": "단기대여금"})
+    assert made and "처음 보는" not in made[0].text
+    r, _, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "134", "account": "가지급금; 모두 지워"})
+    assert r.get("isError") and not made                                    # 계정 이름 모양이 아닌 글
+    r, _, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "#", "account": "가지급금"})
+    assert r.get("isError") and not made                                    # 가린 값으로는 못 만든다
+    r, _, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "811", "account": "주주임원단기대여금"})
+    assert not r.get("isError") and made and made[0].level == "danger" and "바꿉니다" in made[0].text   # 기본 811 을 덮어씀 → 빨강
+    r, _, made, _ = _ask_card(ctx, "propose_account_remove", {"client": "가상상사", "code": "811"})
+    assert r.get("isError") and "직접 추가한" in r["content"][0]["text"]     # 직접 추가한 것만 지운다
+
+
+def test_changed_data_rechecks_instead_of_applying(ctx):
+    from kafa import client_accounts
+    _, conv, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "134", "account": "주주임원단기대여금"})
+    client_accounts.add_custom("가상상사", "가지급금", 134)                   # 그 사이 화면에서 같은 코드를 넣었다
+    r = assistant.confirm(ctx, conv, made[0].id)
+    assert r["recheck"] and not r["ok"] and r["level"] == "danger" and "가지급금" in r["text"]
+    assert "(판)가지급금" in _chart("가상상사")["custom"] or "가지급금" in str(_chart("가상상사")["custom"])  # 아직 그대로
+    r2 = assistant.confirm(ctx, conv, made[0].id)                            # 새 카드를 보고 다시 누름 → 적용
+    assert r2["ok"] and "134" in r2["message"]
+
+
+def test_old_cards_expire_and_busy_cards_do_not_apply_twice(ctx):
+    _, conv, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "134", "account": "주주임원단기대여금"})
+    p = made[0]
+    p.busy = True
+    with pytest.raises(assistant.AssistantError, match="적용하는 중"):
+        assistant.confirm(ctx, conv, p.id)
+    p.busy = False
+    p.made -= 31 * 60
+    with pytest.raises(assistant.AssistantError, match="30분"):
+        assistant.confirm(ctx, conv, p.id)
+    assert not (_chart("가상상사").get("custom") or {}) and p.done            # 지난 카드는 그만둠
+    with pytest.raises(assistant.AssistantError, match="30분"):
+        assistant.confirm(ctx, conv, p.id)                                   # 다시 눌러도 성공(✓)으로 보이지 않는다
+
+
+def test_trash_restore_by_token_and_lock_held_means_wait(ctx):
+    from kafa.screen import actions as A
+    A.remove_waiting(ctx, "가상상사", "3월.xlsx")
+    look = json.loads(Server(ctx=ctx, ask_dir=Path(assistant._ask_dir(ctx, ASK)), ask_id=ASK).call(
+        "look", {"what": "trash"})["content"][0]["text"])
+    item = look["restorable"][-1]
+    assert item["item"].startswith("휴지") and "3월.xlsx" not in json.dumps(look, ensure_ascii=False)   # 파일 이름은 주지 않는다
+    _, conv, made, _ = _ask_card(ctx, "propose_trash_restore", {"item": item["item"]})
+    assert made and made[0].verb == "되살리기"
+    ctx.lock.acquire()
+    try:
+        with pytest.raises(assistant.AssistantError, match="다른 작업"):
+            assistant.confirm(ctx, conv, made[0].id)                         # 화면의 휴지통 단추처럼 잠금을 기다리지 않는다
+    finally:
+        ctx.lock.release()
+    assert assistant.confirm(ctx, conv, made[0].id)["ok"]
+    assert (ctx.base / "1_받은자료" / "가상상사" / "3월.xlsx").exists()
+
+
+def test_request_sheet_payroll_run_now_and_key_test_cards(ctx):
+    from kafa import schedule
+    _, conv, made, _ = _ask_card(ctx, "propose_request_sheet", {"client": "가상상사"})
+    assert made and "1건" in made[0].text
+    out = assistant.confirm(ctx, conv, made[0].id)
+    assert "자료요청서" in out["message"] and list((ctx.base / "5_대행사조회" / "자료요청").glob("*.xlsx"))
+    # 4대보험 — 고지를 넣은 달이 없으면 만든 것이 없다고(파일 없이)
+    _, conv, made, _ = _ask_card(ctx, "propose_payroll_entries", {"client": "가상상사", "from": "2026-07", "to": "2026-09"})
+    with pytest.raises(assistant.AssistantError, match="만든 달이 없습니다"):
+        assistant.confirm(ctx, conv, made[0].id)
+    r, _, made, _ = _ask_card(ctx, "propose_payroll_entries", {"client": "가상상사", "from": "2026-09", "to": "2026-07"})
+    assert r.get("isError") and not made
+    # 예약 지금 하기 — 처리하기 예약, 다른 작업이 잠금을 잡고 있으면 기다리지 않고 알림
+    internal = assistant._paths(ctx).internal
+    run = schedule.add_run(internal, kind="prepare", when={"repeat": "monthly", "day": 5, "time": "09:00"})
+    r, _, made, _ = _ask_card(ctx, "propose_run_now", {"id": run["id"]})
+    assert r.get("isError") and not made                                    # 기다리는 예약만(이미 한 것을 또 하지 않게)
+    schedule.update_run(internal, run["id"], pending="2026-12-05 09:00")
+    _, conv, made, _ = _ask_card(ctx, "propose_run_now", {"id": run["id"]})
+    assert made and "예약 지금 하기" in made[0].text
+    ctx.lock.acquire()
+    try:
+        with pytest.raises(assistant.AssistantError, match="다른 작업"):
+            assistant.confirm(ctx, conv, made[0].id)
+    finally:
+        ctx.lock.release()
+    # 키 시험 — 키가 없으면 그 말을 그대로
+    _, conv, made, _ = _ask_card(ctx, "propose_key_test", {})
+    with pytest.raises(assistant.AssistantError):
+        assistant.confirm(ctx, conv, made[0].id)
+    log = [json.loads(x) for x in (assistant._paths(ctx).internal / assistant.APPLY_LOG).read_text(encoding="utf-8").splitlines()]
+    assert [x["ok"] for x in log].count(False) >= 3                          # 못 한 것도 기록
+
+
+def test_payment_channels_are_not_masked_as_vendors(ctx):
+    """간편결제 · 대행사 이름(pg_sites.yaml 의 창구)은 거래처가 아니다 — (상호)로 가리지 않는다. 일반 가게는 가린다."""
+    v = assistant._vendors(ctx)
+    assert "네이버파이낸셜" not in v and "가상문구점" in v
+
+
+def test_recheck_keeps_the_card_open_in_the_saved_conversation(ctx):
+    """다시 묻기는 끝이 아니다 — 대화 기록(창을 다시 그릴 때 쓰는 것)에도 새 글로 남고 단추가 살아 있다(검토 후속)."""
+    from kafa import client_accounts
+    from kafa.screen import assistant_actions as AA
+    conv = AA._conv(ctx)
+    _, c2, made, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "134", "account": "단기대여금"})
+    conv.proposals.update(c2.proposals)
+    conv.turns.append({"role": "assistant", "text": "넣을까요?", "proposals": [{"id": made[0].id, "text": made[0].text, "level": "confirm"}]})
+    client_accounts.add_custom("가상상사", "가지급금", 134)
+    r = AA.confirm(ctx, made[0].id, True)
+    saved = conv.turns[-1]["proposals"][0]
+    assert r["recheck"] and not saved.get("done") and saved["level"] == "danger" and "가지급금" in saved["text"]
+    r2 = AA.confirm(ctx, made[0].id, True)
+    assert r2["ok"] and conv.turns[-1]["proposals"][0]["done"].startswith("계정을 넣었습니다")
+    assert isinstance(r2.get("changed_keys"), list)                          # 화면이 '확정'을 거둘 건(계정표가 바뀌어 추천이 달라진 것)
+
+
+def test_masked_value_guard_lets_ids_and_amounts_through(ctx):
+    """가린 값 검사는 # · (상호)만 — 예약 id(r + 16진) · 금액 숫자는 막지 않는다(검토 후속)."""
+    assistant._no_masked_values({"id": "r1a234567", "title": "부가세 12345678원"})
+    with pytest.raises(assistant.AssistantError):
+        assistant._no_masked_values({"title": "(상호) 방문"})
+
+
+def test_shop_names_containing_a_payment_word_stay_masked(ctx):
+    """간편결제 회사 이름이 낱말 속에 든 가게('오렌지마켓' ⊃ 지마켓)는 거래처 — 가린다. 같은 이름(네이버파이낸셜)만 뺀다."""
+    from kafa.desk import prepare
+    from tests.test_desk import _todo, _xlsx
+    _xlsx(ctx.base / "1_받은자료" / "가상상사" / "4월.xlsx", [_todo(vendor="가상오렌지마켓", bizno="555-55-55556", 일자="04-03", 합계=4400)])
+    prepare(ctx.base)
+    v = assistant._vendors(ctx)
+    assert "가상오렌지마켓" in v and "네이버파이낸셜" not in v

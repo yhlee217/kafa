@@ -44,6 +44,7 @@ def settings(config_dir: str | None = None) -> dict:
     return {"enabled": bool(cfg.get("enabled", True)), "cli": str(cfg.get("cli") or ""),
             "model": str(cfg.get("model") or ""), "effort": str(cfg.get("effort") or ""),
             "timeout": int(cfg.get("timeout", 240)),
+            "proposal_minutes": int(cfg.get("proposal_minutes", 30)),
             "web": bool(web.get("enabled", True)),
             "domains": [str(d) for d in (web.get("allowed_domains") or ["law.go.kr", "nts.go.kr"])]}
 
@@ -160,7 +161,7 @@ TOOLS = [
                     "what: status(그 달 수임처별 진행) · client(수임처 하나의 속성과 건수 — client 필요) · files(넣고 아직 처리하지 않은 파일 수) · "
                     "review(전표 검토 — 수임처별 남은 건 · 계정 없음 · 고칠 곳 · 대행사 건) · uploads(만든 업로드본 — 수임처 · 달 · 위하고 올림 표시) · "
                     "accounts(계정과목 찾기 — q 에 이름 일부나 코드, client 를 주면 그 수임처 계정표) · pg(대행사 조회 — 대행사별 남은 건수 · 금액 합) · "
-                    "trash(휴지통 — 종류별 건수).",
+                    "trash(휴지통 — 종류별 건수와 되살릴 수 있는 것 휴지N · 종류 · 수임처 · 지운 때).",
      "input_schema": _obj({"what": {"type": "string", "enum": ["status", "client", "files", "review", "uploads", "accounts", "pg", "trash"]},
                            "client": _S, "period": {**_S, "description": "YYYY-MM"}, "q": {**_S, "description": "accounts: 계정 이름 일부 또는 코드"}},
                           ["what"])},
@@ -173,6 +174,9 @@ TOOLS = [
                                                                  "clients", "client", "settings", "trash"]},
                            "client": {**_S, "description": "수임처(수임처N), 없으면 빈 글"}}, ["screen"])},
 ]
+from kafa import assistant_tasks as _tasks  # noqa: E402 — 2단계 가벼운 제안(계정 · 자료요청서 · 휴지통 · 4대보험 · 예약 · 키)
+TOOLS += list(_tasks.TOOLS)
+TASK_TOOLS = {t["name"] for t in _tasks.TOOLS}
 CHANGE_TOOLS = {t["name"] for t in TOOLS if t["name"].startswith("propose_")}
 
 
@@ -196,6 +200,9 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "날짜가 모호하면(다음 주 화요일 등) 오늘 기준으로 계산해 날짜를 분명히 적는다.\n"
         "2. 우리 자료 질문 — office_status · voucher_stats · look 으로 이 PC 에서 센 숫자를 그대로 쓴다. 숫자를 지어내지 않는다. "
         "화면을 보여 주는 게 나으면 propose_open 으로 '열기' 카드를 띄운다(담당자가 눌러야 옮긴다). "
+        "가벼운 일은 카드로 제안할 수 있다 — 계정 넣기 · 지우기(propose_account_add · remove), 자료요청서(propose_request_sheet), "
+        "휴지통 되살리기(propose_trash_restore — look trash 의 휴지N), 4대보험 전표 엑셀(propose_payroll_entries), "
+        "예약 지금 하기(propose_run_now), AI 키 시험(propose_key_test). 가린 값(# · (상호))은 카드에 쓸 수 없다. "
         "처리하기 · 업로드본 만들기 · 삭제 같은 일은 아직 비서가 하지 않는다 — 그 화면을 열어 주고 어느 단추를 누르면 되는지 알려 준다. "
         "'했습니다'라고 말하지 않는다. 사람만 하는 일: " + " · ".join(HUMAN_ONLY_TEXT) + ".\n"
         + ("3. 세무 · 세법 질문 — WebSearch 는 allowed_domains 를 " + json.dumps(list(domains)) + " 로만 주고 찾는다"
@@ -252,12 +259,15 @@ def _vendors(ctx) -> set[str]:
         out |= {str(v.get("ceo") or "").strip() for v in client_info.load_all().values()}
     except Exception:  # noqa: BLE001
         pass
-    # 결제대행사(대행사 조회 창구)는 거래처가 아니라 길 이름 — 가리면 look pg 의 창구가 모두 (상호)가 된다(검토 후속)
+    # 결제대행사(대행사 조회 창구)와 간편결제 · 밴 · 지로 회사(pg_sites.yaml 에 적은 이름)는 거래처가 아니라 길 이름 — 가리면 look pg 의
+    # 창구가 모두 (상호)가 된다(검토 후속). 간편결제 · 밴 · 지로는 이름이 **같을 때만**(낱말 속 일치는 가게 이름 — '오렌지마켓' ⊃ '지마켓')
     from kafa.lookup.stage2 import PG_PAGE, route_for
+    from kafa.security import name_core
     keep = set()
     for v in out:
         try:
-            if route_for(v, config_dir=ctx.config_dir)[0] == PG_PAGE:
+            route, info = route_for(v, config_dir=ctx.config_dir)
+            if route == PG_PAGE or (info.get("창구") and name_core(v).replace(" ", "") == name_core(str(info["창구"])).replace(" ", "")):
                 keep.add(v)
         except Exception:  # noqa: BLE001
             pass
@@ -400,7 +410,14 @@ def _look(ctx, a: dict) -> dict:
                 "lookup_left": len(left), "client_requests": st.get("asks") or {}}
     if what == "trash":
         from collections import Counter
-        return {"trash": dict(Counter(x.get("kind") or "" for x in A.trash_list(ctx).get("items") or []))}
+        items = _tasks.trash_items(ctx)
+        rows = _known_rows(ctx, [{"item": x["token"], "kind": x.get("kind") or "", "client": x.get("client") or "",
+                                  "period": x.get("period") or "", "deleted": x.get("when") or ""} for x in items])
+        for r in rows:                                 # 수임처 없는 것(전표 검토 · 계정과목 등)은 빈칸 그대로
+            if r["client"] == OTHER_CLIENT and not next(x for x in items if x["token"] == r["item"]).get("client"):
+                r["client"] = ""
+        return {"trash": dict(Counter(x.get("kind") or "" for x in A.trash_list(ctx).get("items") or [])),
+                "restorable": rows[-30:], "note": "되살리기는 propose_trash_restore(item=휴지N). 파일 이름은 주지 않는다"}
     raise AssistantError("what 은 status · client · files · review · uploads · accounts · pg · trash 중 하나")
 
 
@@ -449,11 +466,29 @@ def call_tool(ctx, names: Names, name: str, args: dict) -> tuple[dict, "Proposal
         from kafa.assistant_ops import card, enabled
         if not enabled(name, ctx.config_dir):
             raise AssistantError("그 일은 설정에서 꺼져 있습니다 — 담당자에게 화면에서 직접 하시라고 알려 주세요.")
-        _check(name, real, ctx)
-        p = Proposal(id="p" + uuid.uuid4().hex[:8], tool=name, args=real, text=_describe(name, real, ctx),
-                     **card(name, ctx.config_dir))
+        _no_masked_values(real)
+        if name in TASK_TOOLS:
+            real = _tasks.check(name, real, ctx)
+            text = _tasks.describe(name, real, ctx)
+        else:
+            _check(name, real, ctx)
+            text = _describe(name, real, ctx)
+        p = Proposal(id="p" + uuid.uuid4().hex[:8], tool=name, args=real, text=text, **card(name, ctx.config_dir))
         return {"proposal": p.id, "status": "제안을 화면에 띄웠습니다 — 담당자가 확인 단추를 눌러야 적용됩니다."}, p
     raise AssistantError(f"모르는 도구 {name}")
+
+
+_MASKED_RE = re.compile(r"#|\(상호\)|\(가림\)")   # 숫자 덩어리는 보지 않는다 — 가린 번호는 # 로 오고, 예약 id(r1a234567) · 금액은 그대로 와서 막으면 안 된다
+
+
+def _no_masked_values(a) -> None:
+    """가린 값(# · (상호))으로는 바꾸는 일을 만들지 않는다 — 원래 값을 잃는다(설계 1-3 4번)."""
+    vals = a.values() if isinstance(a, dict) else a if isinstance(a, list) else [a]
+    for v in vals:
+        if isinstance(v, (dict, list)):
+            _no_masked_values(v)
+        elif isinstance(v, str) and _MASKED_RE.search(v):
+            raise AssistantError("가린 값(# · (상호))은 쓸 수 없습니다 — 담당자에게 화면에서 직접 넣으시라고 알려 주세요.")
 
 
 @dataclass
@@ -467,6 +502,11 @@ class Proposal:
     verb: str = "확인"
     run_at: str = "server"
     screen: str = ""
+    made: float = 0.0              # 카드를 만든 때(유효 시간 — 설정 assistant.proposal_minutes)
+    fp: str = ""                   # 만들 때의 자료 모양(지문) — 누를 때 다르면 카드를 새로 고쳐 다시 묻는다
+    busy: bool = False             # 적용하는 중(두 번 눌러도 한 번만)
+    refused: bool = False          # 시간이 지나거나 대상이 없어져 그만둠(다시 눌러도 성공으로 보이지 않게)
+    extra: dict = field(default_factory=dict)   # 화면에 넘길 것(계정표가 바뀌어 추천이 달라진 건 changed_keys — 화면이 '확정'을 거둔다)
 
 
 def _describe(tool: str, a: dict, ctx) -> str:
@@ -556,6 +596,10 @@ def apply(ctx, p: Proposal) -> str:
     if p.tool == "propose_cancel_run":
         schedule.remove_run(internal, a["id"])
         return "예약을 지웠습니다"
+    if p.tool in TASK_TOOLS:
+        msg, extra = _tasks.run(p.tool, a, ctx, level=p.level)
+        p.extra = extra
+        return msg
     raise AssistantError("모르는 제안입니다")
 
 
@@ -923,7 +967,9 @@ def diagnose(ctx) -> list[dict]:
 def _read_proposals(ctx, conv: Conversation, ask_id: str) -> list[Proposal]:
     """MCP 서버(kafa/assistant_mcp.py)가 이번 질문에서 만든 제안 — 이 PC 의 파일로 건너온다. 등급 · 단추 · 실행 자리는 파일의 값이 아니라
     등록부(kafa/assistant_ops.py)로 다시 정한다(설계 1-3 — 카드 글은 AI 가 아니라 서버가)."""
-    from kafa.assistant_ops import OpsError, card
+    import time as _time
+
+    from kafa.assistant_ops import OpsError, card, raise_level
     out = []
     for f in (_work_dir(ctx) / str(ask_id) / f"{ask_id}.jsonl", _work_dir(ctx) / f"{ask_id}.jsonl"):
         if not f.exists():
@@ -931,10 +977,18 @@ def _read_proposals(ctx, conv: Conversation, ask_id: str) -> list[Proposal]:
         for line in f.read_text(encoding="utf-8").splitlines():
             try:
                 d = json.loads(line)
-                extra = card(str(d["tool"]), ctx.config_dir)
-            except (ValueError, KeyError, OpsError):
+                tool = str(d["tool"])
+                extra = card(tool, ctx.config_dir)
+                args = d.get("args") or {}
+                text = str(d.get("text") or "")
+                if tool in TASK_TOOLS:                 # 카드 글 · 값 때문에 오르는 등급 · 지문은 이 PC(앱)에서 다시
+                    args = _tasks.check(tool, args, ctx)
+                    text = _tasks.describe(tool, args, ctx)
+                    extra["level"] = raise_level(extra["level"], _tasks.level(tool, args, ctx))
+                fp = _tasks.fingerprint(tool, args, ctx) if tool in TASK_TOOLS else ""
+            except Exception:  # noqa: BLE001 — 카드 하나를 못 만들어도 답은 보인다(깨진 파일 · 지운 대상 …)
                 continue
-            p = Proposal(id=str(d["id"]), tool=str(d["tool"]), args=d.get("args") or {}, text=str(d.get("text") or ""), **extra)
+            p = Proposal(id=str(d["id"]), tool=tool, args=args, text=text, made=_time.time(), fp=fp, **extra)
             conv.proposals[p.id] = p
             out.append(p)
         f.unlink(missing_ok=True)
@@ -1047,28 +1101,101 @@ def map_columns(ctx, conv: Conversation, summary: str, target: str, request: str
     return got
 
 
+_APPLY_GUARD = threading.Lock()                 # 두 번 눌러도 한 번만 — 제안마다 busy 표시를 이 잠금 안에서 본다
+
+
 def confirm(ctx, conv: Conversation, pid: str, ok: bool = True) -> dict:
+    """담당자가 카드 단추를 눌렀다. 유효 시간이 지났으면 거절 · 그 사이 자료가 바뀌었으면 카드를 새로 고쳐 다시 묻고(recheck) ·
+    화면 단추가 잠금을 잡는 일이면 비차단으로 잡고(다른 작업 중이면 기다리지 않고 알림) · 결과를 적용 기록에 남긴다(설계 4장 2단계)."""
+    import time as _time
+
+    from kafa.assistant_ops import REGISTRY, enabled
     p = conv.proposals.get(str(pid))
     if p is None:
         raise AssistantError("그 제안을 찾지 못했습니다(프로그램을 다시 켜면 제안이 사라집니다) — 다시 말해 주세요.")
-    if p.done:
-        return {"ok": True, "message": p.done, "already": True}
-    if not ok:
-        p.done = "취소했습니다"
-        return {"ok": True, "message": p.done}
-    from kafa.assistant_ops import enabled
-    if not enabled(p.tool, ctx.config_dir):           # 제안 뒤에 설정에서 끄거나 '사람만'으로 올렸으면 적용하지 않는다
-        raise AssistantError("그 일은 지금 설정에서 꺼져 있거나 사람만 하는 일입니다 — 화면에서 직접 해 주세요.")
-    from kafa.schedule import ScheduleError
+    with _APPLY_GUARD:
+        if p.done and p.refused:
+            raise AssistantError(p.done)
+        if p.done:
+            return {"ok": True, "message": p.done, "already": True}
+        if p.busy:
+            raise AssistantError("그 카드는 지금 적용하는 중입니다 — 잠시만 기다려 주세요.")
+        if not ok:
+            p.done = "취소했습니다"
+            return {"ok": True, "message": p.done}
+        minutes = settings(ctx.config_dir)["proposal_minutes"]
+        if p.made and minutes > 0 and _time.time() - p.made > minutes * 60:
+            p.done, p.refused = f"카드를 만든 지 {minutes}분이 지나 적용하지 않았습니다 — 다시 말해 주세요.", True
+            _log_apply(ctx, p, p.done, ok=False)
+            raise AssistantError(p.done)
+        p.busy = True
     try:
-        p.done = apply(ctx, p)
-    except (ScheduleError, AssistantError) as e:
-        raise AssistantError(str(e)) from e
-    except OSError as e:                              # 파일이 잠겨 있음 등 — 쉬운 말로(설계 0단계)
-        raise AssistantError(f"적용하지 못했습니다 — 파일을 쓰지 못했습니다({type(e).__name__}). 잠시 뒤 다시 눌러 주세요.") from e
-    except ValueError as e:                           # DeskError · ActionError(화면에 그대로 보일 말)
-        raise AssistantError(str(e)) from e
-    out = {"ok": True, "message": p.done}
+        if not enabled(p.tool, ctx.config_dir):       # 제안 뒤에 설정에서 끄거나 '사람만'으로 올렸으면 적용하지 않는다
+            raise AssistantError("그 일은 지금 설정에서 꺼져 있거나 사람만 하는 일입니다 — 화면에서 직접 해 주세요.")
+        if p.tool in TASK_TOOLS:                       # 그 사이 자료가 바뀌었나(파일을 더 넣음 · 계정표가 바뀜 …)
+            now_fp = _tasks.fingerprint(p.tool, p.args, ctx)
+            if now_fp != p.fp:
+                return _recheck(ctx, p)
+        op = REGISTRY.get(p.tool)
+        lock = getattr(ctx, "lock", None) if op is not None and op.lock else None
+        if lock is not None and not lock.acquire(blocking=False):
+            raise AssistantError("다른 작업이 진행 중입니다 — 끝난 뒤 다시 눌러 주세요.")
+        try:
+            p.done = apply(ctx, p)
+        finally:
+            if lock is not None:
+                lock.release()
+    except AssistantError as e:
+        _log_apply(ctx, p, str(e), ok=False)
+        raise
+    except Exception as e:  # noqa: BLE001 — 쉬운 말로(설계 0단계)
+        from kafa.desk import DeskError
+        from kafa.screen.actions import ActionError
+        msg = (str(e) if isinstance(e, (ValueError, ActionError, DeskError))  # ScheduleError · TaskError · ActionError · DeskError — 화면에 그대로 보일 말
+               else f"적용하지 못했습니다 — 파일을 쓰지 못했습니다({type(e).__name__}). 잠시 뒤 다시 눌러 주세요." if isinstance(e, OSError)
+               else f"적용하지 못했습니다({type(e).__name__}).")
+        _log_apply(ctx, p, msg, ok=False)
+        raise AssistantError(msg) from e
+    finally:
+        p.busy = False
+    _log_apply(ctx, p, p.done, ok=True)
+    out = {"ok": True, "message": p.done, **{k: v for k, v in (p.extra or {}).items() if k == "changed_keys"}}
     if p.run_at == "screen":                          # 화면이 허락표(runDirective)로 기존 기능을 부른다
         out["directive"] = {"screen": p.screen, "args": {k: v for k, v in p.args.items() if k in ("screen", "client")}}
     return out
+
+
+def _recheck(ctx, p: Proposal) -> dict:
+    """지문이 바뀜 — 카드 글 · 등급 · 지문을 지금 자료로 다시 만들어 화면에 돌려준다(적용하지 않음). 대상이 없어졌으면 그만둔다."""
+    import time as _time
+
+    from kafa.assistant_ops import card, raise_level
+    try:
+        args = _tasks.check(p.tool, p.args, ctx)
+        text = _tasks.describe(p.tool, args, ctx)
+        lvl = raise_level(card(p.tool, ctx.config_dir)["level"], _tasks.level(p.tool, args, ctx))
+    except (ValueError, AssistantError) as e:
+        p.done, p.refused = f"그 사이 자료가 바뀌어 적용하지 않았습니다 — {e}", True
+        raise AssistantError(p.done) from e
+    p.args, p.text, p.level, p.fp, p.made = args, text, lvl, _tasks.fingerprint(p.tool, args, ctx), _time.time()
+    return {"ok": False, "recheck": True, "text": p.text, "level": p.level, "verb": p.verb,
+            "message": "그 사이 자료가 바뀌어 카드를 새로 고쳤습니다 — 맞으면 다시 눌러 주세요."}
+
+
+APPLY_LOG = "업무비서_기록.jsonl"
+APPLY_LOG_KEEP = 1000
+
+
+def _log_apply(ctx, p: Proposal, result: str, *, ok: bool) -> None:
+    """적용 기록 — 언제 · 무엇을 · 결과(이 PC 의 _내부 에만, 실명 그대로 — 밖으로 보내지 않는다). 최근 1000줄만 둔다."""
+    try:
+        f = _paths(ctx).internal / APPLY_LOG
+        line = json.dumps({"at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "tool": p.tool, "level": p.level,
+                           "args": p.args, "text": p.text, "ok": ok, "result": result}, ensure_ascii=False)
+        with open(f, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+        lines = f.read_text(encoding="utf-8").splitlines()
+        if len(lines) > APPLY_LOG_KEEP * 1.2:
+            f.write_text("\n".join(lines[-APPLY_LOG_KEEP:]) + "\n", encoding="utf-8")
+    except OSError:
+        pass

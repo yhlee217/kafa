@@ -64,7 +64,9 @@ def test_registry_rules_every_op_has_a_level_verb_and_a_known_place():
     for t in assistant.TOOLS:                                             # 자유 글을 받는 바꾸는 도구는 일정 이름 · 메모뿐
         if t["name"] in change and t["name"] not in ("propose_add_event",):
             props = t["input_schema"]["properties"]
-            assert all(p.get("enum") or (p.get("items") or {}).get("enum") or k in ("id", "date", "time", "day", "client", "clients")
+            # 정해진 낱말 · 모양(pattern) · id/날짜/수임처, 계정 이름은 기본 계정표에 있는 것만(assistant_tasks._known_account)
+            assert all(p.get("enum") or (p.get("items") or {}).get("enum") or p.get("pattern")
+                       or k in ("id", "date", "time", "day", "client", "clients", "account")
                        for k, p in props.items()), t["name"]
 
 

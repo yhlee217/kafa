@@ -1555,6 +1555,38 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     expect(p.locator(".veil h2")).to_contain_text("신고 기한 · 일정")
 
 
+def test_assistant_red_card_needs_two_presses(screen):
+    """업무 비서 2단계 — 같은 코드를 다른 계정이 쓰고 있으면 빨간 카드. 처음 누르면 '정말 …?'로 바뀌고 한 번 더 눌러야 들어간다."""
+    from kafa import assistant
+    from kafa.assistant_mcp import Server
+    client = assistant._clients(screen.ctx)[0]
+
+    def runner(system, prompt, names, ask_id):
+        srv = Server(ctx=screen.ctx, ask_dir=assistant._ask_dir(screen.ctx, ask_id), ask_id=ask_id)
+        srv.names = names
+        r = srv.call("propose_account_add", {"client": names.to_token[client], "code": "811", "account": "주주임원단기대여금"})
+        assert not r.get("isError"), r
+        return {"result": "넣을까요?", "is_error": False}
+    screen.ctx.assistant_runner = runner
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator("textarea").fill("811 에 주주임원단기대여금 넣어 줘")
+    panel.get_by_role("button", name="보내기").click()
+    card = panel.locator(".prop")
+    expect(card).to_contain_text("이 이름으로 바꿉니다")
+    yes = card.get_by_role("button", name="넣기")
+    expect(yes).to_have_class(re.compile("btn-danger"))
+    yes.click()
+    expect(card.get_by_role("button", name="정말 넣기?")).to_be_visible()      # 아직 안 들어감
+    from kafa import client_accounts
+    assert not (client_accounts.load(client) or {}).get("custom")
+    card.get_by_role("button", name="정말 넣기?").click()
+    expect(card.locator(".ok")).to_contain_text("계정을 넣었습니다")
+    assert 811 in (client_accounts.load(client) or {}).get("custom", {}).values()
+    assert not screen.errors, screen.errors
+
+
 def test_assistant_open_card_moves_to_the_screen(screen):
     """업무 비서 1단계 — 비서가 '열기' 카드를 띄우고, 담당자가 '열기'를 누르면 그 화면으로(저절로 옮기지 않는다). 단추 글자는 서버가 정한 것."""
     from kafa.assistant_mcp import Server
