@@ -67,6 +67,8 @@ def save_key(key: str) -> str:
     k = re.sub(r"\s+", "", str(key or ""))
     if not k.startswith("sk-ant-") or len(k) < 24:
         raise ClaudeKeyError("API 키는 'sk-ant-' 로 시작합니다. 콘솔에서 복사한 키 전체를 붙여넣어 주세요.")
+    if not re.fullmatch(r"[A-Za-z0-9_\-]+", k):           # 키는 영문 · 숫자 · '-' · '_'만 — 한글 · 빈칸이 섞이면 받지 않는다(전체 써 보기)
+        raise ClaudeKeyError("API 키에 쓸 수 없는 글자(한글 · 빈칸 등)가 섞여 있습니다. 콘솔에서 복사한 키 그대로 붙여넣어 주세요.")
     p = key_path()
     if _in_repo(p):                                   # 저장소 · 작업 폴더 안에는 두지 않는다(올라가거나 함께 복사되지 않게 — 키 유출 검토)
         raise ClaudeKeyError("키를 둘 곳이 프로그램 폴더 안이라 저장하지 않았습니다 — 아드님께 알려 주세요(KAFA_CLIENTS 설정 확인).")
