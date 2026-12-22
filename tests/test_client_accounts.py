@@ -292,6 +292,6 @@ def test_chart_import_keeps_the_previous_chart_in_trash(tmp_path):
     Paths(b).ensure()
     ctx = Ctx(base=b)
     client_accounts.save("가상수임처", {"source": "x", "imported_at": "", "kind": "smarta", "accounts": {811: "(판)복리후생비"}, "credit": [], "custom": {}})
-    assert a._backup_chart(ctx, "가상수임처")
+    assert a._backup_chart(ctx, "가상수임처", client_accounts.load("가상수임처"))
     items = a.trash_list(ctx)["items"] if isinstance(a.trash_list(ctx), dict) else a.trash_list(ctx)
     assert any(i.get("kind") == "수임처 계정과목" for i in items)

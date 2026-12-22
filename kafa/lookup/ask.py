@@ -108,13 +108,12 @@ def collect_rows(rows, *, config_dir: str | None = None) -> list[ClientAsk]:
     for i, (k, _, _, a) in enumerate(골라낸):
         if a.금액 >= 0:
             continue
-        for j, (k2, _, _, b) in enumerate(골라낸):
-            if j in 상쇄_번호 or b.금액 <= 0 or k2 != k or b.대행사 != a.대행사 or b.금액 != -a.금액:
-                continue
-            if str(b.거래일자)[:7] != str(a.거래일자)[:7] or str(b.거래일자) > str(a.거래일자):
-                continue
+        cand = [j for j, (k2, _, _, b) in enumerate(골라낸)
+                if j not in 상쇄_번호 and b.금액 > 0 and k2 == k and b.대행사 == a.대행사 and b.금액 == -a.금액
+                and str(b.거래일자)[:7] == str(a.거래일자)[:7] and str(b.거래일자) <= str(a.거래일자)]
+        if cand:                                       # 가장 가까운 앞 결제와 짝(검토 후속 — 먼저 나온 것과 짝지으면 엉뚱한 건을 물었다)
+            j = max(cand, key=lambda x: str(골라낸[x][3].거래일자))
             상쇄_번호.update((i, j))
-            break
 
     per: dict[str, ClientAsk] = {}
     for n, (key, 번호, 수임처, a) in enumerate(골라낸):

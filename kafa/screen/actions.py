@@ -733,17 +733,14 @@ def _to_trash(ctx, src: Path, sub: str = "", stamp: str | None = None) -> Path:
     return dest
 
 
-def _backup_chart(ctx, name: str) -> str:
-    """그 수임처 계정표를 바꾸기 전에 휴지통에 한 벌(전체 써 보기 높음 — 가져오기가 묻지 않고 바꾸고 앞 표는 남지 않았다).
-    '기본으로'와 같은 모양(휴지통 계정과목 yaml) — 되살리기가 그대로 읽는다. 없으면 ''."""
+def _backup_chart(ctx, name: str, before: dict | None = None) -> str:
+    """그 수임처 계정표를 바꾼 뒤 앞 표를 휴지통에 한 벌(전체 써 보기 높음 — 가져오기가 묻지 않고 바꾸고 앞 표는 남지 않았다).
+    '기본으로'와 같은 모양(휴지통 계정과목 yaml) — 되살리기가 그대로 읽는다. before 는 바꾸기 전에 읽어 둔 표(없으면 '')."""
     import yaml
-
-    from kafa import client_accounts
-    chart = client_accounts.load(name)
-    if not chart:
+    if not before:
         return ""
     keep = _trash(ctx, "계정과목") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{_client_dir_name(name)}_바꾸기전.yaml"
-    keep.write_text(yaml.safe_dump({name: chart}, allow_unicode=True), encoding="utf-8")
+    keep.write_text(yaml.safe_dump({name: before}, allow_unicode=True), encoding="utf-8")
     return str(keep)
 
 
@@ -1623,7 +1620,7 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False) -> d
     paths = _paths(ctx)
     new = [name for name in profiles if name not in existing and not (paths.inbox / name).is_dir()]
     if preview:                                        # 넣기 전에 무엇이 바뀌는지만(전체 써 보기 높음 — 묻지 않고 넣었다)
-        changed = [n for n in profiles if n in existing and any(existing[n].get(k) != v for k, v in profiles[n].items())]
+        changed = [n for n in profiles if n not in new and any((existing.get(n) or {}).get(k) != v for k, v in profiles[n].items())]   # 폴더만 있고 속성이 없던 곳도(검토 후속)
         return {"ok": True, "preview": True, "clients": len(profiles), "new": new[:30], "new_count": len(new),
                 "changed": changed[:30], "changed_count": len(changed), "issues": [f"{r}째 줄 {c} 칸 '{v}'" for r, c, v in issues[:10]],
                 "skipped_removed": skipped}
@@ -2089,8 +2086,10 @@ def pg_results(ctx) -> dict:
     from kafa.lookup import approvals as _ap
     approvals = _ap.for_rows(_paths(ctx).internal, [r for r in st["rows"] if r["key"] in manual])   # 승인번호(이 PC 에만, 결제일 · 금액이 맞는 것만)
     chosen = {r["key"] for r in st["rows"] if r.get("chosen")}
-    asks_open = [k for k in asks if k not in answers and k not in chosen]   # 확인 요청 탭과 같은 기준 — 답을 받았거나 계정을 고른 건은 빼고(전체 써 보기)
-    manual_open = [k for k in manual if k not in answers and rows.get(k, {}).get("status") != FOUND and k not in chosen]
+    paired = _refund_pairs([r for r in st["rows"] if r["key"] in set(asks)])   # 같은 달 결제 · 환불 짝은 묻지 않는다(확인 요청 탭과 같게 — 검토 후속)
+    asks_open = [k for k in asks if k not in answers and k not in chosen and k not in paired]   # 답을 받았거나 계정을 고른 건은 빼고(전체 써 보기)
+    todo_set = {t.key for t in todo}
+    manual_open = [k for k in manual if k not in answers and rows.get(k, {}).get("status") != FOUND and k not in chosen and k not in todo_set]   # 조회할 건과 겹쳐 세지 않게
     return {"results": results, "rows": rows, "asks": asks, "asks_open": asks_open, "manual_open": len(manual_open),
             "manual": manual, "answers": answers, "hints": hints, "labels": pg_labels(ctx),
             "approvals": approvals,
@@ -2219,6 +2218,21 @@ def card_remove(ctx, client: str, index) -> dict:
 PG_FILE_EXT = (".xlsx", ".xls", ".csv")
 
 
+def _refund_pairs(rows: list[dict]) -> set:
+    """같은 수임처 · 같은 달 · 같은 거래처 · 같은 금액의 결제와 그 뒤 환불 — 짝이 된 행 키(lookup/ask.collect_rows 와 같은 기준)."""
+    from kafa.lookup.ask import normalize_amount
+    out: set = set()
+    pos = [r for r in rows if normalize_amount(r.get("total", "")) > 0]
+    for n in [r for r in rows if normalize_amount(r.get("total", "")) < 0]:
+        amt, d = -normalize_amount(n.get("total", "")), str(n.get("date") or "")
+        cand = [p for p in pos if p["key"] not in out and p.get("client") == n.get("client") and p.get("vendor") == n.get("vendor")
+                and normalize_amount(p.get("total", "")) == amt and str(p.get("date") or "")[:7] == d[:7] and str(p.get("date") or "") <= d]
+        if cand:
+            best = max(cand, key=lambda p: str(p.get("date") or ""))   # 가장 가까운 앞 결제
+            out.update((best["key"], n["key"]))
+    return out
+
+
 def _pg_dir(ctx) -> Path:
     from kafa.lookup.pg_file import FOLDER
     d = _paths(ctx).base / FOLDER
@@ -2247,13 +2261,10 @@ def pg_file_load(ctx, filename: str, data_b64: str, client: str = "") -> dict:
         raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
     if not raw or len(raw) > MAX_FILE:
         raise ActionError("빈 파일이거나 너무 큽니다(40MB 넘음).")
-    tag = _client_dir_name(client) if str(client or "").strip() else ""
-    if tag and not name.startswith(tag + "_"):
-        name = f"{tag}_{name}"                         # 결과 엑셀 · 조회 목록이 다른 수임처의 같은 이름 파일과 섞이지 않게(전체 써 보기 높음)
     dest = _pg_dir(ctx) / "받은파일" / name
     dest.parent.mkdir(parents=True, exist_ok=True)
     n = 2
-    while dest.exists() and dest.read_bytes() != raw:  # 같은 이름의 다른 파일은 덮어쓰지 않고 '(2)'로 따로 둔다
+    while dest.exists() and dest.read_bytes() != raw:  # 같은 이름의 다른 파일은 덮어쓰지 않고 '(2)'로 따로 둔다 — 결과 엑셀 · 조회 목록이 섞이지 않게(전체 써 보기 높음)
         dest = dest.with_name(f"{Path(name).stem} ({n}){Path(name).suffix}")
         n += 1
     name = dest.name
@@ -3462,10 +3473,8 @@ def basics_import(ctx, name: str, files: list) -> dict:
     client_detail(ctx, name)                                   # 없는 수임처면 여기서 멈춘다
     if not files:
         raise ActionError("가져올 파일을 골라 주세요.")
-    try:
-        _backup_chart(ctx, name)                               # 계정과목이 들어 있으면 바뀐다 — 앞 표는 휴지통에(전체 써 보기 높음)
-    except OSError:
-        pass
+    from kafa import client_accounts as _ca
+    chart_before = _ca.load(name)                              # 계정과목이 들어 있어 바뀌면 앞 표를 휴지통에(아래, 바뀐 때만)
     tmps: list[tuple[str, Path]] = []
     try:
         for f in files[:20]:
@@ -3496,6 +3505,8 @@ def basics_import(ctx, name: str, files: list) -> dict:
                 pass
     from kafa.config_loader import load_clients
     load_clients.cache_clear()
+    if any(x.get("kind") == "계정과목" and not x.get("error") for x in report):
+        _backup_chart(ctx, name, chart_before)                     # 계정표가 바뀐 때만 앞 표를 휴지통에(검토 후속)
     return {"ok": True, "report": report, "basics": _basics_summary(name)}
 
 
@@ -3632,6 +3643,13 @@ def progress(ctx, period: str = "") -> dict:
     marks = all_marks.get(period, {})
     from kafa.config_loader import client_profile
 
+    def _first_record(name: str, folder: str) -> str | None:
+        """그 수임처의 kafa 첫 기록 달 — 위하고 올림 표시 · 전표 검토 · 업로드본(모든 달에서). 없으면 None."""
+        ps = [p for p, m in all_marks.items() if (m or {}).get(name)]
+        ps += [p for (c, p) in sheet_months if c == name] + [p for (c, p) in upload_months if c == folder]
+        ps = [p for p in ps if re.fullmatch(r"\d{4}-\d{2}", str(p))]
+        return min(ps) if ps else None
+
     def month_state(name: str, folder: str, p: str, waiting: int) -> str:
         """그 달 카드 자료가 어디까지 왔나 — 끝(위하고 올림 표시) · 진행 중 · 없음 · 나오기 전(아직 처리 차례가 아닌 앞 달)."""
         if all_marks.get(p, {}).get(name):
@@ -3697,7 +3715,7 @@ def progress(ctx, period: str = "") -> dict:
             months = [{"period": p, "state": month_state(name, folder, p, wm.get(p, 0))} for p in vat["months"]]
             # kafa 를 쓰기 전 달 — 그 수임처의 첫 기록(진행 · 끝)보다 앞선 '없음'은 '확인 안 함'(덜 끝남으로 세지 않는다 — 전체 써 보기:
             # 위하고에서 이미 끝낸 7~10월이 신고일까지 '덜 끝남'으로 남았다)
-            first = next((m["period"] for m in months if m["state"] in ("doing", "done")), None)
+            first = _first_record(name, folder)                 # 그 수임처의 kafa 첫 기록(이 신고 기간 밖까지 — 검토 후속)
             for m in months:
                 if first and m["state"] == "none" and m["period"] < first:
                     m["state"] = "skip"
@@ -4085,8 +4103,9 @@ def client_accounts_import(ctx, name: str, filename: str, data_b64: str) -> dict
     os.close(fd)                                     # Windows 는 열린 파일을 지우지 못한다
     try:
         Path(tmp).write_bytes(raw)
-        _backup_chart(ctx, name)                         # 앞 표는 휴지통에
+        before = client_accounts.load(name)
         data = client_accounts.import_file(name, Path(tmp), fname)
+        _backup_chart(ctx, name, before)                 # 바꾼 뒤에만 앞 표를 휴지통에(읽지 못한 파일은 남기지 않는다 — 검토 후속)
     except ValueError as e:
         raise ActionError(str(e)) from e
     except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일
@@ -4868,9 +4887,13 @@ def _register_basics(ctx, name: str, paths: list) -> dict:
     from kafa.config_loader import load_clients
     from kafa.screen.wehago_clients import settings as wc_settings
     calias = {k: str(v) for k, v in ((wc_settings(ctx.config_dir).get("fields") or {}).items()) if str(v) in KEYS}
+    from kafa import client_accounts as _ca
+    chart_before = _ca.load(name)
     report = client_basics.import_files(name, [(Path(p).name, Path(p)) for p in paths], config_dir=ctx.config_dir,
                                         company_alias=calias, on_company=_company_to_info)
     load_clients.cache_clear()
+    if any(x.get("kind") == "계정과목" and not x.get("error") for x in report):
+        _backup_chart(ctx, name, chart_before)                    # 도우미 · 자동 받기로 계정표가 바뀌어도 앞 표는 휴지통에(검토 후속)
     kinds = [x.get("kind") for x in report if x.get("kind") and not x.get("error")]
     bad = sum(1 for x in report if x.get("error"))
     note = " · ".join(dict.fromkeys(kinds)) + (f" (못 읽은 것 {bad})" if bad else "")
