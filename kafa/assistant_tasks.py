@@ -124,8 +124,15 @@ def _near_names(ctx, name: str) -> str:
         g = {clean(n)[i:i + 2] for i in range(len(clean(n)) - 1)}
         hit = len(grams & g)
         if hit >= 2 or (hit and len(want) <= 4):
-            scored.append((-hit, c, n))
-    picks = [f"{c} {n}" for _, c, n in sorted(scored)[:3]]
+            scored.append((-hit, 0 if 800 <= c < 900 else 1, c, n))   # 같으면 (판) 8xx 먼저 — 카드 매입은 보통 판관비(검토 후속)
+    picks, seen = [], set()
+    for _, _, c, n in sorted(scored):
+        if _bare(n) in seen:                             # (제)(도)(분) 같은 이름은 하나만
+            continue
+        seen.add(_bare(n))
+        picks.append(f"{c} {n}")
+        if len(picks) == 3:
+            break
     return (" · 비슷한 기본 계정: " + ", ".join(picks)) if picks else ""
 
 

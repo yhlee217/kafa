@@ -705,6 +705,7 @@ def _look(ctx, a: dict) -> dict:
         fresh = _tasks._fresh_count(ctx, client)          # 처리하기 전 파일만 — 폴더의 파일 수(처리한 것 포함)를 '처리 전'으로 넘겨
         have = _tasks._file_count(ctx, client)            # 이미 처리한 곳의 업로드본을 막았다(네 번째 써 보기 높음)
         bad = sum(1 for f in A.waiting_files(ctx, client) if f.get("failed"))   # 읽지 못한 파일(늘 같은 말로 — 네 번째 써 보기)
+        fresh = max(0, fresh - bad)                       # 읽지 못한 것은 '처리 전'에서 빼고 따로(두 번 세지 않게 — 검토 후속)
         return {"client": client, "kind": row.get("kind", ""), "employees": row.get("employees", ""),
                 "files_not_processed": fresh, "files_already_processed": max(0, have - fresh), "files_unreadable": bad, "cards": row.get("cards", 0),
                 "basics": row.get("basics") or {}, "own_account_chart": bool(chart.get("accounts")),
@@ -717,8 +718,8 @@ def _look(ctx, a: dict) -> dict:
                 continue
             if c.get("waiting"):
                 files = A.waiting_files(ctx, c["name"])
-                fresh = [f for f in files if not f.get("processed")]
-                rows.append({"client": c["name"], "not_processed": len(fresh), "already_processed": len(files) - len(fresh),
+                fresh = [f for f in files if not f.get("processed") and not f.get("failed")]   # 읽지 못한 것은 따로(검토 후속)
+                rows.append({"client": c["name"], "not_processed": len(fresh), "already_processed": len([f for f in files if f.get("processed")]),
                              "unreadable": sum(1 for f in files if f.get("failed")),
                              "months": sorted({f.get("month") or "" for f in fresh} - {""}),
                              "multi_month_files": sum(1 for f in fresh if (f.get("nmonths") or 0) > 1)})
@@ -1459,8 +1460,14 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
         raise AssistantError("AI 키처럼 보이는 글이 있어 보내지 않았습니다 — 키는 관리 › 설정 › AI 칸에만 넣어 주세요. "
                              "이미 다른 곳에 붙여넣으셨다면 키를 새로 만들어 바꾸시는 것이 안전합니다.")
     names = conv.names(ctx, keep=[str(w)[:30] for w in (keep or [])][:10])   # 이 대화의 번호표(대화 동안 같은 번호)
+    bare = text                                         # 수임처 이름 자체는 지우고 본다 — '갈비왕 2호점'의 '갈비왕'이 별칭으로 보이지 않게(검토 후속)
+    for n in sorted((str(x) for x in (names.to_token or {})), key=len, reverse=True):
+        if len(n) >= 2:
+            bare = bare.replace(n, "□")
+    kept = set(getattr(names, "keep", ()) or ())
     fixes = list(fixes or []) + [f"{w} → {c} · 기억" for w, c in (names.aliases or {}).items()   # 기억한 별칭으로 알아들은 것도 말풍선에(네 번째 써 보기)
-                                 if w and re.search(rf"(?<![가-힣A-Za-z0-9]){re.escape(w)}", text) and not any(str(f).startswith(w + " →") for f in (fixes or []))][:5]
+                                 if len(w) >= 2 and w not in kept and re.search(rf"(?<![가-힣A-Za-z0-9]){re.escape(w)}", bare)
+                                 and not any(str(f).startswith(w + " →") for f in (fixes or []))][:5]
     if attach:                                       # 화면에서 고친 글도 보내기 전에 한 번 더 가린다(파일 요약은 이미 가린 모양 — 이름 · 번호만 다시)
         nm = names
         attach = (nm.out(attach) if attach_kind == "file" else nm.out(mask_photo(attach, ctx.config_dir)))[:_photo_max(ctx.config_dir)]
@@ -1571,7 +1578,8 @@ def _settle_twins(conv: Conversation, p: Proposal, done: str) -> list[str]:
     for q in conv.proposals.values():
         later = pressed is not None and getattr(q, "made", 0) > pressed   # 누른 뒤에 만든 카드(새 파일일 수 있다)는 그대로
         if q is not p and not q.done and q.tool == p.tool and (q.args == p.args or (every and not later)):
-            where = "아래 카드에서" if getattr(q, "made", 0) <= getattr(p, "made", 0) else "위 카드에서"   # 어느 카드인지(네 번째 써 보기)
+            ids = list(conv.proposals)                    # 만든 순서(다시 확인하면 made 가 새로 바뀐다 — 검토 후속)
+            where = "아래 카드에서" if ids.index(q.id) < ids.index(p.id) else "위 카드에서"   # 어느 카드인지(네 번째 써 보기)
             q.done, q.refused = done.replace("다른 카드에서", where), True
             closed.append(q.id)
     for t in conv.turns:

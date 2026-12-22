@@ -563,7 +563,7 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
             "failures": [{"file": k, "why": str(v)} for k, v in res.failures.items()],
             "uploads": sum(1 for p in rep.copied if p.suffix.lower() == ".xls"),
             "period": period, "other_months": len(other),
-            "other_periods": sorted({a.file_month(a._paths(ctx), a._paths(ctx).inbox / f) for f in other} - {""}) if other else [],
+            "other_periods": (lambda P: sorted({a.file_month(P, P.inbox / f) for f in other} - {""}))(a._paths(ctx)) if other else [],
             "archived": bool(rep.archived)}
 
 
