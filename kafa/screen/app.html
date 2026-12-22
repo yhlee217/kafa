@@ -989,7 +989,7 @@ async function putFile(client, f) {
     f._months = Object.fromEntries((r.put || []).filter((p) => p.new).map((p) => [p.month, p.new]));   // 다음 할 일의 달(실제로 넣은 달)
     const got = (r.put || []).map((p) => `${ym(p.month)} ${p.new}건${p.dup ? `(이미 있는 ${p.dup}건 뺌)` : ""}`);
     const one = !many && (r.put || []).length === 1;     // 한 달짜리 파일 — '나눠'라고 하지 않는다(다섯 번째 써 보기)
-    S.monthNotes = (S.monthNotes || []).concat([`${client} '${f.name}' — ` + (one ? `${got[0]}으로 넣었습니다` : `달별로 나눠 넣음: ${got.join(" · ") || "새 건 없음"}`)]);
+    S.monthNotes = (S.monthNotes || []).concat([`${client} '${f.name}' — ` + (one ? ((r.put[0] || {}).new ? `${got[0]}으로 넣었습니다` : `새 건 없음 — ${got[0]}`) : `달별로 나눠 넣음: ${got.join(" · ") || "새 건 없음"}`)]);
     return (r.files || []).length;
   }
   monthNote(client, f.name, r.months, r.current);
@@ -1570,7 +1570,7 @@ const DIRECTIVES = {
       const r = client ? Promise.resolve(openReview(client)).then(async () => {
         if (!(S.rows || []).some((x) => x.client === client)) {   // 그 수임처 건이 없으면 다른 수임처를 말없이 열지 않고 작업 화면으로(다섯 번째 써 보기)
           await openWork(client);
-          banner("info", `${client}는 전표 검토에 남은 건이 없습니다 — 업로드본을 만들었거나 아직 처리하지 않았습니다. 작업 화면 ④에서 업로드본을 볼 수 있습니다.`);
+          banner("info", `${client}${josa(client, "은/는")} 전표 검토에 남은 건이 없습니다 — 업로드본을 만들었거나 아직 처리하지 않았습니다. 작업 화면에서 다음 할 일을 보세요.`);
         }
       }) : (S.client = "", go("dapji"));
       S.revMonthOpen = "";                           // go() 가 이미 읽었다 — 다음에 다른 길로 들어올 때 옛 달로 가지 않게
@@ -1610,8 +1610,9 @@ const DIRECTIVES = {
     const sk = r.skipped || [];
     const skip = sk.length ? ` · 받은 자료가 없어 건너뜀: ${sk.slice(0, 3).join(" · ")}${sk.length > 3 ? ` 외 ${sk.length - 3}곳` : ""}` : "";
     const perC = !client && (r.by_client || []).length > 1 ? ` (${r.by_client.slice(0, 3).map((c) => `${c.client} ${c.rows}` + (c.held ? "(읽지 못한 파일 있음)" : "")).join(" · ")})` : "";   // 수임처별로(네 번째 써 보기)
-    const again = Math.max(0, r.files - readFails - (r.new_files || 0));   // 이미 처리한 파일을 다시 읽은 것 — 새 파일과 나눠 쓴다(다섯 번째 써 보기)
-    const head = (r.new_files ? `새 자료 ${r.new_files}개 처리` : `받은 자료 ${r.files - readFails}개 처리`) + (r.new_files && again ? `(이미 처리한 ${again}개는 다시 맞춤 — 고른 칸은 그대로)` : "");
+    const freshRead = Math.min(r.new_files || 0, Math.max(0, r.files - readFails));   // 새 파일 중 읽은 것(읽지 못한 것 빼고)
+    const again = Math.max(0, r.files - readFails - freshRead);   // 이미 처리한 파일을 다시 읽은 것 — 새 파일과 나눠 쓴다(다섯 번째 써 보기)
+    const head = (freshRead ? `새 자료 ${freshRead}개 처리` : `받은 자료 ${r.files - readFails}개 처리`) + (freshRead && again ? `(이미 처리한 ${again}개는 다시 맞춤 — 고른 칸은 그대로)` : "");
     return head + (r.rows ? ` · 처리 때 확인할 건 ${r.rows}${byM}${perC}` : " · 검토할 건 없음") + (r.unresolved ? ` · 계정 빈 건 ${r.unresolved}` : "")   // 0인 숫자는 빼고(다섯 번째 써 보기)
       + (fails ? ` · 읽지 못한 파일 ${fails}개는 못 함` + ((r.held_clients || []).length ? `(${r.held_clients.join(" · ")}${r.held_rows ? ` — 그 파일의 전표 검토 ${r.held_rows}건은 그대로` : ""})` : "") : "") + (r.unsupported ? ` · 옛 엑셀(.xls) ${r.unsupported}개는 못 함` : "")
       + (qn ? ` · AI에게 물을 것 ${client ? client + " " : ""}${qn}가지` : "") + skip;
@@ -1917,8 +1918,9 @@ async function doPrepare(btn, client, say) {
           setTimeout(() => pgReviewStart(auto, true), 0);
         }
         const nf = (r.failures || []).length;           // 읽은 것만 '처리했습니다'로 세고 못 읽은 것은 따로(네 번째 써 보기: 1개 실패인데 '2개 처리')
-        const again = Math.max(0, r.files - nf - (r.new_files || 0));
-        banner(nf ? "warn" : "info", (r.new_files ? `새 자료 ${r.new_files}개를 처리했습니다` + (again ? `(이미 처리한 ${again}개는 다시 맞췄습니다 — 고른 칸은 그대로).` : ".") : `받은 자료 ${r.files - nf}개를 다시 맞췄습니다(고른 칸은 그대로).`)
+        const freshRead = Math.min(r.new_files || 0, Math.max(0, r.files - nf));
+        const again = Math.max(0, r.files - nf - freshRead);
+        banner(nf ? "warn" : "info", (freshRead ? `새 자료 ${freshRead}개를 처리했습니다` + (again ? `(이미 처리한 ${again}개는 다시 맞췄습니다 — 고른 칸은 그대로).` : ".") : `받은 자료 ${r.files - nf}개를 다시 맞췄습니다(고른 칸은 그대로).`)
           + (nf ? ` 읽지 못한 파일 ${nf}개는 못 했습니다(그 파일의 전표 검토 건은 그대로).` : ""), items, aiAct);   // 일부만 실패는 노랑(세 번째 확인 — 전부 실패처럼 보였다)
         return;
       }
@@ -1958,9 +1960,15 @@ function prepBtn(label, client) {
     title: client ? `${client}의 받은 자료만 처리합니다(다른 수임처는 그대로)` : "모든 수임처의 받은 자료를 처리합니다(이미 고른 계정은 그대로)" });
   b.addEventListener("click", async () => {
     // 새 자료가 없는데 모두 처리하기 — 비서 카드처럼 한 번 묻는다(다섯 번째 써 보기: 카드는 두 번 묻고 화면 단추는 묻지 않았다)
-    const pr = S.prog;
+    let pr = null;
+    if (!client) {                                    // 지금 것으로(검토 후속)
+      try {
+        const [p2, o2] = await Promise.all([api("/api/progress?period=" + encodeURIComponent(S.progPeriod || ""), undefined, { bg: true }), api("/api/overview", undefined, { bg: true })]);
+        pr = p2; S.prog = p2; S.ov = o2;
+      } catch (e) { pr = null; }
+    }
     const freshAny = pr && ((pr.clients || []).some((c) => c.waiting > 0) || (pr.behind || []).some((x) => Object.values(x.why || {}).some((w) => /처리 전/.test(w))));
-    if (!client && pr && !freshAny && !(await askOk("모두 다시 처리", "새로 넣은 자료가 없습니다 — 그래도 모든 수임처를 다시 읽을까요? 고른 칸은 그대로입니다.", "다시 처리", "plain"))) return;
+    if (!client && pr && !freshAny && S.ov && S.ov.waiting_files > 0 && !(await askOk("모두 다시 처리", "새로 넣은 자료가 없습니다 — 그래도 모든 수임처를 다시 읽을까요? 고른 칸은 그대로입니다.", "다시 처리", "plain"))) return;
     doPrepare(b, client);
   }); return b;
 }
@@ -2179,13 +2187,7 @@ function assistantPanel(a) {
     const runKey = (r) => r.pending ? "0000" : (r.next || "9999");
     const dated = [...a.runs.map((r) => ({ r, k: runKey(r) })), ...a.items.slice(0, 12).map((x) => ({ x, k: x.date + " " + (x.time || "99:99") }))]
       .sort((p, q) => (p.k < q.k ? -1 : p.k > q.k ? 1 : 0));
-    let lastYear = String(new Date().getFullYear());
     for (const it of dated) {
-      const yr = String((it.x ? it.x.date : (it.r.next || "")) || "").slice(0, 4);
-      if (/^\d{4}$/.test(yr) && yr !== lastYear) {         // 해가 바뀌는 곳에 구분 줄 한 번 — 날짜 칸이 넓어져 제목이 접히지 않게(다섯 번째 써 보기)
-        rows.push(el("div", { class: "note asst-yr", style: "font-size:.78em;margin:2px 0 0" }, `${yr}년`));
-        lastYear = yr;
-      }
       if (it.x) { rows.push(itemRow(it.x)); continue; }
       const r = it.r;
       const nx = r.next ? new Date(r.next.replace(" ", "T")) : null;
@@ -2326,7 +2328,7 @@ function assistantPanel(a) {
         }
       };
       if (p.done) {
-        const quiet = /^(취소|같은 일을 (다른|아래|위) 카드에서|확인 창을 열었음)/.test(p.done) || /처리할 자료가 없었습니다/.test(p.done);   // 한 일이 없음도 회색   // 한 일이 아닌 것 — ✓ 초록 대신 회색(세 번째 써 보기)
+        const quiet = /^(취소|같은 일을 (다른|아래|위) 카드에서|확인 창을 열었음)/.test(p.done) || /처리할 (자료가 없었|것이 없)습니다/.test(p.done);   // 한 일이 없음도 회색   // 한 일이 아닌 것 — ✓ 초록 대신 회색(세 번째 써 보기)
         const partly = /^일부 못 끝남/.test(p.done);      // 일부만 실패 — 노랑(네 번째 써 보기)
         card.append(el("span", { class: partly ? "warn-txt" : p.failed ? "bad" : quiet ? "note" : "ok",
           text: (partly ? "⚠ " : p.failed ? "✕ " : quiet ? "" : "✓ ") + p.done }));   // 다시 그려도 ✓(써 보기 점검)
@@ -2586,7 +2588,7 @@ function assistantPanel(a) {
     const kept = attach ? { ...att, text: attach } : null;   // 보내기가 실패하면 사진 글을 되돌린다(다시 읽지 않게)
     if (attach) dropAtt();
     const attKind = kept && kept.kind === "file" ? "file" : "photo";
-    a.turns.push({ role: "user", text: (q || (attKind === "file" ? "(파일 요약만)" : "(사진만)")) + (attach ? `\n[${attKind === "file" ? "파일 요약" : "사진 글자"} ${attach.split("\n").length}줄 함께 보냄]` : "") });
+    a.turns.push({ role: "user", text: (typed || q || (attKind === "file" ? "(파일 요약만)" : "(사진만)")) + (attach ? `\n[${attKind === "file" ? "파일 요약" : "사진 글자"} ${attach.split("\n").length}줄 함께 보냄]` : "") });   // 쓴 그대로(다섯 번째 검토 후속)
     drawLog();
     const wait = el("div", { class: "ai note", text: "생각하는 중…" });
     let answered = false;
@@ -4935,7 +4937,8 @@ async function viewUploads() {
   for (const u of sorted) { const k = `${u.client}|${u.period}`; same[k] = (same[k] || 0) + 1; }
   const rows = sorted.map((u) => el("tr", {}, el("td", { class: "vend", text: u.client }), el("td", { class: "num", text: ym(u.period) }),
     el("td", {}, el("div", { text: u.name }), same[`${u.client}|${u.period}`] > 1 ? el("span", { class: "badge " + (u.marked ? "b-mute" : "b-warn"), style: "margin-top:3px",
-      text: `${Number(String(u.period).slice(5))}월분 ${same[`${u.client}|${u.period}`]}개 — ` + (u.marked ? "모두 올림" : "모두 올리세요") }) : null,   // 표시한 뒤에는 회색(다섯 번째 써 보기) u.blank ? el("span", { class: "badge b-warn", style: "margin-top:3px", title: "위하고에서 계정이 빈 채로 올라갑니다 — 전표 검토에서 고르고 업로드본을 다시 만드세요", text: `계정 빈 건 ${u.blank}건` }) : null,
+      text: `${Number(String(u.period).slice(5))}월분 ${same[`${u.client}|${u.period}`]}개 — ` + (u.marked ? "모두 올림" : "모두 올리세요") }) : null,
+      u.blank ? el("span", { class: "badge b-warn", style: "margin-top:3px", title: "위하고에서 계정이 빈 채로 올라갑니다 — 전표 검토에서 고르고 업로드본을 다시 만드세요", text: `계정 빈 건 ${u.blank}건` }) : null,
       mixedMonths(u)),
     el("td", { class: "num", text: u.rows == null ? "" : `${u.rows}건` }), el("td", { class: "num", text: u.total == null ? "" : won(u.total) }),
     el("td", { class: "num", text: /^\d{4}-\d{2}-\d{2}/.test(String(u.mtime || "")) ? `${krDay(u.mtime)} ${String(u.mtime).slice(11, 16)}`.trim() : u.mtime }),
@@ -5516,7 +5519,7 @@ function clientPanel(tab, d, card, small, refresh) {
       setTimeout(() => {
         reconDialog(d, refresh);
         setTimeout(() => {                             // 4대보험 고지(전체) 칸으로 굴리고 밝힌다(다섯 번째 써 보기 — 한참 아래에 있었다)
-          const h = [...document.querySelectorAll(".veil *")].find((e) => e.children.length === 0 && /4대보험 고지\(전체\)/.test(e.textContent || ""));
+          const h = [...document.querySelectorAll(".veil h3, .veil h4, .veil legend, .veil label, .veil b")].find((e) => /4대보험 고지\(전체/.test(e.textContent || ""));
           const box = h && (h.closest("section, fieldset, .card, div") || h);
           if (box) { box.scrollIntoView({ block: "center" }); box.style.outline = "2px solid var(--accent)"; const inp = box.querySelector("input"); if (inp) inp.focus(); }
         }, 300);

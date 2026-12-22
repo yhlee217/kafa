@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timedelta
 
 
@@ -487,6 +488,11 @@ def month_events(ctx, year: int, month: int) -> list[dict]:
         if not r.get("enabled", True):
             continue
         w = r.get("when") or {}
+        if w.get("repeat") == "once" and r.get("last_run"):
+            continue                                   # 이미 돈 한 번 예약(검토 후속)
+        made = str(r.get("created") or r.get("made") or "")[:7]
+        if w.get("repeat") == "monthly" and re.fullmatch(r"\d{4}-\d{2}", made) and f"{year:04d}-{month:02d}" < made:
+            continue                                   # 넣기 전 달에는 보이지 않게(검토 후속)
         try:
             if w.get("repeat") == "monthly":
                 d = date(year, month, min(int(w.get("day") or 1), _cal.monthrange(year, month)[1]))

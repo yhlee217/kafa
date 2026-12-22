@@ -123,7 +123,7 @@ def _near_names(ctx, name: str, skip_code: int | None = None) -> str:
         if (bs and 500 <= c < 900) or (skip_code is not None and c == skip_code):   # 바꾸려는 코드 자신은 후보가 아니다
             continue
         g = {clean(n)[i:i + 2] for i in range(len(clean(n)) - 1)}
-        hit = len(grams & g) + (3 if person and re.search(r"주\.?임\.?종|임원|종업원", n) else 0)
+        hit = len(grams & g) + (3 if person and bs and re.search(r"주\.?임\.?종|임원|종업원", n) else 0)   # 대여금 · 채권처럼 자산 · 부채 이름일 때만(검토 후속)
         if hit >= 2 or (hit and len(want) <= 4):
             scored.append((-hit, 0 if 800 <= c < 900 else 1, c, n))   # 같으면 (판) 8xx 먼저 — 카드 매입은 보통 판관비(검토 후속)
     picks, seen = [], set()
@@ -351,6 +351,12 @@ def _fresh_count(ctx, client: str) -> int:
                 if f"{folder.name}/{f.name}" not in done and f"{folder.name}/{f.name}" not in bad])
 
 
+def _prepared_at(ctx, client: str) -> str:
+    from kafa.jsonstore import load_json
+    from kafa.screen import actions as A
+    return str((load_json(A._paths(ctx).internal / "prepared_at.json", {}) or {}).get(A._client_dir_name(client), ""))
+
+
 def _file_count(ctx, client: str) -> int:
     """그 수임처 받은자료 폴더의 파일 수(처리한 것 포함)."""
     from kafa.screen import actions as A
@@ -511,13 +517,8 @@ def fingerprint(tool: str, a: dict, ctx) -> str:
             if a.get("client"):
                 rows = sum(1 for r in sheet_state(ctx)["rows"] if r.get("client") == a["client"])
                 from kafa.screen import actions as A
-                from kafa.desk import find_sheet
-                sh = find_sheet(A._paths(ctx))
-                try:                                   # 전표 검토를 다시 만든 때 — 화면에서 다시 처리만 해도 바뀐 것으로(다섯 번째 써 보기)
-                    made = sh.stat().st_mtime_ns if sh is not None else 0
-                except OSError:
-                    made = 0
-                return _digest([_fresh_count(ctx, a["client"]), _file_count(ctx, a["client"]), rows, made])
+                # 그 수임처를 처리한 때 — 화면에서 다시 처리만 해도 바뀐 것으로(다섯 번째 써 보기). 전표 검토 파일 시각은 모든 수임처 · 칸 하나 고침에도 바뀌어 쓰지 않는다(검토 후속)
+                return _digest([_fresh_count(ctx, a["client"]), _file_count(ctx, a["client"]), rows, _prepared_at(ctx, a["client"])])
             from kafa.screen import actions as A
             return _digest(sorted(str(p) for p in A.processed_files(A._paths(ctx))))
         if tool == "propose_run_now":

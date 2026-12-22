@@ -968,6 +968,15 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
         _A.record_processed(paths, ok_read)
         _A.record_hidden(paths, read_now, rep.hidden_files)
         _A.record_failed(paths, ok_read, {k: str(v) for k, v in rep.failures.items()})
+        from datetime import datetime as _dt
+        from kafa.jsonstore import load_json as _lj
+        pa_path = paths.internal / "prepared_at.json"      # 수임처를 처리한 때 — 업무 비서 카드가 '그 사이 바뀜'을 안다(다섯 번째 검토 후속)
+        pa = _lj(pa_path, {}) or {}
+        stamp = _dt.now().isoformat(timespec="seconds")
+        for f in read_now:
+            rel = str(f.relative_to(paths.inbox)).replace("\\", "/")
+            pa[rel.split("/")[0] if "/" in rel else Path(rel).stem] = stamp
+        pa_path.write_text(json.dumps(pa, ensure_ascii=False), encoding="utf-8")
     except Exception:  # noqa: BLE001 — 기록을 못 해도 처리하기는 끝났다
         pass
     return rep

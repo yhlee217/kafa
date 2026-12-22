@@ -791,7 +791,10 @@ def _look(ctx, a: dict) -> dict:
                 "scope": {"client": client or "모든 수임처", "period": per or "모든 달"},
                 # 카드 등록 · 보안문자 — 카드가 없으면 먼저 등록을 말하게(다섯 번째 써 보기: 등록 안 된 곳에 카드번호를 넣으라고 했다)
                 **({"cards_registered": A._card_counts().get(client, 0)} if client and hasattr(A, "_card_counts") else {}),
-                "captcha_sites": _captcha_sites(A, ctx, name),
+                "captcha_sites": sorted({name(route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[1].get("창구", "")) for r in rows
+                                         if r["key"] not in found and route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[0] == PG_PAGE
+                                         and route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[1].get("driver")
+                                         and not route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[1].get("자동")} - {""}),   # 이 범위만(검토 후속)
                 "client_requests": (res.get("asks") and {"rows": len([k for k in res["asks"] if k in keys])}) or {"rows": 0}}   # 간편결제(수임처에 물을 건) — 같은 범위
     if what == "trash":
         from collections import Counter
@@ -970,7 +973,7 @@ def _describe(tool: str, a: dict, ctx) -> str:
                 first = f" · 첫 실행 {kr_day(nxt.date())} {nxt.strftime('%H:%M')}"
                 hol = _holiday(ctx, nxt.date())
                 if nxt.weekday() >= 5 or hol:          # 주말 · 공휴일이면 미리 말한다(네 · 다섯 번째 써 보기)
-                    first += f" — {hol + '(공휴일)' if hol else '토일'[nxt.weekday() - 5] + '요일'}입니다. 그날 꺼져 있으면 다음에 켤 때 이어서 합니다(7일 안)"
+                    first += f" — {hol if hol else '토일'[nxt.weekday() - 5] + '요일'}입니다. 그날 꺼져 있으면 다음에 켤 때 이어서 합니다(7일 안)"
         except (KeyError, TypeError, ValueError):
             pass
         return "예약 — " + schedule.describe_run(run) + f"\n{what} · kafa 가 켜져 있어야 돌아갑니다{first}"   # 무엇이 저절로 일어나는지(써 보기 점검)
@@ -1595,7 +1598,7 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
     what = "파일 요약" if kind == "file" else "사진 글자"
     conv.turns.append({"role": "user", "text": text + (f"\n[{what} {len(attach.splitlines())}줄 함께 보냄]" if attach else ""),
                        **({"fixes": [str(x)[:60] for x in fixes][:10]} if fixes else {}),   # 칩에서 고친 말(화면에만 — AI 에게는 가지 않음)
-                       **({"shown": str(shown)[:2000]} if shown else {})})                 # 쓴 그대로(말풍선에만 — AI 에게는 가지 않음)
+                       **({"shown": str(shown)[:2000] + (f"\n[{what} {len(attach.splitlines())}줄 함께 보냄]" if attach else "")} if shown else {})})   # 쓴 그대로(말풍선에만 — AI 에게는 가지 않음)
     conv.turns.append({"role": "assistant", "text": answer, "sources": uniq, "proposals": props})
     return {"text": answer, "sources": uniq, "proposals": props}
 
@@ -1780,6 +1783,7 @@ def _recheck(ctx, p: Proposal) -> dict:
             and not _tasks._file_count(ctx, args["client"]):
         # 새로 고쳐 보니 할 일이 없다(업로드본을 만들어 받은 파일이 없다) — 다시 누르게 하지 않고 회색으로 닫는다(다섯 번째 써 보기)
         p.done, p.refused = "처리할 것이 없습니다 — 받은 파일이 없습니다(업로드본을 만들어 보관한 곳일 수 있습니다)", True
+        _log_apply(ctx, p, p.done, ok=False)
         return {"ok": False, "closed": True, "message": p.done, "done": p.done}
     p.args, p.text, p.level, p.fp, p.made = args, text, lvl, _tasks.fingerprint(p.tool, args, ctx), _time.time()
     p.verb = _tasks.verb(p.tool, args, ctx) or card(p.tool, ctx.config_dir)["verb"]
