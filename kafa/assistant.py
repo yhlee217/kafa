@@ -519,6 +519,8 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "대행사 건: 카드가 등록되지 않았으면(cards_registered 0) 먼저 '수임처 카드 등록'을 말하고, 보안문자는 captcha_sites 에 든 대행사에만 말한다. "
         "look client 의 review.pg 는 대행사 건 전부(직접 찾을 건 포함)다 — 화면 '대행사 조회 N건'과 다르니, 그 숫자를 말할 때는 look pg 로 나눠 말한다. "
         "예약 카드에는 '켜져 있어야 돌아갑니다'가 이미 적혀 있다 — 답에서 되풀이하지 않는다. "
+        "날짜는 '1월 25일(월)'처럼 쓰고 해가 올해와 다르면 '2027년 1월 25일(월)'처럼 해를 붙인다. 기간은 괄호를 겹치지 말고 '12월 21일(월)부터 27일(일)까지'로 쓴다. "
+        "화면 열기 카드가 달을 실어 열면 '볼 달에서 고르세요'는 덧붙이지 않는다. 남은 건은 '계정 없음 N · 추천 확인 M'처럼 나눠 말한다. "
         "세법 답의 출처는 같은 곳을 두 번 적지 않고, 확인하지 못한 부분은 본문 곳곳이 아니라 끝에 한 줄로 모은다. "
         "기초정보 카드는 질문 끝 '화면 상태'에 도우미가 없다고 되어 있으면 단추가 '설치 순서 보기'다 — 그때 '열기'라고 하지 말고 '설치 순서 보기'를 누르라고 한다. "
         "단추는 부른 순서대로 붙으니, 글에서도 그 순서대로 설명한다. 계정 카드는 도구가 돌려준 account_as_saved 이름(앞 표시 '(판)' 포함)으로 말한다.\n"
@@ -1774,6 +1776,11 @@ def _recheck(ctx, p: Proposal) -> dict:
     except (ValueError, AssistantError) as e:
         p.done, p.refused = f"그 사이 자료가 바뀌어 적용하지 않았습니다 — {e}", True
         raise AssistantError(p.done) from e
+    if p.tool == "propose_prepare" and args.get("client") and not _tasks._fresh_count(ctx, args["client"]) \
+            and not _tasks._file_count(ctx, args["client"]):
+        # 새로 고쳐 보니 할 일이 없다(업로드본을 만들어 받은 파일이 없다) — 다시 누르게 하지 않고 회색으로 닫는다(다섯 번째 써 보기)
+        p.done, p.refused = "처리할 것이 없습니다 — 받은 파일이 없습니다(업로드본을 만들어 보관한 곳일 수 있습니다)", True
+        return {"ok": False, "closed": True, "message": p.done, "done": p.done}
     p.args, p.text, p.level, p.fp, p.made = args, text, lvl, _tasks.fingerprint(p.tool, args, ctx), _time.time()
     p.verb = _tasks.verb(p.tool, args, ctx) or card(p.tool, ctx.config_dir)["verb"]
     p.warn, p.yes = _tasks.warn(p.tool, args, ctx), _tasks.yes_label(p.tool, args, ctx)

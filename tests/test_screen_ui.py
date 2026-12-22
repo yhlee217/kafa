@@ -1568,7 +1568,7 @@ def test_review_shows_only_one_month_with_a_month_picker(screen):
     pick = p.get_by_label("볼 달")
     expect(pick.locator("option")).to_have_count(2)
     expect(p.locator(".strip .prog strong")).to_contain_text(f"/ {n - 2}건")
-    expect(p.locator("#vh")).to_contain_text("다른 달 2건")
+    expect(p.locator("#vh")).to_contain_text("남은 2건")
     pick.select_option("2020-01")
     expect(p.locator(".strip .prog strong")).to_contain_text("/ 2건")
     assert p.evaluate("() => finishPeriod()") == "2020-01"

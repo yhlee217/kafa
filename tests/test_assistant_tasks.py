@@ -292,7 +292,7 @@ def test_third_walk_low_items(ctx):
     """세 번째 써 보기 낮음 — 비슷한 기본 계정 · 날짜 모양 · 업로드본 결과 글 · 기억 지움 표시와 되돌리기(새 알림 없음)."""
     from kafa.screen import assistant_actions as AA
     from kafa.screen.server import _finish_what
-    assert "비슷한 기본 계정: 114 단기대여금" in assistant_tasks._near_names(ctx, "주주임원단기대여금")
+    assert "137\u00a0주.임.종단기채권" in assistant_tasks._near_names(ctx, "주주임원단기대여금")
     from datetime import date
     this = date.today().year
     assert assistant.kr_day(f"{this}-03-01").startswith("3월 1일(") and assistant.kr_day(f"{this + 1}-03-01").startswith(f"{this + 1}년 3월 1일(")

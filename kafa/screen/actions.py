@@ -4135,8 +4135,12 @@ def _client_sheet_stats(ctx, name: str) -> dict:
         rows = [r for r in read_sheet(sheet) if str(r.get("client") or "") == name]
     except Exception:  # noqa: BLE001 — 전표 검토가 깨져도 상세 화면은 그린다
         return out
+    out["months"] = {}                                   # 달마다 건수 — 작업 화면 '10월분 전표 검토 N건'(다섯 번째 써 보기)
     for r in rows:
         out["rows"] += 1
+        m = str(r.get("date") or "")[:7]
+        if re.fullmatch(r"\d{4}-\d{2}", m):
+            out["months"][m] = out["months"].get(m, 0) + 1
         if str(r.get("exclude") or "").strip():
             out["excl"] += 1
         elif r.get("chosen"):

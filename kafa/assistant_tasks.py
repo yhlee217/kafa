@@ -108,7 +108,7 @@ def _j(word: str, particle: str) -> str:
     return _NEUTRAL.get(particle, particle)
 
 
-def _near_names(ctx, name: str) -> str:
+def _near_names(ctx, name: str, skip_code: int | None = None) -> str:
     """처음 보는 이름이면 비슷한 기본 계정 셋까지(세 번째 써 보기). 뜻이 겹치는 글자 묶음(두 글자)이 많은 것부터,
     자산 · 부채로 보이는 이름이면 비용 대역(5~8xx)은 빼고(네 번째 써 보기 — 801 임원급여가 들어가고 137 주.임.종단기채권이 빠졌다)."""
     from kafa.config_loader import _base_account_codes
@@ -116,13 +116,14 @@ def _near_names(ctx, name: str) -> str:
     want = clean(name)
     grams = {want[i:i + 2] for i in range(len(want) - 1)}
     bs = bool(_BS_NAME_RE.search(want))
+    person = bool(re.search(r"주주|임원|종업원|직원|사원", want))   # 사람을 뜻하는 말 — 주.임.종(137) 같은 계정을 먼저(다섯 번째 써 보기)
     scored = []
     for n, c in _base_account_codes(ctx.config_dir).items():
         c = int(c)
-        if bs and 500 <= c < 900:
+        if (bs and 500 <= c < 900) or (skip_code is not None and c == skip_code):   # 바꾸려는 코드 자신은 후보가 아니다
             continue
         g = {clean(n)[i:i + 2] for i in range(len(clean(n)) - 1)}
-        hit = len(grams & g)
+        hit = len(grams & g) + (3 if person and re.search(r"주\.?임\.?종|임원|종업원", n) else 0)
         if hit >= 2 or (hit and len(want) <= 4):
             scored.append((-hit, 0 if 800 <= c < 900 else 1, c, n))   # 같으면 (판) 8xx 먼저 — 카드 매입은 보통 판관비(검토 후속)
     picks, seen = [], set()
@@ -130,7 +131,7 @@ def _near_names(ctx, name: str) -> str:
         if _bare(n) in seen:                             # (제)(도)(분) 같은 이름은 하나만
             continue
         seen.add(_bare(n))
-        picks.append(f"{c} {n}")
+        picks.append(f"{c}\u00a0{n}")   # 코드와 이름이 줄에서 갈라지지 않게
         if len(picks) == 3:
             break
     return (" · 비슷한 기본 계정: " + ", ".join(picks)) if picks else ""
@@ -435,7 +436,7 @@ def verb(tool: str, a: dict, ctx) -> str:
 def describe(tool: str, a: dict, ctx) -> str:
     if tool == "propose_account_add":
         old = _same_code(ctx, a["client"], int(a["code"]), a["account"])
-        new_note = ("" if _is_known_name(ctx, a["client"], a["account"]) else "\n(처음 보는 이름 — 글자를 확인해 주세요" + _near_names(ctx, a["account"]) + ")") \
+        new_note = ("" if _is_known_name(ctx, a["client"], a["account"]) else "\n(처음 보는 이름 — 글자를 확인해 주세요" + _near_names(ctx, a["account"], int(a["code"]) if str(a.get("code") or "").isdigit() else None) + ")") \
             + _band_note(int(a["code"]), a["account"])
         stored = _stored(int(a["code"]), a["account"])
         if old:                                   # 덮어쓰기 — 제목부터 '바꾸기', 지금 / 바뀐 뒤를 두 줄로(써 보기 점검)
@@ -509,7 +510,14 @@ def fingerprint(tool: str, a: dict, ctx) -> str:
             from kafa.screen.server import sheet_state
             if a.get("client"):
                 rows = sum(1 for r in sheet_state(ctx)["rows"] if r.get("client") == a["client"])
-                return _digest([_fresh_count(ctx, a["client"]), _file_count(ctx, a["client"]), rows])
+                from kafa.screen import actions as A
+                from kafa.desk import find_sheet
+                sh = find_sheet(A._paths(ctx))
+                try:                                   # 전표 검토를 다시 만든 때 — 화면에서 다시 처리만 해도 바뀐 것으로(다섯 번째 써 보기)
+                    made = sh.stat().st_mtime_ns if sh is not None else 0
+                except OSError:
+                    made = 0
+                return _digest([_fresh_count(ctx, a["client"]), _file_count(ctx, a["client"]), rows, made])
             from kafa.screen import actions as A
             return _digest(sorted(str(p) for p in A.processed_files(A._paths(ctx))))
         if tool == "propose_run_now":
@@ -545,7 +553,7 @@ def run(tool: str, a: dict, ctx, *, level: str = "confirm") -> tuple[str, dict]:
         return head + tail, {"changed_keys": r.get("changed_keys") or []}
     if tool == "propose_request_sheet":
         r = A.pg_request_export(ctx, a["client"])
-        return f"자료요청서를 만들었습니다 — 5_대행사조회/자료요청/{r['file']}", {}
+        return f"자료요청서를 만들었습니다 — {r['file']}(5_대행사조회 › 자료요청)", {}   # 파일 이름을 앞에(다섯 번째 써 보기 — 중간에서 끊겼다)
     if tool == "propose_trash_restore":
         r = A.trash_restore(ctx, a["id"])
         return f"되살렸습니다 — {r.get('what') or ''}".rstrip(" —"), {}
