@@ -1889,7 +1889,10 @@ def pg_results(ctx) -> dict:
     approvals = _ap.for_rows(_paths(ctx).internal, [r for r in st["rows"] if r["key"] in manual])   # 승인번호(이 PC 에만, 결제일 · 금액이 맞는 것만)
     return {"results": results, "rows": rows, "asks": asks, "manual": manual, "answers": answers, "hints": hints, "labels": pg_labels(ctx),
             "approvals": approvals,
-            "todo": len(todo), "todo_keys": [t.key for t in todo],      # 화면이 지금 보이는 수임처 · 달 건만 셀 때(세 번째 써 보기)
+            "todo": len(todo),
+            # 화면이 지금 보이는 수임처 · 달 건만 셀 때(세 번째 써 보기) — 건수 상한(top_n) 없이: 다른 수임처 큰 건이 자리를 채워 0으로 보이지 않게(검토 후속)
+            "todo_keys": [t.key for t in targets_from_sheet(st["rows"], config_dir=ctx.config_dir, top_n=0)
+                          if rows.get(t.key, {}).get("status") != FOUND],
             "todo_missing_cards": sorted({t.client for t in todo if not counts.get(t.client)}),
             "running": bool(job and job.running), "kind": ctx.pg_kind if job else "",
             "message": _pg_message(ctx, "sheet"), "ready": _browser_ready(), "automation": auto}
@@ -3423,14 +3426,18 @@ def progress(ctx, period: str = "") -> dict:
         """그 수임처의 처리 전 파일을 파일의 거래 달로 센다(2026-12-16 사용성 점검 H6 — 전에는 늘 '이번 차례' 달로 셌다).
         거래 달을 모르는 파일은 이번 차례 달로."""
         got: dict[str, int] = {}
+        xl = readable.setdefault(folder, {})
         done = {p for p, m in all_marks.items() if m.get(name_of.get(folder, folder))}
         for f in _waiting(paths.inbox / folder):
             if f"{folder}/{f.name}" in sheet_files:
                 continue
             m = count_month(file_month(paths, f), current, done)
             got[m] = got.get(m, 0) + 1
+            if f.suffix.lower() == ".xlsx":
+                xl[m] = xl.get(m, 0) + 1
             periods.add(m)
         return got
+    readable: dict[str, dict] = {}                        # 처리하기가 읽을 수 있는 파일(.xlsx)만 — 달마다
     out = []
     behind: dict[str, set] = {}                           # 지난 달 → 덜 끝난 수임처(전표 검토 · 업로드본 · 처리 전 파일이 남음)
     overview = clients_overview(ctx)
@@ -3450,7 +3457,8 @@ def progress(ctx, period: str = "") -> dict:
                 behind.setdefault(p, set()).add(name)
         stage, label = pg.stage_of(waiting=waiting, sheet_rows=len(mine), sheet_pick=pick,
                                    uploads=uploads.get(folder, 0), processed=processed.get(name, 0),
-                                   marked=marks.get(name, ""), problems=problems)
+                                   marked=marks.get(name, ""), problems=problems,
+                                   readable=readable.get(folder, {}).get(period, 0))
         cycle, auto = pg.vat_cycle(client_profile(name, ctx.config_dir), ctx.config_dir)
         vat = pg.next_vat(cycle, config_dir=ctx.config_dir)
         if vat:

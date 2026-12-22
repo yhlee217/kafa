@@ -435,7 +435,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
             "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only), "split": split,
-            "by_month": _rows_by_month(ctx, only), "skipped": _skipped_clients(ctx, only, read),
+            "by_month": _rows_by_month(ctx, only), "skipped": _skipped_clients(ctx, _only(client), read),
             "held_rows": rep.held_rows, "held_clients": rep.held_clients,
             "failures": [{"file": k, "why": _plain_why(v)} for k, v in rep.failures.items()]
             + [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 이 수임처는 처리하지 않았습니다 — " + x["why"]} for x in split["failed"]]}
@@ -476,7 +476,8 @@ def _rows_by_month(ctx: Ctx, only) -> list[dict]:
 
 
 def _skipped_clients(ctx: Ctx, only, read) -> list[str]:
-    """모두 처리하기에서 받은 자료가 없어 건너뛴 수임처(업로드본을 만들어 보관했거나 아직 안 받은 곳) — 말없이 빠지지 않게(세 번째 써 보기)."""
+    """모두 처리하기에서 받은 자료가 없어 건너뛴 수임처 — 받은자료 폴더는 있는데 파일이 하나도 없는 곳(업로드본을 만들어 보관한 곳 등).
+    말없이 빠지지 않게(세 번째 써 보기). 옛 .xls 만 있는 곳은 '못 함'으로 따로 알리니 넣지 않는다, 폴더가 없는 곳(받은 적 없음)도 넣지 않는다(검토 후속)."""
     if only:
         return []
     from kafa.pipeline.runner import resolve_client
@@ -487,7 +488,13 @@ def _skipped_clients(ctx: Ctx, only, read) -> list[str]:
         names = [c["name"] for c in a.clients_overview(ctx) if c.get("engaged") != "해지"]
     except Exception:  # noqa: BLE001
         return []
-    return [n for n in names if n not in got and a._client_dir_name(n) not in got]
+    out = []
+    for n in names:
+        folder = paths.inbox / a._client_dir_name(n)
+        if n in got or folder.name in got or not folder.is_dir() or a._waiting(folder):
+            continue
+        out.append(n)
+    return out
 
 
 def _rows_by_client(ctx: Ctx, only) -> list[dict]:
