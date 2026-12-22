@@ -443,7 +443,7 @@ def read_sheet(path: Path) -> list[dict]:
             ri = int(float(r))
         except ValueError:
             continue
-        out.append({"sheet_row": n, "file": f, "row": ri, "client": get(row, "수임처"), "date": get(row, "거래일자"),
+        out.append({"sheet_row": n, "file": f, "row": ri, "client": get(row, "수임처"), "date": get(row, "거래일자"), "vendor": get(row, "거래처"),
                     "total": get(row, "합계"), "suggested": get(row, "추천 계정"),
                     "chosen": get(row, "확정 계정"), "exclude": get(row, "올리지 않음"),
                     "memo": get(row, "메모"),
@@ -545,27 +545,29 @@ def sheet_accounts(config_dir=None, usage: dict | None = None, clients=()) -> li
     return out
 
 
-def _keep_father_edits(new: list[SheetRow], existing: list[dict]) -> int:
+def _keep_father_edits(new: list[SheetRow], existing: list[dict], used: set | None = None) -> int:
     """다시 만들 때 아버님이 이미 고친 칸은 살린다. 고치지 않은 추천은 새 추천으로 바꾼다."""
     old = {(e["file"], e["row"]): e for e in existing}
     # 같은 줄 번호라도 다른 거래면 고친 칸을 붙이지 않는다 — 같은 이름으로 다시 받아 넣은 파일은 줄이 밀릴 수 있다(반박 검토:
     # '올리지 않음'이 다른 거래로 옮겨 붙어 개인 사용 건이 올라갔다). 그 파일 안에서 같은 거래(날짜 · 합계)를 찾아 붙인다
-    ident = lambda d, t: (str(d or "")[:10], str(t or "").replace(",", "").strip())
+    ident = lambda d, t, v: (str(d or "")[:10], str(t or "").replace(",", "").strip(), str(v or "").strip())   # 날짜 · 합계 · 거래처
     spare: dict[tuple, list] = {}
     for e in existing:
-        spare.setdefault((e["file"], *ident(e["date"], e["total"])), []).append(e)
+        spare.setdefault((e["file"], *ident(e["date"], e["total"], e.get("vendor"))), []).append(e)
     kept = 0
     for r in new:
         e = old.get(r.key)
-        if e and ident(e["date"], e["total"]) != ident(r.date, r.total):
+        if e and ident(e["date"], e["total"], e.get("vendor")) != ident(r.date, r.total, r.vendor):
             e = None
         if e is None:
-            cands = spare.get((r.file, *ident(r.date, r.total))) or []
+            cands = spare.get((r.file, *ident(r.date, r.total, r.vendor))) or []
             e = cands[0] if cands else None
         if e is not None:
-            lst = spare.get((e["file"], *ident(e["date"], e["total"])))
+            lst = spare.get((e["file"], *ident(e["date"], e["total"], e.get("vendor"))))
             if lst and e in lst:
                 lst.remove(e)
+            if used is not None:
+                used.add((e["file"], e["row"]))
         if not e:
             continue
         changed = False
@@ -761,7 +763,8 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
 
     old = find_sheet(paths)
     if old is not None:
-        rep.kept = _keep_father_edits(rows, read_sheet(old))
+        used_old: set = set()                      # 이번 건에 이미 이어 붙인 옛 건 — 아래에서 또 넣지 않는다(줄이 줄어든 파일에서 두 번 보였다)
+        rep.kept = _keep_father_edits(rows, read_sheet(old), used_old)
         # 이번에 다시 처리한 수임처의 행 중 담당자가 고친 것(올리지 않음 · 메모 · 바꾼 계정 · 유형)이 새로 만든 목록에서 빠졌으면 그대로 남긴다 —
         # 계정표가 바뀌어 더는 확인할 것이 없어진 건이라도 담당자의 결정이 말없이 사라지지 않게(반박 검토 2026-12-20, 업로드본 만들기가 그 결정을 쓴다)
         have = {r.key for r in rows}
@@ -770,9 +773,12 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
         for r in rows:
             by_tx.setdefault(same(r), []).append(r)
         for r in read_sheet_rows(old):
-            if r.key in have or (only and not _of(r, only)) or not (paths.inbox / r.file).exists():
+            if r.key in have or r.key in used_old or (only and not _of(r, only)):
                 continue
+            gone = not (paths.inbox / r.file).exists()
             edited = r.exclude or r.memo or (r.chosen != r.suggested) or (r.type_chosen and r.type_chosen != r.유형)
+            if gone and not (edited and by_tx.get(same(r))):
+                continue                           # 지운 · 보관한 파일의 건 — 같은 거래가 다른 파일로 들어온 때만 고친 칸을 옮긴다(아래)
             if edited and (not only or _of(r, only)):
                 # 같은 거래가 이번에 다른 파일 몫으로 들어왔으면(앞서 막던 파일이 다시 읽혀 이 파일 건이 겹쳐 빠짐) 고친 칸을 그 건으로 옮긴다 —
                 # 옛 건을 또 넣으면 같은 거래가 두 번 보이고, 업로드본은 고치지 않은 쪽으로 나갔다(반박 검토)
@@ -784,6 +790,8 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
                         twin.type_chosen = r.type_chosen
                     by_tx[same(r)].remove(twin)
                     rep.kept += 1
+                    continue
+                if gone:
                     continue
                 rows.append(r)
                 rep.kept += 1

@@ -367,6 +367,15 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
     # 읽지 못한 파일을 같은 이름으로 다시 넣으면 그 자리에 덮어 넣는다 — 전표 검토의 그 파일 건(고친 칸까지)이 그대로 이어진다
     # (반박 검토: '(2)'로 따로 저장돼 겹친 새 파일로 빠지고, 검토하지 않은 채 업로드본으로 갔다). 겹침 · 달 확인은 하지 않는다(같은 자료다)
     replace = (folder / name).exists() and f"{folder.name}/{name}" in failed_files(paths)
+    if replace:                                       # 같은 자료일 때만 — 앞서 그 파일로 만든 전표 검토의 달이 새 파일에 다 있어야(다른 달 파일이 덮지 않게, 반박 검토)
+        try:
+            from kafa.screen.server import sheet_state
+            from kafa.io_wehago.month_split import month_of
+            held_m = {str(r.get("date") or "")[:7] for r in sheet_state(ctx)["rows"] if r.get("file") == f"{folder.name}/{name}"} - {""}
+            new_m = {month_of(r) for r in _rows_of_raw(ctx, raw)} - {"", None}
+            replace = not held_m or held_m <= new_m
+        except Exception:  # noqa: BLE001 — 모르면 덮어 넣지 않는다(새 이름으로)
+            replace = False
     if replace:
         (folder / name).write_bytes(raw)
         from kafa import progress as pg

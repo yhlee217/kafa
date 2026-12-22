@@ -692,3 +692,31 @@ def test_finish_refuses_unprocessed_files_and_excluded_twin_is_not_uploaded(tmp_
     assert out["ok"]
     written = sum(o["written"] for o in out["outcomes"])
     assert written == 2                                              # 고른 1건은 어느 파일 몫으로도 올라가지 않는다
+
+
+def test_deleting_the_broken_file_moves_its_edits_to_the_same_transaction_in_another_file(tmp_path):
+    """읽지 못한 파일을 지워도 그 건에 고른 '올리지 않음'은 다른 파일에 든 같은 거래로 이어진다 — 지운 뒤 검토 없이 올라가지 않게(반박 검토)."""
+    from kafa.desk import find_sheet, read_sheet
+    from kafa.screen.server import run_finish, run_prepare
+    import openpyxl
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    sheet = find_sheet(Paths(b))
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.active
+    head = [c.value for c in ws[1]]
+    ws.cell(row=2, column=head.index("올리지 않음") + 1, value="예")
+    wb.save(sheet)
+    (folder / "이번달.xlsx").write_bytes(b"not an excel file")
+    _drop_in(b, tmp_path, [now, now, now], name="이번달_겹침.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    (folder / "이번달.xlsx").unlink()                                   # 탐색기에서 지움
+    run_prepare(ctx, client="고객A", auto=False)
+    rows = read_sheet(find_sheet(Paths(b)))
+    assert len(rows) == 3 and sum(1 for r in rows if r["exclude"]) == 1
+    out = run_finish(ctx, client="고객A")
+    assert out["ok"] and sum(o["written"] for o in out["outcomes"]) == 2
