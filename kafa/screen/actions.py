@@ -603,7 +603,9 @@ def personal_card_add(ctx, client: str, filename: str, data_b64: str, *, preview
             return {"ok": True, "rows": len(rows), "cancels": sum(1 for r in rows if r.금액 < 0), "total": str(total),
                     "months": sorted({r.날짜[:7] for r in rows}), "ocr": got.ocr, "pages": got.pages,
                     "sample": [{"date": r.날짜, "vendor": r.가맹점, "amount": str(r.금액)} for r in rows[:30 if got.ocr else 5]]}
-        out = convert(rows, Path(d) / f"개인카드_{Path(name).stem}.xlsx", config_dir=ctx.config_dir, ocr=got.ocr)
+        stem = Path(name).stem
+        out = convert(rows, Path(d) / (f"{stem}.xlsx" if stem.startswith("개인카드") else f"개인카드_{stem}.xlsx"),   # 앞말이 두 번 붙지 않게(전체 써 보기 낮음)
+                      config_dir=ctx.config_dir, ocr=got.ocr)
         data = base64.b64encode(out.path.read_bytes()).decode()
     res = save_upload(ctx, folder_name, out.path.name, data, force=force, how="개인카드")
     if res.get("ok"):
@@ -724,7 +726,7 @@ def _move(src: Path, dest: Path) -> None:
     try:
         shutil.move(str(src), str(dest))
     except PermissionError as e:
-        raise ActionError(f"'{src.name}' 이(가) 다른 프로그램(엑셀 · 탐색기)에서 열려 있습니다. 닫은 뒤 다시 눌러 주세요.") from e
+        raise ActionError(f"'{src.name}' 파일이 다른 프로그램(엑셀 · 탐색기)에서 열려 있습니다. 닫은 뒤 다시 눌러 주세요.") from e
 
 
 def _to_trash(ctx, src: Path, sub: str = "", stamp: str | None = None) -> Path:
@@ -1179,7 +1181,7 @@ def waiting_files(ctx, client: str) -> list[dict]:
     return [{"name": p.name, "size": p.stat().st_size, "month": file_month(paths, p), "nmonths": len(file_months(paths, p)),
              "processed": f"{folder.name}/{p.name}" in done and f"{folder.name}/{p.name}" not in bad,
              "failed": bad.get(f"{folder.name}/{p.name}", ""),          # 읽지 못함(쉬운 까닭) — 화면이 빨갛게
-             "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M")}
+             "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M")}   # 화면이 '12월 22일(화) 20:34'로(해까지 — 전체 써 보기 낮음)
             for p in _waiting(folder)]
 
 
@@ -3484,7 +3486,7 @@ def basics_import(ctx, name: str, files: list) -> dict:
             try:
                 raw = base64.b64decode((f or {}).get("data") or "", validate=True)
             except (ValueError, TypeError) as e:
-                raise ActionError(f"'{fname}' 을(를) 읽지 못했습니다. 다시 넣어 주세요.") from e
+                raise ActionError(f"'{fname}' 파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
             fd, tmp = tempfile.mkstemp(suffix=Path(fname).suffix.lower(), dir=str(_paths(ctx).internal))
             os.close(fd)
             Path(tmp).write_bytes(raw)
@@ -4034,7 +4036,7 @@ def pg_request_export(ctx, client: str, include_chosen: bool = False) -> dict:
         from kafa.office import load_name
         _write_xlsx(c, path, load_name())
     except PermissionError as e:
-        raise ActionError(f"'{path.name}' 이(가) 엑셀에서 열려 있습니다. 닫고 다시 눌러 주세요.") from e
+        raise ActionError(f"'{path.name}' 파일이 엑셀에서 열려 있습니다. 닫고 다시 눌러 주세요.") from e
     return {"ok": True, "file": path.name, "folder": str(path.parent)}
 
 
@@ -4135,10 +4137,12 @@ def client_accounts_add(ctx, name: str, account: str, code, force: bool = False)
             codes = load_account_codes(ctx.config_dir)
             credit = set(load_credit_side_codes(ctx.config_dir) or [])
         if probe in credit:
-            raise ActionError(f"{probe} 은(는) 대변 쪽 계정(미지급비용 · 현금 같은 것)의 코드라 비용 계정으로 쓸 수 없습니다 — 다른 코드를 적어 주세요.")
+            raise ActionError(f"코드 {probe} — 대변 쪽 계정(미지급비용 · 현금 같은 것)의 코드라 비용 계정으로 쓸 수 없습니다. 다른 코드를 적어 주세요.")
         same = sorted({n for n, c in codes.items() if c == probe and n.startswith("(")} or {n for n, c in codes.items() if c == probe})
         bare = lambda t: re.sub(r"^\([^)]*\)", "", re.sub(r"\s+", "", str(t or "")))   # (판) 같은 앞 표시 · 칸만 떼고 이름 전체로
-        if same and not force and not any(bare(n) == bare(account) for n in same):
+        if same and any(bare(n) == bare(account) for n in same):   # 이름 · 코드가 같은 계정 — 넣어도 '다른 것'으로 칠해질 뿐(전체 써 보기 낮음)
+            raise ActionError(f"'{same[0]}' {probe} — 이미 계정표에 있는 계정입니다. 따로 넣지 않아도 고를 수 있습니다.")
+        if same and not force:
             return {"ok": False, "exists": {"code": probe, "name": same[0]}}
     try:
         num = int(str(code).strip())
@@ -5511,7 +5515,8 @@ def _basics_push(ctx, client: str, sheets: list, company: dict | None = None) ->
     names = [str(company.get(k) or "") for k in ("name", "title", "seen") if company.get(k)]
     if mine and len(seen_no) == 10:
         if mine != seen_no:
-            raise ActionError(f"위하고 화면의 회사 등록번호가 {name}와(과) 달라 넣지 않았습니다 — 위하고에서 {name}을(를) 연 상태였는지 보세요.")
+            from kafa.assistant import _josa
+            raise ActionError(f"위하고 화면의 회사 등록번호가 {name}{_josa(name, '와')} 달라 넣지 않았습니다 — 위하고에서 {name}{_josa(name, '을')} 연 상태였는지 보세요.")
     elif not any(_same_company(k, n) for k in sum(_wehago_names(ctx, name), []) for n in names):
         raise ActionError(f"위하고 화면의 회사가 {name}인지 확인하지 못해 넣지 않았습니다"
                           + (f"(화면: {names[0][:30]})" if names else "(화면에서 회사 이름 · 등록번호를 못 읽음)") + ".")

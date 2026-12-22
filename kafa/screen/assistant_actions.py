@@ -412,6 +412,17 @@ def add_event(ctx, fields: dict) -> dict:
     return {"ok": True, "event": ev}
 
 
+def update_event(ctx, id_: str, fields: dict) -> dict:
+    from kafa import schedule
+    from kafa.screen.actions import ActionError
+    try:
+        ev = schedule.update_event(_internal(ctx), id_, date_=fields.get("date"), time_=fields.get("time") or "",
+                                   title=fields.get("title"), client=fields.get("client") or "")
+    except schedule.ScheduleError as e:
+        raise ActionError(str(e)) from e
+    return {"ok": True, "event": ev}
+
+
 def add_run(ctx, fields: dict) -> dict:
     from kafa import schedule
     from kafa.screen.actions import ActionError

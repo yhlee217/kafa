@@ -1144,7 +1144,7 @@ def test_one_client_is_processed_and_uploaded_alone(screen):
     p.locator(".bcard[data-client='가나상사'] .nm").click()
     _settled(screen)
     p.locator(".steps-w > li").nth(1).get_by_role("button", name="처리하기").click()
-    expect(p.locator("#banner-wrap")).to_contain_text("가나상사 — 받은 자료 1개를 처리했습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("가나상사 — 새 파일 1개를 처리했습니다")   # 새 파일 · 다시 맞춘 파일을 나눠(전체 써 보기 낮음)
     _settled(screen)
     assert {r["client"] for r in p.evaluate("S.rows")} == {"가나상사"}           # 다온인쇄는 아직 처리하지 않았다
     sheet = screen.base / "3_전표검토" / "전표검토.xlsx"
@@ -1220,7 +1220,7 @@ def test_trash_lists_deleted_files_and_restores_them(screen):
     pop.get_by_role("button", name="보통").click()
     assert not p.evaluate("document.documentElement.classList.contains('big')")
     expect(pop.get_by_role("button", name="보통")).to_have_attribute("aria-pressed", "true")
-    pop.get_by_role("button", name="크게").click()
+    pop.get_by_role("button", name="크게", exact=True).click()               # '아주 크게'도 있다(전체 써 보기 낮음)
     assert p.evaluate("document.documentElement.classList.contains('big')")
     p.keyboard.press("Escape")                                                 # Esc 로 닫고 막대 단추로 돌아간다
     expect(p.locator(".rail-pop")).to_have_count(0)
@@ -1548,7 +1548,7 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     # 직접 넣기 — 자동 실행 예약
     panel.get_by_role("button", name="직접 넣기").click()
     p.locator(".veil").get_by_role("button", name="자동 실행 예약").click()
-    p.locator('.veil input[type="number"]').fill("16")                            # 며칠은 오늘 날짜로 미리 차 있다(다섯 번째 써 보기)
+    p.locator(".veil").get_by_label("며칠").select_option("16")                  # 며칠은 오늘 날짜로 미리 골라 있다(다섯 번째 써 보기) — '16일' 고르기(전체 써 보기 낮음)
     p.locator(".veil").get_by_role("button", name="넣기", exact=True).click()
     expect(panel.locator(".asst-list")).to_contain_text("처리하기 · 모든 수임처 (매달 16일)")
     # 달력에 사무실 일정도
@@ -1783,7 +1783,7 @@ def test_assistant_low_items_second_walk(screen):
     p.keyboard.press("Escape")
     p.locator(".cl-veil .cl-x, .cl-veil [aria-label='닫기']").first.click()
     panel.get_by_role("button", name="업무 비서 칸 접기").click()
-    expect(p.locator("aside.asst")).to_contain_text("업무 비서 열기")
+    expect(p.locator("aside.asst").get_by_role("button", name="업무 비서 열기")).to_be_visible()   # 접힌 띠는 '‹ 비서'(전체 써 보기 낮음)
     assert not screen.errors, screen.errors
 
 
@@ -2348,13 +2348,15 @@ def test_dialogs_escape_enter_focus_and_errors_inside(screen):
     expect(name).to_be_focused()                                            # 열면 커서가 창 안으로
     name.fill("가나상사")                                                    # 이미 있는 이름 — 오류
     name.press("Enter")                                                      # Enter = 기본 단추(추가)
-    expect(dlg.locator(".veil-msg")).to_contain_text("이미 있는 수임처")        # 오류가 창 안에 보인다
+    expect(dlg.locator(".warnbox[role=alert]")).to_contain_text("이미 있는 수임처")   # 오류가 창 안에만 한 번(전체 써 보기 낮음)
+    expect(p.locator("#banner-wrap .banner")).to_have_count(0)
     for _ in range(12):                                                      # Tab 은 창 안에서만 돈다
         p.keyboard.press("Tab")
         assert p.evaluate("!!document.activeElement.closest('.veil')")
     p.keyboard.press("Escape")
     expect(p.locator(".veil")).to_have_count(0)
     expect(opener).to_be_focused()                                           # 닫으면 연 단추로
+    p.evaluate("banner('bad', '시험 알림')")
     p.locator("#banner-wrap .banner-x").click()                              # 알림 닫기
     expect(p.locator("#banner-wrap .banner")).to_have_count(0)
     assert p.evaluate("plain('위하고 창을 열지 못했습니다(TargetClosedError)')") == "위하고 창을 열지 못했습니다"
@@ -3079,7 +3081,7 @@ def test_intake_takes_a_grid_read_file(screen, tmp_path):
     _open(screen, "intake")
     expect(p.locator("#vh").get_by_role("button", name="위하고 표 읽기", exact=True)).to_be_visible()
     p.locator("tbody tr", has_text="가나상사").locator("input[type=file][multiple]").set_input_files(str(f))
-    expect(p.locator("#banner-wrap")).to_contain_text("위하고 표 읽기 1개 — 결제 카드 Code 를 넣었습니다", timeout=8000)
+    expect(p.locator("#banner-wrap")).to_contain_text("위하고 표 읽기 1개 — 결제 카드 코드를 넣었습니다", timeout=8000)
     expect(p.locator("#banner-wrap")).to_contain_text("결제 카드 1장")
     expect(p.locator("#banner-wrap")).not_to_contain_text("넣지 않았습니다")
     expect(p.locator("#banner-wrap")).not_to_contain_text("거래 달 안내")

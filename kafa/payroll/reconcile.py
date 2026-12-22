@@ -111,11 +111,18 @@ def check(values: dict, config_dir: str | None = None, coverage: dict | None = N
             diff = left - right
             status = "ok" if abs(diff) <= tol else "diff"
         rows.append({"key": c.get("key"), "label": c.get("label", c.get("key")), "left": left, "right": right,
-                     "diff": diff, "status": status, "note": note})
+                     "diff": diff, "status": status, "note": note,
+                     # 어느 자료의 값인지 — 표 머리 '앞 · 뒤' 대신 칸마다(전체 써 보기 낮음)
+                     "left_from": _from(cfg, c.get("left") or {}), "right_from": _from(cfg, c.get("right") or {})})
     done = [r for r in rows if r["status"] != "wait"]
     overall = ("empty" if not any(values.values()) else "wait" if not done else
                "diff" if any(r["status"] == "diff" for r in done) else "ok")
     return {"rows": rows, "status": overall, "checked": len(done), "total": len(rows)}
+
+
+def _from(cfg: dict, spec: dict) -> str:
+    """값을 낸 자료 이름(괄호 설명은 떼고) — '급여자료' · '4대보험 고지'."""
+    return " · ".join(dict.fromkeys(re.sub(r"\s*\(.*?\)", "", _label(cfg, s)) for s in sorted(_srcs(spec))))
 
 
 def _label(cfg: dict, src: str) -> str:

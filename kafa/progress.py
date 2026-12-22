@@ -196,11 +196,11 @@ def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, pr
         return "review", "전표 검토 — " + (" · ".join(parts) if parts else "업로드본 만들기")
     fresh = waiting if readable is None else readable   # 처리하기가 읽는 파일(.xlsx)만 — 옛 .xls 가 남아 늘 '처리하기'에 묶이지 않게(검토 후속)
     if uploads and fresh:                         # 업로드본을 만든 뒤 새 파일이 왔다 — 처리하기가 먼저(세 번째 써 보기: '업로드 대기'에 머물렀다)
-        return "received", f"새 자료 {fresh}개 — 처리하기(업로드본 {uploads}개 있음)"
+        return "received", f"새 자료 {fresh}개 받음(업로드본 {uploads}개 있음)"   # 단추가 '처리하기' — 글은 되풀이하지 않는다(전체 써 보기 낮음)
     if uploads:
         return "upload", "업로드본 있음 — 위하고에 올리기"
     if waiting:
-        return "received", f"자료 받음({waiting}개) — 처리하기"
+        return "received", f"자료 {waiting}개 받음"
     if unreadable:
         return "received", f"읽지 못한 파일 {unreadable}개 — 위하고에서 다시 받아 넣기"
     if processed:

@@ -65,10 +65,13 @@ def load_key() -> str | None:
 
 def save_key(key: str) -> str:
     k = re.sub(r"\s+", "", str(key or ""))
-    if not k.startswith("sk-ant-") or len(k) < 24:
-        raise ClaudeKeyError("API 키는 'sk-ant-' 로 시작합니다. 콘솔에서 복사한 키 전체를 붙여넣어 주세요.")
+    # 까닭을 나눠 알린다 — 시작 글자 · 쓸 수 없는 글자 · 길이(전체 써 보기 낮음: 짧은 키에 '시작합니다'가 나왔다). 낱말은 'AI 키'
+    if not k.startswith("sk-ant-"):
+        raise ClaudeKeyError("AI 키는 'sk-ant-'로 시작합니다. 받은 키 전체를 그대로 붙여넣어 주세요.")
     if not re.fullmatch(r"[A-Za-z0-9_\-]+", k):           # 키는 영문 · 숫자 · '-' · '_'만 — 한글 · 빈칸이 섞이면 받지 않는다(전체 써 보기)
-        raise ClaudeKeyError("API 키에 쓸 수 없는 글자(한글 · 빈칸 등)가 섞여 있습니다. 콘솔에서 복사한 키 그대로 붙여넣어 주세요.")
+        raise ClaudeKeyError("AI 키에 쓸 수 없는 글자(한글 · 빈칸 등)가 섞여 있습니다. 받은 키 그대로 붙여넣어 주세요.")
+    if len(k) < 24:
+        raise ClaudeKeyError("AI 키가 너무 짧습니다 — 일부만 복사된 것 같습니다. 받은 키 전체를 붙여넣어 주세요.")
     p = key_path()
     if _in_repo(p):                                   # 저장소 · 작업 폴더 안에는 두지 않는다(올라가거나 함께 복사되지 않게 — 키 유출 검토)
         raise ClaudeKeyError("키를 둘 곳이 프로그램 폴더 안이라 저장하지 않았습니다 — 아드님께 알려 주세요(KAFA_CLIENTS 설정 확인).")
@@ -256,16 +259,16 @@ def ask(question_file: Path, *, key: str | None = None, client=None, config_dir:
     if client is None:
         k = key or load_key()
         if not k:
-            raise ClaudeKeyError("AI API 키가 등록되지 않았습니다.")
+            raise ClaudeKeyError("AI 키가 등록되지 않았습니다.")
         client = _client(k)
     size = max(1, cfg["chunk"])
     for i in range(0, len(questions), size):
         try:
             answers, response = _ask_chunk(client, cfg, accounts, questions[i:i + size], names)
         except anthropic.AuthenticationError as e:
-            raise ClaudeKeyError("API 키가 맞지 않습니다. '관리 › 설정'의 AI 칸에서 키를 다시 등록해 주세요.") from e
+            raise ClaudeKeyError("AI 키가 맞지 않습니다. '관리 › 설정'의 AI 칸에서 키를 다시 등록해 주세요.") from e
         except anthropic.PermissionDeniedError as e:
-            raise ClaudeKeyError("이 API 키로는 쓸 수 없습니다(권한 · 결제 확인).") from e
+            raise ClaudeKeyError("이 AI 키로는 쓸 수 없습니다(권한 · 결제 확인).") from e
         except anthropic.RateLimitError:
             res.errors.append("사용량 한도 — 잠시 뒤 다시")
             continue
@@ -294,15 +297,15 @@ def test_key(key: str | None = None, *, client=None, config_dir: str | None = No
     if client is None:
         k = key or load_key()
         if not k:
-            raise ClaudeKeyError("AI API 키가 등록되지 않았습니다.")
+            raise ClaudeKeyError("AI 키가 등록되지 않았습니다.")
         client = _client(k)
     try:
         r = client.messages.create(model=cfg["model"], max_tokens=64, output_config={"effort": "low"},
                                    messages=[{"role": "user", "content": "연결 시험입니다. '네' 한 글자로만 답하세요."}])
     except anthropic.AuthenticationError as e:
-        raise ClaudeKeyError("API 키가 맞지 않습니다.") from e
+        raise ClaudeKeyError("AI 키가 맞지 않습니다.") from e
     except anthropic.PermissionDeniedError as e:
-        raise ClaudeKeyError("이 API 키로는 쓸 수 없습니다(권한 · 결제 확인).") from e
+        raise ClaudeKeyError("이 AI 키로는 쓸 수 없습니다(권한 · 결제 확인).") from e
     except anthropic.APIConnectionError as e:
         raise ClaudeKeyError("인터넷에 연결되지 않습니다.") from e
     except anthropic.APIStatusError as e:
@@ -317,7 +320,7 @@ def summarize_note(note: str, *, client=None, config_dir: str | None = None, nam
     if client is None:
         k = load_key()
         if not k:
-            raise ClaudeKeyError("AI API 키가 등록되지 않았습니다.")
+            raise ClaudeKeyError("AI 키가 등록되지 않았습니다.")
         client = _client(k)
     try:
         r = client.messages.create(
@@ -326,7 +329,7 @@ def summarize_note(note: str, *, client=None, config_dir: str | None = None, nam
                     "요약한다. 어떤 결제를 어떤 계정으로 보는지 핵심만, 설명 없이 요약문만 쓴다."),
             messages=[{"role": "user", "content": _sent_text(note, names)[:1000]}])
     except anthropic.AuthenticationError as e:
-        raise ClaudeKeyError("API 키가 맞지 않습니다.") from e
+        raise ClaudeKeyError("AI 키가 맞지 않습니다.") from e
     except anthropic.APIError as e:
         raise ClaudeKeyError(f"요약을 만들지 못했습니다({type(e).__name__}).") from e
     if getattr(r, "stop_reason", "") == "refusal":

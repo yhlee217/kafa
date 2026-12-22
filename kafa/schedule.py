@@ -94,7 +94,7 @@ def _find(items: list, id_: str, what: str) -> dict:
     for x in items:
         if x.get("id") == id_:
             return x
-    raise ScheduleError(f"그 {what}을(를) 찾지 못했습니다(이미 지웠을 수 있습니다).")
+    raise ScheduleError(f"그 {what}을 찾지 못했습니다(이미 지웠을 수 있습니다).")   # 일정 · 예약 — 둘 다 받침이 있다
 
 
 def remove_event(internal, id_: str) -> dict:
@@ -102,6 +102,19 @@ def remove_event(internal, id_: str) -> dict:
         data = load(internal)
         ev = _find(data["events"], str(id_), "일정")
         data["events"] = [e for e in data["events"] if e is not ev]
+        _save(internal, data)
+    return ev
+
+
+def update_event(internal, id_: str, *, date_: str, title: str, time_: str = "", client: str = "") -> dict:
+    """넣은 일정 고치기 — 날짜 · 시간 · 이름 · 수임처(메모 · 만든 때는 그대로)."""
+    title = _text(title, 120)
+    if not title:
+        raise ScheduleError("일정 이름을 적어 주세요.")
+    with _LOCK:
+        data = load(internal)
+        ev = _find(data["events"], str(id_), "일정")
+        ev.update(date=_date(date_), time=_time(time_), title=title, client=_text(client, 80))
         _save(internal, data)
     return ev
 
