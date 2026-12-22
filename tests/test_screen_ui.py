@@ -1589,6 +1589,17 @@ def test_review_header_names_the_month_of_the_rows_left(screen):
     assert not screen.errors, screen.errors
 
 
+def test_prepare_all_partial_failure_is_yellow_not_red(screen):
+    """모두 처리하기에서 한 곳만 읽지 못하면 노란 '일부' 띠(전부 실패처럼 빨강이 아니게 — 네 번째 확인)."""
+    _open(screen, "home")
+    p = screen.page
+    p.evaluate("() => banner('warn', '받은 자료 1개를 처리했습니다. 읽지 못한 파일 1개', ['x'])")
+    b = p.locator("#banner-wrap .banner")
+    expect(b).to_have_class(re.compile(r"\bwarn\b"))
+    assert "rgb(255, 247, 224)" == b.evaluate("(e) => getComputedStyle(e).backgroundColor")
+    assert not screen.errors, screen.errors
+
+
 def test_review_empty_chip_points_to_what_is_left(screen):
     """고른 칸이 비면 남은 칸 단추 · 다 봤으면 업로드본 만들기(네 번째 써 보기 — '0건'만 보였다)."""
     _prepare(screen)

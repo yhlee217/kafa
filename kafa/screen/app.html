@@ -284,6 +284,7 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 /* 알림 · 확인 창 */
 .banner { margin: 0 28px; padding: 12px 16px; border-radius: 10px; border: 1px solid var(--bad-line); background: var(--bad-bg); color: #6b1a12; }
 .banner.info { border-color: var(--ok-line); background: var(--ok-bg); color: #134a2c; }
+.banner.warn { border-color: #e8c36a; background: #fff7e0; color: #5c4300; }   /* 일부만 못 끝남 — 빨강(전부 실패)과 나눈다 */
 .banner { position: relative; padding-right: 44px; }
 .banner-x { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent;
   color: inherit; font-size: 15px; cursor: pointer; opacity: .7; }
@@ -918,7 +919,7 @@ function banner(kind, title, items, acts) {
   if (!title) return;
   title = plain(title); items = (items || []).map(plain);
   const close = el("button", { class: "banner-x", type: "button", "aria-label": "알림 닫기", title: "닫기", text: "✕", onclick: () => banner() });
-  const b = el("div", { class: "banner" + (kind === "info" ? " info" : ""), role: kind === "info" ? "status" : "alert" }, close, el("strong", { text: title }));
+  const b = el("div", { class: "banner" + (kind === "info" ? " info" : kind === "warn" ? " warn" : ""), role: kind === "info" ? "status" : "alert" }, close, el("strong", { text: title }));
   if (items.length) b.append(el("ul", {}, items.map((t) => el("li", { text: t }))));
   if ((acts || []).length) b.append(el("div", { style: "display:flex;gap:6px;margin-top:6px" },
     acts.map((x) => el("button", { class: "btn btn-sec btn-sm", type: "button", text: x.label, onclick: () => { banner(); x.run(); } }))));
@@ -1871,7 +1872,8 @@ async function doPrepare(btn, client, say) {
       for (const n of r.claude_notes || []) items.push("AI 답 반영: " + n);
       // 한 곳만 처리했으면 그곳 몫만 센다(전체는 홈 '여러 수임처 한꺼번에' 줄에) — 두 번째 써 보기
       const qn = client && r.own_questions != null ? r.own_questions : r.questions;
-      if (qn) items.push((r.auto && !r.auto.error
+      const allM = (r.by_month || []).length > 1 ? "(모든 달) " : "";   // 질문은 달로 나뉘지 않는다 — 합친 수라고 밝힌다(네 번째 확인)
+      if (qn) items.push(allM + (r.auto && !r.auto.error
         ? `아직 물을 것 ${client ? client + " " : ""}${qn}가지 — 아래 [AI 설정]의 '지금 묻기'로 다시 물을 수 있습니다`
         : `AI에게 물을 것 ${client ? client + " " : ""}${qn}가지 — 아래 [AI 설정]에서 AI 키를 넣으면 처리하기 때 저절로 묻습니다(안 넣어도 됩니다)`));
       const aiAct = qn ? [{ label: "AI 설정", run: () => go("claude") }] : [];
@@ -1902,7 +1904,7 @@ async function doPrepare(btn, client, say) {
           setTimeout(() => pgReviewStart(auto, true), 0);
         }
         const nf = (r.failures || []).length;           // 읽은 것만 '처리했습니다'로 세고 못 읽은 것은 따로(네 번째 써 보기: 1개 실패인데 '2개 처리')
-        banner(nf ? "bad" : "info", `받은 자료 ${r.files - nf}개를 처리했습니다.` + (nf ? ` 읽지 못한 파일 ${nf}개 — 그 수임처 전표 검토는 전 그대로입니다.` : ""), items, aiAct);
+        banner(nf ? "warn" : "info", `받은 자료 ${r.files - nf}개를 처리했습니다.` + (nf ? ` 읽지 못한 파일 ${nf}개 — 그 수임처 전표 검토는 전 그대로입니다.` : ""), items, aiAct);   // 일부만 실패는 노랑(세 번째 확인 — 전부 실패처럼 보였다)
         return;
       }
       S.client = client; S.chip = ""; S.one = reviewOne(); S.find = ""; S.src = "";
