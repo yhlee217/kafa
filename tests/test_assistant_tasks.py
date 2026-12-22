@@ -270,7 +270,7 @@ def test_same_work_cards_close_when_one_is_done(ctx):
     _, conv2, made2, _ = _ask_card(ctx, "propose_request_sheet", {"client": "가상상사"})
     conv.proposals.update(conv2.proposals)
     assistant.confirm(ctx, conv, first.id)
-    assert made2[0].done.startswith("이미 했습니다") and made2[0].refused
+    assert made2[0].done.startswith("같은 일을 다른 카드에서 이미 했습니다") and made2[0].refused
     r, _, made3, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "811", "account": "복리후생비"})
     assert r.get("isError") and "이미" in r["content"][0]["text"] and not made3     # 이미 그렇게 되어 있으면 카드 없음
 
@@ -286,3 +286,19 @@ def test_account_cards_use_proper_particles_and_flag_balance_sheet_names(ctx):
     assert "812번은 비용 자리라 이름 앞에 (판)이 붙습니다" in text and "코드를 확인" in text
     assert "처음 보는 이름" not in assistant_tasks.describe(
         "propose_account_add", {"client": "가상상사", "code": 134, "account": "가지급금"}, ctx)          # 기본 계정표에 있는 이름
+
+
+def test_third_walk_low_items(ctx):
+    """세 번째 써 보기 낮음 — 비슷한 기본 계정 · 날짜 모양 · 업로드본 결과 글 · 기억 지움 표시와 되돌리기(새 알림 없음)."""
+    from kafa.screen import assistant_actions as AA
+    from kafa.screen.server import _finish_what
+    assert "비슷한 기본 계정: 114 단기대여금" in assistant_tasks._near_names(ctx, "주주임원단기대여금")
+    assert assistant.kr_day("2026-12-29") == "12월 29일(화)"
+    assert _finish_what({"outcomes": [{"period": "2026-11", "written": 5}, {"period": "2026-11", "written": 2}]}) == " — 11월분 7건"
+    AA.alias(ctx, "가나상", "")
+    conv = AA._conv(ctx)
+    n = len(conv.turns)
+    AA.alias_remove(ctx, "가나상")
+    assert conv.turns[-1].get("removed")
+    AA.alias(ctx, "가나상", "", undo=True)
+    assert len(conv.turns) == n and not conv.turns[-1].get("removed")
