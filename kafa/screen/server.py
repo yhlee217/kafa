@@ -215,7 +215,7 @@ def sheet_state(ctx: Ctx) -> dict:
     for name in sorted(counts):
         prof = client_profile(name, ctx.config_dir)
         kind = "법인" if prof.get("client_type") == "corporate" else "개인"
-        emp = ("직원 있음" if prof.get("has_employees", True) else "직원 없음") if prof.get("has_employees_by") != "default" else "직원 모름(기본 있음)"
+        emp = ("직원 있음" if prof.get("has_employees", True) else "직원 없음") if prof.get("has_employees_by") != "default" else f"직원 모름(기본 {'있음' if prof.get('has_employees', True) else '없음'})"
         out["clients"].append({"name": name, "rows": counts[name], "left": left[name],
                                "profile": f"{kind} · {emp}"})
     out["accounts"] = _accounts(ctx)

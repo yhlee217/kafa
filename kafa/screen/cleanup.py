@@ -102,7 +102,7 @@ def same_ceo(name: str, others: list[str], infos: dict[str, dict]) -> bool:
     """묶음 안에 대표자 이름이 같은 곳이 있나 — '같은 대표'라고 말할 근거(없으면 이름만 비슷한 지점 짐작)."""
     key = lambda n: re.sub(r"\s+", "", str((infos.get(n) or {}).get("ceo") or ""))
     me = key(name)
-    return len(me) >= 2 and any(key(o) == me for o in others)
+    return len(me) >= 2 and bool(others) and all(key(o) == me for o in others)   # 묶음 모두가 같은 대표일 때만(섞인 묶음을 '같은 대표'라 하지 않게 — 검토 후속)
 
 
 def similar_names(clients: list[dict]) -> dict[str, list[str]]:

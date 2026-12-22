@@ -92,3 +92,15 @@ def test_client_prompt_hides_ceo_and_basics_vendor_names(tmp_path, monkeypatch):
     client_basics.upsert("가상상사", "일반", [{"code": "101", "name": "한빛가상인쇄"}])
     r = a.client_prompt_save(ctx, "가상상사", "대표 홍길동 · 거래처 한빛가상인쇄는 외주가공비")
     assert "홍길동" not in r["prompt_summary"] and "한빛가상인쇄" not in r["prompt_summary"]
+
+
+def test_processing_note_hides_ceo_and_basics_names(tmp_path):
+    """처리하기 때 질문지 · 자동 묻기로 가는 지시도 대표자 · 기초정보 거래처 이름을 가린다(검토 후속 — 요약만 가렸다)."""
+    from kafa import client_basics, client_info
+    client_info.save("가상상사", {"ceo": "홍길동"})
+    client_basics.upsert("가상상사", "일반", [{"code": "101", "name": "한빛가상인쇄"}])
+    client_basics.upsert("가상상사", "금융", [{"code": "201", "name": "보통예금"}])
+    names = hp.known_names("가상상사")
+    note = hp.clean_note("대표 홍길동 · 거래처 한빛가상인쇄는 외주가공비, 체크카드는 보통예금", "가상상사", names=names)
+    assert "홍길동" not in note and "한빛가상인쇄" not in note and "보통예금" in note
+    assert "홍길동" in hp.known_names("")                    # 모든 수임처를 가릴 때(자동 묻기)도

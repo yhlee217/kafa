@@ -170,7 +170,35 @@ def known_names(client: str = "", *, db=None, rows=(), config_dir: str | None = 
         for v in (getattr(r, "거래처", ""), getattr(r, "실제가맹점", "")):
             if v:
                 out.add(str(v))
+    out |= person_and_vendor_names(client)
     return {n.strip() for n in out if n and n.strip()}
+
+
+def person_and_vendor_names(client: str = "") -> set[str]:
+    """사람 이름(대표자 · 세무서 담당자 — 기본 정보)과 기초정보 거래처 · 카드 이름 — client 를 주면 그 수임처, 아니면 전부.
+    AI 지시 요약뿐 아니라 처리하기 때 질문지 · 자동 묻기로 가는 지시도 이 목록으로 가린다(전체 써 보기 두 번째 · 검토 후속 — 보안 제0원칙).
+    금융 탭(계좌 이름 '보통예금' 등)은 넣지 않는다 — 계정 낱말이 가려져 지시가 망가졌다. 이 PC 안에서만 쓴다."""
+    out: set[str] = set()
+    want = str(client or "").strip()
+    try:
+        from kafa.client_info import load_all as _info_all
+        for name, info in (_info_all() or {}).items():
+            if not want or name == want:
+                out |= {str((info or {}).get(k) or "").strip() for k in ("ceo", "tax_officer")}
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from kafa import client_basics
+        for name, tabs in (client_basics._view() or {}).items():   # 읽기만(잠금 없이)
+            if want and name != want:
+                continue
+            for tab, items in (tabs or {}).items():
+                if tab == "금융" or not isinstance(items, list):
+                    continue
+                out |= {str((x or {}).get("name") or "").strip() for x in items if isinstance(x, dict)}
+    except Exception:  # noqa: BLE001
+        pass
+    return {n for n in out if len(n) >= 2}
 
 
 def sent_features(feats: dict, names) -> dict:

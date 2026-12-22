@@ -315,8 +315,8 @@ def clients_overview(ctx) -> list[dict]:
         kind = "법인" if prof.get("client_type") == "corporate" else "개인"
         emp = "직원 있음" if prof.get("has_employees", True) else "직원 없음"
         emp_known = prof.get("has_employees_by") != "default"      # 정하지 않은 직원 칸은 '모름(기본 있음)'(두 번째 써 보기)
-        out.append({"name": name, "registered": name in registered, "profile": f"{kind} · " + (emp if emp_known else "직원 모름(기본 있음)"),
-                    "kind": kind, "employees": emp.replace("직원 ", "") if emp_known else "모름(기본 있음)", "note": str(prof.get("note") or ""),
+        out.append({"name": name, "registered": name in registered, "profile": f"{kind} · " + (emp if emp_known else f"직원 모름(기본 {'있음' if prof.get('has_employees', True) else '없음'})"),
+                    "kind": kind, "employees": emp.replace("직원 ", "") if emp_known else f"모름(기본 {'있음' if prof.get('has_employees', True) else '없음'})", "note": str(prof.get("note") or ""),
                     "bizno": (infos.get(name) or {}).get("bizno", ""), "ceo": str((infos.get(name) or {}).get("ceo") or ""), "engaged": (infos.get(name) or {}).get("engaged", ""),
                     "waiting": len(_waiting(paths.inbox / name)), "cards": cards.get(name, 0),
                     "unreadable": sum(1 for k in bad_now if k.split("/", 1)[0] == name),   # 읽지 못한 파일 — 자료 넣기 배지 빨강(다섯 번째 써 보기)
@@ -1210,14 +1210,10 @@ SURVEY_FILE = "수임처_조사표_양식.xlsx"
 
 def survey_template(ctx) -> dict:
     """빈 조사표 양식(작성방법 시트 포함)을 kafa 폴더에 만든다 — 조사표가 아니라고 거절한 뒤 받을 곳이 없었다(두 번째 써 보기).
-    수임처 이름은 넣지 않는다(빈 양식). 이미 있으면 새로 만든다(고쳐 둔 것이 있으면 휴지통으로)."""
+    수임처 이름은 넣지 않는다(빈 양식). 이미 있으면 그 파일은 그대로 두고 '(2)' 같은 새 이름으로 만든다 — 채워 둔 조사표를
+    휴지통(화면에서 되살릴 수 없는 곳)으로 보내지 않게(검토 후속)."""
     from kafa.clients import write_template
-    dest = _paths(ctx).base / SURVEY_FILE
-    if dest.exists():
-        try:
-            _to_trash(ctx, dest, "조사표")
-        except OSError as e:
-            raise ActionError("조사표 양식이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 눌러 주세요.") from e
+    dest = _free(_paths(ctx).base / SURVEY_FILE)
     write_template(dest)
     (ctx.opener or default_opener)(dest)
     return {"ok": True, "file": dest.name}
@@ -2366,6 +2362,14 @@ def _pg_file_meta(ctx, meta: dict | None) -> None:
         return
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    if meta.get("name") and meta.get("client"):           # 파일마다 고른 수임처 — '다시 열기'가 잊지 않게(검토 후속)
+        q = _paths(ctx).internal / "pg_file_clients.json"
+        try:
+            known = json.loads(q.read_text(encoding="utf-8")) if q.exists() else {}
+        except (OSError, ValueError):
+            known = {}
+        known[str(meta["name"])] = str(meta["client"])
+        q.write_text(json.dumps(known, ensure_ascii=False), encoding="utf-8")
 
 
 def _pg_file(ctx):
@@ -2438,7 +2442,11 @@ def pg_file_reopen(ctx, name: str) -> dict:
         raise ActionError("그 파일을 찾지 못했습니다. 화면을 새로 고쳐 주세요.")
     if ctx.pg_job and ctx.pg_job.running:
         raise ActionError("지금 조회하는 중입니다 — 끝난 뒤에 다시 열어 주세요.")
-    return pg_file_load(ctx, name, base64.b64encode(p.read_bytes()).decode())
+    try:
+        client = str((json.loads((_paths(ctx).internal / "pg_file_clients.json").read_text(encoding="utf-8")) or {}).get(name) or "")
+    except (OSError, ValueError):
+        client = ""
+    return pg_file_load(ctx, name, base64.b64encode(p.read_bytes()).decode(), client)
 
 
 def pg_file_start(ctx, client: str = "", number: str = "") -> dict:
@@ -3746,8 +3754,8 @@ def progress(ctx, period: str = "") -> dict:
 
     def _first_record(name: str, folder: str) -> str | None:
         """그 수임처의 kafa 첫 기록 달 — 위하고 올림 표시 · 전표 검토 · 업로드본(모든 달에서). 없으면 None."""
-        ps = [p for p, m in all_marks.items() if (m or {}).get(name)]
-        ps += [p for (c, p) in sheet_months if c == name] + [p for (c, p) in upload_months if c == folder]
+        # 위하고 올림 표시는 넣지 않는다 — '위하고에서 끝냄'으로 쓰기 전 달을 표시하면 첫 기록이 앞당겨져 그 뒤 달이 '자료 없음'으로 돌아갔다(검토 후속)
+        ps = [p for (c, p) in sheet_months if c == name] + [p for (c, p) in upload_months if c == folder]
         ps = [p for p in ps if re.fullmatch(r"\d{4}-\d{2}", str(p))]
         return min(ps) if ps else None
 
@@ -4145,7 +4153,7 @@ def client_accounts_summary(ctx, name: str) -> dict | None:
     return client_accounts.summary(name, _base_account_codes(ctx.config_dir))
 
 
-def rematch_after_chart(ctx, name: str) -> dict:
+def rematch_after_chart(ctx, name: str, *, locked: bool = False) -> dict:
     """수임처 계정표가 바뀌면(가져오기 · 직접 추가 · 삭제 · 되돌리기 · 기초정보 수집) 그 수임처 전표 검토를 새 계정표로 다시 맞춘다 —
     처리하기를 그 수임처만 다시(담당자가 고친 칸 · 유형 · 올리지 않음 · 메모는 그대로). 2026-12-20 사용자: 수임처 계정표에 134 주주임원단기대여금이
     있는데도 전에 처리한 신용카드 건에 '계정표에 없습니다' 근거가 남고 공제 판정도 그때 것 — "자동으로 맞춰지게".
@@ -4167,7 +4175,7 @@ def rematch_after_chart(ctx, name: str) -> dict:
         return [f.name for f in (_waiting(folder) if folder.is_dir() else []) if f.suffix.lower() == ".xlsx" and f"{folder.name}/{f.name}" not in done]
     if fresh():
         return {"rematched": 0, "pending": len(fresh())}
-    lock = getattr(ctx, "lock", None)
+    lock = None if locked else getattr(ctx, "lock", None)            # locked: 부른 쪽이 이미 잡고 있다(무거운 길 — 같은 잠금을 다시 기다리면 60초 멈췄다, 검토 후속)
     got = lock.acquire(timeout=60) if lock is not None else True       # 처리하기 · 저장과 겹치지 않게
     if not got:
         return {"rematched": 0, "busy": True}
@@ -4399,7 +4407,7 @@ def _known_names(ctx, name: str) -> set:
     이력을 못 열면(잠김 · 깨짐) 수임처 이름만 — 지시 저장 · 자동 묻기 자체는 막지 않는다."""
     from kafa.recommend.host_picks import known_names
     from kafa.store.db import VoucherStore
-    extra = _person_and_vendor_names(name)
+    extra: set = set()                                     # 대표자 · 기초정보 거래처 이름은 known_names 가 넣는다(host_picks.person_and_vendor_names)
     db_path = _paths(ctx).internal / "kafa.db"
     if db_path.exists():
         try:
@@ -4408,28 +4416,6 @@ def _known_names(ctx, name: str) -> set:
         except Exception:  # noqa: BLE001
             pass
     return known_names(config_dir=ctx.config_dir) | extra
-
-
-def _person_and_vendor_names(name: str) -> set:
-    """그 수임처의 사람 이름(대표자 · 세무서 담당자 — 기본 정보)과 기초정보 거래처 이름 — AI 에게 보내기 전에 가린다
-    (두 번째 써 보기: AI 지시의 대표자 실명 · 거래처 상호가 요약에 남았다). 이 PC 안에서만 쓴다."""
-    out: set = set()
-    if not str(name or "").strip():
-        return out
-    try:
-        from kafa.client_info import load_all as _info_all
-        info = _info_all().get(name) or {}
-        out |= {str(info.get(k) or "").strip() for k in ("ceo", "tax_officer")}
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        from kafa import client_basics
-        for items in (client_basics.get(name) or {}).values():
-            if isinstance(items, list):
-                out |= {str((x or {}).get("name") or "").strip() for x in items if isinstance(x, dict)}
-    except Exception:  # noqa: BLE001
-        pass
-    return {n for n in out if len(n) >= 2}
 
 
 def client_prompt_save(ctx, name: str, prompt: str) -> dict:
@@ -4889,12 +4875,13 @@ def trash_restore(ctx, item_id: str, replace: bool = False) -> dict:
                 swapped.append(name)
             client_accounts.save(name, chart)
         src.unlink()
+        changed: list = []
         for name in data:                                 # 계정표가 바뀌었다 — 전표 검토를 다시 맞춘다(고친 칸은 그대로 — 기본으로 · 가져오기와 같게)
             try:
-                rematch_after_chart(ctx, name)
+                changed += rematch_after_chart(ctx, name, locked=True).get("changed_keys") or []   # 휴지통 되살리기는 무거운 길(잠금을 잡고 온다)
             except Exception:  # noqa: BLE001 — 맞추기는 다음 처리하기 때도 된다
                 pass
-        return {"ok": True, "what": f"{', '.join(data)} 계정과목", "where": "수임처 계정표",
+        return {"ok": True, "what": f"{', '.join(data)} 계정과목", "where": "수임처 계정표", "changed_keys": changed,
                 **({"note": "바꾸기 전 지금 표는 휴지통에 두었습니다."} if swapped else {})}
     if sub == "대행사조회":
         return _restore_pg_file(ctx, src, orig)

@@ -5195,7 +5195,7 @@ async function viewUploads() {
 
 // ── 수임처 관리 ──
 // 직원 유무 — 사람이 정하지 않았으면 '모름(기본 있음)'(처리는 기본 '있음'으로 — 복리후생비 공제 · DED-009 에 쓰인다, 두 번째 써 보기)
-const empText = (d) => d.employees_known === false ? "모름(기본 있음)" : d.has_employees ? "있음" : "없음";
+const empText = (d) => d.employees_known === false ? `모름(기본 ${d.has_employees ? "있음" : "없음"})` : d.has_employees ? "있음" : "없음";   // 기본값이 '없음'인 사무실도 그대로(검토 후속)
 function segPick(opts, value, onpick) {
   const box = el("div", { class: "seg" });
   for (const [v, label] of opts) {
