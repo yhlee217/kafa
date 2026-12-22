@@ -636,7 +636,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", "")),
              "/api/finish": lambda: run_finish(ctx, client=body.get("client", ""), reviewed=body.get("reviewed"),
                                                period=body.get("period", "")),
-             "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", "")),
+             "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", ""), bool(body.get("preview"))),
              "/api/personal-card": lambda: a.personal_card_add(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", ""),
                                                                preview=bool(body.get("preview")), force=bool(body.get("force"))),
              "/api/wehago-clients-preview": lambda: a.wehago_clients_preview(ctx, body.get("filename", ""), body.get("data", "")),

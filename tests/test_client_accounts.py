@@ -280,3 +280,18 @@ def test_remembered_address_is_used_only_inside_its_fiscal_period():
     assert a._acc_url_current(base + span, "")
     assert not a._acc_url_current(base + old, today.strftime("%Y"))          # 3월 결산 법인 — 해는 같아도 기수가 지났으면 쓰지 않는다
     assert a._acc_url_current("https://smarta.wehago.com/x?cno=1", today.strftime("%Y"))
+
+
+def test_chart_import_keeps_the_previous_chart_in_trash(tmp_path):
+    """계정표를 다시 가져오면 앞 표는 휴지통에 남는다(전체 써 보기 높음 — 묻지 않고 바꾸고 앞 표가 사라졌다)."""
+    from kafa import client_accounts
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    from kafa.desk import Paths
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    client_accounts.save("가상수임처", {"source": "x", "imported_at": "", "kind": "smarta", "accounts": {811: "(판)복리후생비"}, "credit": [], "custom": {}})
+    assert a._backup_chart(ctx, "가상수임처")
+    items = a.trash_list(ctx)["items"] if isinstance(a.trash_list(ctx), dict) else a.trash_list(ctx)
+    assert any(i.get("kind") == "수임처 계정과목" for i in items)

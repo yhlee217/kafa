@@ -733,6 +733,20 @@ def _to_trash(ctx, src: Path, sub: str = "", stamp: str | None = None) -> Path:
     return dest
 
 
+def _backup_chart(ctx, name: str) -> str:
+    """그 수임처 계정표를 바꾸기 전에 휴지통에 한 벌(전체 써 보기 높음 — 가져오기가 묻지 않고 바꾸고 앞 표는 남지 않았다).
+    '기본으로'와 같은 모양(휴지통 계정과목 yaml) — 되살리기가 그대로 읽는다. 없으면 ''."""
+    import yaml
+
+    from kafa import client_accounts
+    chart = client_accounts.load(name)
+    if not chart:
+        return ""
+    keep = _trash(ctx, "계정과목") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{_client_dir_name(name)}_바꾸기전.yaml"
+    keep.write_text(yaml.safe_dump({name: chart}, allow_unicode=True), encoding="utf-8")
+    return str(keep)
+
+
 def _drop_sheet_rows(ctx, match) -> int:
     """지금 전표 검토에서 match(수임처, 파일) 이 참인 줄을 뺀다 — 지운 파일 · 수임처의 건이 전표 검토에 남지 않게.
     엑셀에서 열려 있으면 아무것도 바꾸지 않고 멈춘다(ActionError). 옛 형식(.xls)은 손대지 않는다(다음 '처리하기'가 새로 만든다)."""
@@ -1575,7 +1589,7 @@ def _same_names(ctx, profiles: dict) -> dict:
     return out
 
 
-def import_survey(ctx, filename: str, data_b64: str) -> dict:
+def import_survey(ctx, filename: str, data_b64: str, preview: bool = False) -> dict:
     """아버님이 채운 수임처 조사표(엑셀) → 수임처 속성(~/.kafa/clients.yaml). 받은자료 폴더도 만든다."""
     from kafa.clients import merge_profiles, parse_template
     from kafa.clients_cli import _existing, _out_path, _save
@@ -1592,6 +1606,8 @@ def import_survey(ctx, filename: str, data_b64: str) -> dict:
         issues: list = []
         try:
             profiles = parse_template(src, issues=issues)
+        except ValueError as e:
+            raise ActionError(f"{e} — 보내 드린 조사표 양식으로 다시 넣어 주세요. 수임처는 바꾸지 않았습니다.") from e
         except Exception as e:
             raise ActionError("조사표를 읽지 못했습니다. 보내 드린 조사표 양식인지 확인해 주세요.") from e
     if not profiles:
@@ -1604,9 +1620,14 @@ def import_survey(ctx, filename: str, data_b64: str) -> dict:
         raise ActionError("조사표의 수임처가 모두 kafa 에서 지운 곳입니다. 다시 쓰려면 '새 수임처'로 더하세요.")
     dest = _out_path(None)
     defaults, existing = _existing(dest)
-    undo = _undo_start("조사표")                            # '가져오기 되돌리기'로 돌릴 수 있게
     paths = _paths(ctx)
     new = [name for name in profiles if name not in existing and not (paths.inbox / name).is_dir()]
+    if preview:                                        # 넣기 전에 무엇이 바뀌는지만(전체 써 보기 높음 — 묻지 않고 넣었다)
+        changed = [n for n in profiles if n in existing and any(existing[n].get(k) != v for k, v in profiles[n].items())]
+        return {"ok": True, "preview": True, "clients": len(profiles), "new": new[:30], "new_count": len(new),
+                "changed": changed[:30], "changed_count": len(changed), "issues": [f"{r}째 줄 {c} 칸 '{v}'" for r, c, v in issues[:10]],
+                "skipped_removed": skipped}
+    undo = _undo_start("조사표")                            # '가져오기 되돌리기'로 돌릴 수 있게
     _save(dest, merge_profiles(existing, profiles), defaults)
     for name in profiles:
         (paths.inbox / name).mkdir(parents=True, exist_ok=True)
@@ -2222,8 +2243,16 @@ def pg_file_load(ctx, filename: str, data_b64: str, client: str = "") -> dict:
         raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
     if not raw or len(raw) > MAX_FILE:
         raise ActionError("빈 파일이거나 너무 큽니다(40MB 넘음).")
+    tag = _client_dir_name(client) if str(client or "").strip() else ""
+    if tag and not name.startswith(tag + "_"):
+        name = f"{tag}_{name}"                         # 결과 엑셀 · 조회 목록이 다른 수임처의 같은 이름 파일과 섞이지 않게(전체 써 보기 높음)
     dest = _pg_dir(ctx) / "받은파일" / name
     dest.parent.mkdir(parents=True, exist_ok=True)
+    n = 2
+    while dest.exists() and dest.read_bytes() != raw:  # 같은 이름의 다른 파일은 덮어쓰지 않고 '(2)'로 따로 둔다
+        dest = dest.with_name(f"{Path(name).stem} ({n}){Path(name).suffix}")
+        n += 1
+    name = dest.name
     dest.write_bytes(raw)
     try:
         rows, kind = read_rows(dest, config_dir=ctx.config_dir)
@@ -3429,6 +3458,10 @@ def basics_import(ctx, name: str, files: list) -> dict:
     client_detail(ctx, name)                                   # 없는 수임처면 여기서 멈춘다
     if not files:
         raise ActionError("가져올 파일을 골라 주세요.")
+    try:
+        _backup_chart(ctx, name)                               # 계정과목이 들어 있으면 바뀐다 — 앞 표는 휴지통에(전체 써 보기 높음)
+    except OSError:
+        pass
     tmps: list[tuple[str, Path]] = []
     try:
         for f in files[:20]:
@@ -4042,6 +4075,7 @@ def client_accounts_import(ctx, name: str, filename: str, data_b64: str) -> dict
     os.close(fd)                                     # Windows 는 열린 파일을 지우지 못한다
     try:
         Path(tmp).write_bytes(raw)
+        _backup_chart(ctx, name)                         # 앞 표는 휴지통에
         data = client_accounts.import_file(name, Path(tmp), fname)
     except ValueError as e:
         raise ActionError(str(e)) from e

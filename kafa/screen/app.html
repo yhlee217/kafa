@@ -4985,7 +4985,13 @@ async function viewClients() {
     const f = e.target.files[0]; if (!f) return;
     await busy(pick, "가져오는 중…", async () => {
       try {
-        const r = await api("/api/import-survey", { filename: f.name, data: await readB64(f) });
+        const data = await readB64(f);
+        const pv = await api("/api/import-survey", { filename: f.name, data, preview: true });   // 먼저 무엇이 바뀌는지 보이고 묻는다(전체 써 보기 높음)
+        const ok = await askOk("조사표 가져오기", `새로 더할 곳 ${pv.new_count}곳 · 바뀔 곳 ${pv.changed_count}곳`
+          + (pv.new_count ? ` — 새로: ${pv.new.slice(0, 8).join(", ")}${pv.new_count > 8 ? " 외" : ""}` : "")
+          + (pv.issues.length ? `. 알아듣지 못한 표기: ${pv.issues.slice(0, 3).join(" · ")}` : "") + ". 가져올까요? 나중에 '가져오기 되돌리기'로 되돌릴 수 있습니다.", "가져오기", "plain");
+        if (!ok) return;
+        const r = await api("/api/import-survey", { filename: f.name, data });
         banner("info", `조사표에서 수임처 ${r.clients}곳을 가져왔습니다.`, [`개인 ${r.individual} / 법인 ${r.corporate}`, `직원 있음 ${r.employees} / 없음 ${r.no_employees}`]
           .concat(r.issues ? [`알아듣지 못한 표기 ${r.issues}건은 빈칸으로 봤습니다`] : [])
           .concat(r.skipped_removed && r.skipped_removed.length ? [`kafa 에서 지운 수임처 ${r.skipped_removed.length}곳은 다시 더하지 않았습니다: ${r.skipped_removed.join(", ")}`] : []));
@@ -5898,6 +5904,8 @@ function accountsActions(d, small, refresh) {
   const a = d.accounts;
   const pickFile = el("input", { type: "file", accept: ".xlsx,.xls,.csv", style: "display:none", onchange: async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    const had = (d.accounts && (d.accounts.count || (d.accounts.accounts || []).length)) || 0;
+    if (had && !(await askOk("계정표 바꾸기", `${d.name}에는 이미 가져온 계정표(${had}개)가 있습니다 — 새 파일의 표로 바꿀까요? 앞 표는 휴지통에 둡니다(관리 › 휴지통에서 되살림).`, "바꾸기", "plain"))) return;   // 묻고 바꾼다(전체 써 보기 높음)
     try {
       if (/\.csv$/i.test(f.name)) {
         basicsReport(d.name, await api("/api/basics-import", { client: d.name, files: [{ filename: f.name, data: await readB64(f) }] }));

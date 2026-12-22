@@ -344,6 +344,9 @@ def parse_template(path, issues: list | None = None) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for i, row in enumerate(_template_rows(path)):
         if i == 0:
+            head = " ".join(_norm(v) for v in row)
+            if not (("개인" in head or "법인" in head) and "직원" in head):   # 조사표 양식이 아니면 받지 않는다(전체 써 보기 높음 — 아무 엑셀로 수임처가 생겼다)
+                raise ValueError("조사표 양식이 아닙니다(첫 줄에 '개인/법인' · '직원 있나요?' 칸이 있어야 합니다)")
             continue                       # 헤더
         name = _norm(row[0] if len(row) > 0 else "")
         if not name:
