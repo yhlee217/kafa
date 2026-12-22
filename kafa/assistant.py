@@ -751,9 +751,11 @@ def _look(ctx, a: dict) -> dict:
         res = A.pg_results(ctx)
         left = [k for k in res.get("todo_keys") or [] if k in keys]
         found = {k for k, x in (res.get("results") or {}).items() if x.get("status") == "찾음"} | set(res.get("answers") or {})
+        from kafa.lookup.pg_auto import targets_from_sheet as _tfs
+        driver_keys = {t.key for t in _tfs(rows, config_dir=ctx.config_dir, min_amount=0, top_n=0)}   # 조회기가 있는 곳은 위 두 칸에 — 두 번 세지 않게(검토 후속)
         by: dict[str, int] = {}
         for k, site in (res.get("manual") or {}).items():
-            if k in keys and k not in found:
+            if k in keys and k not in found and k not in driver_keys:
                 by[site.get("site") or ""] = by.get(site.get("site") or "", 0) + 1
         pg_rows = sum(1 for r in rows if route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[0] == PG_PAGE)
         from kafa.lookup.pg_auto import targets_from_sheet
@@ -960,6 +962,8 @@ def _check(tool: str, a: dict, ctx) -> None:
         if a.get("screen") not in OPEN_SCREENS:
             raise AssistantError("screen 은 " + " · ".join(OPEN_SCREENS))
         _known_client(ctx, a.get("client"), need=a["screen"] in NEEDS_CLIENT)
+        if a.get("period") and not re.fullmatch(r"\d{4}-\d{2}", str(a["period"])):
+            raise AssistantError("period 는 YYYY-MM(예: 2026-10)")
         if a["screen"] == "review" and a.get("client"):              # 전표 검토에 그 수임처 건이 없으면 작업 화면으로(빈 화면에 틀린 안내 — 써 보기 점검)
             from kafa.screen.server import sheet_state
             if not any(r.get("client") == a["client"] for r in sheet_state(ctx)["rows"]):

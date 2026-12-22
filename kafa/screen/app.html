@@ -1556,9 +1556,10 @@ const DIRECTIVES = {
     if (screen === "work") return client ? openWork(client) : go("work");
     if (screen === "review") {                       // 고른 칩 · 찾기는 풀고, 비서가 말한 달로(네 번째 써 보기)
       S.chip = ""; S.find = ""; S.src = ""; S.flagOnly = false;
-      if (period) S.revMonthOpen = period;
-      if (client) return openReview(client);
-      S.client = ""; return go("dapji");
+      if (period) { S.revMonth = period; S.revMonthOpen = period; }   // 이미 전표 검토에 있어도 그 달로(검토 후속)
+      const r = client ? openReview(client) : (S.client = "", go("dapji"));
+      S.revMonthOpen = "";                           // go() 가 이미 읽었다 — 다음에 다른 길로 들어올 때 옛 달로 가지 않게
+      return r;
     }
     if (screen === "pg") { S.pgClient = client || ""; S.pgTab = "sheet"; return go("pg"); }   // 그 수임처 건만(네 번째 써 보기)
     if (screen === "client") return client ? openClient(client) : go("clients");
@@ -2206,7 +2207,7 @@ function assistantPanel(a) {
     if (t.role === "note") {
       if (t.card) return null;
       if (t.memo && t.removed) return el("div", { class: "ai note", style: "font-size:.85em" },
-        el("s", { text: t.text }), " (설정에서 지움 — 다음부터 다시 묻습니다)");   // 설정에서 지운 기억(세 번째 써 보기)
+        el("s", { text: t.text }), " (설정에서 지움 — '새 대화'부터 다시 묻습니다)");   // 설정에서 지운 기억(세 번째 써 보기)
       if (t.memo) return el("div", { class: "ai note", style: "font-size:.85em" }, "✓ " + t.text + " ",
         el("button", { class: "link", type: "button", text: "보기", onclick: () => { S.toAsst = true; go("settings"); } }));
       return el("div", { class: "ai note", style: "font-size:.85em", text: (t.human ? "직접 하신 일: " + t.text.replace(/^담당자가 /, "") : t.text) });

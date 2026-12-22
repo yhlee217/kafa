@@ -423,8 +423,11 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     from kafa.pipeline.runner import list_inbox
     read = list_inbox(paths.inbox, paths.internal, clients=only)   # 이번에 읽는 파일 — 처리한 뒤 '처리함'으로
     rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)
-    a.record_processed(paths, [f for f in read if str(f.relative_to(paths.inbox)) not in rep.failures])
-    a.record_failed(paths, [f for f in read if str(f.relative_to(paths.inbox)) not in rep.failures],
+    from kafa.pipeline.runner import resolve_client as _rc
+    held_c = set(rep.held_clients or [])                 # 전표 검토를 다시 만들지 않은 수임처의 다른 파일은 '처리함'으로 적지 않는다(검토 후속)
+    ok_read = [f for f in read if str(f.relative_to(paths.inbox)) not in rep.failures and _rc(paths.inbox, f) not in held_c]
+    a.record_processed(paths, ok_read)
+    a.record_failed(paths, ok_read,
                     {k: _plain_why(v) for k, v in rep.failures.items()})
     asked = None
     if rep.questions and (a.claude_auto_ready(ctx) if auto is None else auto):

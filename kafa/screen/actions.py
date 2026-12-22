@@ -1769,11 +1769,13 @@ def pg_state(ctx) -> dict:
     job = ctx.pg_job
     asks = _asks_from_rows(ctx, st["rows"])
     from kafa.lookup.pg_auto import targets_from_sheet
-    every = targets_from_sheet(st["rows"], config_dir=ctx.config_dir, min_amount=0, top_n=0)
-    big = {t.key for t in targets_from_sheet(st["rows"], config_dir=ctx.config_dir, top_n=0)}
+    live = [r for r in st["rows"] if not r.get("exclude")]   # 올리지 않기로 한 건은 빼고(검토 후속)
+    every = targets_from_sheet(live, config_dir=ctx.config_dir, min_amount=0, top_n=0)
+    big = {t.key for t in targets_from_sheet(live, config_dir=ctx.config_dir, top_n=0)}
+    answered = set(_answers_linked(ctx, st["rows"]))      # 수임처 답 · 파일로 찾은 것도 찾은 것으로
     small: dict[str, int] = {}                          # 3만원 미만 — 목록에서 뺀 건(수임처마다, 네 번째 써 보기)
     for t in every:
-        if t.key not in big and (results.get(t.key) or {}).get("status") != "찾음":
+        if t.key not in big and t.key not in answered and (results.get(t.key) or {}).get("status") != "찾음":
             small[t.client] = small.get(t.client, 0) + 1
     return {"sheet": st["sheet"] is not None, "targets": rows,
             "asks": {"clients": len(asks), "count": sum(c.건수 for c in asks)},

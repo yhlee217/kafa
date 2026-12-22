@@ -271,6 +271,6 @@ def test_fourth_walk_medium_server_bits(ctx):
     c2.names(ctx)
     assert "가상비" in c2.retired
     AA.alias_remove(ctx, "가상비")
-    assert "가상비" not in c2.retired
+    assert "가상비" in c2.retired                       # 이 대화에서는 계속 가린다(앞 대화 글이 가리지 않은 채 가지 않게 — 검토 후속)
     st = a.pg_state(ctx)
     assert "asks_by" in st and "below_min" in st
