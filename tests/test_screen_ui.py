@@ -1549,7 +1549,7 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     panel.get_by_role("button", name="직접 넣기").click()
     p.locator(".veil").get_by_role("button", name="자동 실행 예약").click()
     p.locator(".veil").get_by_role("button", name="넣기", exact=True).click()
-    expect(panel.locator(".asst-list")).to_contain_text("매달 16일 09:00 — 처리하기 · 모든 수임처")
+    expect(panel.locator(".asst-list")).to_contain_text("처리하기 · 모든 수임처 (매달 16일)")
     # 달력에 사무실 일정도
     panel.get_by_role("button", name="달력으로 보기").click()
     expect(p.locator(".veil h2")).to_contain_text("신고 기한 · 일정")
@@ -1586,6 +1586,32 @@ def test_review_header_names_the_month_of_the_rows_left(screen):
     expect(p.locator(".month-note")).to_contain_text("2020년 1월분 건을 보입니다")
     expect(p.get_by_label("볼 달")).to_have_count(0)
     assert p.evaluate("() => finishPeriod()") == "2020-01"
+    assert not screen.errors, screen.errors
+
+
+def test_prepare_all_partial_failure_is_yellow_not_red(screen):
+    """모두 처리하기에서 한 곳만 읽지 못하면 노란 '일부' 띠(전부 실패처럼 빨강이 아니게 — 네 번째 확인)."""
+    _open(screen, "home")
+    p = screen.page
+    p.evaluate("() => banner('warn', '받은 자료 1개를 처리했습니다. 읽지 못한 파일 1개', ['x'])")
+    b = p.locator("#banner-wrap .banner")
+    expect(b).to_have_class(re.compile(r"\bwarn\b"))
+    assert "rgb(255, 247, 224)" == b.evaluate("(e) => getComputedStyle(e).backgroundColor")
+    assert not screen.errors, screen.errors
+
+
+def test_review_empty_chip_points_to_what_is_left(screen):
+    """고른 칸이 비면 남은 칸 단추 · 다 봤으면 업로드본 만들기(네 번째 써 보기 — '0건'만 보였다)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    p.evaluate("() => { S.one = false; S.chip = 'pick'; S.rows.filter((r) => r.client === S.client).forEach((r) => { if (!r.chosen) r.chosen = r.suggested || '복리후생비'; }); renderDapji(); }")
+    grid = p.locator(".grid")
+    expect(grid).to_contain_text("이 칸에는 남은 건이 없습니다")
+    grid.get_by_role("button", name="모두 보기").click()
+    expect(p.locator(".grid tbody tr").first).to_be_visible()
+    p.evaluate("() => { S.chip = 'pick'; S.rows.filter((r) => r.client === S.client).forEach((r) => S.reviewed.add(r.key)); renderDapji(); }")
+    expect(grid.get_by_role("button", name="업로드본 만들기")).to_be_visible()
     assert not screen.errors, screen.errors
 
 
@@ -1752,6 +1778,8 @@ def test_assistant_low_items_second_walk(screen):
     expect(prep.locator(".sub").first).to_be_visible()
     card.get_by_role("button", name="열기").click()
     expect(p.locator('.cl-tabs [data-tab="recon"]')).to_have_attribute("aria-pressed", "true")
+    expect(p.locator(".veil:not(.cl-veil)")).to_have_count(1)                     # 맞추기 창까지 바로 열린다(네 번째 써 보기)
+    p.keyboard.press("Escape")
     p.locator(".cl-veil .cl-x, .cl-veil [aria-label='닫기']").first.click()
     panel.get_by_role("button", name="업무 비서 칸 접기").click()
     expect(p.locator("aside.asst")).to_contain_text("업무 비서 열기")

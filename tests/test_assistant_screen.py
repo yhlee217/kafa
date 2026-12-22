@@ -236,7 +236,7 @@ def test_fourth_walk_processed_files_and_stale_prepare_cards(ctx):
     if assistant.confirm(ctx, conv, every[0].id, ok=True).get("recheck"):   # 이 카드도 그 사이 자료가 바뀌었다 — 새 글을 보고 다시 누름
         assistant.confirm(ctx, conv, every[0].id, ok=True)
     assistant.add_note(ctx, conv, every[0].id, "받은 자료 2개 처리 · 확인할 건 3 · 계정 빈 건 1")
-    assert one[0].done.startswith("같은 일을 다른 카드에서 이미 했습니다")   # 모두 처리는 한 곳 처리 카드도 닫는다
+    assert one[0].done.startswith(("같은 일을 아래 카드에서 이미 했습니다", "같은 일을 위 카드에서 이미 했습니다"))   # 모두 처리는 한 곳 처리 카드도 닫는다
 
 
 def test_files_in_the_review_count_as_processed_even_without_the_record(ctx):
@@ -245,3 +245,61 @@ def test_files_in_the_review_count_as_processed_even_without_the_record(ctx):
     from kafa.screen import actions as a
     (a._paths(ctx).internal / a.PROCESSED_FILE).unlink(missing_ok=True)     # 처리 기록이 없는 옛 처리
     assert assistant_tasks._fresh_count(ctx, "가상A") == 0
+
+
+def test_fourth_walk_medium_server_bits(ctx):
+    """네 번째 써 보기 중간 — 읽지 못한 파일은 '처리함'이 아니라 '읽지 못함', 일부만 실패는 '일부 못 끝남',
+    열기 카드는 달까지, 설정에서 지운 별칭은 이 대화에서도 잊는다, 대행사 상태는 수임처별 · 3만원 미만."""
+    from kafa.screen import actions as a
+    from kafa.screen import assistant_actions as AA
+    from kafa.screen.server import run_prepare
+    (ctx.base / "1_받은자료" / "가상A" / "3월.xlsx").write_bytes(b"not an excel file")
+    run_prepare(ctx, client="가상A", auto=False)
+    f = a.waiting_files(ctx, "가상A")[0]
+    assert f["failed"] and not f["processed"]
+    conv = assistant.Conversation()
+    _, made = _card(ctx, conv, "propose_prepare", {})
+    out = assistant.confirm(ctx, conv, made[0].id)
+    if out.get("recheck"):
+        assistant.confirm(ctx, conv, made[0].id)
+    r = assistant.add_note(ctx, conv, made[0].id, "받은 자료 1개 처리 · 확인할 건 1 · 계정 빈 건 0 · 읽지 못한 파일 1개는 못 함(가상A 전표 검토는 전 그대로)")
+    assert r["failed"] and made[0].done.startswith("일부 못 끝남")
+    text = assistant._describe("propose_open", {"screen": "review", "client": "가상B", "period": "2026-10"}, ctx)
+    assert text.endswith("· 10월분")
+    AA.alias(ctx, "가상비", "가상B")
+    c2 = AA._conv(ctx)
+    c2.names(ctx)
+    assert "가상비" in c2.retired
+    AA.alias_remove(ctx, "가상비")
+    assert "가상비" in c2.retired                       # 이 대화에서는 계속 가린다(앞 대화 글이 가리지 않은 채 가지 않게 — 검토 후속)
+    st = a.pg_state(ctx)
+    assert "asks_by" in st and "below_min" in st
+
+
+def test_fourth_recheck_medium_server_bits(ctx):
+    """네 번째 확인 중간 — 화면에서 바뀐 처리 카드는 stale, 도우미가 없으면 질문 끝에 '화면 상태', 지운 별칭은 '이 대화에서만' 표시,
+    예약 직접 넣기는 줄 글을 돌려준다."""
+    from kafa.screen import assistant_actions as AA
+    from kafa.screen.server import run_prepare
+    conv = AA._conv(ctx)
+    _, made = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
+    assert made[0].id not in AA.state(ctx)["stale"]
+    (ctx.base / "1_받은자료" / "가상A" / "새로.xlsx").write_bytes((ctx.base / "1_받은자료" / "가상A").glob("*.xlsx").__next__().read_bytes())
+    run_prepare(ctx, client="가상A", auto=False)
+    assert made[0].id in AA.state(ctx)["stale"]
+    seen = {}
+
+    def runner(system, prompt, names, ask_id):
+        seen["prompt"] = prompt
+        return {"result": "네", "session_id": "s"}
+    ctx.assistant_runner = runner
+    AA.alias(ctx, "가상에이", "가상A")
+    conv.names(ctx)
+    AA.alias_remove(ctx, "가상에이")
+    r = AA.ask(ctx, "가상에이 어때?", helper=False)
+    assert "화면 상태: 이 PC 에 kafa 도우미가 없거나" in seen["prompt"]
+    assert any("이 대화에서만" in f for f in (conv.turns[-2].get("fixes") or [])) or any("이 대화에서만" in f for t in conv.turns for f in (t.get("fixes") or []))
+    assert "가상에이" not in seen["prompt"].split("지금 질문:")[-1]
+    out = AA.add_run(ctx, {"kind": "prepare", "repeat": "monthly", "day": 5, "time": "09:00"})
+    assert out["text"]
+    assert r is not None

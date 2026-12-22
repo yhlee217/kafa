@@ -96,6 +96,31 @@ def file_months(paths, f: Path) -> dict[str, int]:
 PROCESSED_FILE = "processed_files.json"
 
 
+FAILED_FILE = "failed_files.json"
+
+
+def record_failed(paths, read, failures: dict) -> None:
+    """처리하기가 읽지 못한 파일(받은자료 기준 → 쉬운 까닭) — 그 파일의 앞 전표 검토 건이 남아도 '처리함'이 아니라 '읽지 못함'으로 보이게
+    (네 번째 써 보기: 띠는 '읽지 못함'인데 작업 화면은 '처리함 · 다 했어요'). 이번에 읽은 파일은 지우고, 지운 파일도 정리한다."""
+    from kafa.jsonstore import load_json
+    store = paths.internal / FAILED_FILE
+    data = load_json(store, {}) or {}
+    for f in read:
+        data.pop(str(Path(f).relative_to(paths.inbox)).replace("\\", "/"), None)
+    for k, why in (failures or {}).items():
+        data[str(k).replace("\\", "/")] = str(why)
+    live = {k: v for k, v in data.items() if (paths.inbox / k).exists()}
+    try:
+        store.write_text(json.dumps(live, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def failed_files(paths) -> dict:
+    from kafa.jsonstore import load_json
+    return load_json(paths.internal / FAILED_FILE, {}) or {}
+
+
 def record_processed(paths, files) -> None:
     """처리하기가 읽은 파일(받은자료 기준 상대 경로 → 고친 때 · 크기) — 전표 검토에 남을 건이 없던 파일(위하고가 다 정함 ·
     전표확정만 · 겹쳐서 다 빠짐)도 '처리함'으로 보이게(2026-12-16 사용성 점검 5차 검토)."""
@@ -1011,8 +1036,10 @@ def waiting_files(ctx, client: str) -> list[dict]:
     except Exception:  # noqa: BLE001
         done = set()
     done |= processed_files(paths)
+    bad = failed_files(paths)
     return [{"name": p.name, "size": p.stat().st_size, "month": file_month(paths, p), "nmonths": len(file_months(paths, p)),
-             "processed": f"{folder.name}/{p.name}" in done,
+             "processed": f"{folder.name}/{p.name}" in done and f"{folder.name}/{p.name}" not in bad,
+             "failed": bad.get(f"{folder.name}/{p.name}", ""),          # 읽지 못함(쉬운 까닭) — 화면이 빨갛게
              "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M")}
             for p in _waiting(folder)]
 
@@ -1741,8 +1768,19 @@ def pg_state(ctx) -> dict:
         r.pop("card_code", None)
     job = ctx.pg_job
     asks = _asks_from_rows(ctx, st["rows"])
+    from kafa.lookup.pg_auto import targets_from_sheet
+    live = [r for r in st["rows"] if not r.get("exclude")]   # 올리지 않기로 한 건은 빼고(검토 후속)
+    every = targets_from_sheet(live, config_dir=ctx.config_dir, min_amount=0, top_n=0)
+    big = {t.key for t in targets_from_sheet(live, config_dir=ctx.config_dir, top_n=0)}
+    answered = set(_answers_linked(ctx, st["rows"]))      # 수임처 답 · 파일로 찾은 것도 찾은 것으로
+    small: dict[str, int] = {}                          # 3만원 미만 — 목록에서 뺀 건(수임처마다, 네 번째 써 보기)
+    for t in every:
+        if t.key not in big and t.key not in answered and (results.get(t.key) or {}).get("status") != "찾음":
+            small[t.client] = small.get(t.client, 0) + 1
     return {"sheet": st["sheet"] is not None, "targets": rows,
             "asks": {"clients": len(asks), "count": sum(c.건수 for c in asks)},
+            "asks_by": {c.수임처: c.건수 for c in asks},    # 수임처로 연 화면이 그 수임처 몫만 세게
+            "below_min": small,
             "manual": pg_manual_counts(ctx, st["rows"]),
             "missing_cards": sorted({t.client for t in targets if not counts.get(t.client)}),
             "running": bool(job and job.running), "message": _pg_message(ctx, "sheet"),
@@ -1771,8 +1809,10 @@ def pg_manual_counts(ctx, sheet_rows) -> list[dict]:
             continue
         route, site = route_for(r.get("vendor", ""), config_dir=ctx.config_dir)
         if route == PG_PAGE and _is_manual(site):
-            x = by.setdefault(site.get("창구", ""), {"site": site.get("창구", ""), "count": 0, "amount": 0})
+            x = by.setdefault(site.get("창구", ""), {"site": site.get("창구", ""), "count": 0, "amount": 0, "clients": {}})
             x["count"] += 1
+            c = str(r.get("client") or "")
+            x["clients"][c] = x["clients"].get(c, 0) + 1   # 수임처로 연 화면이 그 수임처 몫만 세게(네 번째 확인)
             x["amount"] += abs(_amount(r.get("total")))
     return sorted(by.values(), key=lambda x: (-x["amount"], x["site"]))
 
@@ -3025,6 +3065,7 @@ def client_detail(ctx, name: str) -> dict:
     except Exception:  # noqa: BLE001
         done_files = set()
     done_files |= processed_files(paths)
+    bad_files = failed_files(paths)
     from kafa import progress as pg
     current = pg.default_period()
     marked = {p for p, m in pg.load_marks(paths.internal).items() if m.get(name)}
@@ -3033,7 +3074,8 @@ def client_detail(ctx, name: str) -> dict:
         m = file_month(paths, p)
         files.append({"name": p.name, "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%m-%d %H:%M"),
                       "month": m, "nmonths": len(file_months(paths, p)), "period": count_month(m, current, marked),   # period = 그 파일을 세는 달(화면이 이 달로 보인다)
-                      "processed": f"{folder.name}/{p.name}" in done_files})
+                      "processed": f"{folder.name}/{p.name}" in done_files and f"{folder.name}/{p.name}" not in bad_files,
+                      "failed": bad_files.get(f"{folder.name}/{p.name}", "")})   # 읽지 못한 파일(네 번째 써 보기)
     from kafa.client_info import get as get_info
     from kafa.client_info import masked as mask_info
     from kafa.client_info import FIELDS as INFO_FIELDS

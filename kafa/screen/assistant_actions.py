@@ -54,8 +54,20 @@ def state(ctx) -> dict:
                 why = "Claude 에 로그인하면 물어볼 수 있습니다 — 아래 'Claude 로그인'을 누르고 열리는 브라우저에서 로그인하세요."
         except AssistantError as e:
             ready, why = False, str(e)
+    stale = []                                          # 그 뒤 화면에서 처리했거나 업로드본을 만든 처리 · 업로드본 카드(다시 확인 — 네 번째 확인)
+    from kafa import assistant_tasks as _t
+    import time as _time
+    live = _time.time() - cfg["proposal_minutes"] * 60       # 유효 시간이 지난 카드는 보지 않는다 — 열 때마다 전표 검토를 읽어 느려지지 않게(검토 후속)
+    cand = [p for p in list(conv.proposals.values()) if not p.done and p.tool in ("propose_prepare", "propose_finish")
+            and getattr(p, "fp", "") and getattr(p, "made", 0) >= live][-5:]
+    for p in cand:
+        try:
+            if _t.fingerprint(p.tool, p.args, ctx) != p.fp:
+                stale.append(p.id)
+        except Exception:  # noqa: BLE001 — 못 보면 그대로(누를 때 다시 확인한다)
+            pass
     return {"enabled": cfg["enabled"], "ready": ready, "why": why, "need_login": need_login, "checking": checking,
-            "web": cfg["web"], "items": items, "runs": runs,
+            "web": cfg["web"], "items": items, "runs": runs, "stale": stale,
             "pending": [r for r in runs if r["pending"] and r["enabled"]],
             "turns": conv.turns[-40:]}
 
@@ -81,14 +93,14 @@ def login(ctx) -> dict:
     return {"ok": True}
 
 
-def ask(ctx, text: str, attach: str = "", attach_kind: str = "photo", keep=(), fixes=()) -> dict:
+def ask(ctx, text: str, attach: str = "", attach_kind: str = "photo", keep=(), fixes=(), helper=None) -> dict:
     """keep: 보내기 전 칩에서 '수임처 아님'이라고 고른 낱말 — 이번 질문에서 그 낱말은 가리지 않는다(다른 가게 이름 속 별칭)."""
     from kafa import assistant
     conv = _conv(ctx)
     if conv.lock.locked():
         raise assistant.AssistantError("앞 질문에 답하는 중입니다 — 끝난 뒤 물어 주세요.")
     r = assistant.ask(ctx, conv, text, attach=attach, attach_kind=attach_kind, keep=keep if isinstance(keep, list) else [],
-                      fixes=fixes if isinstance(fixes, list) else [])
+                      fixes=fixes if isinstance(fixes, list) else [], helper=helper if isinstance(helper, bool) else None)
     for p in r.get("proposals") or []:            # 대화 기록의 같은 dict — 다시 그려도 보인다
         sp = conv.proposals.get(p.get("id"))
         if sp is not None:
@@ -360,6 +372,8 @@ def alias_remove(ctx, word: str) -> dict:
     """설정에서 기억을 지움 — 대화 칸의 그 낱말 '기억했습니다' 줄에 '(설정에서 지움)'을 붙인다(세 번째 써 보기: 대화는 '묻지 않습니다'인데 다시 물었다)."""
     from kafa import assistant
     assistant.remove_alias(word)
+    # 이 대화의 가림 목록(retired)에서는 빼지 않는다 — 빼면 앞 대화의 그 낱말이 가리지 않은 채 AI 에게 다시 간다(검토 후속: 높음).
+    # 그래서 이 대화에서는 계속 그 수임처로 읽고, '새 대화'부터 다시 묻는다 — 화면 글도 그렇게
     for t in _conv(ctx).turns:
         if t.get("memo") and f"'{word}'" in str(t.get("text") or ""):   # 따옴표째 맞춰 다른 낱말 속은 건드리지 않는다
             t["removed"] = True
@@ -406,7 +420,7 @@ def add_run(ctx, fields: dict) -> dict:
                                parts=fields.get("parts") or None)
     except schedule.ScheduleError as e:
         raise ActionError(str(e)) from e
-    return {"ok": True, "run": run}
+    return {"ok": True, "run": run, "text": schedule.describe_run(run)}   # 화면이 방금 넣은 줄을 칠하게(네 번째 확인)
 
 
 def remove(ctx, kind: str, id_: str) -> dict:

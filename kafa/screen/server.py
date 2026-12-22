@@ -423,7 +423,12 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     from kafa.pipeline.runner import list_inbox
     read = list_inbox(paths.inbox, paths.internal, clients=only)   # 이번에 읽는 파일 — 처리한 뒤 '처리함'으로
     rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)
-    a.record_processed(paths, [f for f in read if str(f.relative_to(paths.inbox)) not in rep.failures])
+    from kafa.pipeline.runner import resolve_client as _rc
+    held_c = set(rep.held_clients or [])                 # 전표 검토를 다시 만들지 않은 수임처의 다른 파일은 '처리함'으로 적지 않는다(검토 후속)
+    ok_read = [f for f in read if str(f.relative_to(paths.inbox)) not in rep.failures and _rc(paths.inbox, f) not in held_c]
+    a.record_processed(paths, ok_read)
+    a.record_failed(paths, ok_read,
+                    {k: _plain_why(v) for k, v in rep.failures.items()})
     asked = None
     if rep.questions and (a.claude_auto_ready(ctx) if auto is None else auto):
         asked = a.claude_auto_ask(ctx)
@@ -434,7 +439,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     return {"ok": not rep.failures, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
-            "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only), "split": split,
+            "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
             "by_month": _rows_by_month(ctx, only), "skipped": _skipped_clients(ctx, _only(client), read),
             "held_rows": rep.held_rows, "held_clients": rep.held_clients,
             "failures": [{"file": k, "why": _plain_why(v)} for k, v in rep.failures.items()]
@@ -497,7 +502,7 @@ def _skipped_clients(ctx: Ctx, only, read) -> list[str]:
     return out
 
 
-def _rows_by_client(ctx: Ctx, only) -> list[dict]:
+def _rows_by_client(ctx: Ctx, only, held=()) -> list[dict]:
     """처리한 뒤 전표 검토의 수임처별 건수 · 계정 없음(모두 처리하기 결과를 수임처마다 보여 주려고)."""
     try:
         rows = sheet_state(ctx)["rows"]
@@ -508,10 +513,10 @@ def _rows_by_client(ctx: Ctx, only) -> list[dict]:
         c = str(r.get("client") or "")
         if only and c not in only:
             continue
-        d = by.setdefault(c, {"client": c, "rows": 0, "pick": 0})
+        d = by.setdefault(c, {"client": c, "rows": 0, "pick": 0, "held": c in set(held or ())})   # 읽지 못해 전 그대로 둔 곳(네 번째 확인)
         d["rows"] += 1
         d["pick"] += 0 if (r.get("chosen") or r.get("exclude")) else 1
-    return sorted(by.values(), key=lambda d: (-d["pick"], d["client"]))
+    return sorted(by.values(), key=lambda d: (not d["held"], -d["pick"], d["client"]))   # 못 한 곳을 먼저(잘려 안 보이지 않게)
 
 
 def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> dict:
@@ -558,6 +563,7 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
             "failures": [{"file": k, "why": str(v)} for k, v in res.failures.items()],
             "uploads": sum(1 for p in rep.copied if p.suffix.lower() == ".xls"),
             "period": period, "other_months": len(other),
+            "other_periods": (lambda P: sorted({a.file_month(P, P.inbox / f) for f in other} - {""}))(a._paths(ctx)) if other else [],
             "archived": bool(rep.archived)}
 
 
@@ -729,7 +735,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/card-remove": lambda: a.card_remove(ctx, body.get("client", ""), body.get("index", -1)),
              # 업무 비서 — 묻기는 AI 를 기다리는 동안 다른 작업을 막지 않게 가벼운 쪽(대화마다 따로 잠금)
              "/api/assistant-ask": lambda: asst.ask(ctx, body.get("text", ""), body.get("attach", ""), body.get("attach_kind", "photo"),
-                                                    body.get("keep") or [], body.get("fixes") or []),
+                                                    body.get("keep") or [], body.get("fixes") or [], body.get("helper")),
              "/api/assistant-photo": lambda: asst.photo(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/assistant-file": lambda: asst.file(ctx, body.get("filename", ""), body.get("data", "")),   # 알아보기만(바꾸지 않음)
              # 파일 넣기 3단계 — 가린 요약(보낼 글은 화면이 먼저 보인다) · 칸 대응 묻기 · 이 PC 에서 바꾸기 · 기억 지우기

@@ -80,7 +80,8 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
     finally:
         db.close()
     res.own = len(qs.questions)
-    if clients:                  # 수임처 하나만 처리 — 다른 수임처의 아직 답을 받지 않은 질문은 남긴다(답이 버려지지 않게)
+    if clients or res.failures:  # 수임처 하나만 처리 · 읽지 못한 파일이 있음 — 아직 답을 받지 않은 앞 질문은 남긴다(답이 버려지지 않게,
+                                 # 네 번째 써 보기: 전표 검토는 그대로인데 그 수임처 질문이 사라졌다)
         import json
 
         from kafa.recommend.host_picks import QUESTIONS, ai_dir
