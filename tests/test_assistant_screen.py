@@ -274,3 +274,32 @@ def test_fourth_walk_medium_server_bits(ctx):
     assert "가상비" in c2.retired                       # 이 대화에서는 계속 가린다(앞 대화 글이 가리지 않은 채 가지 않게 — 검토 후속)
     st = a.pg_state(ctx)
     assert "asks_by" in st and "below_min" in st
+
+
+def test_fourth_recheck_medium_server_bits(ctx):
+    """네 번째 확인 중간 — 화면에서 바뀐 처리 카드는 stale, 도우미가 없으면 질문 끝에 '화면 상태', 지운 별칭은 '이 대화에서만' 표시,
+    예약 직접 넣기는 줄 글을 돌려준다."""
+    from kafa.screen import assistant_actions as AA
+    from kafa.screen.server import run_prepare
+    conv = AA._conv(ctx)
+    _, made = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
+    assert made[0].id not in AA.state(ctx)["stale"]
+    (ctx.base / "1_받은자료" / "가상A" / "새로.xlsx").write_bytes((ctx.base / "1_받은자료" / "가상A").glob("*.xlsx").__next__().read_bytes())
+    run_prepare(ctx, client="가상A", auto=False)
+    assert made[0].id in AA.state(ctx)["stale"]
+    seen = {}
+
+    def runner(system, prompt, names, ask_id):
+        seen["prompt"] = prompt
+        return {"result": "네", "session_id": "s"}
+    ctx.assistant_runner = runner
+    AA.alias(ctx, "가상에이", "가상A")
+    conv.names(ctx)
+    AA.alias_remove(ctx, "가상에이")
+    r = AA.ask(ctx, "가상에이 어때?", helper=False)
+    assert "화면 상태: 이 PC 에 kafa 도우미가 없거나" in seen["prompt"]
+    assert any("이 대화에서만" in f for f in (conv.turns[-2].get("fixes") or [])) or any("이 대화에서만" in f for t in conv.turns for f in (t.get("fixes") or []))
+    assert "가상에이" not in seen["prompt"].split("지금 질문:")[-1]
+    out = AA.add_run(ctx, {"kind": "prepare", "repeat": "monthly", "day": 5, "time": "09:00"})
+    assert out["text"]
+    assert r is not None

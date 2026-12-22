@@ -1809,8 +1809,10 @@ def pg_manual_counts(ctx, sheet_rows) -> list[dict]:
             continue
         route, site = route_for(r.get("vendor", ""), config_dir=ctx.config_dir)
         if route == PG_PAGE and _is_manual(site):
-            x = by.setdefault(site.get("창구", ""), {"site": site.get("창구", ""), "count": 0, "amount": 0})
+            x = by.setdefault(site.get("창구", ""), {"site": site.get("창구", ""), "count": 0, "amount": 0, "clients": {}})
             x["count"] += 1
+            c = str(r.get("client") or "")
+            x["clients"][c] = x["clients"].get(c, 0) + 1   # 수임처로 연 화면이 그 수임처 몫만 세게(네 번째 확인)
             x["amount"] += abs(_amount(r.get("total")))
     return sorted(by.values(), key=lambda x: (-x["amount"], x["site"]))
 

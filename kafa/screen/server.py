@@ -439,7 +439,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     return {"ok": not rep.failures, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
-            "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only), "split": split,
+            "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
             "by_month": _rows_by_month(ctx, only), "skipped": _skipped_clients(ctx, _only(client), read),
             "held_rows": rep.held_rows, "held_clients": rep.held_clients,
             "failures": [{"file": k, "why": _plain_why(v)} for k, v in rep.failures.items()]
@@ -502,7 +502,7 @@ def _skipped_clients(ctx: Ctx, only, read) -> list[str]:
     return out
 
 
-def _rows_by_client(ctx: Ctx, only) -> list[dict]:
+def _rows_by_client(ctx: Ctx, only, held=()) -> list[dict]:
     """처리한 뒤 전표 검토의 수임처별 건수 · 계정 없음(모두 처리하기 결과를 수임처마다 보여 주려고)."""
     try:
         rows = sheet_state(ctx)["rows"]
@@ -513,7 +513,7 @@ def _rows_by_client(ctx: Ctx, only) -> list[dict]:
         c = str(r.get("client") or "")
         if only and c not in only:
             continue
-        d = by.setdefault(c, {"client": c, "rows": 0, "pick": 0})
+        d = by.setdefault(c, {"client": c, "rows": 0, "pick": 0, "held": c in set(held or ())})   # 읽지 못해 전 그대로 둔 곳(네 번째 확인)
         d["rows"] += 1
         d["pick"] += 0 if (r.get("chosen") or r.get("exclude")) else 1
     return sorted(by.values(), key=lambda d: (-d["pick"], d["client"]))
@@ -735,7 +735,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/card-remove": lambda: a.card_remove(ctx, body.get("client", ""), body.get("index", -1)),
              # 업무 비서 — 묻기는 AI 를 기다리는 동안 다른 작업을 막지 않게 가벼운 쪽(대화마다 따로 잠금)
              "/api/assistant-ask": lambda: asst.ask(ctx, body.get("text", ""), body.get("attach", ""), body.get("attach_kind", "photo"),
-                                                    body.get("keep") or [], body.get("fixes") or []),
+                                                    body.get("keep") or [], body.get("fixes") or [], body.get("helper")),
              "/api/assistant-photo": lambda: asst.photo(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/assistant-file": lambda: asst.file(ctx, body.get("filename", ""), body.get("data", "")),   # 알아보기만(바꾸지 않음)
              # 파일 넣기 3단계 — 가린 요약(보낼 글은 화면이 먼저 보인다) · 칸 대응 묻기 · 이 PC 에서 바꾸기 · 기억 지우기

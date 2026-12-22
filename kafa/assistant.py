@@ -513,7 +513,7 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "여러 곳이면 곳마다 띄운다. 단추만 내놓지 말고, 물은 것(상황 · 숫자 · 순서)에 먼저 글로 답한 뒤 단추를 덧붙인다.\n"
         "- 화면에서는 제안을 '아래 단추'라고 부른다('카드'는 신용카드와 헷갈린다). 단추 이름은 도구가 돌려준 button 글자 그대로 쓴다. "
         "파일 이름은 아래 단추 칸의 '받은 파일:' 줄, 수임처는 그 칸의 제목 줄에 보인다 — 그 줄 이름으로 말하고, 묻지 않은 '맞는지 봐 주세요'는 붙이지 않는다. "
-        "기초정보 · 표 읽기 카드는 도우미가 없으면 단추가 '설치 순서 보기'로 바뀐다 — 그때 '열기'라고 하지 말고 '설치 순서 보기'를 누르라고 한다. "
+        "기초정보 카드는 질문 끝 '화면 상태'에 도우미가 없다고 되어 있으면 단추가 '설치 순서 보기'다 — 그때 '열기'라고 하지 말고 '설치 순서 보기'를 누르라고 한다. "
         "단추는 부른 순서대로 붙으니, 글에서도 그 순서대로 설명한다. 계정 카드는 도구가 돌려준 account_as_saved 이름(앞 표시 '(판)' 포함)으로 말한다.\n"
         "- 말투: 예약은 '돌아갑니다'(돕니다 아님). 화면을 보는 분을 '담당자'라고 부르지 않는다 — '직접 넣어 주세요'처럼 바로 말한다.\n"
         "- 수임처를 모르겠으면 '수임처 이름을 알려 주세요'라고 묻는다(담당자 화면에는 번호가 보이지 않는다 — '번호'라고 하지 않는다).\n"
@@ -1449,7 +1449,7 @@ def _read_proposals(ctx, conv: Conversation, ask_id: str) -> list[Proposal]:
 
 
 def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runner=None, attach: str = "",
-        attach_kind: str = "photo", keep=(), fixes=()) -> dict:
+        attach_kind: str = "photo", keep=(), fixes=(), helper=None) -> dict:
     """질문 하나 → {"text", "sources", "proposals"}. 이 PC 의 Claude Code CLI(구독 로그인)가 답한다.
     runner: 시험에서 CLI 대신(system, prompt, names, ask_id → CLI 의 json 결과)."""
     from kafa.office import load_name
@@ -1468,6 +1468,12 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
     fixes = list(fixes or []) + [f"{w} → {c} · 기억" for w, c in (names.aliases or {}).items()   # 기억한 별칭으로 알아들은 것도 말풍선에(네 번째 써 보기)
                                  if len(w) >= 2 and w not in kept and re.search(rf"(?<![가-힣A-Za-z0-9]){re.escape(w)}", bare)
                                  and not any(str(f).startswith(w + " →") for f in (fixes or []))][:5]
+    back = {tok: n for n, tok in (names.to_token or {}).items()}
+    for w, tok in (conv.retired or {}).items():        # 설정에서 지운 별칭 · 옛 이름 — 이 대화에서는 계속 그 수임처로 읽는다(표시는 해 둔다 — 네 번째 확인)
+        c = back.get(tok)
+        if (c and len(w) >= 2 and w != c and w not in (names.aliases or {}) and w not in kept
+                and re.search(rf"(?<![가-힣A-Za-z0-9]){re.escape(w)}", bare) and not any(str(f).startswith(w + " →") for f in fixes)):
+            fixes.append(f"{w} → {c} · 이 대화에서만")
     if attach:                                       # 화면에서 고친 글도 보내기 전에 한 번 더 가린다(파일 요약은 이미 가린 모양 — 이름 · 번호만 다시)
         nm = names
         attach = (nm.out(attach) if attach_kind == "file" else nm.out(mask_photo(attach, ctx.config_dir)))[:_photo_max(ctx.config_dir)]
@@ -1489,6 +1495,8 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
     ask_id = "a" + uuid.uuid4().hex[:10]
     with conv.lock:
         prompt = _prompt(conv, names, text, attach, kind)
+        if helper is False:                          # 화면만 아는 것 — 도우미가 없으면 기초정보 카드 단추가 다르다(네 번째 확인)
+            prompt += "\n\n화면 상태: 이 PC 에 kafa 도우미가 없거나 옛 판이다 — 기초정보 카드의 단추는 '열기'가 아니라 '설치 순서 보기'다."
         runner = runner or getattr(ctx, "assistant_runner", None)
         try:
             data = (runner(system, prompt, names, ask_id) if runner
