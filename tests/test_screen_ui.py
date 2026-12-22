@@ -1817,6 +1817,8 @@ def test_assistant_added_event_stays_visible_when_the_list_folds(screen):
     panel.locator(".prop").get_by_role("button", name="넣기").click()
     expect(panel.locator(".asst-it.new")).to_contain_text("법인세 미리 상담")
     expect(panel.locator(".asst-list")).to_contain_text("더 보기")
+    p.evaluate("viewHome()")                                                     # 홈을 다시 그려도 방금 넣은 줄은 남는다(네 번째 써 보기)
+    expect(p.locator("aside.asst .asst-it.new")).to_contain_text("법인세 미리 상담")
     assert not screen.errors, screen.errors
 
 

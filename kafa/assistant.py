@@ -518,6 +518,8 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "- 부탁한 일을 지금 할 수 없으면(업로드본인데 아직 처리 전 등) 한 줄로 까닭과 먼저 할 일을 말하고 그 단추만 띄운다 — 길게 설명하지 않는다.\n"
         "- 모르는 것은 짧게 한 번만 말하고, 묻지 않은 짐작은 늘어놓지 않는다. 가린 것(파일 이름 · 거래처)은 담당자 화면의 단추 칸 글에는 보인다 — "
         "'볼 수 없다'고 하지 말고 '아래 단추 칸에 적힌 이름이 맞는지 봐 주세요'라고 한다.\n"
+        "- 업로드본을 부탁받으면 처리 전 파일(look client 의 files_not_processed · look files 의 not_processed)만 본다 — 0이면 "
+        "업로드본 카드(propose_finish)를 준다. 이미 처리한 파일(already_processed)은 막는 까닭이 아니다.\n"
         "- 자료가 다 왔냐고 물으면 늘 같은 문장으로: '처리하지 않은 받은 파일은 N개입니다(waiting_files) — 빠진 게 있으면 위하고에서 더 받아 넣으세요'. "
         "'알 수 없습니다'로 끝내지 않는다. 묻지 않은 답에는 이 당부를 붙이지 않는다. waiting_files 가 0이면 긍정문으로 — processed 가 있으면 "
         "'받은 파일은 다 처리했습니다', processed 도 0이면 '아직 받은 파일이 없습니다'.\n"
@@ -693,8 +695,10 @@ def _look(ctx, a: dict) -> dict:
         from kafa.client_accounts import load as load_chart
         chart = load_chart(client) or {}
         st = _review_counts(ctx, client)
+        fresh = _tasks._fresh_count(ctx, client)          # 처리하기 전 파일만 — 폴더의 파일 수(처리한 것 포함)를 '처리 전'으로 넘겨
+        have = _tasks._file_count(ctx, client)            # 이미 처리한 곳의 업로드본을 막았다(네 번째 써 보기 높음)
         return {"client": client, "kind": row.get("kind", ""), "employees": row.get("employees", ""),
-                "waiting_files": row.get("waiting", 0), "cards": row.get("cards", 0),
+                "files_not_processed": fresh, "files_already_processed": max(0, have - fresh), "cards": row.get("cards", 0),
                 "basics": row.get("basics") or {}, "own_account_chart": bool(chart.get("accounts")),
                 "own_accounts": len(chart.get("accounts") or {}) + len(chart.get("custom") or {}),
                 "review": st.get(client, {"rows": 0, "no_account": 0, "problems": 0, "pg": 0, "app_order": 0})}
@@ -1517,8 +1521,9 @@ def _settle_twins(conv: Conversation, p: Proposal, done: str) -> list[str]:
     """같은 일(같은 도구 · 같은 값)의 다른 열린 카드를 '이미 했습니다'로 닫는다 — 대화에 남은 옛 카드를 다시 눌러 또 처리했다(두 번째 써 보기).
     닫은 카드 id 목록(화면 대화 기록도 같이 고치게)."""
     closed = []
+    every = p.tool == "propose_prepare" and not p.args.get("client")   # 모든 수임처 처리는 한 곳 처리 카드도 닫는다(네 번째 써 보기)
     for q in conv.proposals.values():
-        if q is not p and not q.done and q.tool == p.tool and q.args == p.args:
+        if q is not p and not q.done and q.tool == p.tool and (q.args == p.args or every):
             q.done, q.refused = done, True
             closed.append(q.id)
     for t in conv.turns:

@@ -486,6 +486,14 @@ def fingerprint(tool: str, a: dict, ctx) -> str:
             from kafa.payroll import store
             recon = store.load(a["client"])["recon"]
             return _digest(sorted(m for m, v in recon.items() if a["from"] <= m <= a["to"] and (v or {}).get("bill")))
+        if tool in ("propose_prepare", "propose_finish"):
+            # 받은 자료 · 전표 검토가 바뀌었으면(모두 처리했거나 업로드본을 만들었다) 다시 확인 — 옛 카드가 말없이 다시 처리했다(네 번째 써 보기)
+            from kafa.screen.server import sheet_state
+            if a.get("client"):
+                rows = sum(1 for r in sheet_state(ctx)["rows"] if r.get("client") == a["client"])
+                return _digest([_fresh_count(ctx, a["client"]), _file_count(ctx, a["client"]), rows])
+            from kafa.screen import actions as A
+            return _digest(sorted(str(p) for p in A.processed_files(A._paths(ctx))))
         if tool == "propose_run_now":
             r = _run(ctx, a["id"])
             return _digest([r.get("kind"), r.get("when"), r.get("clients"), r.get("enabled", True), r.get("pending"), r.get("last_run")])
