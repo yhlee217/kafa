@@ -736,10 +736,14 @@ def _drop_sheet_rows(ctx, match) -> int:
     엑셀에서 열려 있으면 아무것도 바꾸지 않고 멈춘다(ActionError). 옛 형식(.xls)은 손대지 않는다(다음 '처리하기'가 새로 만든다)."""
     import openpyxl
 
-    from kafa.desk import SHEET, _txt, find_sheet
+    from kafa.desk import SHEET, _txt, find_sheet, read_sheet, remember_decisions
     sheet = find_sheet(_paths(ctx))
     if sheet is None or sheet.suffix.lower() == ".xls":
         return 0
+    try:                                                # 빼기 전에 고친 것을 거래로 기억 — 같은 거래가 다른 파일로 들어와도 '올리지 않음'이 따라간다(반박 검토)
+        remember_decisions(_paths(ctx), read_sheet(sheet))
+    except Exception:  # noqa: BLE001
+        pass
     try:
         wb = openpyxl.load_workbook(sheet)
     except OSError as e:

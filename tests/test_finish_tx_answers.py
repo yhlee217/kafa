@@ -136,3 +136,21 @@ def test_unprocessed_file_in_a_sub_folder_blocks_finish(tmp_path):
     _xlsx(d / "sub" / "늦게.xlsx", [_row(now, "09", 7000, vendor="늦은가게")])
     with pytest.raises(a.ActionError, match="처리하기를 먼저"):
         run_finish(ctx, client="고객A")
+
+
+def test_screen_delete_of_the_broken_file_keeps_the_exclusion(tmp_path):
+    """화면에서 읽지 못한 파일을 지워도(처리하기 뒤에 고친 것까지) '올리지 않음'이 다른 파일의 같은 거래를 따라간다(반박 검토)."""
+    b = tmp_path / "kafa"; Paths(b).ensure(); ctx = Ctx(base=b)
+    now = pg.default_period()
+    d = b / "1_받은자료" / "고객A"
+    rows = [_row(now, "05", 2000, vendor="X"), _row(now, "06", 3000, vendor="Y"), _row(now, "07", 4000, vendor="Z")]
+    _xlsx(d / "a.xlsx", rows)
+    run_prepare(ctx, client="고객A", auto=False)
+    (d / "a.xlsx").write_bytes(b"not an excel file")
+    _xlsx(d / "a_new.xlsx", rows)
+    run_prepare(ctx, client="고객A", auto=False)
+    assert _set(b, lambda x: x["거래처"] == "Y", "올리지 않음", "예") == 1       # 처리하기 뒤에 고침
+    a.remove_waiting(ctx, "고객A", "a.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    out = run_finish(ctx, client="고객A")
+    assert out["ok"] and sum(o["written"] for o in out["outcomes"]) == 2
