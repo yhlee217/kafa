@@ -1244,7 +1244,7 @@ def list_uploads(ctx) -> list[dict]:
                     "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M"),
                     "marked": str((marks.get(period) or {}).get(names.get(client, client)) or ""),
                     **_upload_stats(p)})
-    out.sort(key=lambda u: u["mtime"], reverse=True)
+    out.sort(key=lambda u: u["mtime"], reverse=True)    # 최근 것부터(비서 '업로드본' 묻기가 최근 60묶음을 쓴다) — 화면은 수임처 › 달로 다시 묶는다
     return out
 
 
@@ -3440,6 +3440,7 @@ def progress(ctx, period: str = "") -> dict:
     readable: dict[str, dict] = {}                        # 처리하기가 읽을 수 있는 파일(.xlsx)만 — 달마다
     out = []
     behind: dict[str, set] = {}                           # 지난 달 → 덜 끝난 수임처(전표 검토 · 업로드본 · 처리 전 파일이 남음)
+    behind_why: dict[tuple, str] = {}
     overview = clients_overview(ctx)
     name_of = {_client_dir_name(c["name"]): c["name"] for c in overview}
     for c in overview:
@@ -3455,6 +3456,9 @@ def progress(ctx, period: str = "") -> dict:
                 | {p for (f, p) in upload_months if f == folder and p < current}:
             if not all_marks.get(p, {}).get(name):
                 behind.setdefault(p, set()).add(name)
+                # 무엇이 남았나 한 가지(세 번째 써 보기 — 카드가 '전표 검토 · 업로드본 · 처리 전 파일이 남았거나'로 뭉뚱그렸다)
+                behind_why[(p, name)] = ("넣은 파일 처리 전" if wm.get(p) else "전표 검토 남음" if (name, p) in sheet_months
+                                         else "업로드본 있음 — 올렸음 표시 안 함")
         stage, label = pg.stage_of(waiting=waiting, sheet_rows=len(mine), sheet_pick=pick,
                                    uploads=uploads.get(folder, 0), processed=processed.get(name, 0),
                                    marked=marks.get(name, ""), problems=problems,
@@ -3485,7 +3489,8 @@ def progress(ctx, period: str = "") -> dict:
     return {"period": period, "current": current, "vat": sorted(vat_due.values(), key=lambda g: (g["due"], g["name"])),
             "periods": sorted((p for p in periods if len(p) == 7 and p[4] == "-"), reverse=True)[:12],
             "clients": out, "deadlines": pg.upcoming(config_dir=ctx.config_dir),
-            "behind": [{"period": p, "clients": sorted(n)} for p, n in sorted(behind.items(), reverse=True)]}
+            "behind": [{"period": p, "clients": sorted(n), "why": {c: behind_why.get((p, c), "") for c in n}}
+                       for p, n in sorted(behind.items(), reverse=True)]}
 
 
 def _payroll_month(ctx, name: str, period: str) -> dict | None:

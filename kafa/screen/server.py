@@ -744,7 +744,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/assistant-mentions": lambda: asst.mentions(ctx, body.get("text", "")),
              "/api/assistant-note": lambda: asst.note(ctx, body.get("id", ""), body.get("text", "")),
              "/api/assistant-alias-remove": lambda: asst.alias_remove(ctx, body.get("word", "")),
-             "/api/assistant-alias": lambda: asst.alias(ctx, body.get("word", ""), body.get("client", "")),
+             "/api/assistant-alias": lambda: asst.alias(ctx, body.get("word", ""), body.get("client", ""), bool(body.get("undo"))),
              "/api/assistant-reset": lambda: asst.reset(ctx),
              "/api/assistant-login": lambda: asst.login(ctx),
              "/api/assistant-check": lambda: asst.check(ctx),
@@ -768,22 +768,43 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
             "/api/trash-restore": "담당자가 휴지통에서 되살렸습니다" + (f" — {data.get('what')}" if data.get("what") else ""),
             "/api/remove-file": "" if data.get("preview") else f"담당자가 {client or '받은'} 파일 하나를 지웠습니다(휴지통)",
             "/api/remove-upload": f"담당자가 {client or ''} 업로드본을 지웠습니다(휴지통)",
-            "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다" if data.get("ok")
+            "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")
                             else f"담당자가 {client or '모든 수임처'} 업로드본 만들기를 눌렀지만 만들지 못했습니다(화면 알림의 까닭)")}.get(path)
     if line:
         try:
-            conv.turns.append({"role": "note", "text": line, "human": True})
+            from datetime import datetime
+            settled = False
             if path == "/api/finish" and data.get("ok"):   # 열어 둔 '업로드본 만들기' 카드를 결과로(두 번째 써 보기 — '끝남'이 창만 연 것이었다)
-                from datetime import datetime
                 for p in conv.proposals.values():
-                    if p.tool == "propose_finish" and (not client or p.args.get("client") == client) and (not p.done or not p.refused):
-                        p.done, p.refused = f"업로드본을 만들었습니다({datetime.now().strftime('%H:%M')})", True
+                    # 누른 카드(창을 연 것)만 — 누르지 않은 카드까지 닫으면 직접 만든 것도 '직접 하신 일'이 사라졌다(검토 후속)
+                    who = str(p.args.get("client") or "")
+                    if p.tool == "propose_finish" and (not client or who == client) and p.done and not p.refused:
+                        what = _finish_what(data, who)
+                        if not what and not client:
+                            continue                       # 모두 만들기에서 그 수임처 몫이 없으면 그대로
+                        p.done, p.refused = f"업로드본을 만들었습니다{what}({datetime.now().strftime('%H:%M')})", True
+                        settled = True
                         for t in conv.turns:
                             for d in t.get("proposals") or []:
                                 if d.get("id") == p.id:
                                     d["done"], d["failed"] = p.done, False
+            # 카드로 시작한 일이면 '직접 하신 일' 줄을 또 붙이지 않는다 — 카드 결과에 이미 있다(세 번째 써 보기). 비서에게는 남긴다
+            conv.turns.append({"role": "note", "text": line, "human": True, **({"card": True} if settled else {})})
         except Exception:  # noqa: BLE001
             pass
+
+
+def _finish_what(data: dict, client: str = "") -> str:
+    """업로드본 결과 — ' — 11월분 5건'(달 · 건수, 여러 달이면 달마다). client 를 주면 그 수임처 몫만(폴더 이름도). 결과가 없으면 ''."""
+    from kafa.screen.actions import _client_dir_name
+    by: dict[str, int] = {}
+    for o in data.get("outcomes") or []:
+        if client and str(o.get("client") or "") not in (client, _client_dir_name(client)):
+            continue
+        p = str(o.get("period") or "")
+        by[p] = by.get(p, 0) + int(o.get("written") or 0)
+    parts = [f"{int(p[5:])}월분 {n}건" if re.fullmatch(r"\d{4}-\d{2}", p) else f"{n}건" for p, n in sorted(by.items())]
+    return (" — " + " · ".join(parts)) if parts else ""
 
 
 def make_handler(ctx: Ctx):

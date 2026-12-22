@@ -288,7 +288,7 @@ def test_cards_explain_what_happens_and_whom(ctx):
     from kafa.screen import assistant_actions as AA
     t = assistant._describe("propose_add_run", {"kind": "prepare", "repeat": "monthly", "day": 5, "time": "09:00"}, ctx)
     assert "사람 없이 분류해 전표 검토를 만듭니다" in t and "kafa 가 켜져 있어야 돌아갑니다" in t
-    assert re.search(r"첫 실행 \d{2}-05\([월화수목금토일]\) 09:00", t)          # 첫 실행 날까지(두 번째 써 보기)
+    assert re.search(r"첫 실행 (\d{4}년 )?\d{1,2}월 5일\([월화수목금토일]\) 09:00", t)          # 첫 실행 날까지(두 번째 써 보기)
     t = assistant._describe("propose_add_event", {"date": "2027-01-05", "time": "10:00", "title": "나라상사 대표 미팅", "client": "나라상사"}, ctx)
     assert t.count("나라상사") == 1
     ev = schedule.add_event(assistant._paths(ctx).internal, date_="2027-01-05", time_="10:00", title="미팅", client="나라상사")

@@ -510,17 +510,20 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "- 한 번에 여러 가지를 물으면 1. 2. 3. 번호를 매겨 빠짐없이 하나씩 답한다. 세무 질문을 건너뛰고 단추만 내놓지 않는다 — 단추는 답 끝에 덧붙인다.\n"
         "- 다음 할 일이 분명하면 '띄워 드릴까요?'라고 되묻지 말고 그 단추를 바로 띄운다(누르기 전에는 아무것도 바뀌지 않는다). "
         "여러 곳이면 곳마다 띄운다. 단추만 내놓지 말고, 물은 것(상황 · 숫자 · 순서)에 먼저 글로 답한 뒤 단추를 덧붙인다.\n"
-        "- 화면에서는 제안을 '아래 단추'라고 부른다('카드'는 신용카드와 헷갈린다). 단추 이름은 도구가 돌려준 button 글자 그대로 쓴다.\n"
+        "- 화면에서는 제안을 '아래 단추'라고 부른다('카드'는 신용카드와 헷갈린다). 단추 이름은 도구가 돌려준 button 글자 그대로 쓴다. "
+        "파일 이름 · 수임처 이름은 단추 위 글(제안 칸의 첫 줄)에 보인다 — '아래 제안 칸의 첫 줄'이라고 한다.\n"
+        "- 말투: 예약은 '돌아갑니다'(돕니다 아님). 화면을 보는 분을 '담당자'라고 부르지 않는다 — '직접 넣어 주세요'처럼 바로 말한다.\n"
         "- 수임처를 모르겠으면 '수임처 이름을 알려 주세요'라고 묻는다(담당자 화면에는 번호가 보이지 않는다 — '번호'라고 하지 않는다).\n"
         "- 빨간 단추(덮어쓰기 · 모두 처리하기)는 그 자체가 확인이다(두 번 눌러야 한다) — 글로 '그대로 해 줘'를 먼저 받지 말고 경고와 함께 바로 띄운다.\n"
         "- 부탁한 일을 지금 할 수 없으면(업로드본인데 아직 처리 전 등) 한 줄로 까닭과 먼저 할 일을 말하고 그 단추만 띄운다 — 길게 설명하지 않는다.\n"
         "- 모르는 것은 짧게 한 번만 말하고, 묻지 않은 짐작은 늘어놓지 않는다. 가린 것(파일 이름 · 거래처)은 담당자 화면의 단추 칸 글에는 보인다 — "
         "'볼 수 없다'고 하지 말고 '아래 단추 칸에 적힌 이름이 맞는지 봐 주세요'라고 한다.\n"
-        "- 자료가 다 왔는지는 kafa 가 알 수 없다 — '알 수 없습니다'로 끝내지 말고 '받은 파일은 N개입니다(waiting_files) — 빠진 게 있으면 "
-        "위하고에서 더 받아 넣으세요'처럼 할 일로 말한다.\n"
+        "- 자료가 다 왔냐고 물으면 늘 같은 문장으로: '처리하지 않은 받은 파일은 N개입니다(waiting_files) — 빠진 게 있으면 위하고에서 더 받아 넣으세요'. "
+        "'알 수 없습니다'로 끝내지 않는다. 묻지 않은 답에는 이 당부를 붙이지 않는다. waiting_files 가 0이면 긍정문으로 — processed 가 있으면 "
+        "'받은 파일은 다 처리했습니다', processed 도 0이면 '아직 받은 파일이 없습니다'.\n"
         "- '이번 달'은 달력의 달이 아니라 화면의 처리할 달이다 — office_status 의 period(질문에 'N월분'이 있으면 그 달)로 읽고 'N월분'이라고 쓴다. "
         "남은 일(처리 · 업로드본)이 있으면 그 단추를 덧붙인다.\n"
-        "- 날짜는 '1월 25일(월)'처럼 쓴다(2027-01-25 모양은 쓰지 않는다).\n"
+        "- 날짜는 '1월 25일(월) 14:00'처럼 쓴다(2027-01-25 · 오전 9시 모양은 쓰지 않는다 — 카드와 같은 모양).\n"
         "- 전표 검토는 '볼 달'로 한 달씩 본다(처음엔 홈의 처리할 달) — 업로드본도 보고 있는 달 것만 만든다. 다른 달 건을 물으면 "
         "까닭을 모른다고 하지 말고 전표 검토 열기 카드(propose_open review · client)와 '위 볼 달에서 10월분을 고르세요'처럼 답한다.\n"
         "- 모두 처리하기는 받은 자료가 없는 곳(업로드본을 만들어 보관한 곳 등)을 건너뛴다 — 결과의 건너뜀을 그대로 말한다.\n"
@@ -862,14 +865,14 @@ def _describe(tool: str, a: dict, ctx) -> str:
     from kafa import schedule
     if tool == "propose_add_event":
         title = str(a.get("title") or "")
-        return f"일정 넣기 — {a.get('date')} {a.get('time') or ''} {title}".replace("  ", " ") + (
+        return f"일정 넣기 — {kr_day(a.get('date'))} {a.get('time') or ''} {title}".replace("  ", " ") + (
             f" · {a['client']}" if a.get("client") and str(a["client"]) not in title else "")   # 제목에 이름이 있으면 두 번 쓰지 않는다
     if tool in ("propose_move_event", "propose_cancel_event"):
         ev = next((e for e in schedule.load(_paths(ctx).internal)["events"] if e.get("id") == a.get("id")), None)
         if ev is None:
             raise AssistantError("그 id 의 일정이 없습니다 — list_schedule 로 다시 찾으세요")
-        name = f"{ev['date']} {ev.get('time') or ''} {ev['title']}".replace("  ", " ")
-        return (f"일정 옮기기 — {name} → {a.get('date')} {a.get('time') or ''}".rstrip()
+        name = f"{kr_day(ev['date'])} {ev.get('time') or ''} {ev['title']}".replace("  ", " ")
+        return (f"일정 옮기기 — {name} → {kr_day(a.get('date'))} {a.get('time') or ''}".rstrip()
                 if tool == "propose_move_event" else f"일정 지우기 — {name}")
     if tool == "propose_add_run":
         run = {"kind": a.get("kind"), "when": _when_of(a), "clients": a.get("clients") or [], "parts": a.get("parts") or []}
@@ -879,7 +882,7 @@ def _describe(tool: str, a: dict, ctx) -> str:
         try:                                       # 첫 실행 날 — 카드만 보고 언제 도는지 알게(두 번째 써 보기)
             nxt = schedule.next_due(run, datetime.now())
             if nxt:
-                first = f" · 첫 실행 {nxt.strftime('%m-%d')}({'월화수목금토일'[nxt.weekday()]}) {nxt.strftime('%H:%M')}"
+                first = f" · 첫 실행 {kr_day(nxt.date())} {nxt.strftime('%H:%M')}"
         except (KeyError, TypeError, ValueError):
             pass
         return "예약 — " + schedule.describe_run(run) + f"\n{what} · kafa 가 켜져 있어야 돌아갑니다{first}"   # 무엇이 저절로 일어나는지(써 보기 점검)
@@ -895,6 +898,16 @@ def _describe(tool: str, a: dict, ctx) -> str:
             return f"화면 열기 — {c} › 급여 맞추기"
         return f"화면 열기 — {OPEN_SCREENS[a['screen']]}" + (f" · {c}" if c else "")
     raise AssistantError("모르는 도구")
+
+
+def kr_day(d) -> str:
+    """'2026-12-29' → '12월 29일(화)' — 카드 · 답이 같은 날짜 모양(세 번째 써 보기: 한 칸에 서너 가지였다). 모르면 그대로."""
+    try:
+        d = d if isinstance(d, date) else date.fromisoformat(str(d)[:10])
+    except (TypeError, ValueError):
+        return str(d or "")
+    year = f"{d.year}년 " if d.year != date.today().year else ""   # 해가 다르면 해까지(검토 후속 — 연말에 엉뚱한 해를 골라도 보이게)
+    return f"{year}{d.month}월 {d.day}일({'월화수목금토일'[d.weekday()]})"
 
 
 def _when_of(a: dict) -> dict:
@@ -1435,7 +1448,8 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
         if s_["url"] not in seen:
             seen.add(s_["url"])
             uniq.append(s_)
-    props = [{"id": p.id, "tool": p.tool, "text": p.text, "verb": p.verb, "level": p.level, "run_at": p.run_at, "warn": p.warn, "yes": p.yes}
+    props = [{"id": p.id, "tool": p.tool, "text": p.text, "verb": p.verb, "level": p.level, "run_at": p.run_at, "warn": p.warn, "yes": p.yes,
+              "client": str(p.args.get("client") or "")}              # 화면에만(업로드본 카드 '다시 열기' — 세 번째 써 보기)
              for p in made]
     if not made and _CLAIMED_RE.search(answer):
         answer += "\n(아직 아무것도 바꾸지 않았습니다 — 바꾸는 일은 확인 카드의 단추를 눌러야 됩니다.)"   # '했다고 말하기' 막기(설계 1-3 ⑦)
@@ -1532,7 +1546,7 @@ def add_note(ctx, conv: Conversation, pid: str, text: str) -> dict:
     p.done = ("못 끝남 — " if failed else "" if opened else "끝남 — ") + line   # 카드 안에도 결과를('화면에서 합니다'로 남아 하는 중처럼 보였다)
     conv.turns.append({"role": "note", "text": f"{p.text.splitlines()[0]} → {line}", "card": True})   # 비서에게 가는 기록(화면에는 카드 안 결과만)
     if not failed and not opened:                   # 실제로 끝났을 때만 같은 일 카드를 닫는다(실패 · 창만 연 것은 아님 — 검토 후속)
-        _settle_twins(conv, p, f"이미 했습니다({datetime.now().strftime('%H:%M')}) — 같은 일")
+        _settle_twins(conv, p, f"같은 일을 다른 카드에서 이미 했습니다({datetime.now().strftime('%H:%M')})")
     return {"ok": True, "done": p.done, "failed": failed}
 
 
@@ -1599,7 +1613,7 @@ def confirm(ctx, conv: Conversation, pid: str, ok: bool = True) -> dict:
         p.busy = False
     _log_apply(ctx, p, p.done, ok=True)
     if p.run_at == "server":
-        _settle_twins(conv, p, f"이미 했습니다({datetime.now().strftime('%H:%M')}) — 같은 일")
+        _settle_twins(conv, p, f"같은 일을 다른 카드에서 이미 했습니다({datetime.now().strftime('%H:%M')})")
     out = {"ok": True, "message": p.done, **{k: v for k, v in (p.extra or {}).items() if k == "changed_keys"}}
     if p.run_at == "screen":                          # 화면이 허락표(runDirective)로 기존 기능을 부른다 — 등록부에 적은 값만 넘긴다
         keep = (op.args if op is not None else ()) or ()

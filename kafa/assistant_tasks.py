@@ -108,6 +108,22 @@ def _j(word: str, particle: str) -> str:
     return _NEUTRAL.get(particle, particle)
 
 
+def _near_names(ctx, name: str) -> str:
+    """처음 보는 이름이면 비슷한 기본 계정 셋까지(세 번째 써 보기 — 기본표의 '137 주.임.종단기채권'을 알려 주지 않았다)."""
+    import difflib
+
+    from kafa.config_loader import _base_account_codes
+    base = _base_account_codes(ctx.config_dir)
+    bare: dict[str, list] = {}
+    for n, c in base.items():                          # (판)복리후생비 · (제)복리후생비 를 따로(대역 표시를 남긴다 — 검토 후속)
+        bare.setdefault(_bare(n), []).append((int(c), n))
+    want = _bare(name)
+    near = difflib.get_close_matches(want, list(bare), n=3, cutoff=0.45)
+    near += [n for n in bare if len(want) >= 4 and (want[:4] in n or n[:4] in want) and n not in near][:3 - len(near)]
+    picks = [f"{c} {orig}" for n in near for c, orig in sorted(bare[n])][:3]
+    return (" · 비슷한 기본 계정: " + ", ".join(picks)) if picks else ""
+
+
 def _chart_codes(ctx, client: str) -> dict[str, int]:
     """그 수임처가 지금 쓰는 계정표(기본 + 가져온 표 + 직접 추가) — 이름 → 코드."""
     from kafa.config_loader import load_account_codes, using_client
@@ -401,7 +417,7 @@ def verb(tool: str, a: dict, ctx) -> str:
 def describe(tool: str, a: dict, ctx) -> str:
     if tool == "propose_account_add":
         old = _same_code(ctx, a["client"], int(a["code"]), a["account"])
-        new_note = ("" if _is_known_name(ctx, a["client"], a["account"]) else "\n(처음 보는 이름 — 글자를 확인해 주세요)") \
+        new_note = ("" if _is_known_name(ctx, a["client"], a["account"]) else "\n(처음 보는 이름 — 글자를 확인해 주세요" + _near_names(ctx, a["account"]) + ")") \
             + _band_note(int(a["code"]), a["account"])
         stored = _stored(int(a["code"]), a["account"])
         if old:                                   # 덮어쓰기 — 제목부터 '바꾸기', 지금 / 바뀐 뒤를 두 줄로(써 보기 점검)
@@ -451,7 +467,7 @@ def describe(tool: str, a: dict, ctx) -> str:
         return (f"위하고 표 읽기 — {a['client']} → {what}\n읽기만 합니다 — 위하고는 바꾸지 않습니다\n"
                 "Edge 의 위하고 신용카드 화면에서 표 줄을 한 번 눌러 주셔야 할 수 있습니다(안내가 뜹니다)")
     if tool == "propose_finish":
-        return (f"업로드본 만들기 — {a['client']}\n확인 창에서 '만들기'를 누르면 만듭니다\n"
+        return (f"업로드본 만들기 — {a['client']}\n확인 창에서 '만들기'(빈 계정이 있으면 '그대로 만들기')를 누르면 만듭니다\n"
                 "누르면 전표 검토 화면으로 갑니다 · 결과는 이 칸에 적습니다")
     raise TaskError("모르는 일")
 
@@ -497,7 +513,7 @@ def run(tool: str, a: dict, ctx, *, level: str = "confirm") -> tuple[str, dict]:
             back = _after_remove(ctx, a["client"], int(a["code"]))
             head = f"계정을 지웠습니다 — {a['code']} {name}" + (f" · {a['code']}번은 이제 {back}" if back else "")
         n = r.get("rematched") or 0
-        tail = (f" · 전표 검토 추천을 새 계정표로 다시 맞췄습니다({n}건 — 고르신 칸은 그대로)" if n else
+        tail = (f" · 전표 검토 {n}건의 추천을 새 계정표로 다시 맞췄습니다(고르신 칸은 그대로)" if n else
                 " · 처리하지 않은 새 자료가 있어 전표 검토는 처리하기 때 맞춥니다" if r.get("pending") else
                 " · 다른 작업 중이라 전표 검토는 다시 맞추지 못했습니다(처리하기를 누르면 맞춰집니다)" if r.get("busy") else "")
         return head + tail, {"changed_keys": r.get("changed_keys") or []}

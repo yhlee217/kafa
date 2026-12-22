@@ -143,17 +143,27 @@ def mentions(ctx, text: str) -> dict:
     return {"mentions": got}
 
 
-def alias(ctx, word: str, client: str) -> dict:
+def alias(ctx, word: str, client: str, undo: bool = False) -> dict:
     """칩에서 '기억'을 누름 — 이 말은 이 수임처(~/.kafa/assistant_aliases.yaml). 다음부터 묻지 않고 그 번호로 가린다.
     client 가 비면 '수임처 아님'을 기억(다음부터 그 말은 묻지 않는다)."""
     from kafa import assistant
+    def unmark():                              # 설정의 '되돌리기' — 새 알림 없이 지운 표시만 거둔다(검토: 알림이 하나 더 생겼다). 저장한 뒤에만
+        for t in _conv(ctx).turns:
+            if t.get("memo") and f"'{word}'" in str(t.get("text") or ""):
+                t.pop("removed", None)
     if not str(client or "").strip():
         assistant.save_not_client(word)
+        if undo:
+            unmark()
+            return {"ok": True}
         _conv(ctx).turns.append({"role": "note", "memo": True, "text": f"기억했습니다 — '{word}'{assistant._josa(word, '은')} 수임처가 아님(다음부터 묻지 않습니다)"})
         return {"ok": True}
     if str(client) not in set(assistant._clients(ctx)):
         raise assistant.AssistantError("모르는 수임처입니다.")
     assistant.save_alias(word, client)
+    if undo:
+        unmark()
+        return {"ok": True}
     _conv(ctx).turns.append({"role": "note", "memo": True, "text": f"기억했습니다 — '{word}' → {client}(다음부터 묻지 않습니다)"})
     return {"ok": True}
 
@@ -338,8 +348,12 @@ def aliases(ctx) -> dict:
 
 
 def alias_remove(ctx, word: str) -> dict:
+    """설정에서 기억을 지움 — 대화 칸의 그 낱말 '기억했습니다' 줄에 '(설정에서 지움)'을 붙인다(세 번째 써 보기: 대화는 '묻지 않습니다'인데 다시 물었다)."""
     from kafa import assistant
     assistant.remove_alias(word)
+    for t in _conv(ctx).turns:
+        if t.get("memo") and f"'{word}'" in str(t.get("text") or ""):   # 따옴표째 맞춰 다른 낱말 속은 건드리지 않는다
+            t["removed"] = True
     return {"ok": True, **aliases(ctx)}
 
 
