@@ -540,6 +540,9 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
                             + " · ".join(f"{x['client']} '{x['file'].split('/')[-1]}'({x['months'][0]} ~ {x['months'][-1]})" for x in multi[:5])
                             + (f" 외 {len(multi) - 5}개" if len(multi) > 5 else ""))
     seen = [str(k) for k in reviewed] if isinstance(reviewed, list) else None
+    block = a.finish_blockers(ctx, only)                # 읽지 못한 · 바뀐 파일이 있는 수임처는 만들지 않는다(반박 검토 — 검토하지 않은 건이 올라갔다)
+    if block:
+        raise a.ActionError("업로드본을 만들지 않았습니다 — " + " / ".join(block[:4]) + (f" 외 {len(block) - 4}곳" if len(block) > 4 else ""))
     if period:
         if not files:
             raise a.ActionError(f"{period[:4]}년 {int(period[5:])}월분 받은 자료가 없습니다"

@@ -613,3 +613,53 @@ def test_unreadable_file_keeps_its_rows_and_edits_until_replaced_with_the_same_n
     rows = read_sheet(find_sheet(Paths(b)))
     assert len(rows) == 3 and sum(1 for r in rows if r["memo"] == "확인함") == 1
     assert {r["file"] for r in rows} == {"고객A/이번달.xlsx"}
+
+
+def test_finish_refuses_while_a_file_is_unreadable_or_changed(tmp_path):
+    """읽지 못한 파일 · 처리한 뒤 바뀐 파일이 있는 수임처는 업로드본을 만들지 않는다 — 그 파일 건이 검토 없이 올라가지 않게(반박 검토)."""
+    from kafa.screen.server import run_finish, run_prepare
+    from kafa.screen import actions as a
+    import base64
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    good = (folder / "이번달.xlsx").read_bytes()
+    run_prepare(ctx, client="고객A", auto=False)
+    (folder / "이번달.xlsx").write_bytes(b"not an excel file")
+    run_prepare(ctx, client="고객A", auto=False)
+    with pytest.raises(a.ActionError, match="읽지 못한 파일"):
+        run_finish(ctx, client="고객A")
+    out = a.save_upload(ctx, "고객A", "이번달.xlsx", base64.b64encode(good).decode())   # 같은 이름으로 다시 넣으면 덮어 넣는다
+    assert out["ok"] and out.get("replaced") and out["file"] == "이번달.xlsx"
+    with pytest.raises(a.ActionError, match="처리하기를 먼저"):
+        run_finish(ctx, client="고객A")
+    run_prepare(ctx, client="고객A", auto=False)
+    assert run_finish(ctx, client="고객A")["ok"]
+
+
+def test_repaired_file_does_not_duplicate_edited_rows_of_the_overlapping_file(tmp_path):
+    """깨진 채 처음 넣은 파일을 고쳐 넣으면, 그동안 겹친 다른 파일 건에 고친 칸은 그 거래로 옮겨 한 번만 보인다(반박 검토)."""
+    from kafa.desk import find_sheet, read_sheet
+    from kafa.screen.server import run_prepare
+    import openpyxl
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    good = (folder / "이번달.xlsx").read_bytes()
+    (folder / "이번달.xlsx").write_bytes(b"not an excel file")
+    _drop_in(b, tmp_path, [now, now, now], name="이번달_겹침.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    sheet = find_sheet(Paths(b))
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.active
+    head = [c.value for c in ws[1]]
+    ws.cell(row=2, column=head.index("메모") + 1, value="확인함")
+    wb.save(sheet)
+    (folder / "이번달.xlsx").write_bytes(good)
+    run_prepare(ctx, client="고객A", auto=False)
+    rows = read_sheet(find_sheet(Paths(b)))
+    assert len(rows) == 3 and sum(1 for r in rows if r["memo"] == "확인함") == 1

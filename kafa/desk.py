@@ -749,11 +749,26 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
         # 이번에 다시 처리한 수임처의 행 중 담당자가 고친 것(올리지 않음 · 메모 · 바꾼 계정 · 유형)이 새로 만든 목록에서 빠졌으면 그대로 남긴다 —
         # 계정표가 바뀌어 더는 확인할 것이 없어진 건이라도 담당자의 결정이 말없이 사라지지 않게(반박 검토 2026-12-20, 업로드본 만들기가 그 결정을 쓴다)
         have = {r.key for r in rows}
+        same = lambda r: (r.client, r.date, r.vendor, r.total, r.품명, r.업태, r.종목)
+        by_tx: dict[tuple, list] = {}
+        for r in rows:
+            by_tx.setdefault(same(r), []).append(r)
         for r in read_sheet_rows(old):
             if r.key in have or (only and not _of(r, only)) or not (paths.inbox / r.file).exists():
                 continue
             edited = r.exclude or r.memo or (r.chosen != r.suggested) or (r.type_chosen and r.type_chosen != r.유형)
             if edited and (not only or _of(r, only)):
+                # 같은 거래가 이번에 다른 파일 몫으로 들어왔으면(앞서 막던 파일이 다시 읽혀 이 파일 건이 겹쳐 빠짐) 고친 칸을 그 건으로 옮긴다 —
+                # 옛 건을 또 넣으면 같은 거래가 두 번 보이고, 업로드본은 고치지 않은 쪽으로 나갔다(반박 검토)
+                twin = next((n for n in by_tx.get(same(r), []) if n.file != r.file and n.chosen == n.suggested
+                             and not n.exclude and not n.memo), None)
+                if twin is not None:
+                    twin.chosen, twin.exclude, twin.memo = r.chosen, r.exclude, r.memo
+                    if r.type_chosen and r.type_chosen != r.유형:
+                        twin.type_chosen = r.type_chosen
+                    by_tx[same(r)].remove(twin)
+                    rep.kept += 1
+                    continue
                 rows.append(r)
                 rep.kept += 1
     # 받은 파일을 하나라도 읽지 못한 수임처는 전에 만든 전표 검토 그대로(고친 칸까지) — 그 파일을 빼고 다시 만들면 건이 사라지거나

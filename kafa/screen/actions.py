@@ -173,6 +173,48 @@ def processed_files(paths) -> set:
     return out
 
 
+def changed_files(paths) -> set:
+    """처리하기가 읽은(또는 읽지 못한) 뒤 바뀐 파일 — 같은 이름으로 다시 받아 덮어 넣은 것. 전표 검토에 그 파일 건이 남아 있어도
+    '처리함'이 아니라 다시 처리할 것으로 본다(반박 검토: 덮어 넣은 새 건이 검토 없이 업로드본으로 갔다)."""
+    from kafa.jsonstore import load_json
+    out = set()
+    for k, sig in (load_json(paths.internal / PROCESSED_FILE, {}) or {}).items():
+        try:
+            st = (paths.inbox / k).stat()
+        except OSError:
+            continue
+        if [st.st_mtime_ns, st.st_size] != list(sig or []):
+            out.add(k)
+    for k, v in (load_json(paths.internal / FAILED_FILE, {}) or {}).items():
+        if isinstance(v, dict) and "mtime" in v:
+            try:
+                st = (paths.inbox / k).stat()
+            except OSError:
+                continue
+            if st.st_mtime_ns != v.get("mtime") or st.st_size != v.get("size"):
+                out.add(k)
+    return out
+
+
+def finish_blockers(ctx, only=None) -> list[str]:
+    """업로드본을 만들면 안 되는 까닭(수임처마다 한 줄) — 읽지 못한 파일이 있거나, 처리한 뒤 바뀐 파일이 있으면
+    그 파일 건이 전표 검토를 거치지 않고 업로드본에 들어간다(반박 검토 — 고른 '올리지 않음'이 무시되고 올라갔다)."""
+    paths = _paths(ctx)
+    bad, changed = failed_files(paths), changed_files(paths)
+    out = []
+    for c in clients_overview(ctx):
+        if only and c["name"] not in only and _client_dir_name(c["name"]) not in only:
+            continue
+        folder = _client_dir_name(c["name"])
+        mine_bad = sorted(k.split("/", 1)[1] for k in bad if k.split("/", 1)[0] == folder)
+        mine_new = sorted(k.split("/", 1)[1] for k in changed if k.split("/", 1)[0] == folder and k not in bad)
+        if mine_bad:
+            out.append(f"{c['name']} — 읽지 못한 파일({', '.join(mine_bad[:3])})이 있습니다. 위하고에서 다시 받아 같은 이름으로 넣고 처리하거나, 그 파일을 지운 뒤 처리해 주세요")
+        elif mine_new:
+            out.append(f"{c['name']} — 처리한 뒤 바뀐 파일({', '.join(mine_new[:3])})이 있습니다. 처리하기를 먼저 해 주세요")
+    return out
+
+
 def file_month(paths, f: Path) -> str:
     """그 파일의 달 — 거래가 가장 많은 달(모르면 '')."""
     m = file_months(paths, f)
@@ -315,6 +357,15 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
     if is_grid:
         return _upload_grid_read(ctx, client, raw)
     keys = _inspect_upload(ctx, raw, Path(name).suffix.lower())   # 위하고 자료가 아니면 넣지 않는다(그래도 넣기로도)
+    # 읽지 못한 파일을 같은 이름으로 다시 넣으면 그 자리에 덮어 넣는다 — 전표 검토의 그 파일 건(고친 칸까지)이 그대로 이어진다
+    # (반박 검토: '(2)'로 따로 저장돼 겹친 새 파일로 빠지고, 검토하지 않은 채 업로드본으로 갔다). 겹침 · 달 확인은 하지 않는다(같은 자료다)
+    replace = (folder / name).exists() and f"{folder.name}/{name}" in failed_files(paths)
+    if replace:
+        (folder / name).write_bytes(raw)
+        from kafa import progress as pg
+        months_got = file_months(paths, folder / name)
+        _log_collect(paths, folder.name, months_got, how, name)
+        return {"ok": True, "client": folder.name, "file": name, "months": months_got, "current": pg.default_period(), "replaced": True}
     # 달별로 나눠 넣기(사용자 2026-12-17) — 여러 달이 든 파일(한 해 치 등)은 달마다 건수 · 상태를 보이고 고른 달만 넣는다.
     # 카드 매입은 거래한 날짜의 달로 처리한다 — 신고 기간이 지난 달 · 이미 위하고에 올린 달을 다시 넣으면 두 번 들어간다
     if how != "개인카드":
@@ -1054,6 +1105,7 @@ def waiting_files(ctx, client: str) -> list[dict]:
     except Exception:  # noqa: BLE001
         done = set()
     done |= processed_files(paths)
+    done -= changed_files(paths)                          # 덮어 넣은 파일은 다시 '처리 전'(검토 후속)
     bad = failed_files(paths)
     return [{"name": p.name, "size": p.stat().st_size, "month": file_month(paths, p), "nmonths": len(file_months(paths, p)),
              "processed": f"{folder.name}/{p.name}" in done and f"{folder.name}/{p.name}" not in bad,
@@ -3087,6 +3139,7 @@ def client_detail(ctx, name: str) -> dict:
     except Exception:  # noqa: BLE001
         done_files = set()
     done_files |= processed_files(paths)
+    done_files -= changed_files(paths)
     bad_files = failed_files(paths)
     from kafa import progress as pg
     current = pg.default_period()
@@ -3441,7 +3494,7 @@ def progress(ctx, period: str = "") -> dict:
         rows = []
     sheet_by: dict[str, list] = {}
     sheet_months: set[tuple] = set()                      # (수임처, 달) — 전표 검토에 행이 있는 달
-    sheet_files = {str(r.get("file") or "") for r in rows} | processed_files(paths)   # 처리한 파일 — '처리 전'으로 세지 않는다
+    sheet_files = ({str(r.get("file") or "") for r in rows} | processed_files(paths)) - changed_files(paths)   # 처리한 파일 — '처리 전'으로 세지 않는다(덮어 넣은 것은 뺀다)
     periods = {current, period}
     for r in rows:
         p = str(r.get("date") or "")[:7]

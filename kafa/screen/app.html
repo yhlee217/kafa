@@ -990,6 +990,7 @@ async function putFile(client, f) {
     return (r.files || []).length;
   }
   monthNote(client, f.name, r.months, r.current);
+  if (r.replaced) (S.monthNotes = S.monthNotes || []).push(`'${f.name}' — 읽지 못한 파일을 새로 받은 것으로 바꿨습니다. 처리하기를 누르면 고친 칸이 그대로 이어집니다.`);   // 덮어 넣음(검토 후속)
   f._months = r.months || {};
   return 1;
 }
