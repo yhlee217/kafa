@@ -56,9 +56,11 @@ def state(ctx) -> dict:
             ready, why = False, str(e)
     stale = []                                          # 그 뒤 화면에서 처리했거나 업로드본을 만든 처리 · 업로드본 카드(다시 확인 — 네 번째 확인)
     from kafa import assistant_tasks as _t
-    for p in list(conv.proposals.values()):
-        if p.done or p.tool not in ("propose_prepare", "propose_finish") or not getattr(p, "fp", ""):
-            continue
+    import time as _time
+    live = _time.time() - cfg["proposal_minutes"] * 60       # 유효 시간이 지난 카드는 보지 않는다 — 열 때마다 전표 검토를 읽어 느려지지 않게(검토 후속)
+    cand = [p for p in list(conv.proposals.values()) if not p.done and p.tool in ("propose_prepare", "propose_finish")
+            and getattr(p, "fp", "") and getattr(p, "made", 0) >= live][-5:]
+    for p in cand:
         try:
             if _t.fingerprint(p.tool, p.args, ctx) != p.fp:
                 stale.append(p.id)

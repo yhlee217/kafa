@@ -516,7 +516,7 @@ def _rows_by_client(ctx: Ctx, only, held=()) -> list[dict]:
         d = by.setdefault(c, {"client": c, "rows": 0, "pick": 0, "held": c in set(held or ())})   # 읽지 못해 전 그대로 둔 곳(네 번째 확인)
         d["rows"] += 1
         d["pick"] += 0 if (r.get("chosen") or r.get("exclude")) else 1
-    return sorted(by.values(), key=lambda d: (-d["pick"], d["client"]))
+    return sorted(by.values(), key=lambda d: (not d["held"], -d["pick"], d["client"]))   # 못 한 곳을 먼저(잘려 안 보이지 않게)
 
 
 def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> dict:

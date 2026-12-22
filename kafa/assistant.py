@@ -1469,11 +1469,14 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
                                  if len(w) >= 2 and w not in kept and re.search(rf"(?<![가-힣A-Za-z0-9]){re.escape(w)}", bare)
                                  and not any(str(f).startswith(w + " →") for f in (fixes or []))][:5]
     back = {tok: n for n, tok in (names.to_token or {}).items()}
-    for w, tok in (conv.retired or {}).items():        # 설정에서 지운 별칭 · 옛 이름 — 이 대화에서는 계속 그 수임처로 읽는다(표시는 해 둔다 — 네 번째 확인)
+    for v in sorted(getattr(names, "vendors", ()) or (), key=len, reverse=True):   # 거래처 이름 속 글자는 별칭으로 보지 않는다(검토 후속 — '가나마트'의 '가나')
+        if len(v) >= 2:
+            bare = bare.replace(v, "□")
+    for w, tok in list((conv.retired or {}).items()):   # 다른 요청이 바꿀 수 있어 복사해서 돈다        # 설정에서 지운 별칭 · 옛 이름 — 이 대화에서는 계속 그 수임처로 읽는다(표시는 해 둔다 — 네 번째 확인)
         c = back.get(tok)
         if (c and len(w) >= 2 and w != c and w not in (names.aliases or {}) and w not in kept
                 and re.search(rf"(?<![가-힣A-Za-z0-9]){re.escape(w)}", bare) and not any(str(f).startswith(w + " →") for f in fixes)):
-            fixes.append(f"{w} → {c} · 이 대화에서만")
+            fixes.append(f"{w} → {c} · " + ("옛 이름" if w in (getattr(names, "old", {}) or {}) else "이 대화에서만"))
     if attach:                                       # 화면에서 고친 글도 보내기 전에 한 번 더 가린다(파일 요약은 이미 가린 모양 — 이름 · 번호만 다시)
         nm = names
         attach = (nm.out(attach) if attach_kind == "file" else nm.out(mask_photo(attach, ctx.config_dir)))[:_photo_max(ctx.config_dir)]
