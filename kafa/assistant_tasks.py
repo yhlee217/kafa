@@ -113,11 +113,15 @@ def _near_names(ctx, name: str) -> str:
     import difflib
 
     from kafa.config_loader import _base_account_codes
-    base = {_bare(n): int(c) for n, c in _base_account_codes(ctx.config_dir).items()}
+    base = _base_account_codes(ctx.config_dir)
+    bare: dict[str, list] = {}
+    for n, c in base.items():                          # (판)복리후생비 · (제)복리후생비 를 따로(대역 표시를 남긴다 — 검토 후속)
+        bare.setdefault(_bare(n), []).append((int(c), n))
     want = _bare(name)
-    near = difflib.get_close_matches(want, list(base), n=3, cutoff=0.45)
-    near += [n for n in base if len(want) >= 4 and (want[:4] in n or n[:4] in want) and n not in near][:3 - len(near)]
-    return (" · 비슷한 기본 계정: " + ", ".join(f"{base[n]} {n}" for n in near)) if near else ""
+    near = difflib.get_close_matches(want, list(bare), n=3, cutoff=0.45)
+    near += [n for n in bare if len(want) >= 4 and (want[:4] in n or n[:4] in want) and n not in near][:3 - len(near)]
+    picks = [f"{c} {orig}" for n in near for c, orig in sorted(bare[n])][:3]
+    return (" · 비슷한 기본 계정: " + ", ".join(picks)) if picks else ""
 
 
 def _chart_codes(ctx, client: str) -> dict[str, int]:

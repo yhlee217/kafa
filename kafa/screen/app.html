@@ -768,6 +768,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장 못 해도 화면은 그대로 */ } },
 };
+S.progPeriod = store.get("kafa-prog-period", "") || "";   // 고른 처리할 달은 이 PC 에 기억 — 어느 화면으로 열어도 같은 달(세 번째 써 보기 · 검토 후속)
 function won(v) { const n = Number(String(v).replace(/,/g, "")); return isFinite(n) ? n.toLocaleString("ko-KR") : v; }
 function amountBlank(r) { return String(r.vat ?? "").trim() === "" && String(r.supply ?? "").trim() === ""; }
 function amountNum(v) { const n = Number(String(v ?? "").replace(/,/g, "")); return isFinite(n) ? n : 0; }
@@ -781,7 +782,9 @@ function amountLine(r) {
 function krDay(iso) {
   // '2026-12-29' → '12월 29일(화)' — 카드 · 비서 답과 같은 모양(서버 assistant.kr_day)
   const d = new Date(String(iso || "").slice(0, 10) + "T00:00:00");
-  return isNaN(d) ? String(iso || "") : `${d.getMonth() + 1}월 ${d.getDate()}일(${WEEK[d.getDay()]})`;
+  if (isNaN(d)) return String(iso || "");
+  const y = d.getFullYear() !== new Date().getFullYear() ? `${d.getFullYear()}년 ` : "";   // 해가 다르면 해까지(서버 kr_day 와 같게)
+  return `${y}${d.getMonth() + 1}월 ${d.getDate()}일(${WEEK[d.getDay()]})`;
 }
 function josa(word, pair) {
   const [a, b] = pair.split("/"), ch = String(word ?? "").replace(/[\s'"’”)\]}»」』]+$/, "").slice(-1), n = ch.charCodeAt(0) - 0xAC00;
@@ -843,7 +846,7 @@ async function api(path, body, opts) {
   let data = {};
   try { data = await res.json(); } catch (e) { data = { error: "응답을 읽지 못했습니다." }; }
   unslow();
-  if (!res.ok && data.stale) staleRestart();          // 코드만 새것 — ImportError 같은 오류 대신 다시 시작
+  if (!res.ok && data.stale) staleRestart(true);      // 코드만 새것 — ImportError 같은 오류 대신 다시 시작
   if (seq && seq !== S.navSeq) return new Promise(() => {});   // 그 사이 다른 화면으로 갔다 — 옛 화면의 일은 여기서 멈춘다
   if (!res.ok && !data.errors) throw new Error(plain(data.error || "문제가 생겼습니다."));
   if (Array.isArray(data.changed_keys) && data.changed_keys.length) unreview(data.changed_keys);   // 계정표가 바뀌어 추천이 달라진 건 — '확정' 표시를 거둔다
@@ -1466,7 +1469,7 @@ async function applyUpdate(subjects) {
   try { sessionStorage.setItem("kafa-auto-updated", JSON.stringify(subjects || r.subjects || [])); } catch (e) { /* 알림만 못 한다 */ }
   await reconnect();
 }
-async function staleRestart() {
+async function staleRestart(failed) {   // failed: 방금 누른 기능이 옛 프로그램이라 안 됨 — 그때는 '지금 다시 열어 주세요'(검토 후속)
   // 업데이트한 파일은 이미 있는데 프로그램이 옛 코드로 켜져 있다 — 저장하고 다시 시작
   if (S.restarting) return;
   S.restarting = true;
@@ -1475,7 +1478,9 @@ async function staleRestart() {
   try { a = S.app = await (await fetch("/api/app")).json(); } catch (e) { /* 아래에서 알린다 */ }
   if (!a || !a.can_restart) {                     // 오류가 아니다 — 안내 색으로, 하던 일은 그대로(세 번째 써 보기: 빨간 띠였다)
     S.restarting = false; S.staleNote = true; renderNav();
-    return banner("info", "kafa 새 버전이 준비되었습니다 — 지금 하던 일은 그대로 남습니다. 다 쓰신 뒤 창을 닫았다가 바탕화면 'kafa 세무'로 다시 열면 새 버전이 됩니다.");
+    return failed
+      ? banner("bad", "방금 누른 기능은 새 버전에서만 됩니다 — 창을 닫았다가 바탕화면 'kafa 세무'로 다시 열어 주세요(고친 칸은 저장했습니다).")
+      : banner("info", "kafa 새 버전이 준비되었습니다 — 지금 하던 일은 그대로 남습니다. 다 쓰신 뒤 창을 닫았다가 바탕화면 'kafa 세무'로 다시 열면 새 버전이 됩니다.");
   }
   // 켜질 때 받은 업데이트로 다시 시작하는 것이면 다시 뜬 화면이 '새 버전으로 업데이트했습니다'를 알린다
   const u = a.update;
@@ -1914,7 +1919,6 @@ async function viewHome() {
   // 홈 — 위: 먼저 할 것(급한 것 · 신고 준비 · 설정) · 한꺼번에 할 일(대행사 조회 · 수임처 확인 요청 · AI) · 다가오는 신고,
   // 아래: 수임처 보드 — 단계별 칸에 수임처 카드, 카드의 단추가 그 곳의 다음 할 일(2026-12-14 화면 개편, docs/decisions.md)
   const my = S.homeSeq = (S.homeSeq || 0) + 1;          // 달을 빨리 두 번 바꾸면 늦게 온 앞 달이 덮지 않게
-  if (S.progPeriod === undefined) S.progPeriod = store.get("kafa-prog-period", "") || "";   // 고른 처리할 달은 이 PC 에 기억(세 번째 써 보기 — 다시 열면 말없이 바뀌었다)
   const [ov, d, asst] = await Promise.all([api("/api/overview"), api("/api/progress?period=" + encodeURIComponent(S.progPeriod || "")),
     api("/api/assistant").catch(() => null)]);
   if (my !== S.homeSeq || S.route !== "home") return;
@@ -1925,9 +1929,10 @@ async function viewHome() {
   if (my !== S.homeSeq || S.route !== "home") return;
   const now = new Date();
   const today = `${now.getMonth() + 1}월 ${now.getDate()}일(${WEEK[now.getDay()]})`;
-  const sel = el("select", { class: "pick-sel", "aria-label": "처리할 달", onchange: (e) => { const t = e.target; S.progPeriod = t.value; store.set("kafa-prog-period", t.value); t.disabled = true;
+  const sel = el("select", { class: "pick-sel", "aria-label": "처리할 달", onchange: (e) => { const t = e.target; S.progPeriod = t.value; store.set("kafa-prog-period", t.value === d.current ? "" : t.value); t.disabled = true;   // 이번 차례를 고르면 차례를 따라간다(검토 후속)
       sameView(viewHome, `${ym(t.value)} 불러오는 중…`).catch((x) => banner("bad", x.message)).finally(() => { if (t.isConnected) t.disabled = false; }); } },
-    d.periods.map((p) => el("option", { value: p, text: ym(p) + (p === d.current ? " (이번 차례)" : ""), selected: p === d.period })));
+    (d.periods.includes(d.period) ? d.periods : [d.period, ...d.periods])   // 기억한 옛 달이 목록 밖이어도 고른 칸이 맞게(검토 후속)
+      .map((p) => el("option", { value: p, text: ym(p) + (p === d.current ? " (이번 차례)" : ""), selected: p === d.period })));
   header("오늘 할 일", `${today} · ${ym(d.period)} 처리 중 — 수임처 카드의 단추가 그 곳의 다음 할 일입니다`,
     el("label", { style: "display:flex;align-items:center;gap:8px" }, el("span", { class: "note", text: "처리할 달" }), sel),
     d.period !== d.current ? el("button", { class: "btn btn-sec", type: "button", text: `이번 차례(${ym(d.current).replace(/^\d{4}년 /, "")})로`,
@@ -2917,7 +2922,7 @@ function todoList(ov, d) {
     urgent.push(todoItem("지난 달", "b-warn", `${ym(b.period)}이 덜 끝난 수임처 ${b.clients.length}곳`,
       b.why ? b.clients.slice(0, 4).map((c) => `${c} — ${b.why[c] || "남은 일 있음"}`).join(" · ") + (b.clients.length > 4 ? ` 외 ${b.clients.length - 4}곳` : "")   // 실제로 남은 일(세 번째 써 보기)
         : names(b.clients.map((client) => ({ client }))) + " — 전표 검토 · 업로드본 · 처리 전 파일이 남았거나 '위하고에 올렸음' 표시가 없습니다",
-      smallBtn(`${Number(b.period.slice(5))}월로 보기`, () => { S.progPeriod = b.period; store.set("kafa-prog-period", b.period); sameView(viewHome, `${ym(b.period)} 불러오는 중…`); }, true)));
+      smallBtn(`${Number(b.period.slice(5))}월로 보기`, () => { S.progPeriod = b.period; store.set("kafa-prog-period", b.period === d.current ? "" : b.period); sameView(viewHome, `${ym(b.period)} 불러오는 중…`); }, true)));
   }
   const vatItems = [];
   for (const g of d.vat || []) {
@@ -4759,7 +4764,9 @@ async function viewUploads() {
   header("업로드본", "위하고 '신용카드 매입 엑셀 업로드'에서 올리고, 위하고 화면에서 확인한 뒤 전송하세요",
     el("button", { class: "btn btn-sec", type: "button", text: "업로드본 폴더 열기", onclick: () => openFolder("uploads") }), wehagoBtn("btn-pri"));
   // 줄마다 건수 · 합계 · 계정 빈 건 · 위하고 올림(사용성 점검 6차) — 계정 빈 업로드본을 올리기 전에 보이게
-  const rows = uploads.map((u) => el("tr", {}, el("td", { class: "vend", text: u.client }), el("td", { class: "num", text: ym(u.period) }),
+  // 수임처 › 달(최근 달 먼저) › 만든 때 — 만든 때 순서만이면 달이 섞였다(세 번째 써 보기). 서버 목록은 최근 것부터
+  const sorted = uploads.slice().sort((a, b) => String(a.client).localeCompare(String(b.client), "ko") || String(b.period || "").localeCompare(String(a.period || "")) || (b.mtime || 0) - (a.mtime || 0));
+  const rows = sorted.map((u) => el("tr", {}, el("td", { class: "vend", text: u.client }), el("td", { class: "num", text: ym(u.period) }),
     el("td", {}, el("div", { text: u.name }), u.blank ? el("span", { class: "badge b-warn", style: "margin-top:3px", title: "위하고에서 계정이 빈 채로 올라갑니다 — 전표 검토에서 고르고 업로드본을 다시 만드세요", text: `계정 빈 건 ${u.blank}건` }) : null,
       mixedMonths(u)),
     el("td", { class: "num", text: u.rows == null ? "" : `${u.rows}건` }), el("td", { class: "num", text: u.total == null ? "" : won(u.total) }),

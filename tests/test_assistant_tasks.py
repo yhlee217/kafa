@@ -293,7 +293,9 @@ def test_third_walk_low_items(ctx):
     from kafa.screen import assistant_actions as AA
     from kafa.screen.server import _finish_what
     assert "비슷한 기본 계정: 114 단기대여금" in assistant_tasks._near_names(ctx, "주주임원단기대여금")
-    assert assistant.kr_day("2026-12-29") == "12월 29일(화)"
+    from datetime import date
+    this = date.today().year
+    assert assistant.kr_day(f"{this}-03-01").startswith("3월 1일(") and assistant.kr_day(f"{this + 1}-03-01").startswith(f"{this + 1}년 3월 1일(")
     assert _finish_what({"outcomes": [{"period": "2026-11", "written": 5}, {"period": "2026-11", "written": 2}]}) == " — 11월분 7건"
     AA.alias(ctx, "가나상", "")
     conv = AA._conv(ctx)

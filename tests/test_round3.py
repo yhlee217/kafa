@@ -73,7 +73,7 @@ def test_waiting_files_count_in_their_own_month_and_last_month_is_reminded(ctx, 
     dec = a.progress(ctx, "2026-12")
     me = next(c for c in dec["clients"] if c["client"] == "고객A")
     assert me["waiting"] == 1 and me["stage"] == "received"            # 12월 파일 하나만(처리한 11월 파일은 빼고)
-    assert {"period": "2026-11", "clients": ["고객A"]} in dec["behind"]
+    assert {"period": "2026-11", "clients": ["고객A"], "why": {"고객A": "전표 검토 남음"}} in dec["behind"]   # 남은 일까지(세 번째 써 보기)
     nov = a.progress(ctx, "2026-11")
     me = next(c for c in nov["clients"] if c["client"] == "고객A")
     assert me["stage"] == "review" and me["waiting"] == 0

@@ -776,8 +776,13 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
             settled = False
             if path == "/api/finish" and data.get("ok"):   # 열어 둔 '업로드본 만들기' 카드를 결과로(두 번째 써 보기 — '끝남'이 창만 연 것이었다)
                 for p in conv.proposals.values():
-                    if p.tool == "propose_finish" and (not client or p.args.get("client") == client) and (not p.done or not p.refused):
-                        p.done, p.refused = f"업로드본을 만들었습니다{_finish_what(data)}({datetime.now().strftime('%H:%M')})", True
+                    # 누른 카드(창을 연 것)만 — 누르지 않은 카드까지 닫으면 직접 만든 것도 '직접 하신 일'이 사라졌다(검토 후속)
+                    who = str(p.args.get("client") or "")
+                    if p.tool == "propose_finish" and (not client or who == client) and p.done and not p.refused:
+                        what = _finish_what(data, who)
+                        if not what and not client:
+                            continue                       # 모두 만들기에서 그 수임처 몫이 없으면 그대로
+                        p.done, p.refused = f"업로드본을 만들었습니다{what}({datetime.now().strftime('%H:%M')})", True
                         settled = True
                         for t in conv.turns:
                             for d in t.get("proposals") or []:
@@ -789,10 +794,13 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
             pass
 
 
-def _finish_what(data: dict) -> str:
-    """업로드본 결과 — ' — 11월분 5건'(달 · 건수, 여러 달이면 달마다). 결과가 없으면 ''."""
+def _finish_what(data: dict, client: str = "") -> str:
+    """업로드본 결과 — ' — 11월분 5건'(달 · 건수, 여러 달이면 달마다). client 를 주면 그 수임처 몫만(폴더 이름도). 결과가 없으면 ''."""
+    from kafa.screen.actions import _client_dir_name
     by: dict[str, int] = {}
     for o in data.get("outcomes") or []:
+        if client and str(o.get("client") or "") not in (client, _client_dir_name(client)):
+            continue
         p = str(o.get("period") or "")
         by[p] = by.get(p, 0) + int(o.get("written") or 0)
     parts = [f"{int(p[5:])}월분 {n}건" if re.fullmatch(r"\d{4}-\d{2}", p) else f"{n}건" for p, n in sorted(by.items())]

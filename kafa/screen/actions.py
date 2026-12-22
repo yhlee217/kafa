@@ -1244,10 +1244,7 @@ def list_uploads(ctx) -> list[dict]:
                     "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M"),
                     "marked": str((marks.get(period) or {}).get(names.get(client, client)) or ""),
                     **_upload_stats(p)})
-    # 수임처 › 달(최근 달 먼저) › 만든 때 — 만든 때 순서만이면 달이 섞였다(세 번째 써 보기)
-    out.sort(key=lambda u: u["mtime"], reverse=True)
-    out.sort(key=lambda u: str(u.get("period") or ""), reverse=True)
-    out.sort(key=lambda u: str(u.get("display") or u.get("client") or ""))
+    out.sort(key=lambda u: u["mtime"], reverse=True)    # 최근 것부터(비서 '업로드본' 묻기가 최근 60묶음을 쓴다) — 화면은 수임처 › 달로 다시 묶는다
     return out
 
 
