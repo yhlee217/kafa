@@ -134,7 +134,7 @@ def test_look_returns_counts_and_masks_new_vendors_and_numbers(ctx):
     assert "새로운가상문구" not in names.out("새로운가상문구 건 어떻게 해?") and "등록만된가상거래처" not in names.out("등록만된가상거래처")
     # 결제대행사는 거래처가 아니라 조회 창구 — 가리지 않는다(가리면 look pg 의 창구가 모두 (상호))
     assert "엔에이치엔케이씨피(주)" not in assistant._vendors(ctx)
-    assert all(x["site"] != "(상호)" for x in json.loads(outs[6])["by_site"])
+    assert all(x["site"] != "(상호)" for x in json.loads(outs[6])["find_by_hand"])
     # 금융 거래처(은행 · 카드사)는 가리지 않는다 — 질문 낱말이 망가지지 않게. 대표자 이름은 가린다
     from kafa import client_basics, client_info
     client_basics.upsert("가상상사", "금융", [{"code": "98001", "name": "가상국민은행"}])

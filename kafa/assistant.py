@@ -521,11 +521,16 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "- '이번 달'은 달력의 달이 아니라 화면의 처리할 달이다 — office_status 의 period(질문에 'N월분'이 있으면 그 달)로 읽고 'N월분'이라고 쓴다. "
         "남은 일(처리 · 업로드본)이 있으면 그 단추를 덧붙인다.\n"
         "- 날짜는 '1월 25일(월)'처럼 쓴다(2027-01-25 모양은 쓰지 않는다).\n"
+        "- 전표 검토는 '볼 달'로 한 달씩 본다(처음엔 홈의 처리할 달) — 업로드본도 보고 있는 달 것만 만든다. 다른 달 건을 물으면 "
+        "까닭을 모른다고 하지 말고 전표 검토 열기 카드(propose_open review · client)와 '위 볼 달에서 10월분을 고르세요'처럼 답한다.\n"
+        "- 모두 처리하기는 받은 자료가 없는 곳(업로드본을 만들어 보관한 곳 등)을 건너뛴다 — 결과의 건너뜀을 그대로 말한다.\n"
+        "- 기초정보 카드는 이 PC 에 kafa 도우미가 없으면 '열기' 대신 '설치 순서 보기' 단추가 뜬다 — 그 단추 이름을 말한다.\n"
         "- '화면:' 줄은 담당자가 화면에서 한 일(전표 검토 지우기 · 되살리기 · 처리하기 …)이다 — 그것을 알고 답한다.\n"
         f"수임처 이름은 개인정보라 '{TOKEN}1' 같은 번호로 바뀌어 보인다. 그 번호를 그대로 쓰면 화면에서 이름으로 돌아간다. "
         "(상호) · # 는 가린 이름 · 번호다 — 알아내려 하지 않는다.\n"
         "kafa 프로그램 사용법: 자료 넣기 → 처리하기 → 전표 검토 → 업로드본 만들기 → 위하고에 올리고 '올렸음 표시'.\n"
-        "결제대행사 건은 둘로 나눠 말한다 — '대행사 조회'(카드번호로 조회하는 건, look pg 의 lookup_left · by_site)와 "
+        "결제대행사 건은 둘로 나눠 말한다 — '대행사 조회'(카드번호로 조회하는 건, look pg — 남은 대행사 건 = 조회할 건 lookup_left + "
+        "직접 찾을 건 find_by_hand(남은 것), 전체는 pg_rows. 수임처를 물으면 client 를, 처리할 달 이야기면 period(YYYY-MM)도 준다)와 "
         "'간편결제'(네이버페이 · 쿠팡 등 수임처에 물어볼 건, look review 의 app_order · 자료요청서). 화면과 같은 이름 · 같은 기준으로 센다.\n"
         + (("우리 사무실 처리 기준(세무 질문이 여기에 닿으면 '우리 사무실은 …(프로그램도 그렇게 표시)'를 먼저 말하고 법 해석은 그다음에): "
             + " / ".join(rules) + "\n") if rules else "")
@@ -723,10 +728,28 @@ def _look(ctx, a: dict) -> dict:
         return {"client": client, "accounts": [{"code": r["code"], "name": r["name"], "side": r["side"],
                                                 "source": r["source"]} for r in hit[:30]], "more": max(0, len(hit) - 30)}
     if what == "pg":
-        st = A.pg_state(ctx)
-        left = [t for t in st.get("targets") or [] if t.get("status") != "찾음" and (not client or t.get("client") == client)]
-        return {"by_site": [{"site": x["site"], "count": x["count"], "amount": x["amount"]} for x in st.get("manual") or []],
-                "lookup_left": len(left), "client_requests": st.get("asks") or {}}
+        # 화면과 같은 이름 · 같은 기준 — 수임처(와 달)를 주면 그것만(세 번째 써 보기: 다른 수임처 건까지 끌어와 숫자가 셋으로 갈렸다).
+        # 건수 상한 없이 고른 뒤 거른다(검토 후속 — 다른 수임처 큰 건이 상한을 채워 0으로 나왔다). 숫자만 준다(거래처 · 금액 낱건 없음)
+        from kafa.lookup.stage2 import PG_PAGE, route_for
+        from kafa.screen.server import sheet_state
+        per = str(a.get("period") or "")
+        per = per if re.fullmatch(r"\d{4}-\d{2}", per) else ""
+        mine = lambda r: (not client or r.get("client") == client) and (not per or str(r.get("date") or "").startswith(per))
+        rows = [r for r in sheet_state(ctx)["rows"] if mine(r) and not r.get("exclude")]
+        keys = {r["key"] for r in rows}
+        res = A.pg_results(ctx)
+        left = [k for k in res.get("todo_keys") or [] if k in keys]
+        found = {k for k, x in (res.get("results") or {}).items() if x.get("status") == "찾음"} | set(res.get("answers") or {})
+        by: dict[str, int] = {}
+        for k, site in (res.get("manual") or {}).items():
+            if k in keys and k not in found:
+                by[site.get("site") or ""] = by.get(site.get("site") or "", 0) + 1
+        pg_rows = sum(1 for r in rows if route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[0] == PG_PAGE)
+        return {"pg_rows": pg_rows,                            # 전표 검토의 대행사 건(남은 것 · 찾은 것 모두)
+                "lookup_left": len(left),                      # 그중 프로그램이 조회할 건(아직 못 찾은 것, 3만원 이상)
+                "find_by_hand": [{"site": k, "count": v} for k, v in sorted(by.items(), key=lambda x: -x[1])],   # 조회 화면이 없어 직접 찾을 건(아직)
+                "scope": {"client": client or "모든 수임처", "period": per or "모든 달"},
+                "client_requests": (res.get("asks") and {"rows": len([k for k in res["asks"] if k in keys])}) or {"rows": 0}}   # 간편결제(수임처에 물을 건) — 같은 범위
     if what == "trash":
         from collections import Counter
         items = _tasks.trash_items(ctx)

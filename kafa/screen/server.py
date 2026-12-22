@@ -435,8 +435,66 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
             "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only), "split": split,
-            "failures": [{"file": k, "why": str(v)} for k, v in rep.failures.items()]
+            "by_month": _rows_by_month(ctx, only), "skipped": _skipped_clients(ctx, _only(client), read),
+            "held_rows": rep.held_rows, "held_clients": rep.held_clients,
+            "failures": [{"file": k, "why": _plain_why(v)} for k, v in rep.failures.items()]
             + [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 이 수임처는 처리하지 않았습니다 — " + x["why"]} for x in split["failed"]]}
+
+
+def _plain_why(v) -> str:
+    """읽지 못한 까닭을 쉬운 말로 — 영어 오류 이름은 뒤 괄호로만(세 번째 써 보기: 영어 오류 글이 그대로 떴다)."""
+    s = str(v or "")
+    low = s.lower()
+    if any(k in low for k in ("zip", "invalidfile", "not a valid", "unsupported format", "corrupt", "no valid workbook",
+                              "format cannot be determined", "file is not", "xlrd", "openpyxl does not support")):
+        return "엑셀 파일이 아니거나 깨졌습니다 — 위하고에서 다시 받아 넣어 주세요"
+    if "permission" in low:
+        return "다른 프로그램(엑셀)에서 열려 있어 읽지 못했습니다 — 닫고 다시 해 주세요"
+    if re.match(r"^[A-Za-z_.]+(Error|Exception)\b", s):
+        head, _, rest = s.partition(":")
+        return (rest.strip() or "읽지 못했습니다") + f" ({head})"
+    return s
+
+
+def _rows_by_month(ctx: Ctx, only) -> list[dict]:
+    """처리한 뒤 전표 검토 건을 달마다(이번에 처리한 수임처 몫) — 결과 알림이 두 달 숫자를 합쳐 보이지 않게(세 번째 써 보기)."""
+    try:
+        rows = sheet_state(ctx)["rows"]
+    except Exception:  # noqa: BLE001
+        return []
+    by: dict[str, dict] = {}
+    for r in rows:
+        if only and str(r.get("client") or "") not in only:
+            continue
+        m = str(r.get("date") or "")[:7]
+        if not re.fullmatch(r"\d{4}-\d{2}", m):
+            continue
+        d = by.setdefault(m, {"month": m, "rows": 0, "pick": 0})
+        d["rows"] += 1
+        d["pick"] += 0 if (r.get("chosen") or r.get("exclude")) else 1
+    return sorted(by.values(), key=lambda d: d["month"], reverse=True)
+
+
+def _skipped_clients(ctx: Ctx, only, read) -> list[str]:
+    """모두 처리하기에서 받은 자료가 없어 건너뛴 수임처 — 받은자료 폴더는 있는데 파일이 하나도 없는 곳(업로드본을 만들어 보관한 곳 등).
+    말없이 빠지지 않게(세 번째 써 보기). 옛 .xls 만 있는 곳은 '못 함'으로 따로 알리니 넣지 않는다, 폴더가 없는 곳(받은 적 없음)도 넣지 않는다(검토 후속)."""
+    if only:
+        return []
+    from kafa.pipeline.runner import resolve_client
+    from kafa.screen import actions as a
+    paths = a._paths(ctx)
+    got = {resolve_client(paths.inbox, f) for f in read}
+    try:
+        names = [c["name"] for c in a.clients_overview(ctx) if c.get("engaged") != "해지"]
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for n in names:
+        folder = paths.inbox / a._client_dir_name(n)
+        if n in got or folder.name in got or not folder.is_dir() or a._waiting(folder):
+            continue
+        out.append(n)
+    return out
 
 
 def _rows_by_client(ctx: Ctx, only) -> list[dict]:

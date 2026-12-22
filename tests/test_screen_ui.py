@@ -655,7 +655,7 @@ def test_review_pg_row_registers_a_card_then_looks_it_up(screen, monkeypatch):
     assert "[대행사 조회 토스페이먼츠] 합성상점 · 합성상품" in _sheet_cells(screen, "메모")
     expect(p.locator("#pg-chip")).to_have_text("대행사 조회 1건 →")           # 이니시스 한 건 남음
     p.locator("#pg-chip").click()
-    expect(p.locator(".veil h2")).to_have_text("대행사 조회 1건")
+    expect(p.locator(".veil h2")).to_contain_text("대행사 조회 1건")
     p.locator(".veil").get_by_role("button", name="취소").click()
     assert not screen.errors, screen.errors
 
@@ -1574,6 +1574,21 @@ def test_review_shows_only_one_month_with_a_month_picker(screen):
     assert not screen.errors, screen.errors
 
 
+def test_review_header_names_the_month_of_the_rows_left(screen):
+    """한 달 건만 남은 수임처 — 머리 글은 그 건의 달, 홈의 처리할 달과 다르면 한 줄로 알린다(세 번째 써 보기: '11월분'이라 쓰고 10월 건을 보였다)."""
+    _prepare(screen)
+    p = screen.page
+    _open(screen, "home")
+    client = p.evaluate("() => S.prog.clients.find((c) => c.sheet_rows > 0).client")
+    _go(screen, "dapji", f"S.client={client!r}; S.one=false; S.chip=''")
+    p.evaluate("() => { S.rows.filter((r) => r.client === S.client).forEach((r) => { r.date = '2020-01-' + r.date.slice(8); }); renderDapji(); }")
+    expect(p.locator("#vh")).to_contain_text("2020년 1월분")
+    expect(p.locator(".month-note")).to_contain_text("2020년 1월분 건을 보입니다")
+    expect(p.get_by_label("볼 달")).to_have_count(0)
+    assert p.evaluate("() => finishPeriod()") == "2020-01"
+    assert not screen.errors, screen.errors
+
+
 def test_review_detail_does_not_keep_another_clients_row(screen):
     """표 보기에서 다른 수임처로 바꾸면 오른쪽 상세에 앞 수임처 건이 남지 않는다 — 남으면 다른 수임처 건을 확정할 수 있었다(써 보기 점검)."""
     _prepare(screen)
@@ -1774,6 +1789,34 @@ def test_assistant_home_job_notice_goes_into_its_card(screen):
     expect(done.locator("details")).to_contain_text("받은 자료")
     p.evaluate("() => banner('info', '다른 단추 알림')")                           # 다른 알림은 띠에
     expect(p.locator("#banner-wrap")).to_contain_text("다른 단추 알림")
+    assert not screen.errors, screen.errors
+
+
+def test_assistant_added_event_stays_visible_when_the_list_folds(screen):
+    """일정이 4줄 넘게 있어도 비서 카드로 방금 넣은 일정은 '더 보기' 안에 숨지 않는다(세 번째 써 보기)."""
+    from kafa import assistant, schedule
+    from kafa.assistant_mcp import Server
+    from datetime import date, timedelta
+    internal = screen.base / "_내부"
+    day = lambda n: (date.today() + timedelta(days=n)).isoformat()                 # 목록은 45일 안 일정만 보인다
+    for i in range(5):
+        schedule.add_event(internal, date_=day(i + 1), time_="09:00", title=f"가상 회의{i}")
+    late = day(20)
+
+    def runner(system, prompt, names, ask_id):
+        srv = Server(ctx=screen.ctx, ask_dir=assistant._ask_dir(screen.ctx, ask_id), ask_id=ask_id)
+        srv.names = names
+        srv.call("propose_add_event", {"date": late, "time": "10:00", "title": "법인세 미리 상담"})
+        return {"result": "넣을까요?", "is_error": False}
+    screen.ctx.assistant_runner = runner
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator("textarea").fill("1월 20일 10시 법인세 미리 상담 일정 넣어줘")
+    panel.get_by_role("button", name="보내기").click()
+    panel.locator(".prop").get_by_role("button", name="넣기").click()
+    expect(panel.locator(".asst-it.new")).to_contain_text("법인세 미리 상담")
+    expect(panel.locator(".asst-list")).to_contain_text("더 보기")
     assert not screen.errors, screen.errors
 
 

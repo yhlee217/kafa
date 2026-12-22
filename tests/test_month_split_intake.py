@@ -518,6 +518,7 @@ def test_finish_makes_only_the_chosen_month_and_leaves_the_other_month(tmp_path)
     _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
     r = run_prepare(ctx, auto=False)
     assert r["files"] == 2 and not r["failures"]
+    assert {m["month"] for m in r["by_month"]} == {prev, now}                     # 처리 결과도 달마다(세 번째 써 보기)
     months = {str(x["date"])[:7] for x in read_sheet(find_sheet(Paths(b)))}
     assert months == {prev, now}
     with pytest.raises(a.ActionError) as e:
@@ -549,3 +550,24 @@ def test_finish_takes_a_late_file_of_an_uploaded_month_where_the_screen_shows_it
     run_prepare(ctx, client="고객A", auto=False)
     out = run_finish(ctx, client="고객A", period=now)
     assert out["ok"] and [o["period"] for o in out["outcomes"]] == [prev] and not (folder / "늦게온.xlsx").exists()
+
+
+def test_prepare_keeps_review_rows_of_a_file_it_cannot_read(tmp_path):
+    """받은 파일을 읽지 못하면 그 파일의 앞 전표 검토 건(고친 칸까지)을 그대로 두고, 까닭은 쉬운 말로
+    (세 번째 써 보기: 읽지 못한 처리가 '끝남'으로 나오고 고쳐 둔 6건이 사라졌다)."""
+    from kafa.desk import find_sheet, read_sheet
+    from kafa.screen.server import run_prepare
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    _drop_in(b, tmp_path, [now, now, now], name="이번달_겹침.xlsx")                   # 같은 거래 — 앞 파일이 막아 한 번만 들어간다
+    first = run_prepare(ctx, client="고객A", auto=False)
+    n = first["rows"]
+    assert n == 3 and not first["failures"]
+    (folder / "이번달.xlsx").write_bytes(b"not an excel file")
+    again = run_prepare(ctx, client="고객A", auto=False)
+    assert again["failures"] and "엑셀 파일이 아니거나 깨졌습니다" in again["failures"][0]["why"]
+    assert again["held_rows"] == n and again["rows"] == n and again["held_clients"] == ["고객A"]
+    assert len(read_sheet(find_sheet(Paths(b)))) == n          # 전표 검토 건은 그대로 — 겹친 파일 건이 두 번 들어오지 않는다(검토 후속)

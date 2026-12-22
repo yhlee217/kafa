@@ -200,3 +200,16 @@ def test_failed_screen_result_does_not_close_twin_cards(ctx):
     assistant.add_note(ctx, conv, made2[0].id, "받은 자료 1개 처리 · 확인할 건 1")
     _, made3 = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
     assert not made3[0].done                                                         # 끝난 뒤에 새로 만든 카드는 열림
+
+
+def test_unreadable_file_result_is_a_failure_and_keeps_the_twin_open(ctx):
+    """처리하기가 파일을 읽지 못했으면 '못 끝남' — 같은 일 카드는 열어 둔다(세 번째 써 보기: 초록 '끝남'으로 닫혔다)."""
+    conv = assistant.Conversation()
+    _, made = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
+    _, made2 = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
+    assistant.confirm(ctx, conv, made[0].id)
+    out = assistant.add_note(ctx, conv, made[0].id, "읽지 못했습니다 — 파일 1개(엑셀 파일이 아니거나 깨졌습니다) · 전표 검토 6건은 그대로 두었습니다")
+    assert out["failed"] and made[0].done.startswith("못 끝남") and not made2[0].done
+    assistant.confirm(ctx, conv, made2[0].id)
+    out = assistant.add_note(ctx, conv, made2[0].id, "받은 자료 1개 처리 · 확인할 건 3 · 계정 빈 건 1 · 읽지 못한 파일 1개는 못 함(그 파일 건은 그대로)")
+    assert out["failed"]                                                               # 일부만 됨도 성공 색이 아니다

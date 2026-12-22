@@ -45,6 +45,7 @@ def test_stage_follows_the_furthest_step():
     s = lambda **kw: pg.stage_of(**{**dict(waiting=0, sheet_rows=0, sheet_pick=0, uploads=0, processed=0, marked=""), **kw})[0]
     assert s() == "none" and s(waiting=1) == "received" and s(waiting=1, sheet_rows=3) == "review"
     assert s(uploads=1) == "upload" and s(uploads=1, marked="2026-12-06 10:00") == "done"
+    assert s(uploads=1, waiting=1) == "received"                         # 업로드본 뒤에 새 파일 — 처리하기가 먼저(세 번째 써 보기)
     assert pg.default_period(date(2026, 1, 15)) == "2025-12"
 
 
