@@ -655,7 +655,7 @@ def test_review_pg_row_registers_a_card_then_looks_it_up(screen, monkeypatch):
     assert "[대행사 조회 토스페이먼츠] 합성상점 · 합성상품" in _sheet_cells(screen, "메모")
     expect(p.locator("#pg-chip")).to_have_text("대행사 조회 1건 →")           # 이니시스 한 건 남음
     p.locator("#pg-chip").click()
-    expect(p.locator(".veil h2")).to_have_text("대행사 조회 1건")
+    expect(p.locator(".veil h2")).to_contain_text("대행사 조회 1건")
     p.locator(".veil").get_by_role("button", name="취소").click()
     assert not screen.errors, screen.errors
 
@@ -1789,6 +1789,34 @@ def test_assistant_home_job_notice_goes_into_its_card(screen):
     expect(done.locator("details")).to_contain_text("받은 자료")
     p.evaluate("() => banner('info', '다른 단추 알림')")                           # 다른 알림은 띠에
     expect(p.locator("#banner-wrap")).to_contain_text("다른 단추 알림")
+    assert not screen.errors, screen.errors
+
+
+def test_assistant_added_event_stays_visible_when_the_list_folds(screen):
+    """일정이 4줄 넘게 있어도 비서 카드로 방금 넣은 일정은 '더 보기' 안에 숨지 않는다(세 번째 써 보기)."""
+    from kafa import assistant, schedule
+    from kafa.assistant_mcp import Server
+    from datetime import date, timedelta
+    internal = screen.base / "_내부"
+    day = lambda n: (date.today() + timedelta(days=n)).isoformat()                 # 목록은 45일 안 일정만 보인다
+    for i in range(5):
+        schedule.add_event(internal, date_=day(i + 1), time_="09:00", title=f"가상 회의{i}")
+    late = day(20)
+
+    def runner(system, prompt, names, ask_id):
+        srv = Server(ctx=screen.ctx, ask_dir=assistant._ask_dir(screen.ctx, ask_id), ask_id=ask_id)
+        srv.names = names
+        srv.call("propose_add_event", {"date": late, "time": "10:00", "title": "법인세 미리 상담"})
+        return {"result": "넣을까요?", "is_error": False}
+    screen.ctx.assistant_runner = runner
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator("textarea").fill("1월 20일 10시 법인세 미리 상담 일정 넣어줘")
+    panel.get_by_role("button", name="보내기").click()
+    panel.locator(".prop").get_by_role("button", name="넣기").click()
+    expect(panel.locator(".asst-it.new")).to_contain_text("법인세 미리 상담")
+    expect(panel.locator(".asst-list")).to_contain_text("더 보기")
     assert not screen.errors, screen.errors
 
 

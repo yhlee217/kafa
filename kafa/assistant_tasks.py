@@ -378,7 +378,8 @@ def warn(tool: str, a: dict, ctx) -> str:
             new = _stored(int(a["code"]), a["account"])
             return f"{a['code']}번 '{old}'{_j(old, '이')} '{new}'{_j(new, '으로')} 바뀝니다 — 전표 검토의 추천도 새 계정표로 다시 맞춥니다"
     if tool == "propose_prepare" and not a.get("client"):
-        return "모든 수임처의 받은 자료를 다시 읽습니다 — 고치신 칸은 그대로 두고, 손대지 않은 추천은 새로 바뀔 수 있습니다"
+        return ("모든 수임처의 받은 자료를 다시 읽습니다 — 고치신 칸은 그대로 두고, 손대지 않은 추천은 새로 바뀔 수 있습니다. "
+                "받은 자료가 없는 곳(업로드본을 만들어 보관한 곳 등)은 건너뜁니다")
     if tool == "propose_ai_ask":
         return "모든 수임처를 다시 처리한 뒤 AI 에게 묻습니다(쓴 만큼 요금) — 고치신 칸은 그대로 둡니다"
     return ""

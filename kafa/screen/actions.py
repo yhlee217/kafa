@@ -1889,7 +1889,7 @@ def pg_results(ctx) -> dict:
     approvals = _ap.for_rows(_paths(ctx).internal, [r for r in st["rows"] if r["key"] in manual])   # 승인번호(이 PC 에만, 결제일 · 금액이 맞는 것만)
     return {"results": results, "rows": rows, "asks": asks, "manual": manual, "answers": answers, "hints": hints, "labels": pg_labels(ctx),
             "approvals": approvals,
-            "todo": len(todo),
+            "todo": len(todo), "todo_keys": [t.key for t in todo],      # 화면이 지금 보이는 수임처 · 달 건만 셀 때(세 번째 써 보기)
             "todo_missing_cards": sorted({t.client for t in todo if not counts.get(t.client)}),
             "running": bool(job and job.running), "kind": ctx.pg_kind if job else "",
             "message": _pg_message(ctx, "sheet"), "ready": _browser_ready(), "automation": auto}

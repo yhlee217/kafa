@@ -192,6 +192,8 @@ def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, pr
     if sheet_rows:
         parts = ([f"계정 없음 {sheet_pick}"] if sheet_pick else []) + ([f"고칠 곳 {problems}"] if problems else [])
         return "review", "전표 검토 — " + (" · ".join(parts) if parts else "업로드본 만들기")
+    if uploads and waiting:                       # 업로드본을 만든 뒤 새 파일이 왔다 — 처리하기가 먼저(세 번째 써 보기: '업로드 대기'에 머물렀다)
+        return "received", f"새 자료 {waiting}개 — 처리하기(업로드본 {uploads}개 있음)"
     if uploads:
         return "upload", "업로드본 있음 — 위하고에 올리기"
     if waiting:

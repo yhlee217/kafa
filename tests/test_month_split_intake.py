@@ -518,6 +518,7 @@ def test_finish_makes_only_the_chosen_month_and_leaves_the_other_month(tmp_path)
     _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
     r = run_prepare(ctx, auto=False)
     assert r["files"] == 2 and not r["failures"]
+    assert {m["month"] for m in r["by_month"]} == {prev, now}                     # 처리 결과도 달마다(세 번째 써 보기)
     months = {str(x["date"])[:7] for x in read_sheet(find_sheet(Paths(b)))}
     assert months == {prev, now}
     with pytest.raises(a.ActionError) as e:
