@@ -93,14 +93,15 @@ def login(ctx) -> dict:
     return {"ok": True}
 
 
-def ask(ctx, text: str, attach: str = "", attach_kind: str = "photo", keep=(), fixes=(), helper=None) -> dict:
+def ask(ctx, text: str, attach: str = "", attach_kind: str = "photo", keep=(), fixes=(), helper=None, shown: str = "") -> dict:
     """keep: 보내기 전 칩에서 '수임처 아님'이라고 고른 낱말 — 이번 질문에서 그 낱말은 가리지 않는다(다른 가게 이름 속 별칭)."""
     from kafa import assistant
     conv = _conv(ctx)
     if conv.lock.locked():
         raise assistant.AssistantError("앞 질문에 답하는 중입니다 — 끝난 뒤 물어 주세요.")
     r = assistant.ask(ctx, conv, text, attach=attach, attach_kind=attach_kind, keep=keep if isinstance(keep, list) else [],
-                      fixes=fixes if isinstance(fixes, list) else [], helper=helper if isinstance(helper, bool) else None)
+                      fixes=fixes if isinstance(fixes, list) else [], helper=helper if isinstance(helper, bool) else None,
+                      shown=str(shown or "")[:2000])
     for p in r.get("proposals") or []:            # 대화 기록의 같은 dict — 다시 그려도 보인다
         sp = conv.proposals.get(p.get("id"))
         if sp is not None:
@@ -136,7 +137,7 @@ def _who(args: dict) -> str:
     for n in dict.fromkeys(x for x in names if x.strip()):
         t = _tail4(n)
         out.append(n + (f" · 사업자 끝 {t}" if t else ""))
-    return " / ".join(out)
+    return ", ".join(out)   # 카드 제목 줄(가나상사, 다온인쇄)과 같은 나눔표(다섯 번째 써 보기)
 
 
 def mentions(ctx, text: str) -> dict:
@@ -478,5 +479,25 @@ def month_events(ctx, year: int, month: int) -> list[dict]:
     from kafa import schedule
     first = date(year, month, 1)
     last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
-    return [{"id": e["id"], "date": e["date"], "time": e.get("time", ""), "title": e["title"],
-             "client": e.get("client", "")} for e in schedule.events_between(_internal(ctx), first, last)]
+    out = [{"id": e["id"], "date": e["date"], "time": e.get("time", ""), "title": e["title"],
+            "client": e.get("client", "")} for e in schedule.events_between(_internal(ctx), first, last)]
+    # 자동 실행 예약도 그 달 날짜에(다섯 번째 써 보기 — 달력에 예약이 보이지 않았다). 매달 n일은 그달에 그날이 없으면 말일
+    import calendar as _cal
+    for r in schedule.load(_internal(ctx)).get("runs") or []:
+        if not r.get("enabled", True):
+            continue
+        w = r.get("when") or {}
+        try:
+            if w.get("repeat") == "monthly":
+                d = date(year, month, min(int(w.get("day") or 1), _cal.monthrange(year, month)[1]))
+            elif w.get("repeat") == "once":
+                d = date.fromisoformat(str(w.get("date"))[:10])
+            else:
+                continue
+        except (TypeError, ValueError):
+            continue
+        if first <= d <= last:
+            text = schedule.describe_run(r)
+            what = text.split(" — ", 1)[1] if " — " in text else text
+            out.append({"id": r.get("id"), "date": d.isoformat(), "time": str(w.get("time") or ""), "title": what, "client": "", "run": True})
+    return out

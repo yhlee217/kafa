@@ -512,7 +512,14 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "- 다음 할 일이 분명하면 '띄워 드릴까요?'라고 되묻지 말고 그 단추를 바로 띄운다(누르기 전에는 아무것도 바뀌지 않는다). "
         "여러 곳이면 곳마다 띄운다. 단추만 내놓지 말고, 물은 것(상황 · 숫자 · 순서)에 먼저 글로 답한 뒤 단추를 덧붙인다.\n"
         "- 화면에서는 제안을 '아래 단추'라고 부른다('카드'는 신용카드와 헷갈린다). 단추 이름은 도구가 돌려준 button 글자 그대로 쓴다. "
-        "파일 이름은 아래 단추 칸의 '받은 파일:' 줄, 수임처는 그 칸의 제목 줄에 보인다 — 그 줄 이름으로 말하고, 묻지 않은 '맞는지 봐 주세요'는 붙이지 않는다. "
+        "파일 이름은 아래 카드의 '받은 파일:' 줄에 보인다(파일 이름은 보안상 비서에게 오지 않는다 — '아래 카드의 받은 파일 줄에 있습니다'라고 말한다). "
+        "수임처는 카드 제목 줄에 보인다. 묻지 않은 '맞는지 봐 주세요'는 붙이지 않는다. "
+        "숫자는 도구가 준 그대로 단정해 말한다 — '~로 보입니다'처럼 짐작하거나, 앞 답과 숫자가 달라졌다고 사과하지 않는다(지금 숫자를 말하면 된다). "
+        "처리 전 파일은 '아직 읽어 보지 않음'이라고 하고, 그 수가 늘었으면 '새로 N개 들어옴'이라고 한다. "
+        "대행사 건: 카드가 등록되지 않았으면(cards_registered 0) 먼저 '수임처 카드 등록'을 말하고, 보안문자는 captcha_sites 에 든 대행사에만 말한다. "
+        "look client 의 review.pg 는 대행사 건 전부(직접 찾을 건 포함)다 — 화면 '대행사 조회 N건'과 다르니, 그 숫자를 말할 때는 look pg 로 나눠 말한다. "
+        "예약 카드에는 '켜져 있어야 돌아갑니다'가 이미 적혀 있다 — 답에서 되풀이하지 않는다. "
+        "세법 답의 출처는 같은 곳을 두 번 적지 않고, 확인하지 못한 부분은 본문 곳곳이 아니라 끝에 한 줄로 모은다. "
         "기초정보 카드는 질문 끝 '화면 상태'에 도우미가 없다고 되어 있으면 단추가 '설치 순서 보기'다 — 그때 '열기'라고 하지 말고 '설치 순서 보기'를 누르라고 한다. "
         "단추는 부른 순서대로 붙으니, 글에서도 그 순서대로 설명한다. 계정 카드는 도구가 돌려준 account_as_saved 이름(앞 표시 '(판)' 포함)으로 말한다.\n"
         "- 말투: 예약은 '돌아갑니다'(돕니다 아님). 화면을 보는 분을 '담당자'라고 부르지 않는다 — '직접 넣어 주세요'처럼 바로 말한다.\n"
@@ -780,6 +787,9 @@ def _look(ctx, a: dict) -> dict:
                 "find_by_hand": [{"site": name(k), "count": v, "why": "조회 화면이 없거나 승인번호가 필요해 직접 찾음"}
                                  for k, v in sorted(by.items(), key=lambda x: -x[1])],   # 화면과 같은 대행사 이름(KCP · KG이니시스 …)
                 "scope": {"client": client or "모든 수임처", "period": per or "모든 달"},
+                # 카드 등록 · 보안문자 — 카드가 없으면 먼저 등록을 말하게(다섯 번째 써 보기: 등록 안 된 곳에 카드번호를 넣으라고 했다)
+                **({"cards_registered": A._card_counts().get(client, 0)} if client and hasattr(A, "_card_counts") else {}),
+                "captcha_sites": _captcha_sites(A, ctx, name),
                 "client_requests": (res.get("asks") and {"rows": len([k for k in res["asks"] if k in keys])}) or {"rows": 0}}   # 간편결제(수임처에 물을 건) — 같은 범위
     if what == "trash":
         from collections import Counter
@@ -804,6 +814,14 @@ def _known_rows(ctx, rows: list[dict]) -> list[dict]:
         if r.get("client") not in known:
             r["client"] = OTHER_CLIENT
     return rows
+
+
+def _captcha_sites(A, ctx, name) -> list:
+    """보안문자를 사람이 풀어야 하는 대행사(화면 이름) — 대행사 조회 화면의 '· 보안문자'와 같은 기준. 못 보면 빈 목록."""
+    try:
+        return sorted({name(t.get("site", "")) for t in (A.pg_state(ctx).get("targets") or []) if not t.get("auto")} - {""})
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _review_counts(ctx, client: str = "", by_month: bool = False) -> dict:
@@ -900,12 +918,38 @@ class Proposal:
     extra: dict = field(default_factory=dict)   # 화면에 넘길 것(계정표가 바뀌어 추천이 달라진 건 changed_keys — 화면이 '확정'을 거둔다)
 
 
+def _clash(ctx, day: str, time_: str) -> str:
+    """같은 날 앞뒤 1시간 안의 다른 일정 제목(없으면 ''). 시각이 없으면 보지 않는다."""
+    from kafa import schedule
+    if not day or not re.fullmatch(r"\d{1,2}:\d{2}", time_ or ""):
+        return ""
+    h, m = map(int, time_.split(":"))
+    for e in schedule.load(_paths(ctx).internal).get("events") or []:
+        t = str(e.get("time") or "")
+        if e.get("date") == day and re.fullmatch(r"\d{1,2}:\d{2}", t):
+            eh, em = map(int, t.split(":"))
+            if abs((eh * 60 + em) - (h * 60 + m)) <= 60:
+                return str(e.get("title") or "")
+    return ""
+
+
+def _holiday(ctx, d) -> str:
+    """그날이 설정(config/calendar.yaml)의 공휴일이면 이름."""
+    try:
+        from kafa.progress import _load_calendar, holiday_names
+        return holiday_names(_load_calendar(ctx.config_dir)).get(d, "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _describe(tool: str, a: dict, ctx) -> str:
     from kafa import schedule
     if tool == "propose_add_event":
         title = str(a.get("title") or "")
+        clash = _clash(ctx, str(a.get("date") or ""), str(a.get("time") or ""))
         return f"일정 넣기 — {kr_day(a.get('date'))} {a.get('time') or ''} {title}".replace("  ", " ") + (
-            f" · {a['client']}" if a.get("client") and str(a["client"]) not in title else "")   # 제목에 이름이 있으면 두 번 쓰지 않는다
+            f" · {a['client']}" if a.get("client") and str(a["client"]) not in title else "") + (   # 제목에 이름이 있으면 두 번 쓰지 않는다
+            f"\n같은 시각 앞뒤 1시간 안에 '{clash}' 일정이 있습니다" if clash else "")   # 겹침을 알린다(다섯 번째 써 보기)
     if tool in ("propose_move_event", "propose_cancel_event"):
         ev = next((e for e in schedule.load(_paths(ctx).internal)["events"] if e.get("id") == a.get("id")), None)
         if ev is None:
@@ -922,8 +966,9 @@ def _describe(tool: str, a: dict, ctx) -> str:
             nxt = schedule.next_due(run, datetime.now())
             if nxt:
                 first = f" · 첫 실행 {kr_day(nxt.date())} {nxt.strftime('%H:%M')}"
-                if nxt.weekday() >= 5:                 # 주말이면 미리 말한다(네 번째 써 보기)
-                    first += f" — {'토일'[nxt.weekday() - 5]}요일입니다. 그날 꺼져 있으면 다음에 켤 때 이어서 합니다(7일 안)"
+                hol = _holiday(ctx, nxt.date())
+                if nxt.weekday() >= 5 or hol:          # 주말 · 공휴일이면 미리 말한다(네 · 다섯 번째 써 보기)
+                    first += f" — {hol + '(공휴일)' if hol else '토일'[nxt.weekday() - 5] + '요일'}입니다. 그날 꺼져 있으면 다음에 켤 때 이어서 합니다(7일 안)"
         except (KeyError, TypeError, ValueError):
             pass
         return "예약 — " + schedule.describe_run(run) + f"\n{what} · kafa 가 켜져 있어야 돌아갑니다{first}"   # 무엇이 저절로 일어나는지(써 보기 점검)
@@ -1461,7 +1506,7 @@ def _read_proposals(ctx, conv: Conversation, ask_id: str) -> list[Proposal]:
 
 
 def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runner=None, attach: str = "",
-        attach_kind: str = "photo", keep=(), fixes=(), helper=None) -> dict:
+        attach_kind: str = "photo", keep=(), fixes=(), helper=None, shown: str = "") -> dict:
     """질문 하나 → {"text", "sources", "proposals"}. 이 PC 의 Claude Code CLI(구독 로그인)가 답한다.
     runner: 시험에서 CLI 대신(system, prompt, names, ask_id → CLI 의 json 결과)."""
     from kafa.office import load_name
@@ -1526,7 +1571,16 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
     for s_ in sources:
         if s_["url"] not in seen:
             seen.add(s_["url"])
-            uniq.append(s_)
+            uniq.append(dict(s_))
+    titles: dict[str, int] = {}                           # 이름이 같은 출처는 (1) · (2)로 가른다(다섯 번째 써 보기 — 같은 이름이 두 번 보였다)
+    for s_ in uniq:
+        titles[str(s_.get("title") or "")] = titles.get(str(s_.get("title") or ""), 0) + 1
+    count: dict[str, int] = {}
+    for s_ in uniq:
+        t = str(s_.get("title") or "")
+        if t and titles[t] > 1:
+            count[t] = count.get(t, 0) + 1
+            s_["title"] = f"{t} ({count[t]})"
     props = [{"id": p.id, "tool": p.tool, "text": p.text, "verb": p.verb, "level": p.level, "run_at": p.run_at, "warn": p.warn, "yes": p.yes,
               "client": str(p.args.get("client") or "")}              # 화면에만(업로드본 카드 '다시 열기' — 세 번째 써 보기)
              for p in made]
@@ -1538,7 +1592,8 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
         answer += f"\n(업무 비서 설정 오류로 바꾸는 일은 꺼 두었습니다 — {bad})"
     what = "파일 요약" if kind == "file" else "사진 글자"
     conv.turns.append({"role": "user", "text": text + (f"\n[{what} {len(attach.splitlines())}줄 함께 보냄]" if attach else ""),
-                       **({"fixes": [str(x)[:60] for x in fixes][:10]} if fixes else {})})   # 칩에서 고친 말(화면에만 — AI 에게는 가지 않음)
+                       **({"fixes": [str(x)[:60] for x in fixes][:10]} if fixes else {}),   # 칩에서 고친 말(화면에만 — AI 에게는 가지 않음)
+                       **({"shown": str(shown)[:2000]} if shown else {})})                 # 쓴 그대로(말풍선에만 — AI 에게는 가지 않음)
     conv.turns.append({"role": "assistant", "text": answer, "sources": uniq, "proposals": props})
     return {"text": answer, "sources": uniq, "proposals": props}
 

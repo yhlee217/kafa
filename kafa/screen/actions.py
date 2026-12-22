@@ -290,6 +290,7 @@ def clients_overview(ctx) -> list[dict]:
     휴지통은 비울 수 있어 거기에 기대지 않는다). 같은 이름을 폴더 · 조사표 · 기본 정보로 다시 만들면 삭제 기록을 지운다."""
     from kafa.config_loader import client_profile, load_clients
     paths = _paths(ctx)
+    bad_now = failed_files(paths)
     load_clients.cache_clear()
     registered = set(load_clients(ctx.config_dir).get("clients") or {})
     folders = {p.name for p in paths.inbox.iterdir() if p.is_dir()}
@@ -317,6 +318,7 @@ def clients_overview(ctx) -> list[dict]:
                     "kind": kind, "employees": emp.replace("직원 ", ""), "note": str(prof.get("note") or ""),
                     "bizno": (infos.get(name) or {}).get("bizno", ""), "ceo": str((infos.get(name) or {}).get("ceo") or ""), "engaged": (infos.get(name) or {}).get("engaged", ""),
                     "waiting": len(_waiting(paths.inbox / name)), "cards": cards.get(name, 0),
+                    "unreadable": sum(1 for k in bad_now if k.split("/", 1)[0] == name),   # 읽지 못한 파일 — 자료 넣기 배지 빨강(다섯 번째 써 보기)
                     "folder": name in folders,
                     "basics": {"일반": (basics.get(name) or {}).get("일반", 0), "금융": (basics.get(name) or {}).get("금융", 0),
                                "계정": len(((client_accounts.load(name) or {}).get("accounts")) or {})},

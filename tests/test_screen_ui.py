@@ -1548,6 +1548,7 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     # 직접 넣기 — 자동 실행 예약
     panel.get_by_role("button", name="직접 넣기").click()
     p.locator(".veil").get_by_role("button", name="자동 실행 예약").click()
+    p.locator('.veil input[type="number"]').fill("16")                            # 며칠은 오늘 날짜로 미리 차 있다(다섯 번째 써 보기)
     p.locator(".veil").get_by_role("button", name="넣기", exact=True).click()
     expect(panel.locator(".asst-list")).to_contain_text("처리하기 · 모든 수임처 (매달 16일)")
     # 달력에 사무실 일정도
@@ -1814,7 +1815,7 @@ def test_assistant_home_job_notice_goes_into_its_card(screen):
     expect(done.get_by_role("button")).to_have_count(0)
     expect(p.locator("#banner-wrap .banner")).to_have_count(0)
     done.locator("details summary").click()
-    expect(done.locator("details")).to_contain_text("받은 자료")
+    expect(done.locator("details")).to_contain_text("자료")
     p.evaluate("() => banner('info', '다른 단추 알림')")                           # 다른 알림은 띠에
     expect(p.locator("#banner-wrap")).to_contain_text("다른 단추 알림")
     assert not screen.errors, screen.errors

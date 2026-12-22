@@ -127,7 +127,7 @@ h1 { margin: 0; font-size: 1.45em; line-height: 1.3; font-weight: 700; letter-sp
 @media (max-width: 1100px) { .home-b { grid-template-columns: 1fr; } }
 /* 홈(2026-12-14 개편) — 위: 먼저 할 것 · 한꺼번에 할 일 · 신고, 아래: 수임처 보드(단계별 칸, 카드마다 다음 할 일 하나) */
 .home-top { display: flex; flex-direction: column; gap: 10px; }
-.home-top .todo-card { max-height: 40vh; overflow-y: auto; }
+.home-top .todo-card { max-height: 62vh; overflow-y: auto; }   /* 4가지가 잘리지 않게(다섯 번째 써 보기) */
 @media (max-width: 900px) { .home-top .todo-card { grid-column: auto; } }
 .batch { padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
 .batch .k { font-size: .9em; color: var(--fg3); }
@@ -436,7 +436,8 @@ body.asst-drag { cursor: ew-resize; user-select: none; }
 .asst-it .d.soon { color: var(--bad); font-weight: 600; } .asst-it .d.near { color: var(--warn); font-weight: 600; } .asst-it .d.run { color: var(--accent); font-weight: 600; }
 .asst-it .t { flex: 1; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }   /* '처리하/기'처럼 낱말 가운데서 끊지 않게 */
 .asst-it .x { border: 0; background: none; color: var(--fg3); cursor: pointer; padding: 0 4px; font-size: 1em; }
-.asst-it.new { background: var(--accent-bg); }
+.asst-it.new { background: color-mix(in srgb, var(--accent-bg) 45%, transparent); }   /* 앞서 넣은 것은 옅게 */
+.asst-it.new.latest { background: var(--accent-bg); box-shadow: inset 3px 0 0 var(--accent); }   /* 가장 나중에 넣은 줄만 진하게(다섯 번째 써 보기) */
 .asst-it.off .t { color: var(--fg3); text-decoration: line-through; }
 .asst-log { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; position: relative; }
 .asst-log.has-more { padding-bottom: 44px; }   /* '아래 단추 ↓' 알림이 답 마지막 줄을 가리지 않게(네 번째 써 보기) */
@@ -784,11 +785,11 @@ function amountLine(r) {
   return el("span", { class: "meta amounts", text: `공급가액 ${won(r.supply || 0)} · 세액 ${amountNum(r.vat) ? won(r.vat) : "없음"} · 비과세 ${won(r.service || 0)}` });
 }
 // 받침에 맞춘 조사 — josa("갈비왕", "을/를") → "을", josa("세무회계", "으로/로") → "로"(ㄹ 받침도 '로'). 숫자는 읽는 소리로(811 → 은). 한글 · 숫자가 아니면 예전처럼 '을(를)'
-function krDay(iso) {
-  // '2026-12-29' → '12월 29일(화)' — 카드 · 비서 답과 같은 모양(서버 assistant.kr_day)
+function krDay(iso, noYear) {
+  // '2026-12-29' → '12월 29일(화)' — 카드 · 비서 답과 같은 모양(서버 assistant.kr_day). noYear: 일정 상자(해는 구분 줄에 한 번)
   const d = new Date(String(iso || "").slice(0, 10) + "T00:00:00");
   if (isNaN(d)) return String(iso || "");
-  const y = d.getFullYear() !== new Date().getFullYear() ? `${d.getFullYear()}년 ` : "";   // 해가 다르면 해까지(서버 kr_day 와 같게)
+  const y = !noYear && d.getFullYear() !== new Date().getFullYear() ? `${d.getFullYear()}년 ` : "";   // 해가 다르면 해까지(서버 kr_day 와 같게)
   return `${y}${d.getMonth() + 1}월 ${d.getDate()}일(${WEEK[d.getDay()]})`;
 }
 function josa(word, pair) {
@@ -1601,7 +1602,9 @@ const DIRECTIVES = {
     const sk = r.skipped || [];
     const skip = sk.length ? ` · 받은 자료가 없어 건너뜀: ${sk.slice(0, 3).join(" · ")}${sk.length > 3 ? ` 외 ${sk.length - 3}곳` : ""}` : "";
     const perC = !client && (r.by_client || []).length > 1 ? ` (${r.by_client.slice(0, 3).map((c) => `${c.client} ${c.rows}` + (c.held ? "(읽지 못한 파일 있음)" : "")).join(" · ")})` : "";   // 수임처별로(네 번째 써 보기)
-    return `받은 자료 ${r.files - readFails}개 처리 · 처리 때 확인할 건 ${r.rows}${byM}${perC} · 계정 빈 건 ${r.unresolved}`   // '처리 때' — 그 뒤 고친 것은 보드에(네 번째 써 보기)
+    const again = Math.max(0, r.files - readFails - (r.new_files || 0));   // 이미 처리한 파일을 다시 읽은 것 — 새 파일과 나눠 쓴다(다섯 번째 써 보기)
+    const head = (r.new_files ? `새 자료 ${r.new_files}개 처리` : `받은 자료 ${r.files - readFails}개 처리`) + (r.new_files && again ? `(이미 처리한 ${again}개는 다시 맞춤 — 고른 칸은 그대로)` : "");
+    return head + (r.rows ? ` · 처리 때 확인할 건 ${r.rows}${byM}${perC}` : " · 검토할 건 없음") + (r.unresolved ? ` · 계정 빈 건 ${r.unresolved}` : "")   // 0인 숫자는 빼고(다섯 번째 써 보기)
       + (fails ? ` · 읽지 못한 파일 ${fails}개는 못 함` + ((r.held_clients || []).length ? `(${r.held_clients.join(" · ")}${r.held_rows ? ` — 그 파일의 전표 검토 ${r.held_rows}건은 그대로` : ""})` : "") : "") + (r.unsupported ? ` · 옛 엑셀(.xls) ${r.unsupported}개는 못 함` : "")
       + (qn ? ` · AI에게 물을 것 ${client ? client + " " : ""}${qn}가지` : "") + skip;
   },
@@ -1906,7 +1909,9 @@ async function doPrepare(btn, client, say) {
           setTimeout(() => pgReviewStart(auto, true), 0);
         }
         const nf = (r.failures || []).length;           // 읽은 것만 '처리했습니다'로 세고 못 읽은 것은 따로(네 번째 써 보기: 1개 실패인데 '2개 처리')
-        banner(nf ? "warn" : "info", `받은 자료 ${r.files - nf}개를 처리했습니다.` + (nf ? ` 읽지 못한 파일 ${nf}개는 못 했습니다(그 파일의 전표 검토 건은 그대로).` : ""), items, aiAct);   // 일부만 실패는 노랑(세 번째 확인 — 전부 실패처럼 보였다)
+        const again = Math.max(0, r.files - nf - (r.new_files || 0));
+        banner(nf ? "warn" : "info", (r.new_files ? `새 자료 ${r.new_files}개를 처리했습니다` + (again ? `(이미 처리한 ${again}개는 다시 맞췄습니다 — 고른 칸은 그대로).` : ".") : `받은 자료 ${r.files - nf}개를 다시 맞췄습니다(고른 칸은 그대로).`)
+          + (nf ? ` 읽지 못한 파일 ${nf}개는 못 했습니다(그 파일의 전표 검토 건은 그대로).` : ""), items, aiAct);   // 일부만 실패는 노랑(세 번째 확인 — 전부 실패처럼 보였다)
         return;
       }
       S.client = client; S.chip = ""; S.one = reviewOne(); S.find = ""; S.src = "";
@@ -1943,7 +1948,13 @@ async function doPrepare(btn, client, say) {
 function prepBtn(label, client) {
   const b = el("button", { class: "btn btn-sec", type: "button", text: label || "처리하기",
     title: client ? `${client}의 받은 자료만 처리합니다(다른 수임처는 그대로)` : "모든 수임처의 받은 자료를 처리합니다(이미 고른 계정은 그대로)" });
-  b.addEventListener("click", () => doPrepare(b, client)); return b;
+  b.addEventListener("click", async () => {
+    // 새 자료가 없는데 모두 처리하기 — 비서 카드처럼 한 번 묻는다(다섯 번째 써 보기: 카드는 두 번 묻고 화면 단추는 묻지 않았다)
+    const pr = S.prog;
+    const freshAny = pr && ((pr.clients || []).some((c) => c.waiting > 0) || (pr.behind || []).some((x) => Object.values(x.why || {}).some((w) => /처리 전/.test(w))));
+    if (!client && pr && !freshAny && !(await askOk("모두 다시 처리", "새로 넣은 자료가 없습니다 — 그래도 모든 수임처를 다시 읽을까요? 고른 칸은 그대로입니다.", "다시 처리", "plain"))) return;
+    doPrepare(b, client);
+  }); return b;
 }
 
 // ── 홈 ──
@@ -2160,14 +2171,20 @@ function assistantPanel(a) {
     const runKey = (r) => r.pending ? "0000" : (r.next || "9999");
     const dated = [...a.runs.map((r) => ({ r, k: runKey(r) })), ...a.items.slice(0, 12).map((x) => ({ x, k: x.date + " " + (x.time || "99:99") }))]
       .sort((p, q) => (p.k < q.k ? -1 : p.k > q.k ? 1 : 0));
+    let lastYear = String(new Date().getFullYear());
     for (const it of dated) {
+      const yr = String((it.x ? it.x.date : (it.r.next || "")) || "").slice(0, 4);
+      if (/^\d{4}$/.test(yr) && yr !== lastYear) {         // 해가 바뀌는 곳에 구분 줄 한 번 — 날짜 칸이 넓어져 제목이 접히지 않게(다섯 번째 써 보기)
+        rows.push(el("div", { class: "note asst-yr", style: "font-size:.78em;margin:2px 0 0" }, `${yr}년`));
+        lastYear = yr;
+      }
       if (it.x) { rows.push(itemRow(it.x)); continue; }
       const r = it.r;
       const nx = r.next ? new Date(r.next.replace(" ", "T")) : null;
       const rfi = fresh.findIndex((f) => sameRun(r.text, f));
       rows.push(el("div", { class: "asst-it" + (r.enabled ? "" : " off") + (rfi >= 0 ? " new" : ""), "data-fi": String(rfi),
           title: [r.last_run ? `마지막: ${r.last_run} ${r.last_result}` : "", r.next ? `다음: ${r.next}` : ""].filter(Boolean).join("\n") },
-        el("span", { class: "d run", text: r.pending ? "기다림" : nx && !isNaN(nx) ? `${krDay(r.next)} ${r.next.slice(11, 16)}` : "예약" }),
+        el("span", { class: "d run", text: r.pending ? "기다림" : nx && !isNaN(nx) ? `${krDay(r.next, true)} ${r.next.slice(11, 16)}` : "예약" }),
         el("span", { class: "t", title: r.text, text: compactRun(r.text) }),   // 짧게 — 시각은 날짜 칸에만(네 번째 써 보기)
         r.pending && !(r.kind === "collect" && autoOff()) ? smallBtn("지금 하기", (e) => runNow(r, e.currentTarget), true) : null,
         el("button", { class: "x", type: "button", "aria-label": `${r.text} 예약 지우기`, title: "예약 지우기", text: "✕", onclick: () => removeIt("run", r.id, r.text) })));
@@ -2178,11 +2195,12 @@ function assistantPanel(a) {
       const fi = x.kind === "event" ? fresh.findIndex((f) => x.title === f || (f.startsWith(krDay(x.date)) && f.includes(x.title))) : -1;   // 같은 날 · 같은 제목(시각 없이 옮긴 카드도)
       const hit = fi >= 0;
       return el("div", { class: "asst-it" + (hit ? " new" : ""), "data-fi": String(fi), title: [x.client, x.memo, x.moved ? "주말 · 공휴일이라 미룬 날" : ""].filter(Boolean).join(" — ") },
-        el("span", { class: "d " + (x.days <= 3 ? "soon" : x.days <= 7 ? "near" : ""), text: `${krDay(x.date)}${x.time ? " " + x.time : ""}` }),   // 카드 · 답과 같은 모양
+        el("span", { class: "d " + (x.days <= 3 ? "soon" : x.days <= 7 ? "near" : ""), text: `${krDay(x.date, true)}${x.time ? " " + x.time : ""}` }),   // 카드 · 답과 같은 모양(해는 구분 줄)
         el("span", { class: "t" }, x.title, x.kind === "deadline" ? el("span", { class: "note", text: " · 신고" }) : null,
           x.client && !x.title.includes(x.client) ? el("span", { class: "note", text: " · " + x.client }) : null),
         x.kind === "event" ? el("button", { class: "x", type: "button", "aria-label": `${x.title} 지우기`, title: "일정 지우기", text: "✕", onclick: () => removeIt("event", x.id, x.title) }) : null);
     }
+    { const nw = rows.filter((r) => r.classList.contains("new")); const top = nw.reduce((m, r) => Number(r.dataset.fi) > Number((m || {}).dataset ? m.dataset.fi : -1) ? r : m, null); if (top) top.classList.add("latest"); }
     // 제목을 누르면 접고 편다(대화 칸을 넓게 — 써 보기 점검). 접은 것은 기억한다
     const folded = (store.get("kafa-asst-list-shut", false) === true || !!S.asstListAuto) && !S.asstListPeek;   // 접어도 방금 넣은 줄 하나는 아래에 보인다
     const head = el("button", { class: "link", type: "button", "aria-expanded": String(!folded), style: "font-weight:600;color:inherit;text-decoration:none;margin-right:auto;padding:0",
@@ -2238,7 +2256,7 @@ function assistantPanel(a) {
     });
   }
   function bubble(t) {
-    if (t.role === "user") return el("div", { class: "me", style: "white-space:pre-line" }, t.text,
+    if (t.role === "user") return el("div", { class: "me", style: "white-space:pre-line" }, t.shown || t.text,   // 내가 쓴 말 그대로, 바꿔 알아들은 것은 아래 작게(다섯 번째 써 보기)
       (t.fixes || []).length ? el("div", { class: "note", style: "font-size:.8em", text: "(" + t.fixes.join(" · ") + ")" }) : null);
     // 비서에게 가는 기록 — 카드 결과는 카드 안에만(두 번 나왔다), 직접 하신 일 · 기억은 짧게(두 번째 써 보기)
     if (t.role === "note") {
@@ -2530,6 +2548,7 @@ function assistantPanel(a) {
     sendBtn.disabled = true; input.disabled = true; S.asstAsking = true;
     S.asstListPeek = false;
     if (!S.asstListAuto && store.get("kafa-asst-list-shut", false) !== true) { S.asstListAuto = true; drawList(); }   // 물으면 일정 상자를 한 줄로 접어 대화 칸을 넓게(네 번째 써 보기)
+    const typed = q;                                    // 내가 쓴 그대로(말풍선에) — 칩으로 고친 글은 비서에게만
     if (q && !text) {
       let ms = [];
       try { ms = (await api("/api/assistant-mentions", { text: q }, { bg: true })).mentions || []; } catch (e) { ms = []; }
@@ -2550,7 +2569,7 @@ function assistantPanel(a) {
     let answered = false;
     log.append(wait); log.scrollTop = log.scrollHeight;
     try {
-      const r = await api("/api/assistant-ask", { text: q, attach, attach_kind: attKind, keep: keepWords, fixes: fixWords, helper: EXT.ready ? verAtLeast(EXT.version, EXT_CLIENTS) : (EXT.waited ? false : null) }, { bg: true });   // 위 한 줄 '처리 중…' 대신 칸의 '생각하는 중…'(처리하기가 도는 줄 오해 — 써 보기 점검)
+      const r = await api("/api/assistant-ask", { text: q, attach, attach_kind: attKind, keep: keepWords, fixes: fixWords, shown: typed !== q ? typed : "", helper: EXT.ready ? verAtLeast(EXT.version, EXT_CLIENTS) : (EXT.waited ? false : null) }, { bg: true });   // 위 한 줄 '처리 중…' 대신 칸의 '생각하는 중…'(처리하기가 도는 줄 오해 — 써 보기 점검)
       a.turns.push({ role: "assistant", text: r.text, sources: r.sources, proposals: r.proposals });
       answered = true;
       try { await reload(); } catch (x) { /* 서버 대화(기억 · 화면 줄 포함)로 맞추기만 못 함 */ }   // '기억했습니다' 줄 등이 바로 보이게(검토 후속)
@@ -2870,10 +2889,12 @@ function scheduleDialog(done) {
   const kind = el("select", {}, el("option", { value: "prepare", text: "처리하기(사람 없이)" }), autoOff() ? null     // 위하고 자동 받기는 쓰지 않는다(보이지도 않게)
     : el("option", { value: "collect", text: "위하고 자동 받기(로그인은 직접)" }));
   const repeat = el("select", {}, el("option", { value: "monthly", text: "매달" }), el("option", { value: "once", text: "한 번" }));
-  const day = el("input", { type: "number", min: "1", max: "31", value: "16", style: "width:80px" });
+  const day = el("input", { type: "number", min: "1", max: "31", value: String(new Date().getDate()), style: "width:80px" });   // 오늘 날짜로(다섯 번째 써 보기 — 16이 미리 차 있었다)
+  const who = el("select", { "aria-label": "어느 수임처" }, el("option", { value: "", text: "모든 수임처" }),
+    ...(Array.isArray(S.ov && S.ov.clients) ? S.ov.clients : []).filter((c) => c && c.name && c.engaged !== "해지").map((c) => el("option", { value: c.name, text: c.name })));   // 수임처 고르기(다섯 번째 써 보기)
   const rdate = el("input", { type: "date", value: today }), rtime = el("input", { type: "time", value: "09:00" });
   const evBox = el("div", { style: "display:flex;flex-direction:column;gap:10px" }, el("div", { style: "display:flex;gap:10px" }, f("날짜", date), f("시간(없어도 됨)", time)), f("일정", title), f("수임처", client));
-  const runBox = el("div", { style: "display:none;flex-direction:column;gap:10px" }, f("무엇을", kind),
+  const runBox = el("div", { style: "display:none;flex-direction:column;gap:10px" }, el("div", { style: "display:flex;gap:10px" }, f("무엇을", kind), f("어느 수임처", who)),
     el("div", { style: "display:flex;gap:10px" }, f("언제", repeat), f("며칠", day), f("날짜", rdate), f("시간", rtime)),
     el("p", { class: "note", style: "margin:0", text: "kafa 프로그램이 켜져 있을 때 돌아갑니다. 꺼져 있던 동안의 예약은 켜질 때 따라잡습니다(7일 안)." + (autoOff() ? "" : " 위하고 자동 받기는 위하고 창을 열고, 로그인은 직접 하셔야 합니다.") }));
   const sync = () => { day.parentNode.style.display = repeat.value === "monthly" ? "" : "none"; rdate.parentNode.style.display = repeat.value === "once" ? "" : "none"; };
@@ -2890,7 +2911,7 @@ function scheduleDialog(done) {
             pushFresh(`${krDay(date.value)} ${time.value || ""} ${title.value}`.replace(/\s+/g, " "));   // 직접 넣은 줄도 접힌 목록에서 보이게
           }
           else {
-            const rr = await api("/api/schedule-add-run", { fields: { kind: kind.value, repeat: repeat.value, day: Number(day.value), date: rdate.value, time: rtime.value } });
+            const rr = await api("/api/schedule-add-run", { fields: { kind: kind.value, repeat: repeat.value, day: Number(day.value), date: rdate.value, time: rtime.value, clients: who.value ? [who.value] : [] } });
             if (rr && rr.text) pushFresh(rr.text);          // 직접 넣은 예약도 칠한다(네 번째 확인)
           }
           v.remove(); S.asstListAuto = false; done && done();   // 직접 넣은 것이 보이게 펼친다
@@ -3097,7 +3118,8 @@ async function calendarDialog(month, vat) {
       el("span", { class: "n" }, String(d), hol[iso] ? el("span", { class: "hol", text: " " + hol[iso] }) : null),
       ...items.map((x) => el("span", { class: "cal-i " + (x.days < 0 ? "past" : x.days <= 3 ? "b-bad" : x.days <= 7 ? "b-warn" : "b-ai"),
         title: [x.name, x.moved ? "주말 · 공휴일이라 미룬 날" : "", x.note].filter(Boolean).join(" — "), text: x.name })),
-      ...(evBy[iso] || []).map((x) => el("span", { class: "cal-i b-ok", title: [x.time, x.title, x.client].filter(Boolean).join(" "), text: (x.time ? x.time + " " : "") + x.title })),
+      ...(evBy[iso] || []).map((x) => el("span", { class: "cal-i " + (x.run ? "b-hist" : "b-ok"), title: (x.run ? "자동 실행 예약 — " : "") + [x.time, x.title, x.client].filter(Boolean).join(" "),
+        text: (x.time ? x.time + " " : "") + (x.run ? "예약 " : "") + x.title })),   // 예약은 다른 색(다섯 번째 써 보기)
       g && g.unfinished ? el("span", { class: "cal-i b-warn", text: `덜 끝난 수임처 ${g.unfinished}곳` }) : null));
   }
   const list = c.deadlines.length ? c.deadlines.map((x) => {
@@ -3316,13 +3338,14 @@ async function viewWork() {
     el("div", { class: "acts" }, autoBtn, el("button", { class: "btn btn-sec", type: "button", text: "파일 넣기", disabled: !canPut, onclick: () => pickFile.click() }), pickFile,
       el("button", { class: "btn btn-sec", type: "button", text: "개인카드 넣기 (엑셀 · PDF · 사진)", disabled: !canPut,
         title: "대표자 개인카드 이용내역 — 위하고 자료 모양으로 바꿔 넣습니다", onclick: () => pcard.click() }), pcard));   // 위하고 창은 왼쪽 막대 W(같은 일)
+  if (badFiles.length) { const sw = st1.querySelector(".sw"); if (sw) sw.style.color = "var(--bad)"; }   // 읽지 못함은 성공 색이 아니다(다섯 번째 써 보기)
   // ② 처리하기
   const fresh = has.files && !has.rows && S.noReview !== d.name;        // 넣고 아직 처리하지 않았다
   const st2 = step(1, "② 처리하기", fresh ? "넣은 자료를 아직 처리하지 않았습니다" : S.noReview === d.name && !has.rows ? "다 했어요 — 검토할 건 없음" : s2 ? "다 했어요" : "자료를 넣은 뒤에",
     fresh ? el("div", { class: "acts" }, prepBtn("처리하기", d.name),
       el("span", { class: "note", text: `${d.name}의 넣은 자료만 처리합니다 — 다른 수임처는 그대로 둡니다.` })) :
       has.rows ? el("div", { class: "acts" },
-        el("span", { class: "note", text: `${rows}건을 나눴습니다 — 위하고가 채운 건은 그대로, 계정이 빈 건에 추천을 붙였습니다.` }),
+        el("span", { class: "note", text: `${rows}건을 나눴습니다 — 위하고가 채운 건은 그대로입니다.` + (pick ? ` 계정이 빈 ${pick}건은 ③에서 고르세요(추천이 있으면 함께 보입니다).` : "") }),
         has.files ? el("span", { class: "note", text: `새로 넣은 파일 ${pfiles.length}개 — 다시 처리하면 전표 검토에 더해집니다(고른 계정은 그대로).` }) : null,
         has.files ? prepBtn("다시 처리하기", d.name) : null) : null);
   // ③ 전표 검토
@@ -3555,8 +3578,9 @@ async function viewIntake() {
   }
   function clientRow(c) {
     const filesBox = el("div", {});
-    const status = el("button", { type: "button", class: c.waiting ? "badge b-ok" : "badge b-mute", style: "cursor:pointer;border-style:solid",
-      title: "넣은 파일 이름 보기", text: c.waiting ? `${c.waiting}개` : "없음", onclick: () => showFiles(c, filesBox, status) });
+    const status = el("button", { type: "button", class: c.unreadable ? "badge b-bad" : c.waiting ? "badge b-ok" : "badge b-mute", style: "cursor:pointer;border-style:solid",
+      title: c.unreadable ? "읽지 못한 파일이 있습니다 — 눌러서 보기(지우기 · 다시 넣기는 수임처 작업 화면 ①에서)" : "넣은 파일 이름 보기",
+      text: c.waiting ? `${c.waiting}개` + (c.unreadable ? ` · 읽지 못함 ${c.unreadable}` : "") : "없음", onclick: () => showFiles(c, filesBox, status) });   // 빨강(다섯 번째 써 보기)
     const input = el("input", { type: "file", accept: ".xlsx,.json", multiple: true, style: "display:none",
       onchange: (e) => { const fs = [...e.target.files]; e.target.value = ""; upload(c, fs, status); } });   // 같은 파일을 다시 골라도 넣기가 돈다
     const pcard = el("input", { type: "file", accept: ".xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp", style: "display:none", onchange: async (e) => {
