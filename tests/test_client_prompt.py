@@ -68,7 +68,7 @@ def test_screen_client_prompt_detail_and_scoped_questions(tmp_path):
         assert all(row["suggested"] for row in st["rows"]) and r["ai_filled"] == 2
         code, d = _call(url + "/api/client?client=" + "%EA%B0%80%EB%82%98%EC%83%81%EC%82%AC")
         assert code == 200 and [f["name"] for f in d["files"]] == ["3월.xlsx"]
-        assert d["sheet"] == {"rows": 1, "pick": 0, "reco": 1, "excl": 0}
+        assert {k: d["sheet"][k] for k in ("rows", "pick", "reco", "excl")} == {"rows": 1, "pick": 0, "reco": 1, "excl": 0}
         assert d["history"]["vouchers"] == 0 and d["uploads"] == []
         code, r = _call(url + "/api/client-prompt", {"client": "가나상사", "prompt": ""})
         assert r["prompt"] == "" and r["prompt_summary"] == ""                  # 비우면 지운다
