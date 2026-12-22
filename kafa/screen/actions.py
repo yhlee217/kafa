@@ -196,22 +196,29 @@ def changed_files(paths) -> set:
     return out
 
 
-def finish_blockers(ctx, only=None) -> list[str]:
+def finish_blockers(ctx, only=None, files=None) -> list[str]:
     """업로드본을 만들면 안 되는 까닭(수임처마다 한 줄) — 읽지 못한 파일이 있거나, 처리한 뒤 바뀐 파일이 있으면
     그 파일 건이 전표 검토를 거치지 않고 업로드본에 들어간다(반박 검토 — 고른 '올리지 않음'이 무시되고 올라갔다)."""
+    from kafa.pipeline.runner import resolve_client
     paths = _paths(ctx)
     bad, changed = failed_files(paths), changed_files(paths)
+    who = lambda k: resolve_client(paths.inbox, paths.inbox / k)     # 받은자료 바로 아래 '고객C.xlsx'도(반박 검토)
     out = []
-    for c in clients_overview(ctx):
-        if only and c["name"] not in only and _client_dir_name(c["name"]) not in only:
+    names = {c["name"]: _client_dir_name(c["name"]) for c in clients_overview(ctx)}
+    for k in list(bad) + list(changed):
+        names.setdefault(who(k), who(k))
+    for name, folder in names.items():
+        if only and name not in only and folder not in only:
             continue
-        folder = _client_dir_name(c["name"])
-        mine_bad = sorted(k.split("/", 1)[1] for k in bad if k.split("/", 1)[0] == folder)
-        mine_new = sorted(k.split("/", 1)[1] for k in changed if k.split("/", 1)[0] == folder and k not in bad)
+        mine_bad = sorted(Path(k).name for k in bad if who(k) in (name, folder))
+        pick = (lambda k: True) if files is None else (lambda k: k in set(files))   # 달을 골라 만들면 그 달 파일만 본다
+        mine_new = sorted(Path(k).name for k in changed if who(k) in (name, folder) and k not in bad and pick(k))
+        fresh = [f["name"] for f in (waiting_files(ctx, name) if (paths.inbox / folder).is_dir() else [])
+                 if not f["processed"] and not f["failed"] and f["name"].lower().endswith(".xlsx") and pick(f"{folder}/{f['name']}")]
         if mine_bad:
-            out.append(f"{c['name']} — 읽지 못한 파일({', '.join(mine_bad[:3])})이 있습니다. 위하고에서 다시 받아 같은 이름으로 넣고 처리하거나, 그 파일을 지운 뒤 처리해 주세요")
-        elif mine_new:
-            out.append(f"{c['name']} — 처리한 뒤 바뀐 파일({', '.join(mine_new[:3])})이 있습니다. 처리하기를 먼저 해 주세요")
+            out.append(f"{name} — 읽지 못한 파일({', '.join(mine_bad[:3])})이 있습니다. 위하고에서 다시 받아 같은 이름으로 넣고 처리해 주세요")
+        elif mine_new or fresh:
+            out.append(f"{name} — 처리하기 전 파일({', '.join((mine_new + fresh)[:3])})이 있습니다. 처리하기를 먼저 해 주세요")
     return out
 
 

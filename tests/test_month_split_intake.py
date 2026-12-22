@@ -663,3 +663,32 @@ def test_repaired_file_does_not_duplicate_edited_rows_of_the_overlapping_file(tm
     run_prepare(ctx, client="고객A", auto=False)
     rows = read_sheet(find_sheet(Paths(b)))
     assert len(rows) == 3 and sum(1 for r in rows if r["memo"] == "확인함") == 1
+
+
+def test_finish_refuses_unprocessed_files_and_excluded_twin_is_not_uploaded(tmp_path):
+    """처리하기 전 파일이 있으면 업로드본을 만들지 않고, '올리지 않음'으로 고른 거래는 다른 파일의 같은 거래도 함께 빠진다(반박 검토)."""
+    from kafa.desk import find_sheet
+    from kafa.screen.server import run_finish, run_prepare
+    from kafa.screen import actions as a
+    import openpyxl
+    import xlrd
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    sheet = find_sheet(Paths(b))
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.active
+    head = [c.value for c in ws[1]]
+    ws.cell(row=2, column=head.index("올리지 않음") + 1, value="예")
+    wb.save(sheet)
+    _drop_in(b, tmp_path, [now, now, now], name="이번달_겹침.xlsx")
+    with pytest.raises(a.ActionError, match="처리하기를 먼저"):
+        run_finish(ctx, client="고객A")
+    run_prepare(ctx, client="고객A", auto=False)
+    out = run_finish(ctx, client="고객A")
+    assert out["ok"]
+    written = sum(o["written"] for o in out["outcomes"])
+    assert written == 2                                              # 고른 1건은 어느 파일 몫으로도 올라가지 않는다

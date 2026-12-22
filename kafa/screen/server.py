@@ -424,7 +424,8 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     read = list_inbox(paths.inbox, paths.internal, clients=only)   # 이번에 읽는 파일 — 처리한 뒤 '처리함'으로
     rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)
     # 읽지 못한 파일만 빼고 '처리함'(다섯 번째 써 보기 — 이제 수임처가 아니라 그 파일만 붙잡는다)
-    ok_read = [f for f in read if str(f.relative_to(paths.inbox)) not in rep.failures]
+    ok_read = [f for f in read if str(f.relative_to(paths.inbox)) not in rep.failures
+               and str(f.relative_to(paths.inbox)).replace("\\", "/") not in rep.hidden_files]   # 건을 뺀 파일도 아직 '처리 전'(반박 검토)
     a.record_processed(paths, ok_read)
     a.record_failed(paths, ok_read,
                     {k: _plain_why(v) for k, v in rep.failures.items()})
@@ -540,7 +541,7 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
                             + " · ".join(f"{x['client']} '{x['file'].split('/')[-1]}'({x['months'][0]} ~ {x['months'][-1]})" for x in multi[:5])
                             + (f" 외 {len(multi) - 5}개" if len(multi) > 5 else ""))
     seen = [str(k) for k in reviewed] if isinstance(reviewed, list) else None
-    block = a.finish_blockers(ctx, only)                # 읽지 못한 · 바뀐 파일이 있는 수임처는 만들지 않는다(반박 검토 — 검토하지 않은 건이 올라갔다)
+    block = a.finish_blockers(ctx, only, files)                # 읽지 못한 · 바뀐 파일이 있는 수임처는 만들지 않는다(반박 검토 — 검토하지 않은 건이 올라갔다)
     if block:
         raise a.ActionError("업로드본을 만들지 않았습니다 — " + " / ".join(block[:4]) + (f" 외 {len(block) - 4}곳" if len(block) > 4 else ""))
     if period:

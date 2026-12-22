@@ -548,9 +548,24 @@ def sheet_accounts(config_dir=None, usage: dict | None = None, clients=()) -> li
 def _keep_father_edits(new: list[SheetRow], existing: list[dict]) -> int:
     """다시 만들 때 아버님이 이미 고친 칸은 살린다. 고치지 않은 추천은 새 추천으로 바꾼다."""
     old = {(e["file"], e["row"]): e for e in existing}
+    # 같은 줄 번호라도 다른 거래면 고친 칸을 붙이지 않는다 — 같은 이름으로 다시 받아 넣은 파일은 줄이 밀릴 수 있다(반박 검토:
+    # '올리지 않음'이 다른 거래로 옮겨 붙어 개인 사용 건이 올라갔다). 그 파일 안에서 같은 거래(날짜 · 합계)를 찾아 붙인다
+    ident = lambda d, t: (str(d or "")[:10], str(t or "").replace(",", "").strip())
+    spare: dict[tuple, list] = {}
+    for e in existing:
+        spare.setdefault((e["file"], *ident(e["date"], e["total"])), []).append(e)
     kept = 0
     for r in new:
         e = old.get(r.key)
+        if e and ident(e["date"], e["total"]) != ident(r.date, r.total):
+            e = None
+        if e is None:
+            cands = spare.get((r.file, *ident(r.date, r.total))) or []
+            e = cands[0] if cands else None
+        if e is not None:
+            lst = spare.get((e["file"], *ident(e["date"], e["total"])))
+            if lst and e in lst:
+                lst.remove(e)
         if not e:
             continue
         changed = False
@@ -658,6 +673,7 @@ class PrepareReport:
     held_rows: int = 0         # 받은 파일을 읽지 못한 수임처의 앞 전표 검토 건(지우지 않고 그대로 둔 것)
     held_clients: list = field(default_factory=list)   # 받은 파일을 하나라도 읽지 못한 수임처(그 파일 몫만 붙잡고 다른 파일은 처리했다)
     dup_of_held: int = 0       # 다른 파일에 새로 들어온 같은 거래(읽지 못한 파일의 옛 건이 있어 뺀 것)
+    hidden_files: set = field(default_factory=set)   # 그렇게 뺀 건이 있는 파일 — 처리함으로 적지 않는다
 
 
 REFERENCE_FILE = "reference_rows.json"   # _내부/ — 처리하기가 참고로만 읽은 위하고 '전표확정' 건(전표 검토 화면의 '전표확정 N건')
@@ -795,6 +811,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
                 if _of(r, failed_clients) and want.get(k):
                     want[k] -= 1
                     rep.dup_of_held += 1
+                    rep.hidden_files.add(r.file.replace("\\", "/"))   # 그 파일은 '처리함'으로 적지 않는다(건이 전표 검토에 없다 — 반박 검토)
                     continue
                 kept.append(r)
             rows = kept + held
