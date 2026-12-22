@@ -508,3 +508,21 @@ def test_failed_dependency_install_is_retried_next_time(tmp_path):
     assert update._pending_file(root).exists()                               # 또 실패 — 남겨 둔다
     update._retry_pending(root, lambda pk: calls.append(pk))
     assert not update._pending_file(root).exists() and calls == [["pystray>=0.19"], ["pystray>=0.19"]]
+
+
+def test_pg_file_list_and_reopen(tmp_path):
+    """'파일로 한꺼번에' — 앞에 넣은 파일이 목록에 남고 눌러서 다시 연다(두 번째 써 보기: 앞 파일을 다시 볼 길이 없었다)."""
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    ctx = Ctx(base=base)
+    a.pg_file_load(ctx, "다온 11월.xlsx", base64.b64encode(_xlsx_bytes(tmp_path, [_todo(vendor="토스페이먼츠")])).decode())
+    st = a.pg_file_load(ctx, "가나 11월.xlsx", base64.b64encode(_xlsx_bytes(tmp_path, [_todo(vendor="토스페이먼츠", day="03-16")])).decode())
+    assert st["file"] == "가나 11월.xlsx" and {x["name"] for x in st["files"]} == {"다온 11월.xlsx", "가나 11월.xlsx"}
+    st = a.pg_file_reopen(ctx, "다온 11월.xlsx")
+    assert st["file"] == "다온 11월.xlsx" and st["targets"]
+    assert len(list((base / "5_대행사조회" / "받은파일").iterdir())) == 2              # 다시 열어도 사본이 늘지 않는다
+    with pytest.raises(a.ActionError):
+        a.pg_file_reopen(ctx, "../없는.xlsx")

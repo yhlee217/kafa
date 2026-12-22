@@ -1125,3 +1125,33 @@ def test_approval_survives_month_split_and_follows_rename_and_removal(tmp_path):
     assert sorted(approvals.for_rows(b / "_내부", rows).values()) == ["11110000", "22220000"]
     a.remove_client(ctx, "고객B")
     assert approvals._read(b / "_내부") == {}
+
+
+def test_found_store_counts_as_found_and_feeds_the_hint(tmp_path):
+    """'찾은 가게 적기'를 한 건은 조회 표에서도 '찾음'(찾은 가게 · 상품) · 조회할 N건에서 빠지고(두 번째 써 보기),
+    이번 전표 검토에서 담당자가 직접 고른 같은 가게의 계정이 추천으로 이어진다(처리 이력이 없어도)."""
+    from kafa.desk import Paths, prepare
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx, sheet_state
+    from tests.test_desk import _todo, _xlsx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    _xlsx(b / "1_받은자료" / "고객A" / "3월.xlsx", [_todo(vendor="토스페이먼츠", bizno="444-44-44444", 일자="03-03", 합계=55000)])
+    prepare(b)
+    ctx = Ctx(base=b)
+    k = sheet_state(ctx)["rows"][0]["key"]
+    before = a.pg_results(ctx)
+    assert k in before["rows"] and before["rows"][k]["status"] != "찾음"
+    a.pg_answer_add(ctx, "고객A", [{"key": k, "merchant": "가상철물", "product": "못"}])
+    info = a.pg_results(ctx)
+    g = info["rows"][k]
+    assert g["status"] == "찾음" and g["merchant"] == "가상철물" and g.get("answered")
+    assert before["todo"] >= 1 and info["todo"] == before["todo"] - 1         # 홈 · 전표 검토의 '대행사 조회 N건'에서 빠진다
+    st = a.pg_state(ctx)
+    t = next(x for x in st["targets"] if x["key"] == k)
+    assert t["status"] == "찾음" and t["product"] == "못"
+    rows = [{"key": "f#2", "client": "고객A", "vendor": "토스페이먼츠"},
+            {"key": "f#3", "client": "고객A", "vendor": "가상 철물", "chosen": "(판)소모품비", "suggested": ""},
+            {"key": "f#4", "client": "고객A", "vendor": "가상철물", "chosen": "(판)복리후생비", "suggested": "(판)복리후생비"}]   # 추천 그대로는 쓰지 않는다
+    h = a._merchant_hints(ctx, rows, {"f#2": {"merchant": "가상철물", "bizno": ""}})
+    assert h["f#2"]["name"] == "(판)소모품비" and h["f#2"]["count"] == 1

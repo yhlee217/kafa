@@ -155,6 +155,7 @@ def test_untouched_unconfirmed_recommendation_goes_up_but_is_not_learned_as_fath
     assert r["확정 계정"] and r["확정 계정"] == r["추천 계정"]
     rep = finish(seeded, reviewed=[])                       # 화면에서 확정을 누르지 않았다
     assert rep.result.ok and rep.kept == 1
+    assert rep.reco == 1 and rep.decided == 0 and rep.blank == 0   # 결과 창의 셈 — 추천 그대로(두 번째 써 보기)
     got = _db(seeded, "SELECT 확정출처, 차변계정코드 FROM vouchers WHERE 전표상태='추천그대로'")
     assert len(got) == 1 and got[0][0] == "추천" and got[0][1] is not None      # 올라가되 '추천'으로
 
@@ -164,6 +165,7 @@ def test_confirmed_recommendation_is_learned_as_fathers(seeded):
     r = _todo_row(seeded)
     rep = finish(seeded, reviewed=[f"{r['파일']}#{int(r['행'])}"])
     assert rep.result.ok and rep.kept == 0
+    assert rep.decided == 1 and rep.reco == 0                # 결과 창의 셈 — 담당자 확정
     assert _db(seeded, "SELECT 확정출처 FROM vouchers WHERE 전표상태='담당자확정'") == [("담당자",)]
 
 
@@ -178,7 +180,7 @@ def test_blanked_account_is_not_recommended_again(seeded):
     prepare(seeded)
     _set(seeded, "가나다인쇄소", **{"확정 계정": None})       # 담당자가 추천을 지웠다
     rep = finish(seeded, reviewed=[])
-    assert rep.result.ok
+    assert rep.result.ok and rep.blank == 1 and rep.decided == 0   # 결과 창의 셈 — 계정 빈 건
     got = _db(seeded, "SELECT 차변계정코드, 확정출처 FROM vouchers WHERE 전표상태='담당자비움'")
     assert got == [(None, "")]                              # 시드가 다시 추천하지 않고 계정 없이
 

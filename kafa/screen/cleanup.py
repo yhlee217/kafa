@@ -52,7 +52,10 @@ def _base_name(name: str, pattern: str) -> str:
 
 
 def groups(clients: list[dict], infos: dict[str, dict], *, config_dir: str | None = None) -> dict[str, list[str]]:
-    """같은 대표(기본 정보의 대표자 이름) 또는 같은 이름 줄기(1호점 · 2호점 · 지점)의 수임처끼리 묶는다 → {이름: [같은 묶음의 다른 이름]}."""
+    """같은 대표(기본 정보의 대표자 이름) 또는 같은 이름 줄기(1호점 · 2호점 · 지점)의 수임처끼리 묶는다 → {이름: [같은 묶음의 다른 이름]}.
+    법인 표기 · 띄어쓰기만 다른 이름('주식회사 가나상사' ↔ '가나 상사')은 지점이 아니라 같은 곳일 수 있어 묶지 않는다 — similar_names
+    (두 번째 써 보기: 이름만 비슷한 두 곳을 '같은 대표의 여러 사업장'이라 단정했다)."""
+    from kafa.config_loader import client_name_core
     pattern = str(settings(config_dir).get("name_suffix") or r"(\d+\s*호?점|\d+|지점|본점|점)$")
     names = [c["name"] for c in clients]
     parent = {n: n for n in names}
@@ -76,7 +79,7 @@ def groups(clients: list[dict], infos: dict[str, dict], *, config_dir: str | Non
         if len(ceo) >= 2:
             by_ceo.setdefault(ceo, []).append(n)
         stem = _base_name(n, pattern)
-        if len(stem) >= 2 and stem != re.sub(r"\s+", "", n):          # 줄기가 이름과 다를 때만(호점 · 지점이 붙은 이름)
+        if len(stem) >= 2 and stem != re.sub(r"\s+", "", n) and stem.lower() != client_name_core(n):   # 호점 · 지점 · [동네]가 붙은 이름만(법인 표기만 다른 것은 빼고)
             by_stem.setdefault(stem, []).append(n)
     for n in names:                                                   # 줄기 그대로인 본점 이름도 같은 줄기 묶음에
         stem = re.sub(r"\s+", "", re.sub(r"\[[^\]]*\]|\([^)]*\)|㈜|주식회사", "", n))
@@ -93,3 +96,21 @@ def groups(clients: list[dict], infos: dict[str, dict], *, config_dir: str | Non
             for n in members:
                 out[n] = sorted(m for m in members if m != n)
     return out
+
+
+def same_ceo(name: str, others: list[str], infos: dict[str, dict]) -> bool:
+    """묶음 안에 대표자 이름이 같은 곳이 있나 — '같은 대표'라고 말할 근거(없으면 이름만 비슷한 지점 짐작)."""
+    key = lambda n: re.sub(r"\s+", "", str((infos.get(n) or {}).get("ceo") or ""))
+    me = key(name)
+    return len(me) >= 2 and any(key(o) == me for o in others)
+
+
+def similar_names(clients: list[dict]) -> dict[str, list[str]]:
+    """법인 표기 · 띄어쓰기 · 기호만 다른 이름 → {이름: [다른 이름]} — 같은 곳인지 사람이 확인할 것(합치기)."""
+    from kafa.config_loader import client_name_core
+    by: dict[str, list[str]] = {}
+    for c in clients:
+        k = client_name_core(c["name"])
+        if len(k) >= 2:
+            by.setdefault(k, []).append(c["name"])
+    return {n: sorted(m for m in ms if m != n) for ms in by.values() if len(ms) >= 2 for n in ms}

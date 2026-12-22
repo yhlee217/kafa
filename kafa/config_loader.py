@@ -163,6 +163,8 @@ def client_profile(client_id: str | None, config_dir: str | None = None) -> dict
             prof["client_type"] = "corporate" if _has_corp_mark(client_id) else "individual"
             prof["client_type_by"] = "name"
         prof.update(own or {})
+        if "has_employees" not in (own or {}):
+            prof["has_employees_by"] = "default"   # 사람이 정하지 않은 직원 유무 — 화면이 '모름(기본 있음)'으로(처리는 기본값 그대로)
     return prof
 
 

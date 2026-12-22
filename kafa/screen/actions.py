@@ -314,8 +314,9 @@ def clients_overview(ctx) -> list[dict]:
         prof = client_profile(name, ctx.config_dir)
         kind = "법인" if prof.get("client_type") == "corporate" else "개인"
         emp = "직원 있음" if prof.get("has_employees", True) else "직원 없음"
-        out.append({"name": name, "registered": name in registered, "profile": f"{kind} · {emp}",
-                    "kind": kind, "employees": emp.replace("직원 ", ""), "note": str(prof.get("note") or ""),
+        emp_known = prof.get("has_employees_by") != "default"      # 정하지 않은 직원 칸은 '모름(기본 있음)'(두 번째 써 보기)
+        out.append({"name": name, "registered": name in registered, "profile": f"{kind} · " + (emp if emp_known else "직원 모름(기본 있음)"),
+                    "kind": kind, "employees": emp.replace("직원 ", "") if emp_known else "모름(기본 있음)", "note": str(prof.get("note") or ""),
                     "bizno": (infos.get(name) or {}).get("bizno", ""), "ceo": str((infos.get(name) or {}).get("ceo") or ""), "engaged": (infos.get(name) or {}).get("engaged", ""),
                     "waiting": len(_waiting(paths.inbox / name)), "cards": cards.get(name, 0),
                     "unreadable": sum(1 for k in bad_now if k.split("/", 1)[0] == name),   # 읽지 못한 파일 — 자료 넣기 배지 빨강(다섯 번째 써 보기)
@@ -324,8 +325,12 @@ def clients_overview(ctx) -> list[dict]:
                                "계정": len(((client_accounts.load(name) or {}).get("accounts")) or {})},
                     "final": final_filing(infos.get(name) or {}, prof.get("client_type") == "corporate", config_dir=ctx.config_dir)})
     together = cleanup_groups(out, infos, config_dir=ctx.config_dir)    # 같은 대표 · 같은 이름 줄기(1호점 · 2호점)
+    from kafa.screen.cleanup import same_ceo, similar_names
+    alike = similar_names(out)                       # 법인 표기 · 띄어쓰기만 다른 이름 — 같은 곳인지 확인(두 번째 써 보기)
     for c in out:
         c["group"] = together.get(c["name"], [])
+        c["group_ceo"] = bool(c["group"]) and same_ceo(c["name"], c["group"], infos)   # 대표자가 같다는 근거가 있을 때만 '같은 대표'
+        c["similar"] = alike.get(c["name"], [])
     return out
 
 
@@ -1200,6 +1205,24 @@ def default_opener(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
+SURVEY_FILE = "수임처_조사표_양식.xlsx"
+
+
+def survey_template(ctx) -> dict:
+    """빈 조사표 양식(작성방법 시트 포함)을 kafa 폴더에 만든다 — 조사표가 아니라고 거절한 뒤 받을 곳이 없었다(두 번째 써 보기).
+    수임처 이름은 넣지 않는다(빈 양식). 이미 있으면 새로 만든다(고쳐 둔 것이 있으면 휴지통으로)."""
+    from kafa.clients import write_template
+    dest = _paths(ctx).base / SURVEY_FILE
+    if dest.exists():
+        try:
+            _to_trash(ctx, dest, "조사표")
+        except OSError as e:
+            raise ActionError("조사표 양식이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 눌러 주세요.") from e
+    write_template(dest)
+    (ctx.opener or default_opener)(dest)
+    return {"ok": True, "file": dest.name}
+
+
 def open_folder(ctx, what: str, client: str = "", period: str = "") -> dict:
     paths = _paths(ctx)
     from kafa.lookup.pg_file import FOLDER as PG_FOLDER
@@ -1919,6 +1942,8 @@ def pg_state(ctx) -> dict:
     allc = load_cards()                                 # 한 번만 읽는다(조회 중에는 2초마다 다시 그린다)
     known = {t.key for t in targets if t.card_code and sum(card_code_hit(c, t) for c in allc.get(t.client) or []) == 1}
     rows = target_dicts(targets, results, ctx.pg_job, counts)
+    linked_answers = _answers_linked(ctx, st["rows"])
+    _found_by_answer(rows, linked_answers)
     for r in rows:
         r["card_known"] = r["key"] in known
         r.pop("card_code", None)
@@ -1928,7 +1953,7 @@ def pg_state(ctx) -> dict:
     live = [r for r in st["rows"] if not r.get("exclude")]   # 올리지 않기로 한 건은 빼고(검토 후속)
     every = targets_from_sheet(live, config_dir=ctx.config_dir, min_amount=0, top_n=0)
     big = {t.key for t in targets_from_sheet(live, config_dir=ctx.config_dir, top_n=0)}
-    answered = set(_answers_linked(ctx, st["rows"]))      # 수임처 답 · 파일로 찾은 것도 찾은 것으로
+    answered = set(linked_answers)                       # 수임처 답 · 파일로 찾은 것도 찾은 것으로
     small: dict[str, int] = {}                          # 3만원 미만 — 목록에서 뺀 건(수임처마다, 네 번째 써 보기)
     small_month: dict[str, str] = {}                    # 그 수임처의 첫 달 — 단추가 그 달 전표 검토로 연다(검토 후속)
     for t in every:
@@ -1945,6 +1970,17 @@ def pg_state(ctx) -> dict:
             "missing_cards": sorted({t.client for t in targets if not counts.get(t.client)}),
             "running": bool(job and job.running), "message": _pg_message(ctx, "sheet"),
             "labels": pg_labels(ctx), "ready": _browser_ready(), "automation": _automation()}
+
+
+def _found_by_answer(rows: list, answers: dict) -> None:
+    """'찾은 가게 적기' · 수임처 답으로 찾은 건 — 조회 표에서도 '찾음'과 찾은 가게 · 상품으로(두 번째 써 보기: 전표 검토에는 '직접 찾음'인데
+    조회 표는 '대기' · 빈 칸이었다). 프로그램이 조회해 찾은 결과가 있으면 그것을 그대로 둔다."""
+    from kafa.lookup.pg_auto import FOUND
+    for r in rows:
+        a = answers.get(r.get("key"))
+        if not a or r.get("status") == FOUND or not (a.get("merchant") or a.get("product")):
+            continue
+        r.update({"status": FOUND, "merchant": a.get("merchant", ""), "product": a.get("product", ""), "answered": True})
 
 
 def _manual_site(site: dict) -> dict:
@@ -2010,23 +2046,39 @@ def _merchant_hints(ctx, sheet_rows, found: dict) -> dict:
     from kafa.recommend.seed import bizno_key
     from kafa.rules.agents import normalize
     from kafa.store.db import VoucherStore
+    from kafa.clients import resolve_account_text
     db = _paths(ctx).internal / "kafa.db"
     by_row = {r["key"]: r for r in sheet_rows}
     found = {k: f for k, f in found.items() if k in by_row}
-    if not found or not db.exists():
+    if not found:
         return {}
     hist: dict[str, tuple[dict, dict]] = {}
-    with VoucherStore(db) as store:
-        for client in {by_row[k].get("client", "") for k in found}:
-            byb: dict[str, Counter] = {}
-            byn: dict[str, Counter] = {}
-            for rec in store.seed_records(client):
-                vendor, bizno, code = rec[0], rec[1], int(rec[2])
-                if bizno_key(bizno):
-                    byb.setdefault(bizno_key(bizno), Counter())[code] += 1
-                if normalize(vendor):
-                    byn.setdefault(normalize(vendor), Counter())[code] += 1
-            hist[client] = (byb, byn)
+    clients = {by_row[k].get("client", "") for k in found}
+    for client in clients:
+        hist[client] = ({}, {})
+    if db.exists():
+        with VoucherStore(db) as store:
+            for client in clients:
+                byb, byn = hist[client]
+                for rec in store.seed_records(client):
+                    vendor, bizno, code = rec[0], rec[1], int(rec[2])
+                    if bizno_key(bizno):
+                        byb.setdefault(bizno_key(bizno), Counter())[code] += 1
+                    if normalize(vendor):
+                        byn.setdefault(normalize(vendor), Counter())[code] += 1
+    # 이번 전표 검토에서 담당자가 직접 고른 같은 가게의 계정도(추천과 다르게 고친 것만 — 처리 이력은 업로드본을 만든 뒤에야 쌓인다:
+    # 두 번째 써 보기 '소망철물을 830으로 정한 뒤 찾은 가게 적기 — 추천 없음'). 추천을 그대로 둔 칸은 담당자 판단인지 몰라 쓰지 않는다
+    for r in sheet_rows:
+        client, chosen = r.get("client", ""), str(r.get("chosen") or "").strip()
+        if client not in clients or not chosen or r.get("exclude") or r["key"] in found or chosen == str(r.get("suggested") or "").strip():
+            continue
+        nk = normalize(r.get("vendor", ""))
+        if not nk:
+            continue
+        with using_client(client):
+            code, _got = resolve_account_text(chosen, ctx.config_dir)
+        if code is not None:
+            hist[client][1].setdefault(nk, Counter())[int(code)] += 1
     out: dict[str, dict] = {}
     for k, f in found.items():
         client = by_row[k].get("client", "")
@@ -2062,6 +2114,11 @@ def pg_results(ctx) -> dict:
     keep = ("site", "auto", "status", "merchant", "product", "note", "cards", "client")
     rows = {d["key"]: {k: d.get(k) for k in keep} | ({"linked": True} if d["key"] in linked else {})
             for d in target_dicts(every, results, ctx.pg_job, counts)}
+    linked_answers = _answers_linked(ctx, st["rows"])
+    for k, g in rows.items():                                  # 직접 적은 가게 · 수임처 답도 '찾음'(N건에서 빠진다 — 두 번째 써 보기)
+        one = [{**g, "key": k}]
+        _found_by_answer(one, linked_answers)
+        g.update({x: v for x, v in one[0].items() if x != "key"})
     todo = [t for t in targets_from_sheet(st["rows"], config_dir=ctx.config_dir)
             if rows.get(t.key, {}).get("status") != FOUND]
     asks, manual = [], {}
@@ -2076,7 +2133,7 @@ def pg_results(ctx) -> dict:
             manual[r["key"]] = _manual_site(site)            # 조회기가 없거나 승인번호가 필요한 곳 — 사람이(또는 카드사 이용내역으로).
             #                                                  자동화 창이 꺼져 있으면(기본) 모든 대행사 건을 사람이 조회 화면에서
     answers = {k: {x: a.get(x, "") for x in ("site", "merchant", "product", "file", "self")}
-               for k, a in _answers_linked(ctx, st["rows"]).items()}
+               for k, a in linked_answers.items()}
     # 찾은 실제 가게 — 이 수임처가 처리해 온 계정을 추천(전표 검토 '이 계정으로')
     day = {r["key"]: str(r.get("date") or "")[:10] for r in st["rows"]}
     found = {k: {"merchant": rec.get("merchant", ""), "bizno": rec.get("bizno", "")} for k, rec in results.items()
@@ -2147,6 +2204,21 @@ def pg_stop(ctx) -> dict:
 def cards_of(ctx, client: str) -> dict:
     from kafa.lookup.cards import masked_list
     return {"client": client, "cards": masked_list(client)}
+
+
+def card_copy(ctx, client: str, index) -> dict:
+    """조회 화면에 넣을 카드번호 한 장 — 화면이 이 PC 클립보드에만 넣는다(화면에는 계속 가려 보인다, 두 번째 써 보기).
+    127.0.0.1 화면에만 돌려주고 기록 · 업무 비서 · AI 에는 넘기지 않는다. 가운데를 가려 등록한 번호는 돌려주지 않는다."""
+    from kafa.lookup.cards import is_full, load_cards, mask
+    items = load_cards().get(str(client or "").strip()) or []
+    try:
+        c = items[int(index)]
+    except (TypeError, ValueError, IndexError) as e:
+        raise ActionError("그 카드를 찾지 못했습니다. 화면을 새로 고쳐 주세요.") from e
+    n = str(c.get("number") or "")
+    if not is_full(n):
+        raise ActionError(f"{mask(n)} 카드는 가운데를 가린 번호로 등록돼 있어 복사할 수 없습니다 — 카드 관리에서 16자리 전체를 다시 넣어 주세요.")
+    return {"number": n, "masked": mask(n)}
 
 
 def card_add(ctx, client: str, number: str, label: str = "") -> dict:
@@ -2327,6 +2399,7 @@ def pg_file_state(ctx) -> dict:
     job, f = ctx.pg_job, _pg_file(ctx)
     base = {"running": bool(job and job.running), "message": _pg_message(ctx, "file"),
             "labels": pg_labels(ctx), "ready": _browser_ready(), "automation": _automation()}
+    base["files"] = _pg_file_list(ctx)
     if not f:
         return {"file": None, "targets": [], **base}
     rows = target_dicts(f["targets"], load_results(_paths(ctx).base), job, _card_counts())
@@ -2341,6 +2414,31 @@ def pg_file_state(ctx) -> dict:
     return {"file": f["name"], "kind": f["kind"], "rows": f["rows"], "client": f["client"], "targets": rows,
             "no_approval": [{"site": k, "count": v} for k, v in (f.get("no_approval") or {}).items()],
             "result": out.name if out.exists() else "", **base}
+
+
+def _pg_file_list(ctx) -> list[dict]:
+    """'파일로 한꺼번에'에 넣었던 파일들(받은파일 폴더) — 최근 것부터. 다시 열 수 있게(두 번째 써 보기: 앞 파일을 다시 볼 길이 없었다)."""
+    from kafa.lookup.pg_file import result_path
+    folder = _pg_dir(ctx) / "받은파일"
+    if not folder.is_dir():
+        return []
+    out = []
+    for p in folder.iterdir():
+        if p.is_file() and p.suffix.lower() in PG_FILE_EXT:
+            out.append({"name": p.name, "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M"),
+                        "result": result_path(_paths(ctx).base, p.name).exists()})
+    return sorted(out, key=lambda x: x["mtime"], reverse=True)[:20]
+
+
+def pg_file_reopen(ctx, name: str) -> dict:
+    """앞에 넣은 파일을 다시 연다 — 같은 파일을 넣은 것과 같다(이름 · 결과 엑셀 그대로)."""
+    name = Path(str(name or "").replace("\\", "/")).name
+    p = _pg_dir(ctx) / "받은파일" / name
+    if not name or not p.is_file():
+        raise ActionError("그 파일을 찾지 못했습니다. 화면을 새로 고쳐 주세요.")
+    if ctx.pg_job and ctx.pg_job.running:
+        raise ActionError("지금 조회하는 중입니다 — 끝난 뒤에 다시 열어 주세요.")
+    return pg_file_load(ctx, name, base64.b64encode(p.read_bytes()).decode())
 
 
 def pg_file_start(ctx, client: str = "", number: str = "") -> dict:
@@ -3270,7 +3368,7 @@ def client_detail(ctx, name: str) -> dict:
     mine = next((c for c in clients_overview(ctx) if c["name"] == name), {})
     return {"name": name, "registered": name in registered, "info": mask_info(get_info(name)),
             "final": final_filing(get_info(name), (prof.get("client_type") or "corporate") == "corporate", config_dir=ctx.config_dir),
-            "group": mine.get("group", []),
+            "group": mine.get("group", []), "group_ceo": bool(mine.get("group_ceo")), "similar": mine.get("similar", []),
             "info_fields": [[k, label, g] for k, label, g, _ in INFO_FIELDS],
             "prompt": str(prof.get("prompt") or ""), "prompt_summary": str(prof.get("prompt_summary") or ""),
             "files": files, "sheet": _client_sheet_stats(ctx, name),
@@ -3278,7 +3376,8 @@ def client_detail(ctx, name: str) -> dict:
             "history": _client_history(paths, name),
             "client_type": prof.get("client_type") or "corporate",
             "type_by_name": prof.get("client_type_by") == "name",
-            "has_employees": bool(prof.get("has_employees", True)), "note": str(prof.get("note") or ""),
+            "has_employees": bool(prof.get("has_employees", True)), "employees_known": prof.get("has_employees_by") != "default",
+            "note": str(prof.get("note") or ""),
             "meal_account": meal_name, "cargo_vehicle": bool(prof.get("cargo_vehicle")),
             "restaurant": bool(prof.get("restaurant")), "cards": masked_list(name),
             "waiting": len(_waiting(folder)), "folder_missing": not folder.is_dir(),
@@ -4122,6 +4221,73 @@ def client_accounts_import(ctx, name: str, filename: str, data_b64: str) -> dict
             "accounts": client_accounts_summary(ctx, name), **rematch_after_chart(ctx, name)}
 
 
+def client_accounts_preview(ctx, name: str, filename: str, data_b64: str) -> dict:
+    """계정표 파일을 가져오기 전에 무엇이 바뀌는지 — 읽기만(저장하지 않는다). 두 번째 써 보기: 처음 가져올 때 미리보기 없이 바로 적용돼
+    기본 386개가 '수임처 표에 없음'이 되는 것 · 850 이름이 바뀌는 것을 적용한 뒤에야 알았다.
+    {"chart": False} — 계정과목 표가 아니다(거래처등록 등 — 미리보기 없이 그대로 가져온다)."""
+    from kafa import client_accounts, client_basics
+    from kafa.config_loader import _base_account_codes
+    from kafa.io_wehago.account_sheet import parse_chart
+    name = str(name or "").strip()
+    fname = Path(str(filename or "").replace("\\", "/")).name
+    suffix = Path(fname).suffix.lower()
+    if suffix not in (".xlsx", ".xls", ".csv"):
+        raise ActionError("엑셀(.xlsx · .xls) 또는 CSV 파일만 가져올 수 있습니다.")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=True)
+    except (ValueError, TypeError) as e:
+        raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+    internal = _paths(ctx).internal
+    made: list[Path] = []
+    try:
+        fd, tmp = tempfile.mkstemp(suffix=suffix, dir=str(internal))
+        os.close(fd)
+        made.append(Path(tmp))
+        Path(tmp).write_bytes(raw)
+        src = Path(tmp)
+        if suffix == ".csv":                                   # 위하고 계정 읽기 CSV — 계정과목 표일 때만 엑셀로 바꿔 읽는다(client_basics 와 같게)
+            import openpyxl
+            sheets = client_basics.read_sheets(src)
+            rows = next((r for sn, r in sheets if client_basics.classify(fname, sn, r, config_dir=ctx.config_dir).kind == "계정과목"), None)
+            if rows is None:
+                return {"chart": False}
+            wb = openpyxl.Workbook()
+            wb.active.title = "계정과목"
+            for r in rows:
+                wb.active.append(r)
+            fd, x = tempfile.mkstemp(suffix=".xlsx", dir=str(internal))
+            os.close(fd)
+            made.append(Path(x))
+            wb.save(x)
+            src = Path(x)
+        try:
+            chart = parse_chart(src)
+        except Exception:  # noqa: BLE001 — 계정과목 표가 아니면 미리보기 없이(가져오기가 까닭을 알린다)
+            return {"chart": False}
+    finally:
+        for t in made:
+            try:
+                t.unlink(missing_ok=True)
+            except OSError:
+                pass
+    accounts = chart.get("accounts") or {}
+    if not accounts:
+        return {"chart": False}
+    base = _base_account_codes(ctx.config_dir)
+    by_code: dict[int, set] = {}
+    first: dict[int, str] = {}
+    for n, c in base.items():
+        by_code.setdefault(c, set()).add(client_accounts._norm(n))
+        first.setdefault(c, n)
+    renamed = [{"code": c, "name": n, "base": first[c]} for c, n in sorted(accounts.items())
+               if c in by_code and client_accounts._norm(n) not in by_code[c]]   # 상세 요약(client_accounts.summary)과 같은 셈
+    new = [c for c in accounts if c not in by_code]
+    gone = len(set(by_code) - set(accounts))
+    had = len(((client_accounts.load(name) or {}).get("accounts")) or {})
+    return {"chart": True, "count": len(accounts), "renamed": renamed[:5], "renamed_n": len(renamed),
+            "new_n": len(new), "gone_n": gone, "had": had}
+
+
 def client_accounts_add(ctx, name: str, account: str, code, force: bool = False) -> dict:
     """직접 추가 — 이미 그 수임처 계정표(기본표 + 가져온 표)에 있는 코드면 바로 쓰지 않고 묻는다(force 로 다시) — 전에는 811 (판)복리후생비 같은
     기본 계정을 말없이 덮어써 그 수임처에서 사라졌다(H7). 대변 쪽 계정(미지급비용 · 현금 등)의 코드는 비용 계정으로 쓰지 않는다."""
@@ -4596,8 +4762,19 @@ def trash_list(ctx) -> dict:
             for p in sorted(top.iterdir()):
                 if p.suffix == ".yaml" and _STAMP.match(p.name):
                     when, orig = _split_stamp(p.name)
-                    add(p, sub, client=orig[:-5], restorable=True)
-                    items[-1]["name"] = orig[:-5]
+                    # 속 이름('다온인쇄소_바꾸기전') 대신 수임처 · 계정 수 · 가져온 파일로(두 번째 써 보기 — 알아볼 수 없었다)
+                    try:
+                        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+                    except (OSError, ValueError, yaml.YAMLError):
+                        data = {}
+                    who = next(iter(data), "") if isinstance(data, dict) else ""
+                    chart = (data.get(who) if who else None) or {}
+                    n = len((chart.get("accounts") or {})) + len((chart.get("custom") or {})) if isinstance(chart, dict) else 0
+                    src = str(chart.get("source") or "") if isinstance(chart, dict) else ""
+                    from kafa import client_accounts as _ca
+                    add(p, sub, client=str(who or orig[:-5]), restorable=True,
+                        busy=bool(who and _ca.load(str(who))))          # 지금 계정표가 있다 — 되살리면 바꿔 끼운다(묻고)
+                    items[-1]["name"] = f"계정 {n}개" + (f"({Path(src).name})" if src else "") + (" · 바꾸기 전 표" if orig.endswith("_바꾸기전.yaml") else "")
         elif sub == "대행사조회":
             for p in sorted(top.iterdir()):
                 if p.is_file() and _STAMP.match(p.name) and p.suffix.lower() != ".json":
@@ -4661,8 +4838,9 @@ def _listed(rel: tuple) -> bool:
     return False
 
 
-def trash_restore(ctx, item_id: str) -> dict:
-    """휴지통의 하나를 원래 자리로. 같은 이름이 있으면 '(되살림)'을 붙인다. 지금 전표 검토가 있으면 옛 전표 검토는 되살리지 않는다."""
+def trash_restore(ctx, item_id: str, replace: bool = False) -> dict:
+    """휴지통의 하나를 원래 자리로. 같은 이름이 있으면 '(되살림)'을 붙인다. 지금 전표 검토가 있으면 옛 전표 검토는 되살리지 않는다.
+    replace: 계정과목 — 지금 계정표가 있으면 그 표를 휴지통으로 보내고 이 표로 바꾼다(한 번에 — 두 번째 써 보기: '먼저 기본으로'를 거쳐야 했다)."""
     import yaml
     root = _trash_root(ctx)
     src = root / str(item_id or "")
@@ -4698,12 +4876,26 @@ def trash_restore(ctx, item_id: str) -> dict:
     if sub == "계정과목":
         from kafa import client_accounts
         data = yaml.safe_load(src.read_text(encoding="utf-8")) or {}
+        swapped = []
+        for name in data:
+            if client_accounts.load(name) and not replace:
+                raise ActionError(f"{name}에 지금 계정표가 있어 되살리지 않았습니다. 지금 표를 휴지통으로 보내고 바꾸려면 '바꿔 되살리기'를 누르세요.")
         for name, chart in data.items():
-            if client_accounts.load(name):
-                raise ActionError(f"{name}에 지금 계정표가 있어 되살리지 않았습니다. 지금 것을 먼저 '기본으로'로 지워 주세요.")
+            now = client_accounts.load(name)
+            if now:                                       # 지금 표는 먼저 휴지통에(되살릴 수 있게) — 그다음 바꾼다
+                keep = _trash(ctx, "계정과목") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{_client_dir_name(name)}_바꾸기전.yaml"
+                keep = _free(keep)
+                keep.write_text(yaml.safe_dump({name: now}, allow_unicode=True), encoding="utf-8")
+                swapped.append(name)
             client_accounts.save(name, chart)
         src.unlink()
-        return {"ok": True, "what": f"{', '.join(data)} 계정과목", "where": "수임처 계정표"}
+        for name in data:                                 # 계정표가 바뀌었다 — 전표 검토를 다시 맞춘다(고친 칸은 그대로 — 기본으로 · 가져오기와 같게)
+            try:
+                rematch_after_chart(ctx, name)
+            except Exception:  # noqa: BLE001 — 맞추기는 다음 처리하기 때도 된다
+                pass
+        return {"ok": True, "what": f"{', '.join(data)} 계정과목", "where": "수임처 계정표",
+                **({"note": "바꾸기 전 지금 표는 휴지통에 두었습니다."} if swapped else {})}
     if sub == "대행사조회":
         return _restore_pg_file(ctx, src, orig)
     if sub == CLIENT_GROUP:

@@ -210,3 +210,47 @@ def test_failed_restore_can_be_retried(tmp_path, monkeypatch):
     a.trash_restore(ctx, it["id"])
     assert (base / "1_받은자료" / "가상상사" / "11월.xlsx").exists()
     assert not [x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처"]
+
+
+def test_chart_restore_swaps_with_the_current_chart_in_one_step(tmp_path):
+    """계정표 휴지통 줄은 수임처 · 계정 수로 보이고, 지금 표가 있으면 replace 로 한 번에 바꾼다 — 지금 표는 휴지통으로(두 번째 써 보기)."""
+    from kafa import client_accounts
+    ctx, _base = _ctx(tmp_path)
+    old = {"source": "계정3.csv", "imported_at": "", "kind": "csv", "accounts": {101: "현금", 850: "배달수수료", 856: "가상수수료"}, "credit": [], "custom": {}}
+    new = {"source": "새표.csv", "imported_at": "", "kind": "csv", "accounts": {811: "(판)복리후생비"}, "credit": [], "custom": {}}
+    client_accounts.save("가상인쇄소", old)
+    assert a._backup_chart(ctx, "가상인쇄소", client_accounts.load("가상인쇄소"))
+    client_accounts.save("가상인쇄소", new)
+    it = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "계정과목")
+    assert it["client"] == "가상인쇄소" and it["name"].startswith("계정 3개(계정3.csv)") and it["busy"]
+    with pytest.raises(a.ActionError):
+        a.trash_restore(ctx, it["id"])                                   # 묻지 않고 덮지 않는다
+    r = a.trash_restore(ctx, it["id"], replace=True)
+    assert r["note"] and set(client_accounts.load("가상인쇄소")["accounts"]) == {101, 850, 856}
+    back = [x for x in a.trash_list(ctx)["items"] if x["sub"] == "계정과목"]
+    assert len(back) == 1 and back[0]["name"].startswith("계정 1개(새표.csv)")   # 바꾸기 전 표도 휴지통에
+
+
+def test_card_copy_gives_full_number_only(tmp_path, monkeypatch):
+    """조회 화면에 넣을 카드번호 — 전체 번호만 돌려주고, 가운데를 가린 번호는 거절(두 번째 써 보기)."""
+    from kafa.lookup import cards
+    ctx, _base = _ctx(tmp_path)
+    cards.add_card("가상상사", "9410000000001111", "법인")
+    cards.add_card("가상상사", "9410-00**-****-2222", "가린 번호")
+    got = a.card_copy(ctx, "가상상사", 0)
+    assert got["number"] == "9410000000001111" and "*" in got["masked"]
+    with pytest.raises(a.ActionError):
+        a.card_copy(ctx, "가상상사", 1)
+    with pytest.raises(a.ActionError):
+        a.card_copy(ctx, "가상상사", 9)
+
+
+def test_survey_template_makes_a_blank_form(tmp_path):
+    """빈 조사표 양식 — kafa 폴더에 만들고 연다(조사표 양식으로 다시 읽힌다)."""
+    from kafa.clients import parse_template
+    ctx, base = _ctx(tmp_path)
+    opened = []
+    ctx.opener = opened.append
+    r = a.survey_template(ctx)
+    p = base / r["file"]
+    assert p.exists() and opened == [p] and parse_template(p) == {}

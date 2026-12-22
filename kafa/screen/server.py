@@ -215,7 +215,7 @@ def sheet_state(ctx: Ctx) -> dict:
     for name in sorted(counts):
         prof = client_profile(name, ctx.config_dir)
         kind = "법인" if prof.get("client_type") == "corporate" else "개인"
-        emp = "직원 있음" if prof.get("has_employees", True) else "직원 없음"
+        emp = ("직원 있음" if prof.get("has_employees", True) else "직원 없음") if prof.get("has_employees_by") != "default" else "직원 모름(기본 있음)"
         out["clients"].append({"name": name, "rows": counts[name], "left": left[name],
                                "profile": f"{kind} · {emp}"})
     out["accounts"] = _accounts(ctx)
@@ -567,7 +567,7 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
                            for p in e.problems]}
     res = rep.result
     return {"ok": res.ok, "client": str(client or "").strip(), "answered": rep.answered, "excluded": rep.excluded,
-            "kept": rep.kept,
+            "kept": rep.kept, "decided": rep.decided, "reco": rep.reco, "blank": rep.blank, "wehago": rep.wehago,
             "outcomes": [{"client": o.client, "period": o.period, "written": o.written,
                           "skipped": o.skipped, "dup": o.dup, "integrity": str(o.integrity)}
                          for o in res.outcomes],
@@ -640,9 +640,10 @@ def _post_routes(ctx: Ctx, body: dict):
     from kafa.screen import assistant_actions as asst
     heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
              "/api/prepare": lambda: run_prepare(ctx, client=body.get("client", "")),
-             "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", "")),
+             "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", ""), bool(body.get("replace"))),
              "/api/finish": lambda: run_finish(ctx, client=body.get("client", ""), reviewed=body.get("reviewed"),
                                                period=body.get("period", "")),
+             "/api/survey-template": lambda: a.survey_template(ctx),
              "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", ""), bool(body.get("preview"))),
              "/api/personal-card": lambda: a.personal_card_add(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", ""),
                                                                preview=bool(body.get("preview")), force=bool(body.get("force"))),
@@ -676,6 +677,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/remove-clients": lambda: a.remove_clients(ctx, body.get("clients") or []),
              "/api/import-undo": lambda: a.import_undo(ctx),
              "/api/client-save": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}),
+             "/api/client-accounts-preview": lambda: a.client_accounts_preview(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", "")),
              "/api/client-accounts-import": lambda: a.client_accounts_import(ctx, body.get("client", ""), body.get("filename", ""),
                                                                             body.get("data", "")),
              "/api/client-accounts-add": lambda: a.client_accounts_add(ctx, body.get("client", ""), body.get("name", ""),
@@ -727,6 +729,7 @@ def _post_routes(ctx: Ctx, body: dict):
                                                           body.get("client", "")),
              "/api/pg-file-start": lambda: a.pg_file_start(ctx, body.get("client", ""), body.get("number", "")),
              "/api/pg-file-export": lambda: a.pg_file_export(ctx),
+             "/api/pg-file-reopen": lambda: a.pg_file_reopen(ctx, body.get("name", "")),
              "/api/pg-one-start": lambda: a.pg_one_start(ctx, body.get("site", ""), body.get("date", ""),
                                                         body.get("amount", 0), body.get("client", ""),
                                                         body.get("card_index"), body.get("number", ""),
@@ -744,6 +747,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/card-add": lambda: a.card_add(ctx, body.get("client", ""), body.get("number", ""),
                                                  body.get("label", "")),
              "/api/card-remove": lambda: a.card_remove(ctx, body.get("client", ""), body.get("index", -1)),
+             "/api/card-copy": lambda: a.card_copy(ctx, body.get("client", ""), body.get("index", -1)),   # 이 PC 클립보드로만(화면은 가림)
              # 업무 비서 — 묻기는 AI 를 기다리는 동안 다른 작업을 막지 않게 가벼운 쪽(대화마다 따로 잠금)
              "/api/assistant-ask": lambda: asst.ask(ctx, body.get("text", ""), body.get("attach", ""), body.get("attach_kind", "photo"),
                                                     body.get("keep") or [], body.get("fixes") or [], body.get("helper"), body.get("shown") or ""),

@@ -42,3 +42,33 @@ def test_clients_overview_and_detail_carry_the_marks(tmp_path):
     d = a.client_detail(ctx, "닫은곳")
     assert d["final"]["what"] == "종합소득세" and d["group"] == []
     assert a.client_detail(ctx, "가상식당 2호점")["group"] == ["가상식당 1호점"]
+
+
+def test_corp_mark_only_names_are_similar_not_branches():
+    """법인 표기 · 띄어쓰기만 다른 이름은 '같은 대표의 지점'으로 묶지 않고 '같은 곳인지 확인'으로(두 번째 써 보기)."""
+    from kafa.screen.cleanup import same_ceo, similar_names
+    names = ["주식회사 가나상사", "가나 상사", "가나상사 2호점"]
+    assert groups([{"name": n} for n in names[:2]], {}) == {}            # 둘만이면 지점 묶음이 아니다
+    sim = similar_names([{"name": n} for n in names])
+    assert sim["가나 상사"] == ["주식회사 가나상사"] and "가나상사 2호점" not in sim
+    infos = {"가상식당 1호점": {"ceo": "홍길동"}, "가상식당 2호점": {"ceo": "홍 길동"}}
+    assert same_ceo("가상식당 1호점", ["가상식당 2호점"], infos)
+    assert not same_ceo("가상식당 1호점", ["가상식당 2호점"], {"가상식당 1호점": {"ceo": "홍길동"}})
+
+
+def test_undecided_employees_show_as_unknown_until_picked(tmp_path):
+    """직원 칸을 정하지 않은 수임처는 '모름(기본 있음)' — 처리는 기본(있음) 그대로, 사람이 고르면 저장(두 번째 써 보기)."""
+    from kafa.config_loader import client_profile
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    ctx = Ctx(base=base)
+    a.client_save(ctx, "새가게", {"client_type": "individual"}, new=True)
+    d = a.client_detail(ctx, "새가게")
+    assert d["has_employees"] is True and d["employees_known"] is False
+    assert {c["name"]: c for c in a.clients_overview(ctx)}["새가게"]["employees"] == "모름(기본 있음)"
+    assert client_profile("새가게")["has_employees"] is True                 # 처리는 기본값 그대로
+    a.client_save(ctx, "새가게", {"note": "비고만 고침"})                       # 다른 칸만 저장해도 정해지지 않는다
+    assert a.client_detail(ctx, "새가게")["employees_known"] is False
+    a.client_save(ctx, "새가게", {"has_employees": False})
+    d = a.client_detail(ctx, "새가게")
+    assert d["employees_known"] is True and d["has_employees"] is False

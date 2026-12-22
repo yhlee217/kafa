@@ -989,6 +989,11 @@ class FinishReport:
     answered: int = 0
     excluded: int = 0
     kept: int = 0                  # 확정하지 않은 추천을 그대로 올린 건(처리 이력 '추천')
+    # 결과 창이 나눠 보이는 셈(두 번째 써 보기 — '고친 계정 4건'이 담당자 확정 3건 · 추천 1건을 합친 수였다). 전표 검토 행만 센다
+    decided: int = 0               # 담당자가 정한(고쳤거나 확정한) 계정으로 올린 건
+    reco: int = 0                  # 손대지 않은 추천 계정 그대로 올린 건
+    blank: int = 0                 # 계정 없이 올린 건(비워 두고 확정 · 추천 없음)
+    wehago: int = 0                # 손대지 않은, 위하고가 채운 계정 그대로 올린 건
     result: object = None          # PipelineResult
     copied: list = field(default_factory=list)
     archived: Path | None = None
@@ -1167,7 +1172,8 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                                 "'처리하기'를 다시 눌러 전표 검토를 새로 만들어 주세요.")
             if a["exclude"]:
                 rows[i] = replace(row, 전표상태=EXCLUDED_STATUS)
-            elif a["blank"]:
+                continue
+            if a["blank"]:
                 # 담당자가 확정 계정을 비웠다 — 계정 없이 올린다(위하고가 채운 계정도 비운다). 업로드본 만들기 때 다시 추천하지 않는다.
                 rows[i] = replace(row, 차변계정="", 전표상태=blank_status, 유형=a.get("type") or row.유형)
             elif seen is not None and a["untouched"] and a["key"] not in seen:
@@ -1184,6 +1190,15 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                 # 같은 가맹점의 계정·유형을 정하는 데 쓰인다. 확정 유형이 있으면 그 유형으로.
                 rows[i] = replace(row, 차변계정=a["name"], 전표상태=desk_status,
                                   유형=a.get("type") or row.유형)
+            if not (rows[i].차변계정 or "").strip():
+                rep.blank += 1
+            elif seen is not None and a["untouched"] and a["key"] not in seen:
+                if (row.차변계정 or "").strip():
+                    rep.wehago += 1
+                else:
+                    rep.reco += 1
+            else:
+                rep.decided += 1
 
     rep.result = run_pipeline(paths.inbox, paths.internal, row_hook=hook, config_dir=config_dir, clients=only, files=keep)
     for o in rep.result.outcomes:

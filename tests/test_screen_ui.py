@@ -1104,9 +1104,9 @@ def test_clients_cleanup_marks_and_filters(screen):
     ci.save("가상식당 1호점", {"ceo": "홍길동"})
     p = screen.page
     _open(screen, "clients")
-    expect(p.locator("tr", has_text="가상식당 1호점")).to_contain_text("사업장 2곳")
+    expect(p.locator("tr", has_text="가상식당 1호점")).to_contain_text("지점 이름 2곳(확인)")   # 대표자가 한쪽에만 — '같은 대표'라 단정하지 않는다(두 번째 써 보기)
     expect(p.locator("tr", has_text="다라식당")).to_contain_text("해지")
-    p.locator("button.chip", has_text="동일 대표 사업장").click()
+    p.locator("button.chip", has_text="같은 대표 · 지점").click()
     expect(p.locator("tbody")).not_to_contain_text("다라식당")
     expect(p.locator("tbody")).to_contain_text("가상식당 2호점")
     expect(p.locator("thead th").nth(1)).to_have_text("대표")              # 대표 칸이 수임처 앞에
@@ -2560,6 +2560,23 @@ def test_round4_finish_from_work_returns_to_work(screen):
     expect(p.locator(".veil h2")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
     assert p.evaluate("S.route") == "work"
     expect(p.locator(".veil")).to_contain_text("④의 '위하고에 올렸어요'")
+    expect(p.locator(".veil")).to_contain_text("담당자 확정")                    # 결과는 셈 기준 하나로 나눠(두 번째 써 보기)
+    expect(p.locator(".veil")).not_to_contain_text("고친 계정")
+    p.keyboard.press("Escape")
+    # ④ 체크 칸도 업로드본 목록 · 보드와 같은 확인 창을 거친다(두 번째 써 보기: 이 칸만 바로 마감했다)
+    mark = p.locator(".steps-w li[data-step='4'] input[type=checkbox]")
+    mark.click()                                                          # 바로 체크되지 않고 확인 창이 뜬다
+    expect(p.locator(".veil h2")).to_contain_text("위하고에 올렸음 표시")
+    p.locator(".veil").last.get_by_role("button", name="취소").click()
+    expect(mark).not_to_be_checked()
+    assert not p.evaluate("(async () => (await api('/api/progress')).clients.find(c => c.client === '가나상사').marked)()")
+    # 업로드본을 지우면 ④에 '휴지통에서 되살리기'(두 번째 써 보기: 누를 것이 없었다)
+    up = p.evaluate("(async () => (await api('/api/uploads')).uploads.find(u => (u.display || u.client) === '가나상사'))()")
+    p.evaluate(f"api('/api/remove-upload', {{ client: {up['client']!r}, period: {up['period']!r}, name: {up['name']!r} }})")
+    _go(screen, "work", "S.cSel = '가나상사'")
+    step4 = p.locator(".steps-w li[data-step='4']")
+    expect(step4).to_contain_text("업로드본이 없습니다")
+    expect(step4.get_by_role("button", name="휴지통에서 되살리기")).to_be_visible()
     assert not screen.errors, screen.errors
 
 
@@ -2610,7 +2627,8 @@ def test_round5_intake_checks(screen, tmp_path):
     sec.locator(".filerow", has_text="11월.xlsx").get_by_role("button", name="삭제").click()
     ask = p.locator(".veil").last
     expect(ask).to_contain_text("전표 검토")                                 # 함께 빠질 건수를 먼저 알린다
-    expect(ask).to_contain_text("함께 빠집니다")
+    expect(ask).to_contain_text("아주 지움(되살릴 수 없음): 이 파일로 만든 전표 검토")   # 휴지통 · 아주 지움을 줄로 나눠(두 번째 써 보기)
+    expect(ask).not_to_contain_text("언제든 되살릴 수 있습니다")
     p.keyboard.press("Escape")
     assert (screen.base / "1_받은자료" / "가나상사" / "11월.xlsx").exists()
     assert not screen.errors, screen.errors
@@ -3238,4 +3256,29 @@ def test_payroll_employer_vouchers_from_recon_dialog(screen):
     p.wait_for_function("() => document.querySelector('.recon-f').dataset.month === '2026-12' && !window.__reconLoading")
     expect(dlg.get_by_label("회사분 전표 시작 달")).to_have_value("2026-12")
     expect(dlg.get_by_label("회사분 전표 끝 달")).to_have_value("2026-12")
+    assert not screen.errors, screen.errors
+
+
+def test_progress_month_can_be_marked_done_in_wehago(screen):
+    """진행표의 달 칸 — 그 달 보드 보기 또는 '위하고에서 끝냄 표시' · 풀기, 보기 설명에 회색 '위하고에서 처리'(두 번째 써 보기)."""
+    _prepare(screen)
+    _open(screen, "home")
+    p = screen.page
+    d = p.evaluate("api('/api/progress')")
+    hit = next(((c["client"], m["period"]) for c in d["clients"] for m in (c["vat"] or {}).get("months", [])
+                if m["state"] in ("none", "skip")), None)
+    assert hit, "가짜 자료에 자료 없는 달이 있어야 한다"
+    who, per = hit
+    p.get_by_role("button", name="수임처별로 보기").first.click()
+    table = p.locator(".veil .prog-t")
+    expect(p.locator(".veil").first).to_contain_text("위하고에서 처리(kafa 를 쓰기 전 달")
+    row = table.locator("tr", has=p.locator("button.link", has_text=who))
+    row.locator(f"button.mo[title^='{int(per[:4])}년 {int(per[5:])}월분']").click()
+    dlg = p.locator(".veil").last
+    expect(dlg).to_contain_text("위하고에서 이미 끝냈으면")
+    dlg.get_by_role("button", name="위하고에서 끝냄 표시").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("위하고에서 처리")
+    got = p.evaluate(f"(async () => (await api('/api/progress?period={per}')).clients.find(c => c.client === {who!r}).marked)()")
+    assert got
+    p.evaluate(f"api('/api/progress-mark', {{ client: {who!r}, period: {per!r}, on: false }})")   # 되돌려 둔다
     assert not screen.errors, screen.errors
