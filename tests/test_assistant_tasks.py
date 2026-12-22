@@ -304,3 +304,20 @@ def test_third_walk_low_items(ctx):
     assert conv.turns[-1].get("removed")
     AA.alias(ctx, "가나상", "", undo=True)
     assert len(conv.turns) == n and not conv.turns[-1].get("removed")
+
+
+def test_keys_never_go_to_the_assistant_or_ai_notes(ctx, monkeypatch):
+    """키 유출 검토 — 키 모양은 업무 비서로 보내지 않고, AI 지시에 저장하지 않으며, 비서 CLI 환경에서 ANTHROPIC_ 값을 뺀다."""
+    from kafa.screen import actions as A
+    from kafa.security import has_secret, mask_secrets
+    fake = "sk-ant-api03-" + "A" * 40
+    assert has_secret(f"키는 {fake} 야") and fake not in mask_secrets(f"키는 {fake}")
+    assert not has_secret("카드 1234-5678 사용 · sk 텔레콤")
+    with pytest.raises(assistant.AssistantError):
+        assistant.ask(ctx, assistant.Conversation(), f"이 키 등록해 줘 {fake}", runner=lambda *a: {"result": "x", "is_error": False})
+    with pytest.raises(A.ActionError):
+        A.client_prompt_save(ctx, "가상상사", f"키 {fake}")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-x")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://example.invalid")
+    env = assistant._cli_env()
+    assert not any(k.startswith("ANTHROPIC_") for k in env) and env["NO_COLOR"] == "1"

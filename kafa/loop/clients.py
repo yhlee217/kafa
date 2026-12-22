@@ -113,7 +113,7 @@ class AnthropicCompletion:
     def _get_client(self):
         if self._client is None:
             import anthropic  # 지연 import: SDK 는 실사용 시에만 필요
-            self._client = anthropic.Anthropic()
+            self._client = anthropic.Anthropic(base_url="https://api.anthropic.com")   # 보내는 곳 고정(키 유출 검토)
         return self._client
 
     def __call__(self, system: str, user: str, *, effort=None, json_schema=None,

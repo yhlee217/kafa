@@ -45,7 +45,9 @@ def settings(config_dir: str | None = None) -> dict:
     off = bool(os.environ.get("KAFA_NO_UPDATE"))          # 시험 · 개발 중에는 끈다(conftest)
     return {"enabled": bool(cfg.get("enabled", True)) and not off, "remote": str(cfg.get("remote", "origin")),
             "branch": str(cfg.get("branch", "stable")), "fetch_timeout": float(cfg.get("fetch_timeout", 20)),
-            "check_every": float(cfg.get("check_every_minutes", 30)) * 60}
+            "check_every": float(cfg.get("check_every_minutes", 30)) * 60,
+            "require_in": str(cfg.get("require_in", "main") or ""),
+            "hold_words": [str(w) for w in (cfg.get("hold_words") or ["claude_api_key", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"])]}
 
 
 def repo_root() -> Path:
@@ -134,11 +136,34 @@ def check(root: Path | None = None, *, config_dir: str | None = None) -> UpdateI
         else:
             info.state = "available"
             info.subjects = [s for s in _git(root, "log", "--format=%s", f"HEAD..{ref}").splitlines() if s][:20]
+            why = _hold(root, cfg, ref)
+            if why:
+                info.state, info.reason = "skip", why
     except subprocess.TimeoutExpired:
         info.state, info.reason, info.offline = "skip", "인터넷이 느려 업데이트를 확인하지 못했습니다", True
     except (OSError, subprocess.SubprocessError) as e:
         info.state, info.reason, info.offline = "skip", f"업데이트를 확인하지 못했습니다({type(e).__name__})", True
     return info
+
+
+def _hold(root: Path, cfg: dict, ref: str) -> str:
+    """저절로 받지 않을 까닭(없으면 '') — 2026-12-22 키 유출 검토:
+    ① 배포본이 main 에 없는 커밋이면(stable 에 바로 올린 것 — CI 승격이 아니다) 받지 않는다.
+    ② 키를 다루는 코드(claude_api_key · ANTHROPIC_ …)가 바뀌는 업데이트는 사람이 확인한 뒤 받는다(시험 파일 · 문서는 빼고)."""
+    main = cfg.get("require_in") or ""
+    if main:
+        try:
+            _git(root, "fetch", "--quiet", cfg["remote"], main, timeout=cfg["fetch_timeout"])
+            _git(root, "merge-base", "--is-ancestor", ref, f"{cfg['remote']}/{main}")
+        except subprocess.CalledProcessError:
+            return "배포본에 main 을 거치지 않은 변경이 있어 저절로 받지 않습니다 — 아드님께 알려 주세요"
+    words = cfg.get("hold_words") or []
+    if words:
+        diff = _git(root, "diff", f"HEAD..{ref}", "--", "*.py", ":(exclude)tests/*", timeout=60)
+        added = [ln for ln in diff.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
+        if any(w in ln for ln in added for w in words):
+            return "AI 키를 다루는 코드가 바뀌는 업데이트라 저절로 받지 않습니다 — 아드님께 확인을 부탁해 주세요"
+    return ""
 
 
 def _pending_file(root: Path) -> Path:

@@ -905,6 +905,15 @@ def _describe(tool: str, a: dict, ctx) -> str:
     raise AssistantError("모르는 도구")
 
 
+def _cli_env() -> dict:
+    """업무 비서 CLI 에 넘길 환경 — ANTHROPIC_ 값(키 · 보내는 주소)은 빼고 넘긴다. 비서는 구독 로그인으로만 답하고,
+    이 PC 에 개발용 키 · 주소가 남아 있어도 그리로 가지 않게(2026-12-22 키 유출 검토)."""
+    import os
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("ANTHROPIC_")}
+    env["NO_COLOR"] = "1"
+    return env
+
+
 def kr_day(d) -> str:
     """'2026-12-29' → '12월 29일(화)' — 카드 · 답이 같은 날짜 모양(세 번째 써 보기: 한 칸에 서너 가지였다). 모르면 그대로."""
     try:
@@ -1257,7 +1266,7 @@ def _run_cli(ctx, cfg: dict, *, system: str, prompt: str, names: Names, ask_id: 
                                                  "tokens": {**names.old, **names.to_token}, "aliases": names.aliases,
                                                  "extra": names.extra},
                                                 ensure_ascii=False), encoding="utf-8")
-    env = {"KAFA_BASE": str(ctx.base), "KAFA_ASK_DIR": str(work), "KAFA_ASK_ID": ask_id,
+    env = {"KAFA_BASE": str(ctx.base), "KAFA_ASK_DIR": str(work), "KAFA_ASK_ID": ask_id,   # MCP 서버에는 이것만(키 · 다른 환경 값 없이)
            "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
     if ctx.config_dir:
         env["KAFA_CONFIG_DIR"] = str(ctx.config_dir)
@@ -1275,7 +1284,7 @@ def _run_cli(ctx, cfg: dict, *, system: str, prompt: str, names: Names, ask_id: 
         args += ["--effort", cfg["effort"]]
     try:
         r = subprocess.run(args, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           cwd=str(work), timeout=cfg["timeout"], env={**os.environ, "NO_COLOR": "1"}, **hidden())
+                           cwd=str(work), timeout=cfg["timeout"], env=_cli_env(), **hidden())
     except subprocess.TimeoutExpired as e:
         raise AssistantError(f"{cfg['timeout']}초 안에 답이 오지 않았습니다 — 더 짧게 나눠 물어 주세요.") from e
     except OSError as e:
@@ -1416,6 +1425,10 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
     from kafa.office import load_name
     text = " ".join(str(text or "").split())[:2000]
     attach = "\n".join(ln.rstrip() for ln in str(attach or "").splitlines() if ln.strip())
+    from kafa.security import has_secret
+    if has_secret(text) or has_secret(attach):      # 키를 대화로 보내지 않는다 — 대화 기록에 남고 다음 질문마다 다시 간다(키 유출 검토)
+        raise AssistantError("AI 키처럼 보이는 글이 있어 보내지 않았습니다 — 키는 관리 › 설정 › AI 칸에만 넣어 주세요. "
+                             "이미 다른 곳에 붙여넣으셨다면 키를 새로 만들어 바꾸시는 것이 안전합니다.")
     names = conv.names(ctx, keep=[str(w)[:30] for w in (keep or [])][:10])   # 이 대화의 번호표(대화 동안 같은 번호)
     if attach:                                       # 화면에서 고친 글도 보내기 전에 한 번 더 가린다(파일 요약은 이미 가린 모양 — 이름 · 번호만 다시)
         nm = names

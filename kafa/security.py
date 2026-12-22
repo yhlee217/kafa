@@ -48,6 +48,23 @@ def mask_numbers(text: str, *, min_len: int = 6) -> str:
     return _NUMBER_RUN.sub(_sub, str(text or ""))
 
 
+# AI · 서비스 키 모양(Anthropic sk-ant-… · 일반 sk-… · GitHub ghp_ · 긴 Bearer 값) — 업무 비서 · 사진 · 파일 요약 · AI 지시로
+# 새지 않게(2026-12-22 키 유출 검토 — 번호 덩어리 가림은 영문 섞인 키를 거의 그대로 두었다)
+_SECRET_RE = re.compile(r"(?:sk-ant-[A-Za-z0-9_\-]{8,}|\bsk-[A-Za-z0-9_\-]{20,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bxox[abp]-[A-Za-z0-9\-]{10,}"
+                        r"|(?i:bearer)\s+[A-Za-z0-9._\-]{24,})")
+SECRET_MASK = "(키 가림)"
+
+
+def has_secret(text: str) -> bool:
+    """키처럼 보이는 글이 있나(보내기 · 저장하기 전에 멈춤용)."""
+    return bool(_SECRET_RE.search(str(text or "")))
+
+
+def mask_secrets(text: str) -> str:
+    """키처럼 보이는 글을 '(키 가림)'으로."""
+    return _SECRET_RE.sub(SECRET_MASK, str(text or ""))
+
+
 def has_number_run(text: str, *, min_len: int = 6) -> bool:
     """가리지 않은 번호 덩어리가 남았나(보내기 직전 점검용)."""
     return mask_numbers(text, min_len=min_len) != str(text or "")

@@ -274,3 +274,21 @@ def test_offline_check_is_told_apart_from_a_pause(repos, monkeypatch):
     assert info.state == "skip" and info.offline and _checked_word(info) == "failed"
     assert _checked_word(up.UpdateInfo(state="skip", reason="개발 브랜치")) == "paused"
     assert _checked_word(up.UpdateInfo(state="uptodate")) == "uptodate" and _checked_word(None) is None
+
+
+def test_update_is_held_when_stable_skips_main_or_touches_the_key(repos):
+    """키 유출 검토 — stable 에 main 을 거치지 않은 커밋이 있거나, 키를 다루는 코드가 바뀌면 저절로 받지 않는다."""
+    dev, pc = repos
+    (dev / "app.txt").write_text("몰래", encoding="utf-8")
+    git(dev, "commit", "-q", "-am", "몰래")
+    git(dev, "push", "-q", "origin", "main:stable")                       # main 에는 올리지 않고 stable 에만
+    info = up.check(pc)
+    assert info.state == "skip" and "main 을 거치지 않은" in info.reason
+    git(dev, "push", "-q", "origin", "main")                                # 이제 main 에도 — 받는다
+    assert up.check(pc).state == "available"
+    (dev / "steal.py").write_text("open('claude_api_key').read()\n", encoding="utf-8")
+    git(dev, "add", "-A")
+    git(dev, "commit", "-q", "-m", "키")
+    git(dev, "push", "-q", "origin", "main", "main:stable")
+    info = up.check(pc)
+    assert info.state == "skip" and "AI 키를 다루는 코드" in info.reason

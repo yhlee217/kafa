@@ -195,7 +195,11 @@ def photo(ctx, filename: str, data_b64: str) -> dict:
     with tempfile.TemporaryDirectory(prefix="kafa-asst-") as d:
         path = Path(d) / ("photo" + ext)                # 원래 이름(수임처 · 거래처 이름일 수 있다)은 쓰지 않는다
         path.write_bytes(raw)
-        return assistant.photo_text(ctx, path, reader=getattr(ctx, "ocr_reader", None))
+        got = assistant.photo_text(ctx, path, reader=getattr(ctx, "ocr_reader", None))
+    from kafa.security import mask_secrets
+    if isinstance(got, dict) and got.get("text"):          # 사진에 찍힌 키 모양은 가린다(키 유출 검토)
+        got["text"] = mask_secrets(got["text"])
+    return got
 
 
 FILE_MAX_BYTES = 40 * 1024 * 1024
@@ -270,6 +274,9 @@ def file_summary(ctx, filename: str, data_b64: str, samples: bool = True) -> dic
             raise assistant.AssistantError(str(e)) from e
         except Exception as e:  # noqa: BLE001 — 깨진 엑셀 등
             raise assistant.AssistantError(f"표를 읽지 못했습니다({type(e).__name__}).") from e
+    from kafa.security import mask_secrets
+    if got.get("text"):                                     # 표에 든 키 모양은 가린다(키 유출 검토)
+        got["text"] = mask_secrets(got["text"])
     got["remembered"] = file_ai.remembered(_internal(ctx), got["sig"])
     got["shapes"] = [{"kind": x["kind"], "values": x["values"]} for x in got["shapes"]]
     return {"ok": True, **got}
@@ -282,6 +289,8 @@ def file_map(ctx, text: str, target: str, request: str, width: int, labels: dict
     conv = _conv(ctx)
     if conv.lock.locked():
         raise assistant.AssistantError("앞 질문에 답하는 중입니다 — 끝난 뒤 물어 주세요.")
+    from kafa.security import mask_secrets
+    text = mask_secrets(text)
     raw = assistant.map_columns(ctx, conv, text, target, request)
     try:
         return {"ok": True, "mapping": file_ai.unlabel(file_ai.validate(raw, int(width or 0)), labels or {})}
