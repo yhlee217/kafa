@@ -328,9 +328,11 @@ def check(tool: str, a: dict, ctx) -> dict:
 def _fresh_count(ctx, client: str) -> int:
     """그 수임처의 아직 처리하지 않은 받은 자료 수(처리하기가 읽은 뒤 바뀌지 않은 파일은 뺀다)."""
     from kafa.screen import actions as A
+    from kafa.screen.server import sheet_state
     paths = A._paths(ctx)
     folder = paths.inbox / A._client_dir_name(client)
-    done = A.processed_files(paths)
+    # 처리한 파일 기록 또는 전표 검토에 줄이 있는 파일 — 받은 파일 보기 · 진행표와 같은 기준(검토 후속: kafa-desk 처리분을 '처리 전'으로 셌다)
+    done = A.processed_files(paths) | {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}
     return len([f for f in (A._waiting(folder) if folder.is_dir() else []) if f"{folder.name}/{f.name}" not in done])
 
 
@@ -486,6 +488,14 @@ def fingerprint(tool: str, a: dict, ctx) -> str:
             from kafa.payroll import store
             recon = store.load(a["client"])["recon"]
             return _digest(sorted(m for m, v in recon.items() if a["from"] <= m <= a["to"] and (v or {}).get("bill")))
+        if tool in ("propose_prepare", "propose_finish"):
+            # 받은 자료 · 전표 검토가 바뀌었으면(모두 처리했거나 업로드본을 만들었다) 다시 확인 — 옛 카드가 말없이 다시 처리했다(네 번째 써 보기)
+            from kafa.screen.server import sheet_state
+            if a.get("client"):
+                rows = sum(1 for r in sheet_state(ctx)["rows"] if r.get("client") == a["client"])
+                return _digest([_fresh_count(ctx, a["client"]), _file_count(ctx, a["client"]), rows])
+            from kafa.screen import actions as A
+            return _digest(sorted(str(p) for p in A.processed_files(A._paths(ctx))))
         if tool == "propose_run_now":
             r = _run(ctx, a["id"])
             return _digest([r.get("kind"), r.get("when"), r.get("clients"), r.get("enabled", True), r.get("pending"), r.get("last_run")])

@@ -213,3 +213,35 @@ def test_unreadable_file_result_is_a_failure_and_keeps_the_twin_open(ctx):
     assistant.confirm(ctx, conv, made2[0].id)
     out = assistant.add_note(ctx, conv, made2[0].id, "받은 자료 1개 처리 · 확인할 건 3 · 계정 빈 건 1 · 읽지 못한 파일 1개는 못 함(그 파일 건은 그대로)")
     assert out["failed"]                                                               # 일부만 됨도 성공 색이 아니다
+
+
+def test_fourth_walk_processed_files_and_stale_prepare_cards(ctx):
+    """네 번째 써 보기 — 비서 수임처 보기는 처리 전 · 처리함을 나눠 주고(이미 처리한 곳의 업로드본을 막았다),
+    모두 처리하기가 끝나면 한 곳 처리 카드도 닫히며, 자료가 바뀐 뒤 옛 처리하기 카드는 다시 확인한다."""
+    import json
+    from kafa.screen.server import run_prepare
+    from tests.test_desk import _todo, _xlsx
+    _xlsx(ctx.base / "1_받은자료" / "가상B" / "4월.xlsx", [_todo(vendor="가상공구B", bizno="222-22-22227", 업태="제조", 종목="공구", 일자="04-04", 합계=33000)])
+    conv = assistant.Conversation()
+    _, one = _card(ctx, conv, "propose_prepare", {"client": "가상A"})
+    _, every = _card(ctx, conv, "propose_prepare", {})
+    _, again = _card(ctx, conv, "propose_prepare", {"client": "가상B"})     # 새 파일 1개가 있을 때 만든 카드
+    run_prepare(ctx, client="가상B", auto=False)                    # 화면에서 따로 처리함 — 자료가 바뀌었다
+    out = assistant.confirm(ctx, conv, again[0].id)
+    assert out.get("recheck") and not again[0].done                 # 말없이 다시 처리하지 않고 다시 묻는다
+    names = conv.names(ctx)
+    look = json.loads(assistant._run_tool(ctx, "look", {"what": "client", "client": names.to_token["가상B"]}, names)[0]) \
+        if hasattr(assistant, "_run_tool") else assistant._look(ctx, {"what": "client", "client": "가상B"})
+    assert look["files_not_processed"] == 0 and look["files_already_processed"] == 2
+    if assistant.confirm(ctx, conv, every[0].id, ok=True).get("recheck"):   # 이 카드도 그 사이 자료가 바뀌었다 — 새 글을 보고 다시 누름
+        assistant.confirm(ctx, conv, every[0].id, ok=True)
+    assistant.add_note(ctx, conv, every[0].id, "받은 자료 2개 처리 · 확인할 건 3 · 계정 빈 건 1")
+    assert one[0].done.startswith("같은 일을 다른 카드에서 이미 했습니다")   # 모두 처리는 한 곳 처리 카드도 닫는다
+
+
+def test_files_in_the_review_count_as_processed_even_without_the_record(ctx):
+    """kafa-desk 처리처럼 처리 기록 없이 전표 검토에만 있는 파일도 '처리함'(받은 파일 보기 · 진행표와 같은 기준 — 검토 후속)."""
+    from kafa import assistant_tasks
+    from kafa.screen import actions as a
+    (a._paths(ctx).internal / a.PROCESSED_FILE).unlink(missing_ok=True)     # 처리 기록이 없는 옛 처리
+    assert assistant_tasks._fresh_count(ctx, "가상A") == 0
