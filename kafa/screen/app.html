@@ -2163,7 +2163,8 @@ function assistantPanel(a) {
       if (it.x) { rows.push(itemRow(it.x)); continue; }
       const r = it.r;
       const nx = r.next ? new Date(r.next.replace(" ", "T")) : null;
-      rows.push(el("div", { class: "asst-it" + (r.enabled ? "" : " off") + (fresh.some((f) => sameRun(r.text, f)) ? " new" : ""),
+      const rfi = fresh.findIndex((f) => sameRun(r.text, f));
+      rows.push(el("div", { class: "asst-it" + (r.enabled ? "" : " off") + (rfi >= 0 ? " new" : ""), "data-fi": String(rfi),
           title: [r.last_run ? `마지막: ${r.last_run} ${r.last_result}` : "", r.next ? `다음: ${r.next}` : ""].filter(Boolean).join("\n") },
         el("span", { class: "d run", text: r.pending ? "기다림" : nx && !isNaN(nx) ? `${krDay(r.next)} ${r.next.slice(11, 16)}` : "예약" }),
         el("span", { class: "t", title: r.text, text: compactRun(r.text) }),   // 짧게 — 시각은 날짜 칸에만(네 번째 써 보기)
@@ -2173,24 +2174,25 @@ function assistantPanel(a) {
     function itemRow(x) {
       const dt = new Date(x.date + "T00:00:00");
       // 비서 카드로 넣은 일정 — 카드 첫 줄 '2027-01-20 10:00 제목 · 수임처'와 날짜 · 제목으로 맞춘다(세 번째 써 보기: 한 번도 맞지 않아 '더 보기'에 숨었다)
-      const hit = x.kind === "event" && fresh.some((f) => x.title === f || (f.startsWith(krDay(x.date)) && f.includes(x.title)));   // 같은 날 · 같은 제목(시각 없이 옮긴 카드도 — 네 번째 확인)
-      return el("div", { class: "asst-it" + (hit ? " new" : ""), title: [x.client, x.memo, x.moved ? "주말 · 공휴일이라 미룬 날" : ""].filter(Boolean).join(" — ") },
+      const fi = x.kind === "event" ? fresh.findIndex((f) => x.title === f || (f.startsWith(krDay(x.date)) && f.includes(x.title))) : -1;   // 같은 날 · 같은 제목(시각 없이 옮긴 카드도)
+      const hit = fi >= 0;
+      return el("div", { class: "asst-it" + (hit ? " new" : ""), "data-fi": String(fi), title: [x.client, x.memo, x.moved ? "주말 · 공휴일이라 미룬 날" : ""].filter(Boolean).join(" — ") },
         el("span", { class: "d " + (x.days <= 3 ? "soon" : x.days <= 7 ? "near" : ""), text: `${krDay(x.date)}${x.time ? " " + x.time : ""}` }),   // 카드 · 답과 같은 모양
         el("span", { class: "t" }, x.title, x.kind === "deadline" ? el("span", { class: "note", text: " · 신고" }) : null,
           x.client && !x.title.includes(x.client) ? el("span", { class: "note", text: " · " + x.client }) : null),
         x.kind === "event" ? el("button", { class: "x", type: "button", "aria-label": `${x.title} 지우기`, title: "일정 지우기", text: "✕", onclick: () => removeIt("event", x.id, x.title) }) : null);
     }
     // 제목을 누르면 접고 편다(대화 칸을 넓게 — 써 보기 점검). 접은 것은 기억한다
-    const folded = store.get("kafa-asst-list-shut", false) === true || !!S.asstListAuto;   // 접어도 방금 넣은 줄 하나는 아래에 보인다
+    const folded = (store.get("kafa-asst-list-shut", false) === true || !!S.asstListAuto) && !S.asstListPeek;   // 접어도 방금 넣은 줄 하나는 아래에 보인다
     const head = el("button", { class: "link", type: "button", "aria-expanded": String(!folded), style: "font-weight:600;color:inherit;text-decoration:none;margin-right:auto;padding:0",
       text: (folded ? "▸ " : "▾ ") + "다가오는 일정 · 신고 · 예약" + (folded && rows.length ? ` (${rows.length})` : ""),
       onclick: () => { S.asstListAuto = false; store.set("kafa-asst-list-shut", !folded); drawList(); } });
     const direct = () => el("button", { class: "link", type: "button", text: "직접 넣기", onclick: () => scheduleDialog(reload) });
     if (folded) {                                     // 접어도 '직접 넣기'와 방금 넣은 줄 하나는 보인다 — 여럿이면 'N개 더'(다섯 번째 써 보기: 5~7줄이 남아 대화 칸이 줄었다)
-      const nw = rows.filter((r) => r.classList.contains("new"));
+      const nw = rows.filter((r) => r.classList.contains("new")).sort((p, q) => Number(q.dataset.fi) - Number(p.dataset.fi));   // 가장 나중에 넣은 것
       list.replaceChildren(el("div", { class: "lh" }, head, direct()), ...nw.slice(0, 1),
         nw.length > 1 ? el("button", { class: "link", type: "button", style: "align-self:flex-start;font-size:.85em", text: `방금 넣음 ${nw.length - 1}개 더`,
-          onclick: () => { S.asstListAuto = false; store.set("kafa-asst-list-shut", false); drawList(); } }) : null);
+          onclick: () => { S.asstListPeek = true; drawList(); } }) : null);   // 잠깐 펼치기만 — 직접 접어 둔 것(기억)은 바꾸지 않는다
       return;
     }
     list.replaceChildren(el("div", { class: "lh" }, head,
@@ -2525,6 +2527,7 @@ function assistantPanel(a) {
     if ((!q && !(att && !text)) || sendBtn.disabled) return;
     // 이름 되묻기 동안에도 잠근다 — 두 번 눌러 두 번 가지 않게, 칸을 다시 그려 칩이 사라지지 않게(S.asstAsking, 검토 후속)
     sendBtn.disabled = true; input.disabled = true; S.asstAsking = true;
+    S.asstListPeek = false;
     if (!S.asstListAuto && store.get("kafa-asst-list-shut", false) !== true) { S.asstListAuto = true; drawList(); }   // 물으면 일정 상자를 한 줄로 접어 대화 칸을 넓게(네 번째 써 보기)
     if (q && !text) {
       let ms = [];
@@ -4062,7 +4065,7 @@ async function viewPgSheet() {
   if (small) notes.push(el("p", { class: "note", style: "margin:0 0 8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap" },   // 어느 수임처 건인지 · 그리로 가는 단추(다섯 번째 써 보기)
     `3만원 미만 ${small}건은 이 목록에서 뺐습니다 — 전표 검토에서 그 건을 골라 '조회 화면 열기 ↗'로 찾습니다:`,
     ...Object.entries(st.below_min || {}).filter(([c, k]) => k && (!who || c === who)).map(([c, k]) =>
-      el("button", { class: "btn btn-sec btn-sm", type: "button", text: `${c} ${k}건 →`, onclick: () => { S.pgClient = ""; openReview(c); } }))));
+      el("button", { class: "btn btn-sec btn-sm", type: "button", text: `${c} ${k}건 →`, onclick: () => { S.pgClient = ""; S.revMonthOpen = (st.below_min_month || {})[c] || ""; openReview(c); } }))));
   const rows = st.targets.filter((t) => !who || t.client === who).map((t) => el("tr", {},
     el("td", {}, el("span", { class: PGCLS[t.status] || "badge b-mute", text: t.status })),
     el("td", { class: "cli", text: t.client }), el("td", { class: "num", text: askDay(t.date) }),   // 달이 보이게(네 번째 확인)

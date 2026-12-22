@@ -657,8 +657,7 @@ class PrepareReport:
     reference: int = 0         # 이미 위하고에서 전표확정한 행 — 참고로만 읽고 전표 검토 · 업로드본에서 뺐다
     held_rows: int = 0         # 받은 파일을 읽지 못한 수임처의 앞 전표 검토 건(지우지 않고 그대로 둔 것)
     held_clients: list = field(default_factory=list)   # 받은 파일을 하나라도 읽지 못한 수임처(그 파일 몫만 붙잡고 다른 파일은 처리했다)
-    moved_rows: int = 0        # 읽지 못한 파일의 옛 건 중 새 파일의 같은 거래로 고친 칸을 옮긴 수
-    held_keys: list = field(default_factory=list)
+    dup_of_held: int = 0       # 다른 파일에 새로 들어온 같은 거래(읽지 못한 파일의 옛 건이 있어 뺀 것)
 
 
 REFERENCE_FILE = "reference_rows.json"   # _내부/ — 처리하기가 참고로만 읽은 위하고 '전표확정' 건(전표 검토 화면의 '전표확정 N건')
@@ -764,32 +763,27 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     failed_files = {str(k).replace("\\", "/") for k in rep.failures}
     if failed_clients:
         # 파일 하나만 붙잡는다(다섯 번째 써 보기: 수임처를 통째로 붙잡아 잘 읽은 파일도 '처리 전'으로 남았다).
-        # 읽지 못한 파일의 앞 전표 검토 건은 그대로 두되, 다른(새로 받은) 파일에 같은 거래가 있으면 고친 칸을 그 건으로 옮기고
-        # 옛 건은 뺀다 — 깨진 파일을 지워도 확정한 건이 사라지지 않고, 겹친 거래가 두 번 들어오지도 않게
+        # 읽지 못한 파일의 앞 전표 검토 건은 그 열쇠(파일 · 줄) 그대로 둔다 — 같은 이름으로 다시 받아 덮어 넣으면 고친 칸이 그대로 이어진다.
+        # 다른 파일에 같은 거래가 새로 들어왔으면 그 새 건은 뺀다(두 번 들어오지 않게 — 그 파일이 막던 겹친 거래). 고친 칸을 다른 건으로
+        # 옮기지는 않는다(검토 후속: 옮기면 확정 표시 · 승인번호 · 조회 결과가 떨어지고, 고친 파일을 다시 넣을 때 두 번 들어왔다)
         rep.held_clients = sorted(failed_clients)
+        rows = [r for r in rows if r.file.replace("\\", "/") not in failed_files]   # 위 '고친 칸 살리기'가 넣은 그 파일 건은 아래에서 한 번만
         if old is not None:
             held = [r for r in read_sheet_rows(old) if r.file.replace("\\", "/") in failed_files and (paths.inbox / r.file).exists()]
-            fresh_by: dict[tuple, list] = {}
-            for r in rows:
-                if _of(r, failed_clients):
-                    fresh_by.setdefault((r.client, r.date, r.vendor, r.total), []).append(r)
-            keep = []
+            same = lambda r: (r.client, r.date, r.vendor, r.total, r.품명, r.업태, r.종목)
+            want: dict[tuple, int] = {}
             for h in held:
-                same = fresh_by.get((h.client, h.date, h.vendor, h.total)) or []
-                if same:
-                    n = same.pop(0)
-                    if h.chosen != h.suggested:
-                        n.chosen = h.chosen
-                    if h.type_chosen and h.type_chosen != h.유형:
-                        n.type_chosen = h.type_chosen
-                    if h.exclude or h.memo:
-                        n.exclude, n.memo = h.exclude, h.memo
-                    rep.moved_rows += 1
-                else:
-                    keep.append(h)
-            rows += keep
-            rep.held_rows = len(keep)
-            rep.held_keys = [(h.file, h.row) for h in keep]
+                want[same(h)] = want.get(same(h), 0) + 1
+            kept = []
+            for r in rows:
+                k = same(r)
+                if _of(r, failed_clients) and want.get(k):
+                    want[k] -= 1
+                    rep.dup_of_held += 1
+                    continue
+                kept.append(r)
+            rows = kept + held
+            rep.held_rows = len(held)
         try:                                       # 읽지 못한 파일의 옛 참고 행(전표확정)도 그대로
             refs += [x for x in json.loads((paths.internal / REFERENCE_FILE).read_text(encoding="utf-8")).get("rows") or []
                      if str(x.get("file") or "").replace("\\", "/") in failed_files]

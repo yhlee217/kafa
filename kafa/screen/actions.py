@@ -108,7 +108,12 @@ def record_failed(paths, read, failures: dict) -> None:
     for f in read:
         data.pop(str(Path(f).relative_to(paths.inbox)).replace("\\", "/"), None)
     for k, why in (failures or {}).items():
-        data[str(k).replace("\\", "/")] = str(why)
+        k = str(k).replace("\\", "/")
+        try:                                           # 고친 때 · 크기도 — 같은 이름으로 덮어 넣으면 더는 '읽지 못함'이 아니다(검토 후속)
+            st = (paths.inbox / k).stat()
+            data[k] = {"why": str(why), "mtime": st.st_mtime_ns, "size": st.st_size}
+        except OSError:
+            data[k] = {"why": str(why)}
     live = {k: v for k, v in data.items() if (paths.inbox / k).exists()}
     try:
         store.write_text(json.dumps(live, ensure_ascii=False), encoding="utf-8")
@@ -117,8 +122,21 @@ def record_failed(paths, read, failures: dict) -> None:
 
 
 def failed_files(paths) -> dict:
+    """읽지 못한 파일 → 쉬운 까닭. 그 뒤 파일이 바뀌었으면(같은 이름으로 다시 받아 덮어 넣음) 빼서 다시 '처리 전'으로 본다."""
     from kafa.jsonstore import load_json
-    return load_json(paths.internal / FAILED_FILE, {}) or {}
+    out = {}
+    for k, v in (load_json(paths.internal / FAILED_FILE, {}) or {}).items():
+        if isinstance(v, dict):
+            try:
+                st = (paths.inbox / k).stat()
+            except OSError:
+                continue
+            if "mtime" in v and (st.st_mtime_ns != v.get("mtime") or st.st_size != v.get("size")):
+                continue
+            out[k] = str(v.get("why") or "")
+        else:
+            out[k] = str(v)
+    return out
 
 
 def record_processed(paths, files) -> None:
@@ -1774,13 +1792,17 @@ def pg_state(ctx) -> dict:
     big = {t.key for t in targets_from_sheet(live, config_dir=ctx.config_dir, top_n=0)}
     answered = set(_answers_linked(ctx, st["rows"]))      # 수임처 답 · 파일로 찾은 것도 찾은 것으로
     small: dict[str, int] = {}                          # 3만원 미만 — 목록에서 뺀 건(수임처마다, 네 번째 써 보기)
+    small_month: dict[str, str] = {}                    # 그 수임처의 첫 달 — 단추가 그 달 전표 검토로 연다(검토 후속)
     for t in every:
         if t.key not in big and t.key not in answered and (results.get(t.key) or {}).get("status") != "찾음":
             small[t.client] = small.get(t.client, 0) + 1
+            m = str(t.date or "")[:7]
+            if re.fullmatch(r"\d{4}-\d{2}", m) and (t.client not in small_month or m < small_month[t.client]):
+                small_month[t.client] = m
     return {"sheet": st["sheet"] is not None, "targets": rows,
             "asks": {"clients": len(asks), "count": sum(c.건수 for c in asks)},
             "asks_by": {c.수임처: c.건수 for c in asks},    # 수임처로 연 화면이 그 수임처 몫만 세게
-            "below_min": small,
+            "below_min": small, "below_min_month": small_month,
             "manual": pg_manual_counts(ctx, st["rows"]),
             "missing_cards": sorted({t.client for t in targets if not counts.get(t.client)}),
             "running": bool(job and job.running), "message": _pg_message(ctx, "sheet"),
@@ -3471,10 +3493,12 @@ def progress(ctx, period: str = "") -> dict:
         xl = readable.setdefault(folder, {})
         done = {p for p, m in all_marks.items() if m.get(name_of.get(folder, folder))}
         for f in _waiting(paths.inbox / folder):
-            if f"{folder}/{f.name}" in sheet_files:
+            if f"{folder}/{f.name}" in bad_files:              # 읽지 못한 파일은 '처리 전'이 아니라 따로 — 그 달에(다섯 번째 써 보기 · 검토 후속)
+                um = count_month(file_month(paths, f), current, done)
+                unread[(folder, um)] = unread.get((folder, um), 0) + 1
+                periods.add(um)
                 continue
-            if f"{folder}/{f.name}" in bad_files:              # 읽지 못한 파일은 '처리 전'이 아니라 따로(다섯 번째 써 보기)
-                unread[folder] = unread.get(folder, 0) + 1
+            if f"{folder}/{f.name}" in sheet_files:
                 continue
             m = count_month(file_month(paths, f), current, done)
             got[m] = got.get(m, 0) + 1
@@ -3500,16 +3524,17 @@ def progress(ctx, period: str = "") -> dict:
         wm = waiting_by_month(folder)
         waiting = wm.get(period, 0)
         for p in {m for m in wm if m < current} | {p for (n, p) in sheet_months if n == name and p < current} \
-                | {p for (f, p) in upload_months if f == folder and p < current}:
+                | {p for (f, p) in upload_months if f == folder and p < current} | {m for (f, m) in unread if f == folder and m < current}:
             if not all_marks.get(p, {}).get(name):
                 behind.setdefault(p, set()).add(name)
                 # 무엇이 남았나 한 가지(세 번째 써 보기 — 카드가 '전표 검토 · 업로드본 · 처리 전 파일이 남았거나'로 뭉뚱그렸다)
-                behind_why[(p, name)] = ("넣은 파일 처리 전" if wm.get(p) else "전표 검토 남음" if (name, p) in sheet_months
+                behind_why[(p, name)] = ("읽지 못한 파일 — 다시 받아 넣기" if unread.get((folder, p)) else "넣은 파일 처리 전" if wm.get(p)
+                                         else "전표 검토 남음" if (name, p) in sheet_months
                                          else "업로드본 있음 — 올렸음 표시 안 함")
         stage, label = pg.stage_of(waiting=waiting, sheet_rows=len(mine), sheet_pick=pick,
                                    uploads=uploads.get(folder, 0), processed=processed.get(name, 0),
                                    marked=marks.get(name, ""), problems=problems,
-                                   readable=readable.get(folder, {}).get(period, 0), unreadable=unread.get(folder, 0))
+                                   readable=readable.get(folder, {}).get(period, 0), unreadable=unread.get((folder, period), 0))
         cycle, auto = pg.vat_cycle(client_profile(name, ctx.config_dir), ctx.config_dir)
         vat = pg.next_vat(cycle, config_dir=ctx.config_dir)
         if vat:

@@ -569,12 +569,47 @@ def test_prepare_keeps_review_rows_of_a_file_it_cannot_read(tmp_path):
     (folder / "이번달.xlsx").write_bytes(b"not an excel file")
     again = run_prepare(ctx, client="고객A", auto=False)
     assert again["failures"] and "엑셀 파일이 아니거나 깨졌습니다" in again["failures"][0]["why"]
-    # 이제 그 파일만 붙잡는다 — 같은 거래가 든 다른 파일이 있으면 그 건으로 옮기고 옛 건은 뺀다(다섯 번째 써 보기)
-    assert again["held_clients"] == ["고객A"] and again["moved_rows"] == n and again["held_rows"] == 0 and again["rows"] == n
+    # 이제 그 파일만 붙잡는다 — 그 파일의 앞 건은 그대로(열쇠 그대로), 다른 파일에 새로 들어온 같은 거래는 뺀다(다섯 번째 써 보기 · 검토 후속)
+    assert again["held_clients"] == ["고객A"] and again["held_rows"] == n and again["dup_of_held"] == n and again["rows"] == n
     rows = read_sheet(find_sheet(Paths(b)))
-    assert len(rows) == n and {r["file"] for r in rows} == {"고객A/이번달_겹침.xlsx"}   # 두 번 들어오지 않는다(검토 후속)
+    assert len(rows) == n and {r["file"] for r in rows} == {"고객A/이번달.xlsx"}         # 두 번 들어오지 않는다(검토 후속)
     from kafa.screen import actions as a
     files = {f["name"]: f for f in a.waiting_files(ctx, "고객A")}
     assert files["이번달_겹침.xlsx"]["processed"] and files["이번달.xlsx"]["failed"]    # 잘 읽은 파일은 '처리함'(다섯 번째 써 보기)
     from kafa.assistant_tasks import _fresh_count
     assert _fresh_count(ctx, "고객A") == 0                     # 읽지 못한 파일은 '처리 전'이 아니다
+
+
+def test_unreadable_file_keeps_its_rows_and_edits_until_replaced_with_the_same_name(tmp_path):
+    """읽지 못한 파일의 건(고친 칸까지)은 그 열쇠 그대로 남고, 같은 이름으로 다시 받아 덮어 넣으면 고친 칸이 이어진다.
+    같은 거래가 겹친 다른 파일 · 한 파일 안의 똑같은 두 거래도 빠지거나 두 번 들어오지 않는다(다섯 번째 검토 후속)."""
+    from kafa.desk import find_sheet, read_sheet
+    from kafa.screen.server import run_prepare
+    import openpyxl
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    _drop_in(b, tmp_path, [now, now, now], name="이번달_겹침.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    sheet = find_sheet(Paths(b))
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.active
+    head = [c.value for c in ws[1]]
+    memo_col = head.index("메모") + 1
+    ws.cell(row=2, column=memo_col, value="확인함")
+    wb.save(sheet)
+    good = (folder / "이번달.xlsx").read_bytes()
+    (folder / "이번달.xlsx").write_bytes(b"not an excel file")
+    run_prepare(ctx, client="고객A", auto=False)
+    rows = read_sheet(find_sheet(Paths(b)))
+    assert len(rows) == 3 and sum(1 for r in rows if r["memo"] == "확인함") == 1
+    assert {r["file"] for r in rows} == {"고객A/이번달.xlsx"}
+    (folder / "이번달.xlsx").write_bytes(good)                       # 같은 이름으로 다시 받아 덮어 넣음
+    from kafa.screen import actions as a
+    assert not a.failed_files(Paths(b))                              # 바뀐 파일은 더는 '읽지 못함'이 아니다
+    run_prepare(ctx, client="고객A", auto=False)
+    rows = read_sheet(find_sheet(Paths(b)))
+    assert len(rows) == 3 and sum(1 for r in rows if r["memo"] == "확인함") == 1
+    assert {r["file"] for r in rows} == {"고객A/이번달.xlsx"}
