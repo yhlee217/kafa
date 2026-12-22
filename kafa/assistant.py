@@ -463,10 +463,11 @@ TOOLS = [
                     "screen: home(홈) · work(수임처 작업 — client 필요) · intake(자료 넣기) · review(전표 검토 — client 를 주면 그 수임처) · "
                     "pg(대행사 조회) · uploads(업로드본) · compare(대조표 — client) · clients(수임처 관리) · client(수임처 상세 — client 필요) · "
                     "settings(설정) · trash(휴지통) · ai(설정의 AI 칸 — AI 키 · 자동 묻기) · assistant_settings(설정의 업무 비서 — 기억한 이름) · "
-                    "payroll(수임처 상세 › 급여 맞추기 — client 필요, 4대보험 고지 넣기). 처리하기 · 업로드본 만들기 같은 일은 아직 비서가 하지 않는다 — 그 화면을 열어 주고 단추를 알려 준다.",
+                    "payroll(수임처 상세 › 급여 맞추기 — client 필요, 4대보험 고지 넣기). review 는 period(YYYY-MM)를 주면 그 달로 연다. 처리하기 · 업로드본 만들기 같은 일은 아직 비서가 하지 않는다 — 그 화면을 열어 주고 단추를 알려 준다.",
      "input_schema": _obj({"screen": {"type": "string", "enum": ["home", "work", "intake", "review", "pg", "uploads", "compare",
                                                                  "clients", "client", "settings", "trash", "ai", "assistant_settings", "payroll"]},
-                           "client": {**_S, "description": "수임처(수임처N), 없으면 빈 글"}}, ["screen"])},
+                           "client": {**_S, "description": "수임처(수임처N), 없으면 빈 글"},
+                           "period": {"type": "string", "pattern": "^([0-9]{4}-[0-9]{2})?$", "description": "review · pg 를 그 달로(YYYY-MM)"}}, ["screen"])},
 ]
 from kafa import assistant_tasks as _tasks  # noqa: E402 — 2단계 가벼운 제안(계정 · 자료요청서 · 휴지통 · 4대보험 · 예약 · 키)
 TOOLS += list(_tasks.TOOLS)
@@ -536,7 +537,9 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "(상호) · # 는 가린 이름 · 번호다 — 알아내려 하지 않는다.\n"
         "kafa 프로그램 사용법: 자료 넣기 → 처리하기 → 전표 검토 → 업로드본 만들기 → 위하고에 올리고 '올렸음 표시'.\n"
         "결제대행사 건은 둘로 나눠 말한다 — '대행사 조회'(카드번호로 조회하는 건, look pg — 남은 대행사 건 = 조회할 건 lookup_left + "
-        "직접 찾을 건 find_by_hand(남은 것), 전체는 pg_rows. 수임처를 물으면 client 를, 처리할 달 이야기면 period(YYYY-MM)도 준다)와 "
+        "직접 찾을 건 find_by_hand(남은 것, 승인번호가 필요하거나 조회 화면이 없는 곳) + 3만원 미만 lookup_below_min, 전체는 pg_rows. "
+        "화면 '대행사 조회 N건'은 lookup_left 만이다 — 숫자를 나눠 말하고, 대행사는 find_by_hand 의 site 이름(화면과 같은 이름)으로 부른다. "
+        "수임처를 물으면 client 를, 처리할 달 이야기면 period(YYYY-MM)도 준다)와 "
         "'간편결제'(네이버페이 · 쿠팡 등 수임처에 물어볼 건, look review 의 app_order · 자료요청서). 화면과 같은 이름 · 같은 기준으로 센다.\n"
         + (("우리 사무실 처리 기준(세무 질문이 여기에 닿으면 '우리 사무실은 …(프로그램도 그렇게 표시)'를 먼저 말하고 법 해석은 그다음에): "
             + " / ".join(rules) + "\n") if rules else "")
@@ -753,9 +756,17 @@ def _look(ctx, a: dict) -> dict:
             if k in keys and k not in found:
                 by[site.get("site") or ""] = by.get(site.get("site") or "", 0) + 1
         pg_rows = sum(1 for r in rows if route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[0] == PG_PAGE)
+        from kafa.lookup.pg_auto import targets_from_sheet
+        big = {t.key for t in targets_from_sheet(rows, config_dir=ctx.config_dir, top_n=0)}
+        small = sum(1 for t in targets_from_sheet(rows, config_dir=ctx.config_dir, min_amount=0, top_n=0)
+                    if t.key not in big and t.key not in found)
+        labels = A.pg_labels(ctx) if hasattr(A, "pg_labels") else {}
+        name = lambda s: (labels.get(s) if isinstance(labels, dict) else None) or s
         return {"pg_rows": pg_rows,                            # 전표 검토의 대행사 건(남은 것 · 찾은 것 모두)
-                "lookup_left": len(left),                      # 그중 프로그램이 조회할 건(아직 못 찾은 것, 3만원 이상)
-                "find_by_hand": [{"site": k, "count": v} for k, v in sorted(by.items(), key=lambda x: -x[1])],   # 조회 화면이 없어 직접 찾을 건(아직)
+                "lookup_left": len(left),                      # 그중 프로그램이 조회할 건(아직 못 찾은 것, 3만원 이상) = 화면 '대행사 조회 N건'
+                "lookup_below_min": small,                     # 3만원 미만이라 조회 목록에서 뺀 건(전표 검토에서 그 건의 '조회 화면 열기 ↗'로)
+                "find_by_hand": [{"site": name(k), "count": v, "why": "조회 화면이 없거나 승인번호가 필요해 직접 찾음"}
+                                 for k, v in sorted(by.items(), key=lambda x: -x[1])],   # 화면과 같은 대행사 이름(KCP · KG이니시스 …)
                 "scope": {"client": client or "모든 수임처", "period": per or "모든 달"},
                 "client_requests": (res.get("asks") and {"rows": len([k for k in res["asks"] if k in keys])}) or {"rows": 0}}   # 간편결제(수임처에 물을 건) — 같은 범위
     if what == "trash":
@@ -901,6 +912,9 @@ def _describe(tool: str, a: dict, ctx) -> str:
         c = str(a.get("client") or "").strip()
         if a["screen"] == "payroll":               # '수임처 상세 · 가나상사'가 아니라 그 칸 이름까지(두 번째 써 보기 — 개요가 열렸다)
             return f"화면 열기 — {c} › 급여 맞추기"
+        per = str(a.get("period") or "")
+        if a["screen"] == "review" and per:          # 비서가 말한 달로(네 번째 써 보기 — 다른 달로 열렸다)
+            return f"화면 열기 — 전표 검토" + (f" · {c}" if c else "") + f" · {int(per[5:])}월분"
         return f"화면 열기 — {OPEN_SCREENS[a['screen']]}" + (f" · {c}" if c else "")
     raise AssistantError("모르는 도구")
 
@@ -1565,7 +1579,8 @@ def add_note(ctx, conv: Conversation, pid: str, text: str) -> dict:
     failed = (line.startswith(("멈춤", "못 ", "처리하지 못", "처리하지 않", "하지 못", "열지 못", "읽지 못", "묻지 못"))
               or "못 함" in line)                       # 일부만 됨(처리는 함 · AI 묻기는 못 함)도 성공 색으로 보이지 않게(검토 후속)
     opened = line.startswith("확인 창을 열었음")          # 업로드본 — 창만 열었다(만든 것이 아니다, 두 번째 써 보기)
-    p.done = ("못 끝남 — " if failed else "" if opened else "끝남 — ") + line   # 카드 안에도 결과를('화면에서 합니다'로 남아 하는 중처럼 보였다)
+    partial = failed and not line.startswith(("멈춤", "못 ", "처리하지 못", "처리하지 않", "하지 못", "열지 못", "읽지 못", "묻지 못"))
+    p.done = ("일부 못 끝남 — " if partial else "못 끝남 — " if failed else "" if opened else "끝남 — ") + line   # 일부만 실패는 노랑(네 번째 써 보기)   # 카드 안에도 결과를('화면에서 합니다'로 남아 하는 중처럼 보였다)
     conv.turns.append({"role": "note", "text": f"{p.text.splitlines()[0]} → {line}", "card": True})   # 비서에게 가는 기록(화면에는 카드 안 결과만)
     if not failed and not opened:                   # 실제로 끝났을 때만 같은 일 카드를 닫는다(실패 · 창만 연 것은 아님 — 검토 후속)
         _settle_twins(conv, p, f"같은 일을 다른 카드에서 이미 했습니다({datetime.now().strftime('%H:%M')})")

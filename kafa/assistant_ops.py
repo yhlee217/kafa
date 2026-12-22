@@ -36,7 +36,7 @@ REGISTRY: dict[str, Op] = {op.id: op for op in (
     Op("propose_cancel_event", "confirm", "지우기", "server", what="일정 지우기"),
     Op("propose_add_run", "confirm", "예약하기", "server", what="자동 실행 예약"),
     Op("propose_cancel_run", "confirm", "지우기", "server", what="자동 실행 예약 지우기"),
-    Op("propose_open", "open", "열기", "screen", screen="open", args=("screen", "client"),
+    Op("propose_open", "open", "열기", "screen", screen="open", args=("screen", "client", "period"),
        what="kafa 화면 열기(홈 · 자료 넣기 · 전표 검토 · 수임처 …)"),
     # 2단계 — 가벼운 제안(서버 실행, kafa/assistant_tasks.py). 화면 단추가 부르는 같은 함수
     Op("propose_account_add", "confirm", "넣기", "server", what="수임처 계정표에 계정 넣기(같은 코드를 덮어쓰면 빨강)"),

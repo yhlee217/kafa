@@ -1589,6 +1589,21 @@ def test_review_header_names_the_month_of_the_rows_left(screen):
     assert not screen.errors, screen.errors
 
 
+def test_review_empty_chip_points_to_what_is_left(screen):
+    """고른 칸이 비면 남은 칸 단추 · 다 봤으면 업로드본 만들기(네 번째 써 보기 — '0건'만 보였다)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    p.evaluate("() => { S.one = false; S.chip = 'pick'; S.rows.filter((r) => r.client === S.client).forEach((r) => { if (!r.chosen) r.chosen = r.suggested || '복리후생비'; }); renderDapji(); }")
+    grid = p.locator(".grid")
+    expect(grid).to_contain_text("이 칸에는 남은 건이 없습니다")
+    grid.get_by_role("button", name="모두 보기").click()
+    expect(p.locator(".grid tbody tr").first).to_be_visible()
+    p.evaluate("() => { S.chip = 'pick'; S.rows.filter((r) => r.client === S.client).forEach((r) => S.reviewed.add(r.key)); renderDapji(); }")
+    expect(grid.get_by_role("button", name="업로드본 만들기")).to_be_visible()
+    assert not screen.errors, screen.errors
+
+
 def test_review_detail_does_not_keep_another_clients_row(screen):
     """표 보기에서 다른 수임처로 바꾸면 오른쪽 상세에 앞 수임처 건이 남지 않는다 — 남으면 다른 수임처 건을 확정할 수 있었다(써 보기 점검)."""
     _prepare(screen)

@@ -245,3 +245,32 @@ def test_files_in_the_review_count_as_processed_even_without_the_record(ctx):
     from kafa.screen import actions as a
     (a._paths(ctx).internal / a.PROCESSED_FILE).unlink(missing_ok=True)     # 처리 기록이 없는 옛 처리
     assert assistant_tasks._fresh_count(ctx, "가상A") == 0
+
+
+def test_fourth_walk_medium_server_bits(ctx):
+    """네 번째 써 보기 중간 — 읽지 못한 파일은 '처리함'이 아니라 '읽지 못함', 일부만 실패는 '일부 못 끝남',
+    열기 카드는 달까지, 설정에서 지운 별칭은 이 대화에서도 잊는다, 대행사 상태는 수임처별 · 3만원 미만."""
+    from kafa.screen import actions as a
+    from kafa.screen import assistant_actions as AA
+    from kafa.screen.server import run_prepare
+    (ctx.base / "1_받은자료" / "가상A" / "3월.xlsx").write_bytes(b"not an excel file")
+    run_prepare(ctx, client="가상A", auto=False)
+    f = a.waiting_files(ctx, "가상A")[0]
+    assert f["failed"] and not f["processed"]
+    conv = assistant.Conversation()
+    _, made = _card(ctx, conv, "propose_prepare", {})
+    out = assistant.confirm(ctx, conv, made[0].id)
+    if out.get("recheck"):
+        assistant.confirm(ctx, conv, made[0].id)
+    r = assistant.add_note(ctx, conv, made[0].id, "받은 자료 1개 처리 · 확인할 건 1 · 계정 빈 건 0 · 읽지 못한 파일 1개는 못 함(가상A 전표 검토는 전 그대로)")
+    assert r["failed"] and made[0].done.startswith("일부 못 끝남")
+    text = assistant._describe("propose_open", {"screen": "review", "client": "가상B", "period": "2026-10"}, ctx)
+    assert text.endswith("· 10월분")
+    AA.alias(ctx, "가상비", "가상B")
+    c2 = AA._conv(ctx)
+    c2.names(ctx)
+    assert "가상비" in c2.retired
+    AA.alias_remove(ctx, "가상비")
+    assert "가상비" not in c2.retired
+    st = a.pg_state(ctx)
+    assert "asks_by" in st and "below_min" in st
