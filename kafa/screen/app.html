@@ -499,6 +499,9 @@ body { word-break: keep-all; overflow-wrap: break-word; }   /* 칸에 안 들어
 
 /* 전표 검토 · 한 건씩 보기 */
 .one-main { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; padding: 16px 28px 28px; align-items: start; }
+/* 한 건씩 보기 — 상세 칸이 창보다 길면 칸 안에서 굴러간다([확정] · 메모가 1280x720 에서 화면 밖이었다 — 두 번째 써 보기 높음) */
+.view.dapji .one-main { flex: 1 1 auto; min-height: 0; align-items: stretch; overflow: hidden; }
+.view.dapji .one-main > .queue, .view.dapji .one-main > .detail { max-height: 100%; min-height: 0; overflow: auto; }
 @media (max-width: 1000px) { .one-main { grid-template-columns: 1fr; } }
 .queue { padding: 10px; display: flex; flex-direction: column; gap: 4px; max-height: calc(100vh - 230px); overflow: auto; }
 .queue .qh { margin: 4px 6px 6px; font-weight: 600; }
@@ -3929,16 +3932,20 @@ function claudeKeyCard(k, c) {
       onclick: () => claudeAutoNow(ask) });
     const last = k.last ? (k.last.error ? `마지막 자동 묻기: 못 함 — ${k.last.error}`
       : `마지막 자동 묻기 ${k.last.at}: ${k.last.asked}가지 물어 ${k.last.answered}가지 답 · 판단 불가 ${k.last.unknown}가지`) : "";
-    return el("div", { class: "card", style: "border:2px solid var(--accent)" },
-      el("h3", { text: "자동으로 묻기 — 켜져 있음" }),
-      el("p", { style: "margin:0", text: "'처리하기'를 누르면 처음 보는 가맹점을 AI에게 바로 묻고 전표 검토에 채웁니다. 따로 할 일은 없습니다." }),
+    const tested = store.get("kafa-ai-key-test", null);   // 연결 시험 결과(이 PC) — 실패하면 '켜져 있음' 대신 경고(두 번째 써 보기)
+    const bad = tested && tested.masked === k.masked && tested.ok === false;
+    return el("div", { class: "card", style: `border:2px solid ${bad ? "var(--bad)" : "var(--accent)"}` },
+      el("h3", { text: bad ? "자동으로 묻기 — 키가 맞지 않습니다" : "자동으로 묻기 — 켜져 있음", style: bad ? "color:var(--bad)" : "" }),
+      el("p", { style: "margin:0", text: bad ? `연결 시험에 실패했습니다(${tested.msg || "키가 맞지 않음"}) — 이대로는 AI에게 묻지 못합니다. 키를 삭제하고 다시 등록해 주세요.`
+        : "'처리하기'를 누르면 처음 보는 가맹점을 AI에게 바로 묻고 전표 검토에 채웁니다. 따로 할 일은 없습니다." }),
       last ? el("p", { style: "margin:0", text: last }) : null,
       el("p", { class: "note", text: `등록한 키 ${k.masked} · 보내는 것은 업태 · 종목 · 품명 · 유형뿐입니다(거래처 이름 · 사업자번호 · 금액 없음). 쓴 만큼 요금이 나옵니다.` }),
       el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, ask,
         el("button", { class: "btn btn-sec btn-sm", type: "button", text: "연결 시험", onclick: async (e) => {
           const b = e.currentTarget; b.disabled = true;
-          try { const r = await api("/api/claude-key-test", {}); banner("info", `AI에 연결됩니다 (${r.model}).`); } catch (err) { banner("bad", err.message); }
-          b.disabled = false; } }),
+          try { const r = await api("/api/claude-key-test", {}); store.set("kafa-ai-key-test", { masked: k.masked, ok: true }); banner("info", `AI에 연결됩니다 (${r.model}).`); }
+          catch (err) { store.set("kafa-ai-key-test", { masked: k.masked, ok: false, msg: err.message }); banner("bad", err.message); }
+          b.disabled = false; S.toAI = true; viewSettings(); } }),
         k.from === "등록" ? el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad)", text: "키 삭제", onclick: async () => {
           if (!await askOk("AI 키 삭제", "등록한 AI 키를 이 PC 에서 삭제합니다. 그 뒤에는 붙여넣기(수동) 방식으로 돌아갑니다.", "삭제", true)) return;
           await api("/api/claude-key-remove", {}); S.toAI = true; viewSettings(); } }) : null));
@@ -3951,8 +3958,13 @@ function claudeKeyCard(k, c) {
     el("p", { style: "margin:0", text: "AI 키를 한 번 등록해 두면, '처리하기' 때 물을 것을 AI에게 자동으로 묻고 전표 검토에 채웁니다." }),
     el("p", { class: "note", text: "AI 키는 AI 회사(Anthropic) 홈페이지에서 만드는 비밀번호 같은 글자로, 이 프로그램이 AI에게 물을 수 있게 해 줍니다. 처음 한 번은 아드님께 만들어 달라고 해 주세요. 이 PC 에만 저장되고 화면에는 가려서 보입니다. 쓴 만큼 요금이 나옵니다." }),
     inp, el("div", {}, el("button", { class: "btn btn-pri btn-sm", type: "button", text: "키 등록", onclick: async () => {
-      try { const r = await api("/api/claude-key-save", { key: inp.value }); inp.value = ""; banner("info", `AI 키를 등록했습니다 (${r.masked}). '연결 시험'으로 확인해 보세요.`,
-        ["키를 복사해 붙여넣으셨다면 Windows 클립보드 기록(Win+V)에서 그 키를 지워 주세요. 키는 이 칸 말고 다른 곳(업무 비서 대화 · AI 지시)에는 넣지 마세요."]); S.toAI = true; viewSettings(); }
+      try {
+        const r = await api("/api/claude-key-save", { key: inp.value }); inp.value = "";
+        let ok = true, msg = "";                              // 등록하자마자 연결 시험(두 번째 써 보기 — 틀린 키도 '켜져 있음'이었다)
+        try { await api("/api/claude-key-test", {}); } catch (err) { ok = false; msg = err.message; }
+        store.set("kafa-ai-key-test", { masked: r.masked, ok, msg });
+        banner(ok ? "info" : "bad", ok ? `AI 키를 등록했습니다 (${r.masked}) — 연결 시험도 됐습니다.` : `AI 키를 등록했지만 연결 시험에 실패했습니다 — ${msg}`,
+          ["키를 복사해 붙여넣으셨다면 Windows 클립보드 기록(Win+V)에서 그 키를 지워 주세요. 키는 이 칸 말고 다른 곳(업무 비서 대화 · AI 지시)에는 넣지 마세요."]); S.toAI = true; viewSettings(); }
       catch (e) { banner("bad", e.message); } } })));
 }
 async function aliasCard() {
@@ -5402,8 +5414,10 @@ function newClientDialog() {
     newMsg,
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
       el("button", { class: "btn btn-pri", type: "button", text: "추가", onclick: async () => {
-        const similar = ((S.ov && Array.isArray(S.ov.clients)) ? S.ov.clients.map((c) => c.client || c.name || c) : []).filter((n) => typeof n === "string" && n !== nm.value.trim()
-          && bare(n).replace(/\(주\)|㈜|주식회사/g, "") === bare(nm.value).replace(/\(주\)|㈜|주식회사/g, ""));
+        let all = [];                                       // 수임처 이름 목록(개요는 수만 준다 — 두 번째 써 보기: 비교가 한 번도 돌지 않았다)
+        try { all = ((await api("/api/clients", undefined, { bg: true })).clients || []).map((c) => c.name); } catch (e) { all = []; }
+        const core = (x) => bare(x).replace(/\(주\)|㈜|주식회사|\(유\)|유한회사/g, "");
+        const similar = all.filter((n) => typeof n === "string" && n !== nm.value.trim() && core(n) && core(n) === core(nm.value));
         if (similar.length && !(await askOk("비슷한 이름", `'${similar[0]}'${josa(similar[0], "이/가")} 이미 있습니다 — 같은 곳이면 새로 만들지 말고 그 수임처를 쓰세요. 그래도 새로 만들까요?`, "새로 만들기", "plain"))) return;   // 갈라지기 전에(전체 써 보기)
         try {
           const r = await api("/api/client-add", { client: nm.value, fields: f }); v.remove(); refreshOverview();
@@ -5702,7 +5716,7 @@ function clientPanel(tab, d, card, small, refresh) {
         : el("div", { class: "empty", style: "padding:22px;text-align:center" },
           el("p", { style: "margin:0 0 6px", text: "이 수임처만의 분류 기준이 아직 없습니다." }),
           el("p", { class: "note", style: "margin:0", text: "예: 인테리어 업체 — 철물 · 목재는 원재료, 현장 밥값은 복리후생비" })),
-      note("처리하기 때 이 수임처의 처음 보는 업종을 이 지시와 함께 따로 묻습니다. AI 에게는 이름 · 번호를 가린 요약만 갑니다.")));
+      note("처리하기 때 이 수임처의 처음 보는 업종을 이 지시와 함께 따로 묻습니다. AI 에게는 이 PC 가 아는 이름(수임처 · 거래처 · 대표자) · 번호를 가린 요약만 갑니다 — 그래도 사람 이름 · 상호는 적지 말고 '대표', '외주 거래처'처럼 적어 주세요.")));
   }
   if (tab === "hist") {
     const h = d.history;
@@ -6452,7 +6466,7 @@ async function viewDapji() {
   if (S.flushDetail) S.flushDetail();               // 쓰는 중이던 메모 등 — 다시 읽기 전에 먼저 넣는다(옛 줄에 늦게 쓰이지 않게)
   const d = await api("/api/state");
   await pgRefresh(true);
-  Object.assign(S, { rows: d.rows, accounts: d.accounts, types: d.types, nondeduct: d.nondeduct_accounts || [], clients: d.clients, sheet: d.sheet, hasType: d.has_type, hasAmounts: !!d.has_amounts, legacy: d.legacy,
+  Object.assign(S, { rows: d.rows, accounts: d.accounts, types: d.types, nondeduct: d.nondeduct_accounts || [], usedCodes: new Set(d.used_codes || []), clients: d.clients, sheet: d.sheet, hasType: d.has_type, hasAmounts: !!d.has_amounts, legacy: d.legacy,
     codes: d.codes || {}, clientCodes: d.client_codes || {}, typeCodes: d.type_codes || {}, reference: d.reference || [] });
   S.reviewed = loadReviewed();
   // 아직 저장하지 못한 고침(보내는 중 · 틀려서 남은 것)은 새로 읽은 줄에도 입힌다 — 화면이 옛 값으로 돌아가 보이지 않게
@@ -6488,7 +6502,9 @@ function acctEntries(client) {
   let hit = _acctEntries.get(codes);
   if (!hit) {
     const order = new Map(namesFor(client).map((n, i) => [n, i]));
-    hit = Object.entries(codes).map(([code, name]) => ({ code, name, rank: order.has(name) ? order.get(name) : 1e6 }));
+    const used = S.usedCodes || new Set();               // 쓴 적 있는 계정은 많이 쓴 순, 쓴 적 없는 계정은 (판) 먼저 · 그다음 목록 순(두 번째 써 보기 — (제)가 먼저 골라졌다)
+    hit = Object.entries(codes).map(([code, name]) => ({ code, name,
+      rank: used.has(code) && order.has(name) ? order.get(name) : 1e5 + band(name) * 1e4 + (order.has(name) ? order.get(name) : 9999) }));
     _acctEntries.set(codes, hit);
   }
   return hit;

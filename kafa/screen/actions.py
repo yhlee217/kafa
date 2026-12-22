@@ -4233,14 +4233,37 @@ def _known_names(ctx, name: str) -> set:
     이력을 못 열면(잠김 · 깨짐) 수임처 이름만 — 지시 저장 · 자동 묻기 자체는 막지 않는다."""
     from kafa.recommend.host_picks import known_names
     from kafa.store.db import VoucherStore
+    extra = _person_and_vendor_names(name)
     db_path = _paths(ctx).internal / "kafa.db"
     if db_path.exists():
         try:
             with VoucherStore(db_path) as store:
-                return known_names(name, db=store, config_dir=ctx.config_dir)
+                return known_names(name, db=store, config_dir=ctx.config_dir) | extra
         except Exception:  # noqa: BLE001
             pass
-    return known_names(config_dir=ctx.config_dir)
+    return known_names(config_dir=ctx.config_dir) | extra
+
+
+def _person_and_vendor_names(name: str) -> set:
+    """그 수임처의 사람 이름(대표자 · 세무서 담당자 — 기본 정보)과 기초정보 거래처 이름 — AI 에게 보내기 전에 가린다
+    (두 번째 써 보기: AI 지시의 대표자 실명 · 거래처 상호가 요약에 남았다). 이 PC 안에서만 쓴다."""
+    out: set = set()
+    if not str(name or "").strip():
+        return out
+    try:
+        from kafa.client_info import load_all as _info_all
+        info = _info_all().get(name) or {}
+        out |= {str(info.get(k) or "").strip() for k in ("ceo", "tax_officer")}
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from kafa import client_basics
+        for items in (client_basics.get(name) or {}).values():
+            if isinstance(items, list):
+                out |= {str((x or {}).get("name") or "").strip() for x in items if isinstance(x, dict)}
+    except Exception:  # noqa: BLE001
+        pass
+    return {n for n in out if len(n) >= 2}
 
 
 def client_prompt_save(ctx, name: str, prompt: str) -> dict:

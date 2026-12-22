@@ -76,3 +76,19 @@ def test_screen_client_prompt_detail_and_scoped_questions(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_client_prompt_hides_ceo_and_basics_vendor_names(tmp_path, monkeypatch):
+    """AI 지시 요약에 대표자 실명 · 기초정보 거래처 상호가 남지 않는다(전체 써 보기 두 번째 — 보안 제0원칙)."""
+    from kafa import client_basics, client_info
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    a.client_save(ctx, "가상상사", {"client_type": "individual"}, new=True)
+    client_info.save("가상상사", {"ceo": "홍길동"})
+    client_basics.upsert("가상상사", "일반", [{"code": "101", "name": "한빛가상인쇄"}])
+    r = a.client_prompt_save(ctx, "가상상사", "대표 홍길동 · 거래처 한빛가상인쇄는 외주가공비")
+    assert "홍길동" not in r["prompt_summary"] and "한빛가상인쇄" not in r["prompt_summary"]

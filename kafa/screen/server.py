@@ -202,6 +202,7 @@ def sheet_state(ctx: Ctx) -> dict:
     out["client_codes"] = {}
     from kafa.desk import _names
     out["codes"] = {str(c): n for c, n in _names(ctx.config_dir).items()}     # 코드 → 이름(차변 쪽) — 확정 계정 칸에 코드로 넣기
+    out["used_codes"] = sorted(str(c) for c, n in (usage or {}).items() if n)   # 이 사무실이 쓴 적 있는 코드 — 쓴 적 없는 계정끼리는 (판) 먼저(두 번째 써 보기)
     for c in client_accounts.clients_with_charts(r["client"] for r in out["rows"]):
         with using_client(c):
             out["client_accounts"][c] = account_list(ctx.config_dir, usage)
