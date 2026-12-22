@@ -136,7 +136,13 @@ def sheet_state(ctx: Ctx) -> dict:
     from kafa.desk import TYPE_CHOICES, _cells, _txt, _type_labels, account_list, find_sheet
     paths = _paths(ctx)
     sheet = find_sheet(paths)
-    out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES),
+    try:                                                # 계정이 불공제를 정하는 말(접대비 …) — 화면이 그 계정을 고르면 유형을 '일반'으로(전체 써 보기)
+        from kafa.config_loader import load_rules
+        _ded = load_rules(ctx.config_dir).get("non_deductible") or {}
+        nondeduct = [k for k, v in (_ded.get("by_account") or {}).items() if str(v) == "불공제"]
+    except Exception:  # noqa: BLE001
+        nondeduct = []
+    out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES), "nondeduct_accounts": nondeduct,
            "clients": [], "has_type": False, "has_amounts": False, "legacy": False, "reference": _reference_rows(paths)}
     if sheet is None:
         return out

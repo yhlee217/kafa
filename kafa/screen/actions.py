@@ -2088,7 +2088,11 @@ def pg_results(ctx) -> dict:
     job = ctx.pg_job
     from kafa.lookup import approvals as _ap
     approvals = _ap.for_rows(_paths(ctx).internal, [r for r in st["rows"] if r["key"] in manual])   # 승인번호(이 PC 에만, 결제일 · 금액이 맞는 것만)
-    return {"results": results, "rows": rows, "asks": asks, "manual": manual, "answers": answers, "hints": hints, "labels": pg_labels(ctx),
+    chosen = {r["key"] for r in st["rows"] if r.get("chosen")}
+    asks_open = [k for k in asks if k not in answers and k not in chosen]   # 확인 요청 탭과 같은 기준 — 답을 받았거나 계정을 고른 건은 빼고(전체 써 보기)
+    manual_open = [k for k in manual if k not in answers and rows.get(k, {}).get("status") != FOUND and k not in chosen]
+    return {"results": results, "rows": rows, "asks": asks, "asks_open": asks_open, "manual_open": len(manual_open),
+            "manual": manual, "answers": answers, "hints": hints, "labels": pg_labels(ctx),
             "approvals": approvals,
             "todo": len(todo),
             # 화면이 지금 보이는 수임처 · 달 건만 셀 때(세 번째 써 보기) — 건수 상한(top_n) 없이: 다른 수임처 큰 건이 자리를 채워 0으로 보이지 않게(검토 후속)
@@ -3691,6 +3695,12 @@ def progress(ctx, period: str = "") -> dict:
         vat = pg.next_vat(cycle, config_dir=ctx.config_dir)
         if vat:
             months = [{"period": p, "state": month_state(name, folder, p, wm.get(p, 0))} for p in vat["months"]]
+            # kafa 를 쓰기 전 달 — 그 수임처의 첫 기록(진행 · 끝)보다 앞선 '없음'은 '확인 안 함'(덜 끝남으로 세지 않는다 — 전체 써 보기:
+            # 위하고에서 이미 끝낸 7~10월이 신고일까지 '덜 끝남'으로 남았다)
+            first = next((m["period"] for m in months if m["state"] in ("doing", "done")), None)
+            for m in months:
+                if first and m["state"] == "none" and m["period"] < first:
+                    m["state"] = "skip"
             vat = {**vat, "cycle": cycle, "auto": auto, "months": months,
                    "left": sum(1 for m in months if m["state"] in ("none", "doing")),
                    "future": sum(1 for m in months if m["state"] == "future")}

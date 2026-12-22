@@ -489,7 +489,7 @@ def test_home_todo_list_and_progress_board(screen):
     _settled(screen)
     expect(p.locator(".todo-card")).to_contain_text("부가세")                    # 다음 부가세 신고 준비
     expect(p.locator("aside.asst .asst-list")).to_contain_text("원천세")              # 다가오는 신고는 업무 비서 칸 목록에
-    expect(p.locator(".batch-strip")).to_contain_text("간편결제 1건")          # 한꺼번에 할 일 — 한 줄 띠
+    expect(p.locator(".batch-strip")).to_contain_text("간편결제(네이버페이 · 쿠팡) 1건")          # 한꺼번에 할 일 — 한 줄 띠
     review = p.locator(".bcol[data-col=review]")
     expect(review.locator(".bcard[data-client='가나상사']")).to_contain_text("계정 없음")
     p.get_by_role("button", name="수임처별로 보기").first.click()
@@ -2011,7 +2011,7 @@ def test_put_data_only_for_open_vat_months_and_auto_collect_button(screen):
     assert closed not in months
     p.evaluate(f"S.progPeriod = '{closed}'; viewHome()")
     _settled(screen)
-    expect(p.locator(".bcol[data-col=wait] .bcard").first).to_be_visible()
+    expect(p.locator("#view")).to_contain_text("kafa 기록이 없는 수임처")               # 이미 신고한 지난 달 — 기록 없는 곳은 한 줄로(전체 써 보기)
     assert p.locator(".bcol[data-col=wait]").get_by_role("button", name="자료 넣기").count() == 0
     assert past_open, months                                                  # 가짜 자료: 분기 · 반기 모두 이번 신고에 지난 달이 있다
     p.evaluate(f"S.progPeriod = '{past_open}'; viewHome()")
