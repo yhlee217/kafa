@@ -290,7 +290,7 @@ def file_map(ctx, text: str, target: str, request: str, width: int, labels: dict
     if conv.lock.locked():
         raise assistant.AssistantError("앞 질문에 답하는 중입니다 — 끝난 뒤 물어 주세요.")
     from kafa.security import mask_secrets
-    text = mask_secrets(text)
+    text, request = mask_secrets(text), mask_secrets(request)
     raw = assistant.map_columns(ctx, conv, text, target, request)
     try:
         return {"ok": True, "mapping": file_ai.unlabel(file_ai.validate(raw, int(width or 0)), labels or {})}

@@ -50,7 +50,7 @@ def mask_numbers(text: str, *, min_len: int = 6) -> str:
 
 # AI · 서비스 키 모양(Anthropic sk-ant-… · 일반 sk-… · GitHub ghp_ · 긴 Bearer 값) — 업무 비서 · 사진 · 파일 요약 · AI 지시로
 # 새지 않게(2026-12-22 키 유출 검토 — 번호 덩어리 가림은 영문 섞인 키를 거의 그대로 두었다)
-_SECRET_RE = re.compile(r"(?:sk-ant-[A-Za-z0-9_\-]{8,}|\bsk-[A-Za-z0-9_\-]{20,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bxox[abp]-[A-Za-z0-9\-]{10,}"
+_SECRET_RE = re.compile(r"(?:sk-ant-[A-Za-z0-9_\-]{8,}|\bsk-(?:proj-)?[A-Za-z0-9_]{32,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bxox[abp]-[A-Za-z0-9\-]{10,}"
                         r"|(?i:bearer)\s+[A-Za-z0-9._\-]{24,})")
 SECRET_MASK = "(키 가림)"
 

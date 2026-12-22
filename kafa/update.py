@@ -46,8 +46,7 @@ def settings(config_dir: str | None = None) -> dict:
     return {"enabled": bool(cfg.get("enabled", True)) and not off, "remote": str(cfg.get("remote", "origin")),
             "branch": str(cfg.get("branch", "stable")), "fetch_timeout": float(cfg.get("fetch_timeout", 20)),
             "check_every": float(cfg.get("check_every_minutes", 30)) * 60,
-            "require_in": str(cfg.get("require_in", "main") or ""),
-            "hold_words": [str(w) for w in (cfg.get("hold_words") or ["claude_api_key", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"])]}
+            "require_in": str(cfg.get("require_in", "main") or "")}
 
 
 def repo_root() -> Path:
@@ -139,6 +138,7 @@ def check(root: Path | None = None, *, config_dir: str | None = None) -> UpdateI
             why = _hold(root, cfg, ref)
             if why:
                 info.state, info.reason = "skip", why
+                info.offline = why.startswith("인터넷")
     except subprocess.TimeoutExpired:
         info.state, info.reason, info.offline = "skip", "인터넷이 느려 업데이트를 확인하지 못했습니다", True
     except (OSError, subprocess.SubprocessError) as e:
@@ -147,22 +147,18 @@ def check(root: Path | None = None, *, config_dir: str | None = None) -> UpdateI
 
 
 def _hold(root: Path, cfg: dict, ref: str) -> str:
-    """저절로 받지 않을 까닭(없으면 '') — 2026-12-22 키 유출 검토:
-    ① 배포본이 main 에 없는 커밋이면(stable 에 바로 올린 것 — CI 승격이 아니다) 받지 않는다.
-    ② 키를 다루는 코드(claude_api_key · ANTHROPIC_ …)가 바뀌는 업데이트는 사람이 확인한 뒤 받는다(시험 파일 · 문서는 빼고)."""
+    """저절로 받지 않을 까닭(없으면 '') — 2026-12-22 키 유출 검토: 배포본이 main 에 없는 커밋이면(stable 에 바로 올린 것 —
+    CI 승격이 아니다) 받지 않는다. (낱말로 막는 것은 쉽게 피하고 한 번 걸리면 영영 멈춰서 하지 않는다 — 검토 후속)"""
     main = cfg.get("require_in") or ""
     if main:
         try:
             _git(root, "fetch", "--quiet", cfg["remote"], main, timeout=cfg["fetch_timeout"])
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            return "인터넷이 끊겨 배포본을 확인하지 못했습니다 — 다음에 다시 확인합니다"
+        try:
             _git(root, "merge-base", "--is-ancestor", ref, f"{cfg['remote']}/{main}")
         except subprocess.CalledProcessError:
             return "배포본에 main 을 거치지 않은 변경이 있어 저절로 받지 않습니다 — 아드님께 알려 주세요"
-    words = cfg.get("hold_words") or []
-    if words:
-        diff = _git(root, "diff", f"HEAD..{ref}", "--", "*.py", ":(exclude)tests/*", timeout=60)
-        added = [ln for ln in diff.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
-        if any(w in ln for ln in added for w in words):
-            return "AI 키를 다루는 코드가 바뀌는 업데이트라 저절로 받지 않습니다 — 아드님께 확인을 부탁해 주세요"
     return ""
 
 

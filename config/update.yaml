@@ -9,5 +9,3 @@ fetch_timeout: 20          # 초 — 인터넷이 느리면 업데이트 없이 
 check_every_minutes: 30    # 켜져 있는 동안에도 이만큼마다 새 버전을 확인한다 — 하던 일이 없을 때 화면이 저절로 업데이트한다
 # 저절로 받지 않는 업데이트(2026-12-22 키 유출 검토) — 배포본이 이 브랜치에 없는 커밋이면(stable 에 바로 올린 것) 멈춘다
 require_in: main
-# 이 낱말을 더하는 코드 변경(시험 · 문서 빼고)은 사람이 확인한 뒤 받는다 — 키를 읽거나 보내는 코드
-hold_words: [claude_api_key, ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL]

@@ -1206,7 +1206,8 @@ def photo_text(ctx, path, *, reader=None) -> dict:
     except ocr.OcrError as e:
         raise AssistantError(str(e)) from e
     names = _names_for(ctx)
-    text = names.out(mask_photo("\n".join(got.lines), ctx.config_dir)).strip()
+    from kafa.security import mask_secrets
+    text = names.out(mask_photo(mask_secrets("\n".join(got.lines)), ctx.config_dir)).strip()   # 키 모양은 번호 가림 전에(검토 후속)
     if not text:
         raise AssistantError("사진에서 글자를 찾지 못했습니다 — 더 밝게 · 반듯하게 찍어 다시 넣어 주세요.")
     most = _photo_max(ctx.config_dir)

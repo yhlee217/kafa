@@ -142,7 +142,8 @@ def clean_note(text: str, client: str = "", *, names=()) -> str:
     """수임처 지시 → 클로드에게 보낼 글. 수임처 이름(법인 표기를 뗀 것도)은 '이 수임처'로, 번호 덩어리는 # 으로,
     names(그 수임처의 거래처 · 다른 수임처 이름 — known_names)는 '(상호)'로 가린다. 질문에는 거래처 이름이 없어서
     지시 속 상호는 클로드가 쓸 수도 없다(보안 제0원칙)."""
-    t = " ".join(str(text or "").split())
+    from kafa.security import mask_secrets
+    t = mask_secrets(" ".join(str(text or "").split()))     # 예전에 넣은 지시 속 키도 보내지 않는다(키 유출 검토 후속)
     own = {client.strip(), _CORP.sub("", client or "").strip()}
     for n in sorted((n for n in own if len(n) >= 2), key=len, reverse=True):
         t = t.replace(n, "이 수임처")

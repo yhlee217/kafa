@@ -160,9 +160,9 @@ def test_key_file_is_private_and_not_inside_a_repo(tmp_path, monkeypatch):
     if os.name != "nt":
         assert stat.S_IMODE(p.stat().st_mode) == 0o600
     assert not p.with_name(p.name + ".tmp").exists()
-    repo = tmp_path / "repo"
-    (repo / ".git").mkdir(parents=True)
-    monkeypatch.setenv("KAFA_CLIENTS", str(repo / ".kafa" / "clients.yaml"))
+    from pathlib import Path
+    repo = Path(ca.__file__).resolve().parents[2]                           # kafa 프로그램 폴더(이 저장소) 안이면 거부
+    monkeypatch.setenv("KAFA_CLIENTS", str(repo / "_tmp_never" / "clients.yaml"))
     with pytest.raises(ca.ClaudeKeyError):
         ca.save_key(KEY)
     assert ca.API_BASE == "https://api.anthropic.com"

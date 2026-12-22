@@ -78,23 +78,31 @@ def save_key(key: str) -> str:
     # 처음부터 본인만 읽을 수 있는 임시 파일에 쓰고 바꿔 넣는다 — 잠깐이라도 다른 사용자가 읽을 수 있게 만들지 않는다
     tmp = p.with_name(p.name + ".tmp")
     tmp.unlink(missing_ok=True)
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(k)
-    os.replace(tmp, p)
+    try:
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(k)
+        os.replace(tmp, p)
+    except OSError as e:
+        raise ClaudeKeyError("키를 저장하지 못했습니다 — 키 파일을 다른 프로그램이 쓰는 중일 수 있습니다. 잠시 뒤 다시 눌러 주세요.") from e
+    finally:
+        tmp.unlink(missing_ok=True)                   # 실패해도 키가 든 임시 파일을 남기지 않는다(검토 후속)
     return mask_key(k)
 
 
 def _in_repo(p: Path) -> bool:
-    """그 자리가 git 저장소 안인가(.git 이 위쪽에 있다)."""
-    for d in [p.parent, *p.parent.parents]:
-        if (d / ".git").exists():
-            return True
-    return False
+    """그 자리가 kafa 프로그램 폴더(이 저장소) 안인가 — 홈 폴더가 다른 git 저장소인 PC 에서 막히지 않게 이 저장소만 본다(검토 후속)."""
+    root = Path(__file__).resolve().parents[2]
+    try:
+        p.resolve().relative_to(root)
+    except ValueError:
+        return False
+    return True
 
 
 def remove_key() -> None:
     key_path().unlink(missing_ok=True)
+    key_path().with_name(KEY_FILE + ".tmp").unlink(missing_ok=True)
 
 
 def mask_key(k: str | None) -> str:
