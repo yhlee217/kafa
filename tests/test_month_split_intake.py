@@ -575,9 +575,10 @@ def test_prepare_keeps_review_rows_of_a_file_it_cannot_read(tmp_path):
     assert len(rows) == n and {r["file"] for r in rows} == {"고객A/이번달.xlsx"}         # 두 번 들어오지 않는다(검토 후속)
     from kafa.screen import actions as a
     files = {f["name"]: f for f in a.waiting_files(ctx, "고객A")}
-    assert files["이번달_겹침.xlsx"]["processed"] and files["이번달.xlsx"]["failed"]    # 잘 읽은 파일은 '처리함'(다섯 번째 써 보기)
+    # 겹친 건을 뺀 파일은 아직 '처리 전'(그 건을 검토하지 않았다 — 반박 검토), 읽지 못한 파일은 '처리 전'으로 세지 않는다
+    assert not files["이번달_겹침.xlsx"]["processed"] and files["이번달.xlsx"]["failed"]
     from kafa.assistant_tasks import _fresh_count
-    assert _fresh_count(ctx, "고객A") == 0                     # 읽지 못한 파일은 '처리 전'이 아니다
+    assert _fresh_count(ctx, "고객A") == 1
 
 
 def test_unreadable_file_keeps_its_rows_and_edits_until_replaced_with_the_same_name(tmp_path):
@@ -720,3 +721,36 @@ def test_deleting_the_broken_file_moves_its_edits_to_the_same_transaction_in_ano
     assert len(rows) == 3 and sum(1 for r in rows if r["exclude"]) == 1
     out = run_finish(ctx, client="고객A")
     assert out["ok"] and sum(o["written"] for o in out["outcomes"]) == 2
+
+
+def test_hidden_overlap_file_blocks_finish_until_processed_again(tmp_path):
+    """읽지 못한 파일의 옛 건과 겹쳐 뺀 건이 있는 파일은 '처리 전' — 깨진 파일을 지운 뒤 처리하기 없이 업로드본을 만들지 않는다.
+    거래열쇠로 고친 칸이 이어져 '올리지 않음'은 올라가지 않는다(반박 검토)."""
+    from kafa.screen.server import run_finish, run_prepare
+    from kafa.screen import actions as a
+    from kafa.desk import find_sheet
+    import openpyxl
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    sheet = find_sheet(Paths(b))
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.active
+    head = [c.value for c in ws[1]]
+    assert "거래열쇠" in head
+    ws.cell(row=2, column=head.index("올리지 않음") + 1, value="예")
+    wb.save(sheet)
+    (folder / "이번달.xlsx").write_bytes(b"not an excel file")
+    _drop_in(b, tmp_path, [now, now, now, now], name="이번달_겹침.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    files = {f["name"]: f for f in a.waiting_files(ctx, "고객A")}
+    assert not files["이번달_겹침.xlsx"]["processed"]
+    (folder / "이번달.xlsx").unlink()
+    with pytest.raises(a.ActionError, match="처리하기를 먼저"):
+        run_finish(ctx, client="고객A")
+    run_prepare(ctx, client="고객A", auto=False)
+    out = run_finish(ctx, client="고객A")
+    assert out["ok"] and sum(o["written"] for o in out["outcomes"]) == 3

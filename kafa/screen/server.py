@@ -427,6 +427,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     ok_read = [f for f in read if str(f.relative_to(paths.inbox)) not in rep.failures
                and str(f.relative_to(paths.inbox)).replace("\\", "/") not in rep.hidden_files]   # 건을 뺀 파일도 아직 '처리 전'(반박 검토)
     a.record_processed(paths, ok_read)
+    a.record_hidden(paths, read, rep.hidden_files)
     a.record_failed(paths, ok_read,
                     {k: _plain_why(v) for k, v in rep.failures.items()})
     asked = None

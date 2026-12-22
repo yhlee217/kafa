@@ -344,7 +344,7 @@ def _fresh_count(ctx, client: str) -> int:
     paths = A._paths(ctx)
     folder = paths.inbox / A._client_dir_name(client)
     # 처리한 파일 기록 또는 전표 검토에 줄이 있는 파일 — 받은 파일 보기 · 진행표와 같은 기준(검토 후속: kafa-desk 처리분을 '처리 전'으로 셌다)
-    done = (A.processed_files(paths) | {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}) - A.changed_files(paths)
+    done = (A.processed_files(paths) | {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}) - A.changed_files(paths) - A.hidden_files(paths)
     bad = A.failed_files(paths)                        # 읽지 못한 파일은 '처리 전'이 아니다(따로 센다 — 다섯 번째 써 보기)
     return len([f for f in (A._waiting(folder) if folder.is_dir() else [])
                 if f"{folder.name}/{f.name}" not in done and f"{folder.name}/{f.name}" not in bad])

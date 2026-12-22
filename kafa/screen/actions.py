@@ -121,6 +121,28 @@ def record_failed(paths, read, failures: dict) -> None:
         pass
 
 
+HIDDEN_FILE = "hidden_files.json"
+
+
+def record_hidden(paths, read, hidden) -> None:
+    """읽지 못한 파일의 옛 건과 겹쳐 전표 검토에서 뺀 건이 있는 파일 — 그 파일은 아직 '처리 전'(그 건을 검토하지 않았다).
+    이번에 읽은 파일은 이번 결과로 바꾼다(반박 검토: 깨진 파일을 지운 뒤 처리하기 없이 업로드본을 만들어 검토하지 않은 건이 올라갔다)."""
+    from kafa.jsonstore import load_json
+    store = paths.internal / HIDDEN_FILE
+    now = set(load_json(store, []) or [])
+    now -= {str(Path(f).relative_to(paths.inbox)).replace("\\", "/") for f in read}
+    now |= {str(x).replace("\\", "/") for x in hidden or ()}
+    try:
+        store.write_text(json.dumps(sorted(k for k in now if (paths.inbox / k).exists()), ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def hidden_files(paths) -> set:
+    from kafa.jsonstore import load_json
+    return set(load_json(paths.internal / HIDDEN_FILE, []) or [])
+
+
 def failed_files(paths) -> dict:
     """읽지 못한 파일 → 쉬운 까닭. 그 뒤 파일이 바뀌었으면(같은 이름으로 다시 받아 덮어 넣음) 빼서 다시 '처리 전'으로 본다."""
     from kafa.jsonstore import load_json
@@ -1121,7 +1143,7 @@ def waiting_files(ctx, client: str) -> list[dict]:
     except Exception:  # noqa: BLE001
         done = set()
     done |= processed_files(paths)
-    done -= changed_files(paths)                          # 덮어 넣은 파일은 다시 '처리 전'(검토 후속)
+    done -= changed_files(paths) | hidden_files(paths)    # 덮어 넣은 파일 · 건을 뺀 파일은 다시 '처리 전'(검토 후속)
     bad = failed_files(paths)
     return [{"name": p.name, "size": p.stat().st_size, "month": file_month(paths, p), "nmonths": len(file_months(paths, p)),
              "processed": f"{folder.name}/{p.name}" in done and f"{folder.name}/{p.name}" not in bad,
@@ -3155,7 +3177,7 @@ def client_detail(ctx, name: str) -> dict:
     except Exception:  # noqa: BLE001
         done_files = set()
     done_files |= processed_files(paths)
-    done_files -= changed_files(paths)
+    done_files -= changed_files(paths) | hidden_files(paths)
     bad_files = failed_files(paths)
     from kafa import progress as pg
     current = pg.default_period()
@@ -3510,7 +3532,7 @@ def progress(ctx, period: str = "") -> dict:
         rows = []
     sheet_by: dict[str, list] = {}
     sheet_months: set[tuple] = set()                      # (수임처, 달) — 전표 검토에 행이 있는 달
-    sheet_files = ({str(r.get("file") or "") for r in rows} | processed_files(paths)) - changed_files(paths)   # 처리한 파일 — '처리 전'으로 세지 않는다(덮어 넣은 것은 뺀다)
+    sheet_files = ({str(r.get("file") or "") for r in rows} | processed_files(paths)) - changed_files(paths) - hidden_files(paths)   # 처리한 파일 — '처리 전'으로 세지 않는다(덮어 넣은 것은 뺀다)
     periods = {current, period}
     for r in rows:
         p = str(r.get("date") or "")[:7]

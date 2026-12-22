@@ -49,7 +49,9 @@ ACCOUNT_SHEET = "계정목록"
 HOWTO_SHEET = "작성방법"
 COLUMNS = ["수임처", "거래일자", "거래처", "공급가액", "세액", "비과세", "합계", "업태", "종목", "품명",
            "추천 계정", "근거", "확신", "확정 계정", "추천 유형", "확정 유형", "올리지 않음", "메모",
-           "파일", "행"]
+           "파일", "행", "거래열쇠"]
+# 거래열쇠 — 중복 가드와 같은 열쇠(날짜 · 가맹점 · 사업자번호 · 합계 · 품명의 해시, 원문 없음). 줄 번호가 밀리거나 같은 거래가 다른 파일로
+# 들어와도 고친 칸을 그 거래에 잇는다(2026-12-22 반박 검토 — 줄 번호 · 화면용 거래처 이름으로 맞추다 엉뚱한 거래에 붙었다). 숨김 칸
 MINE = ("확정 계정", "확정 유형", "올리지 않음", "메모")   # 아버님이 고치는 칸
 AMOUNTS = ("공급가액", "세액", "비과세", "합계")              # 숫자 칸(보이기만 — 금액은 원본 그대로 올라간다)
 TYPE_CHOICES = ("카과", "일반", "카면")                     # 전표 검토 목록(그 밖의 유형 이름도 받는다)
@@ -299,6 +301,7 @@ class SheetRow:
     supply: str = ""        # 공급가액 · 세액 · 비과세 — 공제 판단용으로 보이기만(담당자 2026-12-20). 고치지 않는다
     vat: str = ""
     service: str = ""
+    tx: str = ""            # 거래열쇠(위 COLUMNS 설명) — 예전 전표 검토에는 없다
 
     @property
     def key(self) -> tuple[str, int]:
@@ -360,7 +363,13 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
         유형=vat, suggested=suggested, basis=plain(" / ".join(parts)), conf=conf,
         chosen=suggested, exclude="", memo="", file=file_rel, row=int(r.raw_index),
         type_chosen=vat, supply=str(getattr(r, "공급가액", "")), vat=str(getattr(r, "세액", "")),
-        service=str(getattr(r, "비과세", "")))
+        service=str(getattr(r, "비과세", "")), tx=tx_key(r))
+
+
+def tx_key(r) -> str:
+    """받은 파일의 한 줄 → 거래열쇠(dup_guard 와 같은 바탕, 같은 파일 안 반복 순번은 넣지 않는다 — 다른 파일과 맞출 수 있게)."""
+    from kafa.dup_guard import make_key
+    return make_key(f"{r.연도}-{r.일자}", r.거래처, r.사업자등록번호, r.합계, r.품명)
 
 
 def _type_labels(config_dir=None) -> dict[int, str]:
@@ -448,7 +457,7 @@ def read_sheet(path: Path) -> list[dict]:
                     "chosen": get(row, "확정 계정"), "exclude": get(row, "올리지 않음"),
                     "memo": get(row, "메모"),
                     # 예전 전표 검토에는 이 두 칸이 없다 — 비어 있으면 유형은 손대지 않는다
-                    "type_suggested": get(row, "추천 유형"), "type_chosen": get(row, "확정 유형")})
+                    "type_suggested": get(row, "추천 유형"), "type_chosen": get(row, "확정 유형"), "tx": get(row, "거래열쇠")})
     return out
 
 
@@ -500,7 +509,7 @@ def read_sheet_rows(path: Path) -> list[SheetRow]:
                             유형=get(row, "추천 유형"), suggested=get(row, "추천 계정"), basis=get(row, "근거"),
                             conf=get(row, "확신"), chosen=get(row, "확정 계정"), exclude=get(row, "올리지 않음"),
                             memo=get(row, "메모"), file=f, row=ri, type_chosen=get(row, "확정 유형"),
-                            supply=get(row, "공급가액"), vat=get(row, "세액"), service=get(row, "비과세")))
+                            supply=get(row, "공급가액"), vat=get(row, "세액"), service=get(row, "비과세"), tx=get(row, "거래열쇠")))
     return out
 
 
@@ -550,22 +559,25 @@ def _keep_father_edits(new: list[SheetRow], existing: list[dict], used: set | No
     old = {(e["file"], e["row"]): e for e in existing}
     # 같은 줄 번호라도 다른 거래면 고친 칸을 붙이지 않는다 — 같은 이름으로 다시 받아 넣은 파일은 줄이 밀릴 수 있다(반박 검토:
     # '올리지 않음'이 다른 거래로 옮겨 붙어 개인 사용 건이 올라갔다). 그 파일 안에서 같은 거래(날짜 · 합계)를 찾아 붙인다
-    ident = lambda d, t, v: (str(d or "")[:10], str(t or "").replace(",", "").strip(), str(v or "").strip())   # 날짜 · 합계 · 거래처
-    spare: dict[tuple, list] = {}
+    # 거래열쇠가 둘 다 있으면 그것으로(거래처 이름표 · 줄 번호가 바뀌어도), 한쪽이라도 없으면(예전 전표 검토) 날짜 · 합계 · 거래처로
+    plain_id = lambda d, t, v: (str(d or "")[:10], str(t or "").replace(",", "").strip(), str(v or "").strip())
+    def same_tx(e, r) -> bool:
+        if e.get("tx") and r.tx:
+            return e["tx"] == r.tx
+        return plain_id(e["date"], e["total"], e.get("vendor")) == plain_id(r.date, r.total, r.vendor)
+    by_file: dict[str, list] = {}
     for e in existing:
-        spare.setdefault((e["file"], *ident(e["date"], e["total"], e.get("vendor"))), []).append(e)
+        by_file.setdefault(e["file"], []).append(e)
+    taken: set = set()
     kept = 0
     for r in new:
         e = old.get(r.key)
-        if e and ident(e["date"], e["total"], e.get("vendor")) != ident(r.date, r.total, r.vendor):
-            e = None
+        if e is not None and ((e["file"], e["row"]) in taken or not same_tx(e, r)):
+            e = None                               # 같은 줄 번호라도 다른 거래 · 이미 다른 건에 이은 것은 붙이지 않는다
         if e is None:
-            cands = spare.get((r.file, *ident(r.date, r.total, r.vendor))) or []
-            e = cands[0] if cands else None
+            e = next((x for x in by_file.get(r.file) or [] if (x["file"], x["row"]) not in taken and same_tx(x, r)), None)
         if e is not None:
-            lst = spare.get((e["file"], *ident(e["date"], e["total"], e.get("vendor"))))
-            if lst and e in lst:
-                lst.remove(e)
+            taken.add((e["file"], e["row"]))
             if used is not None:
                 used.add((e["file"], e["row"]))
         if not e:
@@ -604,7 +616,7 @@ def write_sheet(path: Path, rows: list[SheetRow], accounts: list[str]) -> Path:
         ws.append([r.client, r.date, r.vendor, _amount(r.supply), _amount(r.vat), _amount(r.service),
                    _amount(r.total), r.업태, r.종목, r.품명,
                    r.suggested, r.basis, r.conf, r.chosen, r.유형, r.type_chosen or r.유형,
-                   r.exclude, r.memo, r.file, r.row])
+                   r.exclude, r.memo, r.file, r.row, r.tx])
     last = max(len(rows) + 1, 2)
     col = {name: openpyxl.utils.get_column_letter(i + 1) for i, name in enumerate(COLUMNS)}
     for row in ws.iter_rows(min_row=2, max_row=last):
@@ -613,6 +625,7 @@ def write_sheet(path: Path, rows: list[SheetRow], accounts: list[str]) -> Path:
         for name in MINE:
             row[COLUMNS.index(name)].fill = mine
 
+    ws.column_dimensions[col["거래열쇠"]].hidden = True   # 사람이 볼 칸이 아니다
     lists = wb.create_sheet(ACCOUNT_SHEET)
     lists.append(["계정"])
     for a in accounts:
@@ -768,10 +781,14 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
         # 이번에 다시 처리한 수임처의 행 중 담당자가 고친 것(올리지 않음 · 메모 · 바꾼 계정 · 유형)이 새로 만든 목록에서 빠졌으면 그대로 남긴다 —
         # 계정표가 바뀌어 더는 확인할 것이 없어진 건이라도 담당자의 결정이 말없이 사라지지 않게(반박 검토 2026-12-20, 업로드본 만들기가 그 결정을 쓴다)
         have = {r.key for r in rows}
-        same = lambda r: (r.client, r.date, r.vendor, r.total, r.품명, r.업태, r.종목)
+        # 같은 거래 — 거래열쇠가 둘 다 있으면 그것, 아니면 수임처 · 날짜 · 거래처 · 합계 · 품명 · 업태 · 종목
+        plain = lambda r: (r.client, r.date, r.vendor, r.total, r.품명, r.업태, r.종목)
         by_tx: dict[tuple, list] = {}
         for r in rows:
-            by_tx.setdefault(same(r), []).append(r)
+            by_tx.setdefault(plain(r), []).append(r)
+            if r.tx:
+                by_tx.setdefault((r.client, r.tx), []).append(r)
+        same = lambda r: (r.client, r.tx) if r.tx and (r.client, r.tx) in by_tx else plain(r)
         for r in read_sheet_rows(old):
             if r.key in have or r.key in used_old or (only and not _of(r, only)):
                 continue
@@ -788,7 +805,9 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
                     twin.chosen, twin.exclude, twin.memo = r.chosen, r.exclude, r.memo
                     if r.type_chosen and r.type_chosen != r.유형:
                         twin.type_chosen = r.type_chosen
-                    by_tx[same(r)].remove(twin)
+                    for lst in by_tx.values():
+                        if twin in lst:
+                            lst.remove(twin)
                     rep.kept += 1
                     continue
                 if gone:
@@ -809,15 +828,18 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
         rows = [r for r in rows if r.file.replace("\\", "/") not in failed_files]   # 위 '고친 칸 살리기'가 넣은 그 파일 건은 아래에서 한 번만
         if old is not None:
             held = [r for r in read_sheet_rows(old) if r.file.replace("\\", "/") in failed_files and (paths.inbox / r.file).exists()]
-            same = lambda r: (r.client, r.date, r.vendor, r.total, r.품명, r.업태, r.종목)
-            want: dict[tuple, int] = {}
-            for h in held:
-                want[same(h)] = want.get(same(h), 0) + 1
+            plain_h = lambda r: (r.client, r.date, r.vendor, r.total, r.품명, r.업태, r.종목)
+            pool = list(held)                       # 아직 짝을 찾지 않은 옛 건
+            def twin_of(r):
+                for h in pool:
+                    if (h.tx and r.tx and h.client == r.client and h.tx == r.tx) or ((not h.tx or not r.tx) and plain_h(h) == plain_h(r)):
+                        return h
+                return None
             kept = []
             for r in rows:
-                k = same(r)
-                if _of(r, failed_clients) and want.get(k):
-                    want[k] -= 1
+                h = twin_of(r) if _of(r, failed_clients) else None
+                if h is not None:
+                    pool.remove(h)
                     rep.dup_of_held += 1
                     rep.hidden_files.add(r.file.replace("\\", "/"))   # 그 파일은 '처리함'으로 적지 않는다(건이 전표 검토에 없다 — 반박 검토)
                     continue
@@ -932,7 +954,8 @@ def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
         untouched = (r["chosen"] == r.get("suggested", "")
                      and (not vat or vat == (r.get("type_suggested") or "").strip()))
         answers[(r["file"], r["row"])] = {"name": name, "exclude": exclude, "blank": not (exclude or name),
-                                          "untouched": untouched, "total": r["total"], "type": vat}
+                                          "untouched": untouched, "total": r["total"], "type": vat,
+                                          "key": f"{r['file']}#{r['row']}", "tx": r.get("tx") or ""}
     if errors:
         raise DeskError("전표 검토에서 고칠 곳이 있습니다(업로드본을 만들지 않았습니다):\n  "
                         + "\n  ".join(errors[:15])
@@ -992,11 +1015,26 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
     _, desk_status = status_settings(config_dir)
     kept_status, blank_status = desk_marks(config_dir)
 
+    # 같은 거래가 다른 파일 몫으로 올라갈 때도 담당자가 정한 것(올리지 않음 · 계정)을 쓴다 — 거래열쇠로(반박 검토: 읽지 못한 · 지운 파일의
+    # 건에 고른 '올리지 않음'이 겹친 파일 몫으로 무시되고 올라갔다). 한 답은 한 번만 쓴다
+    folder_of = lambda f: str(f).replace("\\", "/").split("/")[0] if "/" in str(f).replace("\\", "/") else Path(str(f)).stem
+    by_tx: dict[tuple, list] = {}
+    for (f, _r), a in answers.items():
+        if a.get("tx"):
+            by_tx.setdefault((folder_of(f), a["tx"]), []).append(a)
+    used_ans: set = set()
+
     def hook(file_rel, rows):
         for i, row in enumerate(rows):
             a = answers.get((file_rel, row.raw_index))
+            if a is not None and a["key"] in used_ans:
+                a = None
+            if a is None:
+                cands = [x for x in by_tx.get((folder_of(file_rel), tx_key(row))) or [] if x["key"] not in used_ans]
+                a = cands[0] if cands else None
             if a is None:
                 continue
+            used_ans.add(a["key"])
             if a["total"] and not _same_amount(a["total"], row.합계):
                 raise DeskError(f"{file_rel}: 전표 검토와 파일 내용이 다릅니다(파일이 바뀐 것 같습니다). "
                                 "'처리하기'를 다시 눌러 전표 검토를 새로 만들어 주세요.")
@@ -1005,7 +1043,7 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
             elif a["blank"]:
                 # 담당자가 확정 계정을 비웠다 — 계정 없이 올린다(위하고가 채운 계정도 비운다). 업로드본 만들기 때 다시 추천하지 않는다.
                 rows[i] = replace(row, 차변계정="", 전표상태=blank_status, 유형=a.get("type") or row.유형)
-            elif seen is not None and a["untouched"] and f"{file_rel}#{row.raw_index}" not in seen:
+            elif seen is not None and a["untouched"] and a["key"] not in seen:
                 # 손대지도 확정하지도 않았다 — 보인 그대로 올리되(2026-12-06 결정) 담당자 판단으로 치지 않는다.
                 # 위하고가 이미 채운 행은 그대로 둔다(처리 이력 '위하고'). 프로그램이 채운 계정은 '추천'으로 남는다.
                 if (row.차변계정 or "").strip():
