@@ -822,7 +822,7 @@ def split_waiting(ctx, client: str, filename: str, months=None, period: str = ""
     if target.parent != folder or not target.is_file() or target.suffix.lower() != ".xlsx":
         raise ActionError("그 파일을 찾지 못했습니다.")
     rel = f"{folder.name}/{target.name}"
-    if rel in changed_files(paths) and months:          # 처리한 뒤 바뀐(덮어 넣은) 파일 — 옛 전표 검토 줄 번호가 새 파일과 맞지 않는다(반박 검토)
+    if months and rel in changed_files(paths) and (_sheet_month_rows(ctx, rel) or {}).get("rows"):   # 처리한 뒤 바뀐(덮어 넣은) 파일의 전표 검토 줄 — 줄 번호가 새 파일과 맞지 않는다(반박 검토)
         raise ActionError("처리한 뒤 바뀐 파일입니다 — 먼저 '처리하기'를 눌러 전표 검토를 새로 만든 뒤 나눠 주세요.")
     raw = target.read_bytes()
     plan = _month_plan(ctx, client, raw, period)
@@ -1508,6 +1508,14 @@ def undo_upload(ctx, client: str, period: str, name: str) -> dict:
     except Exception:
         _move(dest, src)
         raise
+    try:                                                # 되돌린 원본은 다시 '처리 전'(예전 처리 기록이 남아 처리함으로 보이지 않게)
+        from kafa.jsonstore import load_json
+        pstore = paths.internal / PROCESSED_FILE
+        pdata = load_json(pstore, {}) or {}
+        if pdata.pop(f"{folder_name}/{orig}", None) is not None:
+            pstore.write_text(json.dumps(pdata, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
     free = {dk for vk, dk in keys if dk and vk in written}
     keep_out = {dk for vk, dk in keys if dk and vk in excluded}   # 담당자가 '올리지 않음'으로 뺀 건 — 다시 처리해도 빠지게
     dup_path = paths.internal / folder_name / "_state" / "dup.json"

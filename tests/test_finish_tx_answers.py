@@ -81,3 +81,26 @@ def test_cross_file_occurrence(tmp_path):
     out = run_finish(ctx, client="고객A")
     _ = (out)
     assert sum(o["written"] for o in out["outcomes"]) == 1
+
+
+def test_decision_follows_the_transaction_after_file_deleted_and_redownloaded(tmp_path):
+    """'올리지 않음'은 거래를 따라간다 — 처리한 파일을 지우고, 위하고가 계정을 채운(검토 줄이 아닌) 새 파일로 다시 받아
+    달을 골라 업로드본을 만들어도 빠진다(반박 검토: 지운 파일 줄에 붙은 결정이 사라졌다)."""
+    b = tmp_path / "kafa"; Paths(b).ensure(); ctx = Ctx(base=b)
+    now = pg.default_period()
+    d = b / "1_받은자료" / "고객A"
+    rows = [_row(now, "05", 2000, vendor="가게1"), _row(now, "06", 3000, vendor="가게2"), _row(now, "07", 4000, vendor="가게3")]
+    _xlsx(d / "이번달.xlsx", rows)
+    run_prepare(ctx, client="고객A", auto=False)
+    assert _set(b, lambda x: x["거래처"] == "가게2", "올리지 않음", "예") == 1
+    run_prepare(ctx, client="고객A", auto=False)                   # 결정이 거래로 기억된다
+    (d / "이번달.xlsx").unlink()
+    filled = []
+    for r in rows:
+        r = list(r)
+        r[14], r[17] = "(판)소모품비", ""                                  # 위하고가 계정을 채워 검토 줄이 아니다
+        filled.append(r)
+    _xlsx(d / "이번달_다시.xlsx", filled)
+    run_prepare(ctx, client="고객A", auto=False)
+    out = run_finish(ctx, client="고객A", period=now)
+    assert out["ok"] and sum(o["written"] for o in out["outcomes"]) == 2

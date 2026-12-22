@@ -721,6 +721,54 @@ def reference_row(client: str, file_rel: str, c, names: dict[int, str]) -> dict:
             "type": _type_labels().get(c.유형코드, r.유형 or "") if c.유형코드 is not None else (r.유형 or "")}
 
 
+DECISIONS_FILE = "decisions.json"   # _내부/ — 거래열쇠 → 담당자가 정한 것(올리지 않음 · 계정 · 유형 · 메모). 파일과 떨어져 거래를 따라간다
+
+
+def _decision_folder(r) -> str:
+    f = str(r.file if isinstance(r, SheetRow) else r.get("file") or "").replace("\\", "/")
+    return f.split("/")[0] if "/" in f else Path(f).stem
+
+
+def remember_decisions(paths, rows) -> dict:
+    """전표 검토에서 담당자가 고친 건을 거래열쇠로 기억한다(2026-12-22 반박 검토 — 파일을 지우거나 · 다시 받거나 · 달별로 나누면
+    줄 번호로 붙어 있던 '올리지 않음'이 사라지거나 다른 건으로 옮겨 붙었다). 고친 것을 되돌린 건은 지운다. 400일 넘은 것은 정리."""
+    from datetime import datetime, timedelta
+    from kafa.jsonstore import load_json
+    store = paths.internal / DECISIONS_FILE
+    mem = load_json(store, {}) or {}
+    now = datetime.now()
+    for r in rows:
+        tx = r.tx if isinstance(r, SheetRow) else r.get("tx")
+        if not tx:
+            continue
+        get = (lambda k: getattr(r, k)) if isinstance(r, SheetRow) else (lambda k: r.get(k) or "")
+        excl = str(get("exclude") or "").strip().lower() in _EXCLUDE_WORDS
+        chosen, sug = str(get("chosen") or ""), str(get("suggested") or "")
+        typ = str(get("type_chosen") or "")
+        typ_sug = str((get("유형") if isinstance(r, SheetRow) else get("type_suggested")) or "")
+        memo = str(get("memo") or "")
+        folder = _decision_folder(r)
+        box = mem.setdefault(folder, {})
+        if excl or memo or chosen != sug or (typ and typ != typ_sug):
+            box[tx] = {"exclude": "예" if excl else "", "chosen": chosen if chosen != sug else "", "blank": chosen == "" and sug != "",
+                       "type": typ if typ and typ != typ_sug else "", "memo": memo, "at": now.strftime("%Y-%m-%d")}
+        else:
+            box.pop(tx, None)                          # 되돌렸다
+    cut = (now - timedelta(days=400)).strftime("%Y-%m-%d")
+    mem = {f: {k: v for k, v in box.items() if str(v.get("at") or "") >= cut} for f, box in mem.items()}
+    mem = {f: box for f, box in mem.items() if box}
+    try:
+        store.write_text(json.dumps(mem, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return mem
+
+
+def decisions(paths) -> dict:
+    from kafa.jsonstore import load_json
+    return load_json(paths.internal / DECISIONS_FILE, {}) or {}
+
+
 def prepare(base=None, *, config_dir: str | None = None, clients=None) -> PrepareReport:
     """처리하기. clients 가 있으면 그 수임처의 받은 자료만 다시 처리하고, 다른 수임처의 전표 검토 행 · 참고 행은 그대로 둔다
     (수임처 하나씩 처리 — 2026-12-14). AI 질문 파일은 이번에 물을 것이 있으면 이번 수임처 것으로 바뀐다."""
@@ -728,6 +776,12 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     from kafa.recommend.host_picks import is_ai_basis
 
     paths = Paths(base_dir(base)).ensure()
+    from kafa.pipeline.runner import list_inbox
+    only_c = set(clients) if clients else None
+    read_now = list_inbox(paths.inbox, paths.internal, clients=only_c)   # 이번에 읽는 파일 — 끝에 처리함 · 읽지 못함 기록(화면 · 명령 같은 기준)
+    old0 = find_sheet(paths)
+    if old0 is not None:
+        remember_decisions(paths, read_sheet(old0))   # 다시 만들기 전에 담당자가 고친 것을 거래로 기억
     rep = PrepareReport(claude_notes=ingest_claude_answers(paths, config_dir=config_dir))
     rows: list[SheetRow] = []
     refs: list[dict] = []
@@ -855,6 +909,22 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     if only and old is not None:                    # 다른 수임처 행은 그대로(고친 칸까지)
         rows += [r for r in read_sheet_rows(old) if not _of(r, only)
                  and (paths.inbox / r.file).exists()]   # 받은 파일이 아직 있는 행만(업로드본을 만들어 보관한 것은 뺀다)
+    mem = decisions(paths)                          # 기억한 결정 — 아직 손대지 않은 같은 거래에 잇는다(파일이 바뀌었어도)
+    for r in rows:
+        d = (mem.get(_decision_folder(r)) or {}).get(r.tx) if r.tx else None
+        if not d or r.exclude or r.memo or r.chosen != r.suggested:
+            continue
+        if d.get("exclude"):
+            r.exclude = EXCLUDE_MARK
+        if d.get("chosen"):
+            r.chosen = d["chosen"]
+        elif d.get("blank"):
+            r.chosen = ""
+        if d.get("type"):
+            r.type_chosen = d["type"]
+        if d.get("memo"):
+            r.memo = d["memo"]
+        rep.kept += 1
     rows.sort(key=lambda r: (r.client, r.date, r.vendor, r.row))
     rep.sheet = write_sheet(paths.sheet, rows, sheet_accounts(config_dir, _usage(paths), {r.client for r in rows}))
     if old is not None and old != paths.sheet:
@@ -875,6 +945,15 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     rep.rows = mine if only else len(rows)
     rep.unresolved = sum(1 for r in counted if not r.chosen and not r.exclude)
     rep.ai_filled = sum(1 for r in counted if is_ai_basis(r.basis))
+    try:                                            # 처리함 · 읽지 못함 · 겹쳐 뺀 파일 기록 — 명령(kafa-desk) · 계정표 바뀜 다시 맞추기도 같게(반박 검토)
+        from kafa.screen import actions as _A
+        ok_read = [f for f in read_now if str(f.relative_to(paths.inbox)) not in rep.failures
+                   and str(f.relative_to(paths.inbox)).replace("\\", "/") not in rep.hidden_files]
+        _A.record_processed(paths, ok_read)
+        _A.record_hidden(paths, read_now, rep.hidden_files)
+        _A.record_failed(paths, ok_read, {k: str(v) for k, v in rep.failures.items()})
+    except Exception:  # noqa: BLE001 — 기록을 못 해도 처리하기는 끝났다
+        pass
     return rep
 
 
@@ -1006,6 +1085,8 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
             raise DeskError(f"{', '.join(sorted(only)) + ' 의 ' if only else '그 달 '}받은 자료 파일이 없습니다. '자료 넣기'에서 파일을 넣고 '처리하기'를 눌러 주세요."
                             + ((" (전표 검토의 그 수임처 건은 그대로 두었습니다.)" if only else " (전표 검토의 그 달 건은 그대로 두었습니다.)")
                                if rows_now else ""))
+    remember_decisions(paths, read_sheet(sheet))     # 업로드본 직전의 결정도 거래로 기억(고른 달만 만들 때도 — 반박 검토)
+    mem = decisions(paths)
     answers = _answers_from_sheet(rows_now, config_dir)
     seen = None if reviewed is None else {str(k) for k in reviewed}
     rep = FinishReport(answered=sum(1 for a in answers.values() if a["name"]),
@@ -1047,6 +1128,11 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                 cands = [x for x in by_tx.get((folder_of(file_rel), tx_key(row))) or [] if x["key"] not in used_ans]
                 a = cands[0] if cands else None
             if a is None:
+                # 전표 검토에 답이 없는 줄 — 같은 거래를 담당자가 '올리지 않음'으로 정해 둔 적이 있으면 그대로 뺀다
+                # (지운 · 다시 받은 · 나눈 파일의 건, 위하고가 계정을 채워 검토 줄이 아닌 같은 거래 — 반박 검토)
+                d = (mem.get(folder_of(file_rel)) or {}).get(tx_key(row))
+                if d and d.get("exclude") and (row.전표상태 or "").strip() not in no_take:
+                    rows[i] = replace(row, 전표상태=EXCLUDED_STATUS)
                 continue
             used_ans.add(a["key"])
             if a["total"] and not _same_amount(a["total"], row.합계):
