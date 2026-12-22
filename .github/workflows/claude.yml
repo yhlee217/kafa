@@ -24,11 +24,12 @@ permissions:
 jobs:
   claude:
     runs-on: ubuntu-latest
+    # 저장소 주인 · 구성원 · 협업자가 부를 때만(공개 저장소 — 외부인이 @claude 로 코드를 바꾸게 하지 않는다, 2026-12-22 키 유출 검토)
     if: |
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
-      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)) ||
+      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')) && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association))
     steps:
       - uses: actions/checkout@v5
         with:
@@ -40,4 +41,4 @@ jobs:
           trigger_phrase: "@claude"
           claude_args: |
             --max-turns 20
-            --allowedTools "Read,Edit,Write,Bash"
+            --allowedTools "Read,Edit,Write,Bash(python -m pytest:*),Bash(pip install:*),Bash(git:*)"

@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 KEY_FILE = "claude_api_key"
+API_BASE = "https://api.anthropic.com"
 
 ANSWER_SCHEMA = {
     "type": "object",
@@ -67,17 +68,41 @@ def save_key(key: str) -> str:
     if not k.startswith("sk-ant-") or len(k) < 24:
         raise ClaudeKeyError("API 키는 'sk-ant-' 로 시작합니다. 콘솔에서 복사한 키 전체를 붙여넣어 주세요.")
     p = key_path()
+    if _in_repo(p):                                   # 저장소 · 작업 폴더 안에는 두지 않는다(올라가거나 함께 복사되지 않게 — 키 유출 검토)
+        raise ClaudeKeyError("키를 둘 곳이 프로그램 폴더 안이라 저장하지 않았습니다 — 아드님께 알려 주세요(KAFA_CLIENTS 설정 확인).")
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(k, encoding="utf-8")
     try:
-        os.chmod(p, 0o600)
+        os.chmod(p.parent, 0o700)                     # 폴더도 본인만(Windows 는 사용자 폴더 권한 그대로)
     except OSError:
         pass
+    # 처음부터 본인만 읽을 수 있는 임시 파일에 쓰고 바꿔 넣는다 — 잠깐이라도 다른 사용자가 읽을 수 있게 만들지 않는다
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    try:
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(k)
+        os.replace(tmp, p)
+    except OSError as e:
+        raise ClaudeKeyError("키를 저장하지 못했습니다 — 키 파일을 다른 프로그램이 쓰는 중일 수 있습니다. 잠시 뒤 다시 눌러 주세요.") from e
+    finally:
+        tmp.unlink(missing_ok=True)                   # 실패해도 키가 든 임시 파일을 남기지 않는다(검토 후속)
     return mask_key(k)
+
+
+def _in_repo(p: Path) -> bool:
+    """그 자리가 kafa 프로그램 폴더(이 저장소) 안인가 — 홈 폴더가 다른 git 저장소인 PC 에서 막히지 않게 이 저장소만 본다(검토 후속)."""
+    root = Path(__file__).resolve().parents[2]
+    try:
+        p.resolve().relative_to(root)
+    except ValueError:
+        return False
+    return True
 
 
 def remove_key() -> None:
     key_path().unlink(missing_ok=True)
+    key_path().with_name(KEY_FILE + ".tmp").unlink(missing_ok=True)
 
 
 def mask_key(k: str | None) -> str:
@@ -150,7 +175,7 @@ def _client(key: str):
         import anthropic
     except ImportError as e:
         raise ClaudeKeyError("AI 연결 기능이 설치되지 않았습니다(pip install -e . 를 다시 해 주세요).") from e
-    return anthropic.Anthropic(api_key=key)
+    return anthropic.Anthropic(api_key=key, base_url=API_BASE)   # 보내는 곳 고정 — 남은 ANTHROPIC_BASE_URL 로 키가 가지 않게(키 유출 검토)
 
 
 def _final_text(response) -> str:

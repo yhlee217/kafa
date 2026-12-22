@@ -65,7 +65,8 @@ class AnthropicRecommender:
     def _get_client(self):
         if self._client is None:
             import anthropic  # 지연 import: SDK 는 LLM 사용 시에만 필요
-            self._client = anthropic.Anthropic()
+            from kafa.recommend.claude_auto import API_BASE
+            self._client = anthropic.Anthropic(base_url=API_BASE)   # 보내는 곳 고정(키 유출 검토)
         return self._client
 
     def _schema(self, names: list[str]) -> dict:

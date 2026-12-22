@@ -22,3 +22,9 @@ dupguard*.json
 
 # Claude Code 개인 설정
 .claude/settings.local.json
+
+# AI 키 · 이 PC 설정 — 절대 커밋 금지(2026-12-22 키 유출 검토)
+claude_api_key
+claude_api_key.tmp
+.kafa/
+.env

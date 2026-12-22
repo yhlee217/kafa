@@ -149,3 +149,20 @@ def test_prepare_asks_claude_automatically_when_a_key_is_registered(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_key_file_is_private_and_not_inside_a_repo(tmp_path, monkeypatch):
+    """키 유출 검토 — 키 파일은 처음부터 본인만(0600), 저장소 안이면 저장하지 않는다, 보내는 곳은 고정."""
+    import os
+    import stat
+    ca.save_key(KEY)
+    p = ca.key_path()
+    if os.name != "nt":
+        assert stat.S_IMODE(p.stat().st_mode) == 0o600
+    assert not p.with_name(p.name + ".tmp").exists()
+    from pathlib import Path
+    repo = Path(ca.__file__).resolve().parents[2]                           # kafa 프로그램 폴더(이 저장소) 안이면 거부
+    monkeypatch.setenv("KAFA_CLIENTS", str(repo / "_tmp_never" / "clients.yaml"))
+    with pytest.raises(ca.ClaudeKeyError):
+        ca.save_key(KEY)
+    assert ca.API_BASE == "https://api.anthropic.com"

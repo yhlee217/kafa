@@ -3992,6 +3992,9 @@ def client_prompt_save(ctx, name: str, prompt: str) -> dict:
     out, defaults, profiles = _client_store()
     prof = dict(profiles.get(name) or {})
     text = str(prompt or "").strip()[:1000]
+    from kafa.security import has_secret
+    if has_secret(text):                                       # AI 지시에 키를 두지 않는다 — clients.yaml 에 그대로 남고 AI 요약으로도 간다(키 유출 검토)
+        raise ActionError("AI 키처럼 보이는 글이 있어 저장하지 않았습니다 — 키는 관리 › 설정 › AI 칸에만 넣어 주세요.")
     note_msg = ""
     if text:
         prof["prompt"] = text
