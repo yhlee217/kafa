@@ -952,6 +952,7 @@ function banner(kind, title, items, acts) {
   if ((acts || []).length) b.append(el("div", { style: "display:flex;gap:6px;margin-top:6px" },
     acts.map((x) => el("button", { class: "btn btn-sec btn-sm", type: "button", text: x.label, onclick: () => { banner(); x.run(); } }))));
   wrap.append(el("div", { style: "padding:12px 28px 0" }, b));
+  S.bannerNow = b;                                       // 지금 띠 — 걷을 때 남의 띠를 지우지 않게(검토 후속)
   // 가운데 창이 열려 있으면 그 창 맨 위에도 — 뒤쪽 어두운 화면에 가려 못 보던 것(H11)
   const top = topVeil();
   const box = top && top.querySelector(".box");
@@ -3009,7 +3010,7 @@ function scheduleDialog(done, opt) {
         try {
           if (mode === "event") {
             const cl = client.value.trim();
-            if (cl && names.length && !names.includes(cl)) return say(`'${cl}'${josa(cl, "은/는")} 등록된 수임처가 아닙니다 — 목록에서 골라 주세요(수임처와 상관없으면 비워 두세요).`);
+            if (cl && names.length && !names.includes(cl) && !(ev && cl === ev.client)) return say(`'${cl}'${josa(cl, "은/는")} 등록된 수임처가 아닙니다 — 목록에서 골라 주세요(수임처와 상관없으면 비워 두세요).`);
             const fields = { date: date.value, time: time.value, title: title.value, client: cl };
             if (ev) await api("/api/schedule-update-event", { id: ev.id, fields });
             else await api("/api/schedule-add-event", { fields });
@@ -6584,6 +6585,7 @@ function acctFind(input, client) {
   input.addEventListener("mousedown", () => { if (document.activeElement === input && !input.disabled) setTimeout(() => open() ? acClose() : acOpen(input, client)); });
   input.addEventListener("blur", () => { if (open()) acClose(); input.setAttribute("aria-expanded", "false"); });
   input.addEventListener("focus", () => { input._focusVal = input.value; });   // Esc 로 되돌릴 값
+  input.addEventListener("change", () => { input._focusVal = input.value; });  // 목록에서 고른 것은 이미 저장됐다 — Esc 는 그 뒤에 적던 것만 버린다(검토 후속)
   input.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
     if (!open()) {
@@ -7554,7 +7556,7 @@ function keys() {
 function select(key, keepFocus) {
   if (S.sel === key) return;
   S.sel = key;
-  if (S.rowBanner && S.rowBanner !== key) { S.rowBanner = ""; banner(); }   // 앞 건의 알림은 다른 건으로 가면 걷는다(전체 써 보기 낮음)
+  if (S.rowBanner && S.rowBanner !== key) { const mine = S.rowBannerEl; S.rowBanner = ""; if (mine && S.bannerNow === mine && mine.isConnected) banner(); }   // 앞 건의 알림은 다른 건으로 가면 걷는다(전체 써 보기 낮음)
   if (keepFocus) {
     for (const tr of document.querySelectorAll("tbody tr")) tr.classList.toggle("sel", tr.dataset.key === key);
     document.querySelector(".detail").replaceWith(detailPane());
@@ -7570,7 +7572,7 @@ function setField(r, field, value) {
   if (field === "chosen" && S.hasType && (S.nondeduct || []).some((w) => String(value || "").includes(w))
       && r.type_chosen && r.type_chosen !== "일반" && (S.types || []).includes("일반")) {
     r.type_chosen = "일반"; d.type_chosen = "일반";
-    setTimeout(() => { banner("info", `${r.vendor ? r.vendor + " — " : ""}${String(value).replace(/^\(.\)/, "")}${josa(String(value), "은/는")} 매입세액 불공제라 유형을 '일반'으로 바꿨습니다.`); S.rowBanner = r.key; }, 0);   // 거래처 이름을 넣고, 다른 건으로 가면 걷는다
+    if (!S.bulkApplying) setTimeout(() => { banner("info", `${r.vendor ? r.vendor + " — " : ""}${String(value).replace(/^\(.\)/, "")}${josa(String(value), "은/는")} 매입세액 불공제라 유형을 '일반'으로 바꿨습니다.`); S.rowBanner = r.key; S.rowBannerEl = S.bannerNow; }, 0);   // 거래처 이름을 넣고, 다른 건으로 가면 걷는다
   }
   const st = S.stuck.get(r.key);                      // 틀려서 남겨 둔 칸 — 그 칸을 다시 고치거나 업로드 제외로 바꾸면 버린다
   if (st && (field in st || (field === "exclude" && value))) S.stuck.delete(r.key);
@@ -7650,7 +7652,9 @@ function confirmRow(r, v) {
     const a = $("d-acct"); if (a && !a.disabled) a.focus();
     return;
   }
+  const visBefore = visible(), atBefore = visBefore.findIndex((x) => x.key === r.key);   // 확정 전 목록 — 칩으로 거른 목록에서 확정 건이 빠지기 전에(검토 후속)
   const targets = [r].concat(v.all ? S.rows.filter((x) => x.client === r.client && x.vendor === r.vendor && x.key !== r.key && inMonth(x)) : []);
+  S.bulkApplying = targets.length > 1;                   // 여러 건이면 건마다 '일반으로 바꿨습니다' 띠를 띄우지 않는다 — 아래 한 줄로(검토 후속)
   for (const t of targets) {
     if (v.exclude !== t.exclude) setField(t, "exclude", v.exclude);
     const typeWas = t.type_chosen;
@@ -7659,12 +7663,13 @@ function confirmRow(r, v) {
     if (S.hasType && v.type && v.type !== t.type_chosen && !autoTyped) setField(t, "type_chosen", v.type);
     S.reviewed.add(t.key);
   }
+  S.bulkApplying = false;
   if (v.memo !== r.memo) setField(r, "memo", v.memo);
   saveReviewed();
-  if (S.rowBanner) { S.rowBanner = ""; banner(); }      // 확정하고 다음 건으로 — 앞 건의 알림은 걷는다
-  if (targets.length > 1) banner("info", `${r.vendor} ${targets.length}건에 ` + (v.exclude ? "'올리지 않음'을 적용했습니다." : `${v.chosen || "빈 계정"}${josa(v.chosen || "빈 계정", "을/를")} 적용했습니다.`));   // 같은 거래처 모두 적용 — 몇 건이 바뀌었나(전체 써 보기 낮음)
-  const vis = visible(), at = vis.findIndex((x) => x.key === r.key);
-  const open = (x) => !S.reviewed.has(x.key) && x.key !== r.key;
+  if (S.rowBanner) { const mine = S.rowBannerEl; S.rowBanner = ""; if (mine && S.bannerNow === mine && mine.isConnected) banner(); }      // 확정하고 다음 건으로 — 앞 건의 알림만 걷는다
+  if (targets.length > 1) banner("info", `${r.vendor} ${targets.length}건에 ` + (v.exclude ? "'올리지 않음'을 적용했습니다." : `${v.chosen || "빈 계정"}${josa(v.chosen || "빈 계정", "을/를")} 적용했습니다.` + (!v.exclude && S.hasType && (S.nondeduct || []).some((w) => String(v.chosen || "").includes(w)) ? " 매입세액 불공제 계정이라 유형은 '일반'으로 했습니다." : "")));   // 같은 거래처 모두 적용 — 몇 건이 바뀌었나(전체 써 보기 낮음)
+  const vis = visBefore, at = atBefore;
+  const open = (x) => !S.reviewed.has(x.key) && x.key !== r.key && !targets.includes(x);
   const next = (at >= 0 ? vis.slice(at + 1).find(open) || vis.slice(0, at).find(open) : vis.find(open)) || null;   // 바로 아래 남은 건부터(맨 위로 돌아가지 않게)
   S.sel = next ? next.key : null;
   renderDapji();
@@ -7913,7 +7918,7 @@ async function saveNow() {
       if (fresh) {
         setSave(`저장 못 한 칸 ${S.stuck.size}건`, true);
         banner("bad", `목록에 없는 값 ${fresh}건은 저장하지 않았습니다(나머지는 저장했습니다). 빨간 칸을 목록에서 다시 골라 주세요.`, res.errors.map((e) => e.message));
-        S.saveErrBanner = true;                          // 고쳐서 저장되면 걷는다(전체 써 보기 낮음 — 고친 뒤에도 남았다)
+        S.saveErrBanner = S.bannerNow;                          // 고쳐서 저장되면 걷는다(전체 써 보기 낮음 — 고친 뒤에도 남았다)
         const a = document.activeElement;
         const typing = a && a.closest && a.closest("#view") && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
         if (S.route === "dapji") {
@@ -7924,7 +7929,7 @@ async function saveNow() {
       return false;
     }
     const t = new Date();
-    if (S.saveErrBanner && !S.stuck.size) { S.saveErrBanner = false; banner(); }   // 틀린 칸을 모두 고쳤다 — 앞 오류 알림을 걷는다
+    if (S.saveErrBanner && !S.stuck.size) { const mine = S.saveErrBanner; S.saveErrBanner = false; if (S.bannerNow === mine && mine.isConnected) banner(); }   // 틀린 칸을 모두 고쳤다 — 앞 오류 알림을 걷는다
     setSave(S.stuck.size ? `저장 못 한 칸 ${S.stuck.size}건` : `저장됨 · ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`, !!S.stuck.size);
     return !S.stuck.size;
   } catch (e) {

@@ -604,7 +604,7 @@ def personal_card_add(ctx, client: str, filename: str, data_b64: str, *, preview
                     "months": sorted({r.날짜[:7] for r in rows}), "ocr": got.ocr, "pages": got.pages,
                     "sample": [{"date": r.날짜, "vendor": r.가맹점, "amount": str(r.금액)} for r in rows[:30 if got.ocr else 5]]}
         stem = Path(name).stem
-        out = convert(rows, Path(d) / (f"{stem}.xlsx" if stem.startswith("개인카드") else f"개인카드_{stem}.xlsx"),   # 앞말이 두 번 붙지 않게(전체 써 보기 낮음)
+        out = convert(rows, Path(d) / (f"{stem}.xlsx" if stem.startswith("개인카드_") else f"개인카드_{stem}.xlsx"),   # 앞말이 두 번 붙지 않게(전체 써 보기 낮음)
                       config_dir=ctx.config_dir, ocr=got.ocr)
         data = base64.b64encode(out.path.read_bytes()).decode()
     res = save_upload(ctx, folder_name, out.path.name, data, force=force, how="개인카드")
