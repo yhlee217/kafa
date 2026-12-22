@@ -2118,6 +2118,7 @@ function assistantPanel(a) {
     drawList();
   }
   function drawList() {
+    if (S.asstFresh && Date.now() - S.asstFresh.at < 60000) fresh = S.asstFresh.text;   // 직접 넣기 · 다른 칸에서 넣은 것도(검토 후속)
     const rows = [];
     // 예약 줄에도 다음 날짜를 보이고 날짜 순서에 섞는다(써 보기 점검 — '예약'만 보이고 늘 맨 위였다). 기다리는 예약은 맨 위
     const runKey = (r) => r.pending ? "0000" : (r.next || "9999");
@@ -2219,7 +2220,7 @@ function assistantPanel(a) {
             const line = p.text.split("\n")[0];
             fresh = line.replace(/^.* → /, "") + " " + line.replace(/^[^—]*— /, "").replace(/ → .*$/, "");
           }
-          S.asstFresh = fresh ? { text: fresh, at: Date.now() } : null;   // 카드 첫 줄(예약 글 · 일정 날짜 시각 제목)
+          if (ok && fresh) S.asstFresh = { text: fresh, at: Date.now() };   // 취소 · 화면 일은 남은 표시를 지우지 않는다(검토 후속)   // 카드 첫 줄(예약 글 · 일정 날짜 시각 제목)
           btns.forEach((b) => b.remove()); card.append(el("span", { class: "ok", text: (ok ? "✓ " : "") + r.message }));
           if (ok && r.directive) {                         // 화면에서 하는 일 — 허락표의 기존 기능만
             if (r.directive.screen === "open") { runDirective(r.directive); return; }

@@ -237,3 +237,11 @@ def test_fourth_walk_processed_files_and_stale_prepare_cards(ctx):
         assistant.confirm(ctx, conv, every[0].id, ok=True)
     assistant.add_note(ctx, conv, every[0].id, "받은 자료 2개 처리 · 확인할 건 3 · 계정 빈 건 1")
     assert one[0].done.startswith("같은 일을 다른 카드에서 이미 했습니다")   # 모두 처리는 한 곳 처리 카드도 닫는다
+
+
+def test_files_in_the_review_count_as_processed_even_without_the_record(ctx):
+    """kafa-desk 처리처럼 처리 기록 없이 전표 검토에만 있는 파일도 '처리함'(받은 파일 보기 · 진행표와 같은 기준 — 검토 후속)."""
+    from kafa import assistant_tasks
+    from kafa.screen import actions as a
+    (a._paths(ctx).internal / a.PROCESSED_FILE).unlink(missing_ok=True)     # 처리 기록이 없는 옛 처리
+    assert assistant_tasks._fresh_count(ctx, "가상A") == 0

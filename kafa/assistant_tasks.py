@@ -328,9 +328,11 @@ def check(tool: str, a: dict, ctx) -> dict:
 def _fresh_count(ctx, client: str) -> int:
     """그 수임처의 아직 처리하지 않은 받은 자료 수(처리하기가 읽은 뒤 바뀌지 않은 파일은 뺀다)."""
     from kafa.screen import actions as A
+    from kafa.screen.server import sheet_state
     paths = A._paths(ctx)
     folder = paths.inbox / A._client_dir_name(client)
-    done = A.processed_files(paths)
+    # 처리한 파일 기록 또는 전표 검토에 줄이 있는 파일 — 받은 파일 보기 · 진행표와 같은 기준(검토 후속: kafa-desk 처리분을 '처리 전'으로 셌다)
+    done = A.processed_files(paths) | {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}
     return len([f for f in (A._waiting(folder) if folder.is_dir() else []) if f"{folder.name}/{f.name}" not in done])
 
 
