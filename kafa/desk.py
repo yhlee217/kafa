@@ -1017,19 +1017,33 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
 
     # 같은 거래가 다른 파일 몫으로 올라갈 때도 담당자가 정한 것(올리지 않음 · 계정)을 쓴다 — 거래열쇠로(반박 검토: 읽지 못한 · 지운 파일의
     # 건에 고른 '올리지 않음'이 겹친 파일 몫으로 무시되고 올라갔다). 한 답은 한 번만 쓴다
+    # 대신 쓰는 답은 그 줄의 파일이 이번에 읽히지 않는 것(지웠거나 · 읽지 못함)만 — 읽히는 파일의 답은 제 줄에만(반박 검토: 위하고 중복전표 ·
+    # 전표확정 · 중복으로 빠질 줄이 먼저 답을 가져가 정작 그 줄은 답 없이 올라갔다)
     folder_of = lambda f: str(f).replace("\\", "/").split("/")[0] if "/" in str(f).replace("\\", "/") else Path(str(f)).stem
+    from kafa.config_loader import load_rules, reference_statuses
+    no_take = set(load_rules(config_dir).get("skip_status") or []) | set(reference_statuses(config_dir))
+    from kafa.pipeline.runner import list_inbox
+    live = {str(p.relative_to(paths.inbox)).replace("\\", "/") for p in list_inbox(paths.inbox, paths.internal, None, None)}
+    try:
+        from kafa.jsonstore import load_json
+        live -= set(load_json(paths.internal / "failed_files.json", {}) or {})
+    except Exception:  # noqa: BLE001
+        pass
     by_tx: dict[tuple, list] = {}
     for (f, _r), a in answers.items():
-        if a.get("tx"):
+        if a.get("tx") and str(f).replace("\\", "/") not in live:
             by_tx.setdefault((folder_of(f), a["tx"]), []).append(a)
     used_ans: set = set()
 
     def hook(file_rel, rows):
         for i, row in enumerate(rows):
             a = answers.get((file_rel, row.raw_index))
+            if a is not None and a.get("tx") and a["tx"] != tx_key(row):
+                raise DeskError(f"{file_rel}: 전표 검토와 파일 내용이 다릅니다(파일이 바뀐 것 같습니다). "
+                                "'처리하기'를 다시 눌러 전표 검토를 새로 만들어 주세요.")   # 줄 번호가 같아도 다른 거래면 붙이지 않는다(반박 검토)
             if a is not None and a["key"] in used_ans:
                 a = None
-            if a is None:
+            if a is None and (row.전표상태 or "").strip() not in no_take:
                 cands = [x for x in by_tx.get((folder_of(file_rel), tx_key(row))) or [] if x["key"] not in used_ans]
                 a = cands[0] if cands else None
             if a is None:

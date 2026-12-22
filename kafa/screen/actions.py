@@ -232,7 +232,7 @@ def finish_blockers(ctx, only=None, files=None) -> list[str]:
     for name, folder in names.items():
         if only and name not in only and folder not in only:
             continue
-        mine_bad = sorted(Path(k).name for k in bad if who(k) in (name, folder))
+        mine_bad = sorted(Path(k).name for k in bad if who(k) in (name, folder) and (files is None or k in set(files) or not file_month(paths, paths.inbox / k)))
         pick = (lambda k: True) if files is None else (lambda k: k in set(files))   # 달을 골라 만들면 그 달 파일만 본다
         mine_new = sorted(Path(k).name for k in changed if who(k) in (name, folder) and k not in bad and pick(k))
         fresh = [f["name"] for f in (waiting_files(ctx, name) if (paths.inbox / folder).is_dir() else [])
@@ -822,6 +822,8 @@ def split_waiting(ctx, client: str, filename: str, months=None, period: str = ""
     if target.parent != folder or not target.is_file() or target.suffix.lower() != ".xlsx":
         raise ActionError("그 파일을 찾지 못했습니다.")
     rel = f"{folder.name}/{target.name}"
+    if rel in changed_files(paths) and months:          # 처리한 뒤 바뀐(덮어 넣은) 파일 — 옛 전표 검토 줄 번호가 새 파일과 맞지 않는다(반박 검토)
+        raise ActionError("처리한 뒤 바뀐 파일입니다 — 먼저 '처리하기'를 눌러 전표 검토를 새로 만든 뒤 나눠 주세요.")
     raw = target.read_bytes()
     plan = _month_plan(ctx, client, raw, period)
     if not plan:
