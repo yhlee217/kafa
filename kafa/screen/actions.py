@@ -227,7 +227,20 @@ def finish_blockers(ctx, only=None, files=None) -> list[str]:
     who = lambda k: resolve_client(paths.inbox, paths.inbox / k)     # 받은자료 바로 아래 '고객C.xlsx'도(반박 검토)
     out = []
     names = {c["name"]: _client_dir_name(c["name"]) for c in clients_overview(ctx)}
-    for k in list(bad) + list(changed):
+    # 처리하기가 읽을 모든 파일(하위 폴더 · 받은자료 바로 아래 포함 — list_inbox) 중 아직 처리 전인 것(반박 검토: 수임처 폴더 바로 아래만 봤다)
+    from kafa.pipeline.runner import list_inbox
+    try:
+        from kafa.screen.server import sheet_state
+        in_sheet = {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}
+    except Exception:  # noqa: BLE001
+        in_sheet = set()
+    done = (in_sheet | processed_files(paths)) - changed - hidden_files(paths)
+    fresh_all = []
+    for p_ in list_inbox(paths.inbox, paths.internal, None, None):
+        k = str(p_.relative_to(paths.inbox)).replace("\\", "/")
+        if k not in done and k not in bad and k not in changed:
+            fresh_all.append(k)
+    for k in list(bad) + list(changed) + fresh_all:
         names.setdefault(who(k), who(k))
     for name, folder in names.items():
         if only and name not in only and folder not in only:
@@ -235,8 +248,7 @@ def finish_blockers(ctx, only=None, files=None) -> list[str]:
         mine_bad = sorted(Path(k).name for k in bad if who(k) in (name, folder) and (files is None or k in set(files) or not file_month(paths, paths.inbox / k)))
         pick = (lambda k: True) if files is None else (lambda k: k in set(files))   # 달을 골라 만들면 그 달 파일만 본다
         mine_new = sorted(Path(k).name for k in changed if who(k) in (name, folder) and k not in bad and pick(k))
-        fresh = [f["name"] for f in (waiting_files(ctx, name) if (paths.inbox / folder).is_dir() else [])
-                 if not f["processed"] and not f["failed"] and f["name"].lower().endswith(".xlsx") and pick(f"{folder}/{f['name']}")]
+        fresh = [Path(k).name for k in fresh_all if who(k) in (name, folder) and pick(k)]
         if mine_bad:
             out.append(f"{name} — 읽지 못한 파일({', '.join(mine_bad[:3])})이 있습니다. 위하고에서 다시 받아 같은 이름으로 넣고 처리해 주세요")
         elif mine_new or fresh:

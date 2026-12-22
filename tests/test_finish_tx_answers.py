@@ -104,3 +104,35 @@ def test_decision_follows_the_transaction_after_file_deleted_and_redownloaded(tm
     run_prepare(ctx, client="고객A", auto=False)
     out = run_finish(ctx, client="고객A", period=now)
     assert out["ok"] and sum(o["written"] for o in out["outcomes"]) == 2
+
+
+def test_two_identical_charges_keep_their_own_decision(tmp_path):
+    """같은 날 같은 곳 같은 금액 두 번 — 한 건에 고른 '올리지 않음'이 다른 건으로 번지지 않는다(반박 검토)."""
+    b = tmp_path / "kafa"; Paths(b).ensure(); ctx = Ctx(base=b)
+    now = pg.default_period()
+    d = b / "1_받은자료" / "고객A"
+    _xlsx(d / "a.xlsx", [_row(now, "05", 5500, vendor="커피집"), _row(now, "05", 5500, vendor="커피집"), _row(now, "06", 11000, vendor="문구")])
+    run_prepare(ctx, client="고객A", auto=False)
+    sheet = find_sheet(Paths(b))
+    wb = openpyxl.load_workbook(sheet); ws = wb.active
+    head = [c.value for c in ws[1]]
+    hit = [r for r in ws.iter_rows(min_row=2) if r[head.index("거래처")].value == "커피집"]
+    hit[1][head.index("올리지 않음")].value = "예"
+    wb.save(sheet)
+    run_prepare(ctx, client="고객A", auto=False)
+    rows = read_sheet(find_sheet(Paths(b)))
+    assert sum(1 for r in rows if r["exclude"]) == 1
+    out = run_finish(ctx, client="고객A")
+    assert sum(o["written"] for o in out["outcomes"]) == 2
+
+
+def test_unprocessed_file_in_a_sub_folder_blocks_finish(tmp_path):
+    """수임처 폴더 아래 하위 폴더 · 받은자료 바로 아래 파일도 처리하기 전이면 업로드본을 만들지 않는다(반박 검토)."""
+    b = tmp_path / "kafa"; Paths(b).ensure(); ctx = Ctx(base=b)
+    now = pg.default_period()
+    d = b / "1_받은자료" / "고객A"
+    _xlsx(d / "이번달.xlsx", [_row(now, "05", 2000)])
+    run_prepare(ctx, client="고객A", auto=False)
+    _xlsx(d / "sub" / "늦게.xlsx", [_row(now, "09", 7000, vendor="늦은가게")])
+    with pytest.raises(a.ActionError, match="처리하기를 먼저"):
+        run_finish(ctx, client="고객A")

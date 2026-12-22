@@ -363,13 +363,26 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
         유형=vat, suggested=suggested, basis=plain(" / ".join(parts)), conf=conf,
         chosen=suggested, exclude="", memo="", file=file_rel, row=int(r.raw_index),
         type_chosen=vat, supply=str(getattr(r, "공급가액", "")), vat=str(getattr(r, "세액", "")),
-        service=str(getattr(r, "비과세", "")), tx=tx_key(r))
+        service=str(getattr(r, "비과세", "")), tx=tx_key(r))   # 순번은 처리하기가 파일 전체를 보고 다시 매긴다
 
 
-def tx_key(r) -> str:
-    """받은 파일의 한 줄 → 거래열쇠(dup_guard 와 같은 바탕, 같은 파일 안 반복 순번은 넣지 않는다 — 다른 파일과 맞출 수 있게)."""
+def tx_key(r, occurrence: int = 0) -> str:
+    """받은 파일의 한 줄 → 거래열쇠(dup_guard 와 같은 바탕). occurrence = 같은 파일 안에서 앞에 나온 똑같은 거래 수 —
+    같은 날 같은 곳 같은 금액 두 번(커피 두 잔)을 따로 센다(반박 검토: 한 건에 고른 '올리지 않음'이 둘 다에 붙었다)."""
     from kafa.dup_guard import make_key
-    return make_key(f"{r.연도}-{r.일자}", r.거래처, r.사업자등록번호, r.합계, r.품명)
+    return make_key(f"{r.연도}-{r.일자}", r.거래처, r.사업자등록번호, r.합계, r.품명, occurrence)
+
+
+def tx_keys(rows) -> list[str]:
+    """한 파일의 줄들(파일 순서) → 줄마다 거래열쇠(같은 거래 반복은 순번으로)."""
+    seen: dict[str, int] = {}
+    out = []
+    for r in rows:
+        base = tx_key(r)
+        n = seen.get(base, 0)
+        seen[base] = n + 1
+        out.append(tx_key(r, n))
+    return out
 
 
 def _type_labels(config_dir=None) -> dict[int, str]:
@@ -799,6 +812,8 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
             save_snapshot(paths.internal, ctx.client, Path(file_rel).name, classified, "prepare")
         except Exception:  # noqa: BLE001
             pass
+        srcs = sorted((c.source for c in classified if c.source is not None and c.source.raw_index is not None), key=lambda s: int(s.raw_index))
+        occ = dict(zip((int(s.raw_index) for s in srcs), tx_keys(srcs)))   # 줄 번호 → 순번까지 넣은 거래열쇠
         for c in classified:
             src = c.source
             if src is not None and src.raw_index is not None and getattr(src, "승인번호", ""):
@@ -809,6 +824,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
                 continue
             r = sheet_row(ctx.client, file_rel, c, names)
             if r is not None:
+                r.tx = occ.get(r.row, r.tx)
                 rows.append(r)
 
     only = set(clients) if clients else None
@@ -842,7 +858,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
             by_tx.setdefault(plain(r), []).append(r)
             if r.tx:
                 by_tx.setdefault((r.client, r.tx), []).append(r)
-        same = lambda r: (r.client, r.tx) if r.tx and (r.client, r.tx) in by_tx else plain(r)
+        same = lambda r: (r.client, r.tx) if r.tx else plain(r)   # 열쇠가 있으면 열쇠로만(다른 사업자번호의 같은 이름 · 금액에 붙지 않게 — 반박 검토)
         for r in read_sheet_rows(old):
             if r.key in have or r.key in used_old or (only and not _of(r, only)):
                 continue
@@ -1117,20 +1133,22 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
     used_ans: set = set()
 
     def hook(file_rel, rows):
+        keys_now = tx_keys(rows)
         for i, row in enumerate(rows):
+            tk = keys_now[i]
             a = answers.get((file_rel, row.raw_index))
-            if a is not None and a.get("tx") and a["tx"] != tx_key(row):
+            if a is not None and a.get("tx") and a["tx"] not in (tk, tx_key(row)):   # 예전 열쇠(순번 없음)도 받는다
                 raise DeskError(f"{file_rel}: 전표 검토와 파일 내용이 다릅니다(파일이 바뀐 것 같습니다). "
                                 "'처리하기'를 다시 눌러 전표 검토를 새로 만들어 주세요.")   # 줄 번호가 같아도 다른 거래면 붙이지 않는다(반박 검토)
             if a is not None and a["key"] in used_ans:
                 a = None
             if a is None and (row.전표상태 or "").strip() not in no_take:
-                cands = [x for x in by_tx.get((folder_of(file_rel), tx_key(row))) or [] if x["key"] not in used_ans]
+                cands = [x for x in by_tx.get((folder_of(file_rel), tk)) or [] if x["key"] not in used_ans]
                 a = cands[0] if cands else None
             if a is None:
                 # 전표 검토에 답이 없는 줄 — 같은 거래를 담당자가 '올리지 않음'으로 정해 둔 적이 있으면 그대로 뺀다
                 # (지운 · 다시 받은 · 나눈 파일의 건, 위하고가 계정을 채워 검토 줄이 아닌 같은 거래 — 반박 검토)
-                d = (mem.get(folder_of(file_rel)) or {}).get(tx_key(row))
+                d = (mem.get(folder_of(file_rel)) or {}).get(tk)
                 if d and d.get("exclude") and (row.전표상태 or "").strip() not in no_take:
                     rows[i] = replace(row, 전표상태=EXCLUDED_STATUS)
                 continue
