@@ -270,8 +270,13 @@ def due_runs(internal, now: datetime | None = None, *, catch_up_days: int = CATC
 def describe_when(w: dict) -> str:
     if w.get("repeat") == "monthly":
         return f"매달 {w.get('day')}일 {w.get('time')}"
-    if w.get("repeat") == "once":
-        return f"{w.get('date')} {w.get('time')} 한 번"
+    if w.get("repeat") == "once":                      # 카드 · 일정 상자와 같은 날짜 모양(다섯 번째 써 보기 — '2027-01-01'만 옛 모양이었다)
+        try:
+            d = date.fromisoformat(str(w.get("date"))[:10])
+            day = (f"{d.year}년 " if d.year != date.today().year else "") + f"{d.month}월 {d.day}일({'월화수목금토일'[d.weekday()]})"
+        except (TypeError, ValueError):
+            day = str(w.get("date") or "")
+        return f"한 번 {day} {w.get('time')}"
     return ""
 
 

@@ -3473,6 +3473,9 @@ def progress(ctx, period: str = "") -> dict:
         for f in _waiting(paths.inbox / folder):
             if f"{folder}/{f.name}" in sheet_files:
                 continue
+            if f"{folder}/{f.name}" in bad_files:              # 읽지 못한 파일은 '처리 전'이 아니라 따로(다섯 번째 써 보기)
+                unread[folder] = unread.get(folder, 0) + 1
+                continue
             m = count_month(file_month(paths, f), current, done)
             got[m] = got.get(m, 0) + 1
             if f.suffix.lower() == ".xlsx":
@@ -3480,6 +3483,8 @@ def progress(ctx, period: str = "") -> dict:
             periods.add(m)
         return got
     readable: dict[str, dict] = {}                        # 처리하기가 읽을 수 있는 파일(.xlsx)만 — 달마다
+    bad_files = failed_files(paths)
+    unread: dict[str, int] = {}
     out = []
     behind: dict[str, set] = {}                           # 지난 달 → 덜 끝난 수임처(전표 검토 · 업로드본 · 처리 전 파일이 남음)
     behind_why: dict[tuple, str] = {}
@@ -3504,7 +3509,7 @@ def progress(ctx, period: str = "") -> dict:
         stage, label = pg.stage_of(waiting=waiting, sheet_rows=len(mine), sheet_pick=pick,
                                    uploads=uploads.get(folder, 0), processed=processed.get(name, 0),
                                    marked=marks.get(name, ""), problems=problems,
-                                   readable=readable.get(folder, {}).get(period, 0))
+                                   readable=readable.get(folder, {}).get(period, 0), unreadable=unread.get(folder, 0))
         cycle, auto = pg.vat_cycle(client_profile(name, ctx.config_dir), ctx.config_dir)
         vat = pg.next_vat(cycle, config_dir=ctx.config_dir)
         if vat:
@@ -3528,7 +3533,8 @@ def progress(ctx, period: str = "") -> dict:
         g["clients"] += 1
         g["unfinished"] += 1 if v["left"] else 0
         g["future"] += 1 if v["future"] else 0
-    return {"period": period, "current": current, "vat": sorted(vat_due.values(), key=lambda g: (g["due"], g["name"])),
+    return {"period": period, "current": current, "sheet_months": len({p for _n, p in sheet_months}),   # 전표 검토가 몇 달에 걸쳤나 — 홈 '(모든 달)' 표시(다섯 번째 써 보기)
+            "vat": sorted(vat_due.values(), key=lambda g: (g["due"], g["name"])),
             "periods": sorted((p for p in periods if len(p) == 7 and p[4] == "-"), reverse=True)[:12],
             "clients": out, "deadlines": pg.upcoming(config_dir=ctx.config_dir),
             "behind": [{"period": p, "clients": sorted(n), "why": {c: behind_why.get((p, c), "") for c in n}}

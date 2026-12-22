@@ -185,12 +185,14 @@ STAGE_ORDER = ("review", "received", "upload", "none", "processed", "done")
 
 
 def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, processed: int, marked: str,
-             problems: int = 0, readable: int | None = None) -> tuple[str, str]:
-    """(단계, 한 줄 설명). 뒤 단계가 앞 단계를 이긴다 — 위하고에 올렸다고 표시했으면 끝."""
+             problems: int = 0, readable: int | None = None, unreadable: int = 0) -> tuple[str, str]:
+    """(단계, 한 줄 설명). 뒤 단계가 앞 단계를 이긴다 — 위하고에 올렸다고 표시했으면 끝.
+    unreadable: 읽지 못한 받은 파일 수 — '처리 전'으로 세지 않고 따로 알린다(다섯 번째 써 보기)."""
     if marked:
         return "done", f"끝 — 위하고에 올림({marked[5:10]})"
     if sheet_rows:
-        parts = ([f"계정 없음 {sheet_pick}"] if sheet_pick else []) + ([f"고칠 곳 {problems}"] if problems else [])
+        parts = ([f"계정 없음 {sheet_pick}"] if sheet_pick else []) + ([f"고칠 곳 {problems}"] if problems else []) \
+            + ([f"읽지 못한 파일 {unreadable}"] if unreadable else [])
         return "review", "전표 검토 — " + (" · ".join(parts) if parts else "업로드본 만들기")
     fresh = waiting if readable is None else readable   # 처리하기가 읽는 파일(.xlsx)만 — 옛 .xls 가 남아 늘 '처리하기'에 묶이지 않게(검토 후속)
     if uploads and fresh:                         # 업로드본을 만든 뒤 새 파일이 왔다 — 처리하기가 먼저(세 번째 써 보기: '업로드 대기'에 머물렀다)
@@ -199,6 +201,8 @@ def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, pr
         return "upload", "업로드본 있음 — 위하고에 올리기"
     if waiting:
         return "received", f"자료 받음({waiting}개) — 처리하기"
+    if unreadable:
+        return "received", f"읽지 못한 파일 {unreadable}개 — 위하고에서 다시 받아 넣기"
     if processed:
         return "processed", "처리함"
     return "none", "자료 없음"

@@ -541,6 +541,10 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "kafa 프로그램 사용법: 자료 넣기 → 처리하기 → 전표 검토 → 업로드본 만들기 → 위하고에 올리고 '올렸음 표시'.\n"
         "결제대행사 건은 둘로 나눠 말한다 — '대행사 조회'(카드번호로 조회하는 건, look pg — 남은 대행사 건 = 조회할 건 lookup_left + "
         "직접 찾을 건 find_by_hand(남은 것, 승인번호가 필요하거나 조회 화면이 없는 곳) + 3만원 미만 lookup_below_min, 전체는 pg_rows. "
+        "lookup_left 가 0 이고 3만원 미만(lookup_below_min)만 있으면 대행사 조회 화면 카드를 주지 말고, 그 달 전표 검토를 여는 카드(review, period)를 주며 "
+        "'전표 검토에서 그 건을 골라 조회 화면 열기 ↗'라고 말한다. 0건인 단추 · 화면 이름은 말하지 않는다. "
+        "- 수임처 전표 검토 숫자는 review.months 에 달마다 있다 — 담당자가 달을 말하면 그 달 숫자만 말한다(두 달을 합치지 않는다). "
+        "look pg 도 period 를 주면 그 달 것만 센다.\n"
         "화면 '대행사 조회 N건'은 lookup_left 만이다 — 숫자를 나눠 말하고, 대행사는 find_by_hand 의 site 이름(화면과 같은 이름)으로 부른다. "
         "수임처를 물으면 client 를, 처리할 달 이야기면 period(YYYY-MM)도 준다)와 "
         "'간편결제'(네이버페이 · 쿠팡 등 수임처에 물어볼 건, look review 의 app_order · 자료요청서). 화면과 같은 이름 · 같은 기준으로 센다.\n"
@@ -701,13 +705,13 @@ def _look(ctx, a: dict) -> dict:
         row = next(c for c in A.clients_overview(ctx) if c["name"] == client)
         from kafa.client_accounts import load as load_chart
         chart = load_chart(client) or {}
-        st = _review_counts(ctx, client)
+        st = _review_counts(ctx, client, by_month=True)
         fresh = _tasks._fresh_count(ctx, client)          # 처리하기 전 파일만 — 폴더의 파일 수(처리한 것 포함)를 '처리 전'으로 넘겨
         have = _tasks._file_count(ctx, client)            # 이미 처리한 곳의 업로드본을 막았다(네 번째 써 보기 높음)
         bad = sum(1 for f in A.waiting_files(ctx, client) if f.get("failed"))   # 읽지 못한 파일(늘 같은 말로 — 네 번째 써 보기)
-        fresh = max(0, fresh - bad)                       # 읽지 못한 것은 '처리 전'에서 빼고 따로(두 번 세지 않게 — 검토 후속)
+        # _fresh_count 가 이미 읽지 못한 파일을 뺀다 — 여기서 또 빼지 않는다(다섯 번째 써 보기: 두 번 빼 새 파일이 없다고 말했다)
         return {"client": client, "kind": row.get("kind", ""), "employees": row.get("employees", ""),
-                "files_not_processed": fresh, "files_already_processed": max(0, have - fresh), "files_unreadable": bad, "cards": row.get("cards", 0),
+                "files_not_processed": fresh, "files_already_processed": max(0, have - fresh - bad), "files_unreadable": bad, "cards": row.get("cards", 0),
                 "basics": row.get("basics") or {}, "own_account_chart": bool(chart.get("accounts")),
                 "own_accounts": len(chart.get("accounts") or {}) + len(chart.get("custom") or {}),
                 "review": st.get(client, {"rows": 0, "no_account": 0, "problems": 0, "pg": 0, "app_order": 0})}
@@ -802,8 +806,9 @@ def _known_rows(ctx, rows: list[dict]) -> list[dict]:
     return rows
 
 
-def _review_counts(ctx, client: str = "") -> dict:
-    """전표 검토 수임처별 건수 — 남은(계정 없음) · 고칠 곳 · 결제대행사 건. 행 · 거래처는 주지 않는다."""
+def _review_counts(ctx, client: str = "", by_month: bool = False) -> dict:
+    """전표 검토 수임처별 건수 — 남은(계정 없음) · 고칠 곳 · 결제대행사 건. 행 · 거래처는 주지 않는다.
+    by_month: 수임처마다 'months'(YYYY-MM → 같은 셈)도 — 달을 물으면 그 달 숫자만 말하게(다섯 번째 써 보기: 두 달을 합쳐 말했다)."""
     from kafa.lookup.stage2 import APP_ORDER, PG_PAGE, route_for
     from kafa.screen.server import sheet_state
     out: dict[str, dict] = {}
@@ -818,6 +823,13 @@ def _review_counts(ctx, client: str = "") -> dict:
         d["no_account"] += not r.get("chosen") and not r.get("exclude")
         d["problems"] += bool(r.get("problem"))
         d["pg"] += route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[0] == PG_PAGE
+        if by_month:
+            m = str(r.get("date") or "")[:7]
+            if re.fullmatch(r"\d{4}-\d{2}", m):
+                dm = d.setdefault("months", {}).setdefault(m, {"rows": 0, "no_account": 0, "pg": 0})
+                dm["rows"] += 1
+                dm["no_account"] += not r.get("chosen") and not r.get("exclude")
+                dm["pg"] += route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[0] == PG_PAGE
     return out
 
 

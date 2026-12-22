@@ -569,5 +569,12 @@ def test_prepare_keeps_review_rows_of_a_file_it_cannot_read(tmp_path):
     (folder / "이번달.xlsx").write_bytes(b"not an excel file")
     again = run_prepare(ctx, client="고객A", auto=False)
     assert again["failures"] and "엑셀 파일이 아니거나 깨졌습니다" in again["failures"][0]["why"]
-    assert again["held_rows"] == n and again["rows"] == n and again["held_clients"] == ["고객A"]
-    assert len(read_sheet(find_sheet(Paths(b)))) == n          # 전표 검토 건은 그대로 — 겹친 파일 건이 두 번 들어오지 않는다(검토 후속)
+    # 이제 그 파일만 붙잡는다 — 같은 거래가 든 다른 파일이 있으면 그 건으로 옮기고 옛 건은 뺀다(다섯 번째 써 보기)
+    assert again["held_clients"] == ["고객A"] and again["moved_rows"] == n and again["held_rows"] == 0 and again["rows"] == n
+    rows = read_sheet(find_sheet(Paths(b)))
+    assert len(rows) == n and {r["file"] for r in rows} == {"고객A/이번달_겹침.xlsx"}   # 두 번 들어오지 않는다(검토 후속)
+    from kafa.screen import actions as a
+    files = {f["name"]: f for f in a.waiting_files(ctx, "고객A")}
+    assert files["이번달_겹침.xlsx"]["processed"] and files["이번달.xlsx"]["failed"]    # 잘 읽은 파일은 '처리함'(다섯 번째 써 보기)
+    from kafa.assistant_tasks import _fresh_count
+    assert _fresh_count(ctx, "고객A") == 0                     # 읽지 못한 파일은 '처리 전'이 아니다

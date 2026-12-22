@@ -423,9 +423,8 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     from kafa.pipeline.runner import list_inbox
     read = list_inbox(paths.inbox, paths.internal, clients=only)   # 이번에 읽는 파일 — 처리한 뒤 '처리함'으로
     rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)
-    from kafa.pipeline.runner import resolve_client as _rc
-    held_c = set(rep.held_clients or [])                 # 전표 검토를 다시 만들지 않은 수임처의 다른 파일은 '처리함'으로 적지 않는다(검토 후속)
-    ok_read = [f for f in read if str(f.relative_to(paths.inbox)) not in rep.failures and _rc(paths.inbox, f) not in held_c]
+    # 읽지 못한 파일만 빼고 '처리함'(다섯 번째 써 보기 — 이제 수임처가 아니라 그 파일만 붙잡는다)
+    ok_read = [f for f in read if str(f.relative_to(paths.inbox)) not in rep.failures]
     a.record_processed(paths, ok_read)
     a.record_failed(paths, ok_read,
                     {k: _plain_why(v) for k, v in rep.failures.items()})
@@ -441,7 +440,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
             "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
             "by_month": _rows_by_month(ctx, only), "skipped": _skipped_clients(ctx, _only(client), read),
-            "held_rows": rep.held_rows, "held_clients": rep.held_clients,
+            "held_rows": rep.held_rows, "held_clients": rep.held_clients, "moved_rows": rep.moved_rows,
             "failures": [{"file": k, "why": _plain_why(v)} for k, v in rep.failures.items()]
             + [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 이 수임처는 처리하지 않았습니다 — " + x["why"]} for x in split["failed"]]}
 
