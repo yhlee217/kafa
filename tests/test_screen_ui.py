@@ -1549,7 +1549,7 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     panel.get_by_role("button", name="직접 넣기").click()
     p.locator(".veil").get_by_role("button", name="자동 실행 예약").click()
     p.locator(".veil").get_by_role("button", name="넣기", exact=True).click()
-    expect(panel.locator(".asst-list")).to_contain_text("매달 16일 09:00 — 처리하기 · 모든 수임처")
+    expect(panel.locator(".asst-list")).to_contain_text("처리하기 · 모든 수임처 (매달 16일)")
     # 달력에 사무실 일정도
     panel.get_by_role("button", name="달력으로 보기").click()
     expect(p.locator(".veil h2")).to_contain_text("신고 기한 · 일정")
@@ -1767,6 +1767,8 @@ def test_assistant_low_items_second_walk(screen):
     expect(prep.locator(".sub").first).to_be_visible()
     card.get_by_role("button", name="열기").click()
     expect(p.locator('.cl-tabs [data-tab="recon"]')).to_have_attribute("aria-pressed", "true")
+    expect(p.locator(".veil:not(.cl-veil)")).to_have_count(1)                     # 맞추기 창까지 바로 열린다(네 번째 써 보기)
+    p.keyboard.press("Escape")
     p.locator(".cl-veil .cl-x, .cl-veil [aria-label='닫기']").first.click()
     panel.get_by_role("button", name="업무 비서 칸 접기").click()
     expect(p.locator("aside.asst")).to_contain_text("업무 비서 열기")

@@ -270,7 +270,7 @@ def test_same_work_cards_close_when_one_is_done(ctx):
     _, conv2, made2, _ = _ask_card(ctx, "propose_request_sheet", {"client": "가상상사"})
     conv.proposals.update(conv2.proposals)
     assistant.confirm(ctx, conv, first.id)
-    assert made2[0].done.startswith("같은 일을 다른 카드에서 이미 했습니다") and made2[0].refused
+    assert made2[0].done.startswith(("같은 일을 아래 카드에서 이미 했습니다", "같은 일을 위 카드에서 이미 했습니다")) and made2[0].refused
     r, _, made3, _ = _ask_card(ctx, "propose_account_add", {"client": "가상상사", "code": "811", "account": "복리후생비"})
     assert r.get("isError") and "이미" in r["content"][0]["text"] and not made3     # 이미 그렇게 되어 있으면 카드 없음
 

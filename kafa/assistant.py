@@ -505,14 +505,16 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         + ("3. 세무 · 세법 질문 — WebSearch 는 allowed_domains 를 " + json.dumps(list(domains)) + " 로만 주고 찾는다"
            "(국가법령정보센터 · 국세청). 찾은 근거 조문 · 해석을 들어 답하고, 답 맨 끝에 '출처: 제목 URL' 을 한 줄에 하나씩 적는다. "
            if web else "3. 세무 · 세법 질문 — 아는 범위에서 근거 조문을 들어 답한다. ")
-        + "확실하지 않으면 그렇다고 말한다. 세법 답의 끝에는 '참고용 — 최종 판단은 담당자' 를 붙인다.\n"
+        + "확실하지 않으면 그렇다고 말한다. 세법 답의 끝에는 '참고용입니다 — 최종 판단은 직접 해 주세요'를 붙인다.\n"
         "그 밖의 일(파일 읽기 · 명령 실행 · 다른 사이트)은 하지 않는다. 마크다운 표 · 굵은 글씨 없이 평범한 글로 쓴다.\n"
         "답하는 법(2026-12-21 써 보기 점검):\n"
         "- 한 번에 여러 가지를 물으면 1. 2. 3. 번호를 매겨 빠짐없이 하나씩 답한다. 세무 질문을 건너뛰고 단추만 내놓지 않는다 — 단추는 답 끝에 덧붙인다.\n"
         "- 다음 할 일이 분명하면 '띄워 드릴까요?'라고 되묻지 말고 그 단추를 바로 띄운다(누르기 전에는 아무것도 바뀌지 않는다). "
         "여러 곳이면 곳마다 띄운다. 단추만 내놓지 말고, 물은 것(상황 · 숫자 · 순서)에 먼저 글로 답한 뒤 단추를 덧붙인다.\n"
         "- 화면에서는 제안을 '아래 단추'라고 부른다('카드'는 신용카드와 헷갈린다). 단추 이름은 도구가 돌려준 button 글자 그대로 쓴다. "
-        "파일 이름 · 수임처 이름은 단추 위 글(제안 칸의 첫 줄)에 보인다 — '아래 제안 칸의 첫 줄'이라고 한다.\n"
+        "파일 이름은 아래 단추 칸의 '받은 파일:' 줄, 수임처는 그 칸의 제목 줄에 보인다 — 그 줄 이름으로 말하고, 묻지 않은 '맞는지 봐 주세요'는 붙이지 않는다. "
+        "기초정보 · 표 읽기 카드는 도우미가 없으면 단추가 '설치 순서 보기'로 바뀐다 — 그때 '열기'라고 하지 말고 '설치 순서 보기'를 누르라고 한다. "
+        "단추는 부른 순서대로 붙으니, 글에서도 그 순서대로 설명한다. 계정 카드는 도구가 돌려준 account_as_saved 이름(앞 표시 '(판)' 포함)으로 말한다.\n"
         "- 말투: 예약은 '돌아갑니다'(돕니다 아님). 화면을 보는 분을 '담당자'라고 부르지 않는다 — '직접 넣어 주세요'처럼 바로 말한다.\n"
         "- 수임처를 모르겠으면 '수임처 이름을 알려 주세요'라고 묻는다(담당자 화면에는 번호가 보이지 않는다 — '번호'라고 하지 않는다).\n"
         "- 빨간 단추(덮어쓰기 · 모두 처리하기)는 그 자체가 확인이다(두 번 눌러야 한다) — 글로 '그대로 해 줘'를 먼저 받지 말고 경고와 함께 바로 띄운다.\n"
@@ -521,7 +523,8 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "'볼 수 없다'고 하지 말고 '아래 단추 칸에 적힌 이름이 맞는지 봐 주세요'라고 한다.\n"
         "- 업로드본을 부탁받으면 처리 전 파일(look client 의 files_not_processed · look files 의 not_processed)만 본다 — 0이면 "
         "업로드본 카드(propose_finish)를 준다. 이미 처리한 파일(already_processed)은 막는 까닭이 아니다.\n"
-        "- 자료가 다 왔냐고 물으면 늘 같은 문장으로: '처리하지 않은 받은 파일은 N개입니다(look client 의 files_not_processed, 여러 곳이면 "
+        "- 읽지 못한 파일(files_unreadable)은 처리 전과 따로 '읽지 못한 파일 N개(위하고에서 다시 받아 넣어야 합니다)'로 말한다.\n"
+        "- 자료가 다 왔냐고 물으면 늘 같은 문장으로(조사를 겹치지 않게 — '○○ 11월분 받은 파일 중 처리 전은 N개입니다'): '처리하지 않은 받은 파일은 N개입니다(look client 의 files_not_processed, 여러 곳이면 "
         "office_status 의 waiting_files) — 빠진 게 있으면 위하고에서 더 받아 넣으세요'. "
         "'알 수 없습니다'로 끝내지 않는다. 묻지 않은 답에는 이 당부를 붙이지 않는다. 처리 전이 0이면 긍정문으로 — 처리한 것"
         "(files_already_processed · processed)이 있으면 '받은 파일은 다 처리했습니다', 그것도 0이면 '아직 받은 파일이 없습니다'.\n"
@@ -701,8 +704,9 @@ def _look(ctx, a: dict) -> dict:
         st = _review_counts(ctx, client)
         fresh = _tasks._fresh_count(ctx, client)          # 처리하기 전 파일만 — 폴더의 파일 수(처리한 것 포함)를 '처리 전'으로 넘겨
         have = _tasks._file_count(ctx, client)            # 이미 처리한 곳의 업로드본을 막았다(네 번째 써 보기 높음)
+        bad = sum(1 for f in A.waiting_files(ctx, client) if f.get("failed"))   # 읽지 못한 파일(늘 같은 말로 — 네 번째 써 보기)
         return {"client": client, "kind": row.get("kind", ""), "employees": row.get("employees", ""),
-                "files_not_processed": fresh, "files_already_processed": max(0, have - fresh), "cards": row.get("cards", 0),
+                "files_not_processed": fresh, "files_already_processed": max(0, have - fresh), "files_unreadable": bad, "cards": row.get("cards", 0),
                 "basics": row.get("basics") or {}, "own_account_chart": bool(chart.get("accounts")),
                 "own_accounts": len(chart.get("accounts") or {}) + len(chart.get("custom") or {}),
                 "review": st.get(client, {"rows": 0, "no_account": 0, "problems": 0, "pg": 0, "app_order": 0})}
@@ -715,6 +719,7 @@ def _look(ctx, a: dict) -> dict:
                 files = A.waiting_files(ctx, c["name"])
                 fresh = [f for f in files if not f.get("processed")]
                 rows.append({"client": c["name"], "not_processed": len(fresh), "already_processed": len(files) - len(fresh),
+                             "unreadable": sum(1 for f in files if f.get("failed")),
                              "months": sorted({f.get("month") or "" for f in fresh} - {""}),
                              "multi_month_files": sum(1 for f in fresh if (f.get("nmonths") or 0) > 1)})
         return {"clients": rows, "note": "받은자료 폴더의 파일 — not_processed 만 아직 처리하기 전(처리한 파일도 폴더에 남는다). "
@@ -840,8 +845,11 @@ def call_tool(ctx, names: Names, name: str, args: dict) -> tuple[dict, "Proposal
         p = Proposal(id="p" + uuid.uuid4().hex[:8], tool=name, args=real, text=text, **card(name, ctx.config_dir))
         if name in TASK_TOOLS:
             p.verb = _tasks.verb(name, real, ctx) or p.verb
-        return {"proposal": p.id, "button": p.verb,
-                "status": f"화면에 '{p.verb}' 단추를 띄웠습니다 — 담당자가 눌러야 적용됩니다."}, p
+        out = {"proposal": p.id, "button": p.verb,
+               "status": f"화면에 '{p.verb}' 단추를 띄웠습니다 — 눌러야 적용됩니다."}
+        if name == "propose_account_add":              # 카드와 같은 이름으로 말하게(앞 표시까지 — 네 번째 써 보기)
+            out["account_as_saved"] = _tasks._stored(int(real["code"]), real["account"])
+        return out, p
     raise AssistantError(f"모르는 도구 {name}")
 
 
@@ -901,6 +909,8 @@ def _describe(tool: str, a: dict, ctx) -> str:
             nxt = schedule.next_due(run, datetime.now())
             if nxt:
                 first = f" · 첫 실행 {kr_day(nxt.date())} {nxt.strftime('%H:%M')}"
+                if nxt.weekday() >= 5:                 # 주말이면 미리 말한다(네 번째 써 보기)
+                    first += f" — {'토일'[nxt.weekday() - 5]}요일입니다. 그날 꺼져 있으면 다음에 켤 때 이어서 합니다(7일 안)"
         except (KeyError, TypeError, ValueError):
             pass
         return "예약 — " + schedule.describe_run(run) + f"\n{what} · kafa 가 켜져 있어야 돌아갑니다{first}"   # 무엇이 저절로 일어나는지(써 보기 점검)
@@ -1449,6 +1459,8 @@ def ask(ctx, conv: Conversation, text: str, *, now: datetime | None = None, runn
         raise AssistantError("AI 키처럼 보이는 글이 있어 보내지 않았습니다 — 키는 관리 › 설정 › AI 칸에만 넣어 주세요. "
                              "이미 다른 곳에 붙여넣으셨다면 키를 새로 만들어 바꾸시는 것이 안전합니다.")
     names = conv.names(ctx, keep=[str(w)[:30] for w in (keep or [])][:10])   # 이 대화의 번호표(대화 동안 같은 번호)
+    fixes = list(fixes or []) + [f"{w} → {c} · 기억" for w, c in (names.aliases or {}).items()   # 기억한 별칭으로 알아들은 것도 말풍선에(네 번째 써 보기)
+                                 if w and re.search(rf"(?<![가-힣A-Za-z0-9]){re.escape(w)}", text) and not any(str(f).startswith(w + " →") for f in (fixes or []))][:5]
     if attach:                                       # 화면에서 고친 글도 보내기 전에 한 번 더 가린다(파일 요약은 이미 가린 모양 — 이름 · 번호만 다시)
         nm = names
         attach = (nm.out(attach) if attach_kind == "file" else nm.out(mask_photo(attach, ctx.config_dir)))[:_photo_max(ctx.config_dir)]
@@ -1559,12 +1571,13 @@ def _settle_twins(conv: Conversation, p: Proposal, done: str) -> list[str]:
     for q in conv.proposals.values():
         later = pressed is not None and getattr(q, "made", 0) > pressed   # 누른 뒤에 만든 카드(새 파일일 수 있다)는 그대로
         if q is not p and not q.done and q.tool == p.tool and (q.args == p.args or (every and not later)):
-            q.done, q.refused = done, True
+            where = "아래 카드에서" if getattr(q, "made", 0) <= getattr(p, "made", 0) else "위 카드에서"   # 어느 카드인지(네 번째 써 보기)
+            q.done, q.refused = done.replace("다른 카드에서", where), True
             closed.append(q.id)
     for t in conv.turns:
         for d in t.get("proposals") or []:
             if d.get("id") in closed:
-                d["done"] = done
+                d["done"] = conv.proposals[d["id"]].done if d["id"] in conv.proposals else done
     return closed
 
 

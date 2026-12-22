@@ -236,7 +236,7 @@ def test_fourth_walk_processed_files_and_stale_prepare_cards(ctx):
     if assistant.confirm(ctx, conv, every[0].id, ok=True).get("recheck"):   # 이 카드도 그 사이 자료가 바뀌었다 — 새 글을 보고 다시 누름
         assistant.confirm(ctx, conv, every[0].id, ok=True)
     assistant.add_note(ctx, conv, every[0].id, "받은 자료 2개 처리 · 확인할 건 3 · 계정 빈 건 1")
-    assert one[0].done.startswith("같은 일을 다른 카드에서 이미 했습니다")   # 모두 처리는 한 곳 처리 카드도 닫는다
+    assert one[0].done.startswith(("같은 일을 아래 카드에서 이미 했습니다", "같은 일을 위 카드에서 이미 했습니다"))   # 모두 처리는 한 곳 처리 카드도 닫는다
 
 
 def test_files_in_the_review_count_as_processed_even_without_the_record(ctx):

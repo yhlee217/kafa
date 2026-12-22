@@ -109,18 +109,23 @@ def _j(word: str, particle: str) -> str:
 
 
 def _near_names(ctx, name: str) -> str:
-    """처음 보는 이름이면 비슷한 기본 계정 셋까지(세 번째 써 보기 — 기본표의 '137 주.임.종단기채권'을 알려 주지 않았다)."""
-    import difflib
-
+    """처음 보는 이름이면 비슷한 기본 계정 셋까지(세 번째 써 보기). 뜻이 겹치는 글자 묶음(두 글자)이 많은 것부터,
+    자산 · 부채로 보이는 이름이면 비용 대역(5~8xx)은 빼고(네 번째 써 보기 — 801 임원급여가 들어가고 137 주.임.종단기채권이 빠졌다)."""
     from kafa.config_loader import _base_account_codes
-    base = _base_account_codes(ctx.config_dir)
-    bare: dict[str, list] = {}
-    for n, c in base.items():                          # (판)복리후생비 · (제)복리후생비 를 따로(대역 표시를 남긴다 — 검토 후속)
-        bare.setdefault(_bare(n), []).append((int(c), n))
-    want = _bare(name)
-    near = difflib.get_close_matches(want, list(bare), n=3, cutoff=0.45)
-    near += [n for n in bare if len(want) >= 4 and (want[:4] in n or n[:4] in want) and n not in near][:3 - len(near)]
-    picks = [f"{c} {orig}" for n in near for c, orig in sorted(bare[n])][:3]
+    clean = lambda n: re.sub(r"[.\s·]", "", _bare(n))
+    want = clean(name)
+    grams = {want[i:i + 2] for i in range(len(want) - 1)}
+    bs = bool(_BS_NAME_RE.search(want))
+    scored = []
+    for n, c in _base_account_codes(ctx.config_dir).items():
+        c = int(c)
+        if bs and 500 <= c < 900:
+            continue
+        g = {clean(n)[i:i + 2] for i in range(len(clean(n)) - 1)}
+        hit = len(grams & g)
+        if hit >= 2 or (hit and len(want) <= 4):
+            scored.append((-hit, c, n))
+    picks = [f"{c} {n}" for _, c, n in sorted(scored)[:3]]
     return (" · 비슷한 기본 계정: " + ", ".join(picks)) if picks else ""
 
 
