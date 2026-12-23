@@ -266,9 +266,14 @@ def _bizno(text: str) -> str:
 
 
 def _code(text: str) -> str:
-    """거래처 코드 — 글자 칸('00101')과 숫자 칸(101)이 같게(앞 0 을 뗀다)."""
+    """거래처 코드 — 글자 칸('00101')과 숫자 칸(101)이 같게(앞 0 을 뗀다). 같은 것인지 맞춰 볼 때(_keys)만."""
     t = str(text or "").strip().replace(NUMERIC_LONG, "")
     return (t.lstrip("0") or "0") if t.isdigit() else t
+
+
+def _code_shown(text: str) -> str:
+    """저장 · 화면용 거래처 코드 — 받은 그대로('00101'). 맞춰 보기는 _code 로 하니 '101'과 같은 것으로 본다(세 번째 써 보기 낮음: 앞 0 이 빠져 보였다)."""
+    return str(text or "").strip().replace(NUMERIC_LONG, "")
 
 
 def _card_kind(text: str, cfg: dict) -> str:
@@ -472,7 +477,7 @@ def _parse_rows(s: Sheet, data: list[list[str]], cfg: dict) -> list[dict]:
             biz = _bizno(col(row, "bizno")) if "bizno" in s.cols else next((b for b in map(_bizno, row) if b), "")
             if not name and not biz:
                 continue
-            item = {"code": _code(col(row, "code")), "name": name, "bizno": biz}
+            item = {"code": _code_shown(col(row, "code")), "name": name, "bizno": biz}
             if col(row, "ceo"):
                 item["ceo"] = col(row, "ceo")
             out.append({k: v for k, v in item.items() if v})
@@ -481,7 +486,7 @@ def _parse_rows(s: Sheet, data: list[list[str]], cfg: dict) -> list[dict]:
             name, bank = col(row, "name"), col(row, "bank")
             if not acct and not name:
                 continue
-            out.append({k: v for k, v in {"code": _code(col(row, "code")), "name": name, "bank": bank,
+            out.append({k: v for k, v in {"code": _code_shown(col(row, "code")), "name": name, "bank": bank,
                                          "account_no": acct}.items() if v})
     return out
 

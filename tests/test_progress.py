@@ -117,7 +117,7 @@ def test_progress_shows_months_toward_the_next_vat_filing(tmp_path, monkeypatch)
     v = {c["client"]: c["vat"] for c in d["clients"]}
     assert [(m["period"], m["state"]) for m in v["가나상사"]["months"]] == [
         ("2026-10", "skip"), ("2026-11", "done"), ("2026-12", "future")]          # kafa 첫 기록(11월)보다 앞선 달은 '확인 안 함'(전체 써 보기)
-    assert v["다온인쇄"]["cycle"] == "반기" and v["다온인쇄"]["months"][4] == {"period": "2026-11", "state": "doing"}
+    assert v["다온인쇄"]["cycle"] == "반기" and {k: v["다온인쇄"]["months"][4][k] for k in ("period", "state")} == {"period": "2026-11", "state": "doing"}
     assert {m["state"] for m in v["다온인쇄"]["months"][:4]} == {"skip"}
     (g,) = d["vat"]
     assert (g["due"], g["clients"], g["unfinished"], g["future"]) == ("2027-01-25", 2, 1, 2)   # 다온인쇄 11월만 덜 끝남

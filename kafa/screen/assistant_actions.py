@@ -433,7 +433,12 @@ def add_run(ctx, fields: dict) -> dict:
                                parts=fields.get("parts") or None)
     except schedule.ScheduleError as e:
         raise ActionError(str(e)) from e
-    return {"ok": True, "run": run, "text": schedule.describe_run(run)}   # 화면이 방금 넣은 줄을 칠하게(네 번째 확인)
+    try:
+        nxt = schedule.next_due(run, datetime.now())
+    except (KeyError, TypeError, ValueError):
+        nxt = None
+    # 화면이 방금 넣은 줄을 칠하게(네 번째 확인) · 다음 때가 주말이면 알리게(세 번째 써 보기 낮음)
+    return {"ok": True, "run": run, "text": schedule.describe_run(run), "next": nxt.strftime("%Y-%m-%d %H:%M") if nxt else ""}
 
 
 def remove(ctx, kind: str, id_: str) -> dict:

@@ -489,7 +489,7 @@ def test_home_todo_list_and_progress_board(screen):
     _settled(screen)
     expect(p.locator(".todo-card")).to_contain_text("부가세")                    # 다음 부가세 신고 준비
     expect(p.locator("aside.asst .asst-list")).to_contain_text("원천세")              # 다가오는 신고는 업무 비서 칸 목록에
-    expect(p.locator(".batch-strip")).to_contain_text("간편결제(네이버페이 · 쿠팡) 1건")          # 한꺼번에 할 일 — 한 줄 띠
+    expect(p.locator(".batch-strip")).to_contain_text(re.compile(r"간편결제\([^)·]+\) 1건"))   # 한꺼번에 할 일 — 한 줄 띠(그 건의 결제수단만)
     review = p.locator(".bcol[data-col=review]")
     expect(review.locator(".bcard[data-client='가나상사']")).to_contain_text("계정 없음")
     p.get_by_role("button", name="수임처별로 보기").first.click()
@@ -1549,7 +1549,7 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     p.locator(".veil").get_by_role("button", name="자동 실행 예약").click()
     p.locator(".veil").get_by_label("며칠").select_option("16")                  # 며칠은 오늘 날짜로 미리 골라 있다(다섯 번째 써 보기) — '16일' 고르기(전체 써 보기 낮음)
     p.locator(".veil").get_by_role("button", name="넣기", exact=True).click()
-    expect(panel.locator(".asst-list")).to_contain_text("처리하기 · 모든 수임처 (매달 16일)")
+    expect(panel.locator(".asst-list")).to_contain_text("처리하기(모든 곳) · 매달 16일")
     # 달력에 사무실 일정도
     panel.get_by_role("button", name="달력으로 보기").click()
     expect(p.locator(".veil h2")).to_contain_text("신고 기한 · 일정")
@@ -3058,7 +3058,7 @@ def test_automation_window_off_by_default(screen, monkeypatch):
     _prepare(screen)
     _open(screen, "home")
     p = screen.page
-    expect(p.locator("#view")).to_contain_text("kafa 도우미를 Edge 에 넣어 주세요(한 번)")   # 먼저 할 것 › 설정
+    expect(p.locator("#view")).to_contain_text("kafa 도우미를 Edge 브라우저에 넣어 주세요(한 번)")   # 먼저 할 것 › 설정
     p.locator('.rail-b[data-rail="w"]').click()
     expect(p.locator(".rail-pop")).to_contain_text("평소 브라우저로 위하고를 엽니다")
     p.locator(".rail-pop").get_by_role("button", name="위하고 열기").click()

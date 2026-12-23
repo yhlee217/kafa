@@ -198,7 +198,7 @@ def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, pr
     """(단계, 한 줄 설명). 뒤 단계가 앞 단계를 이긴다 — 위하고에 올렸다고 표시했으면 끝.
     unreadable: 읽지 못한 받은 파일 수 — '처리 전'으로 세지 않고 따로 알린다(다섯 번째 써 보기)."""
     if marked:
-        return "done", f"끝 — 위하고에 올림({_kr_md(marked)})"   # '12월 22일(화)'(두 번째 써 보기 낮음)
+        return "done", f"끝 — {_kr_md(marked)} 위하고에 올림"   # 괄호가 겹치지 않게 '12월 22일(화) 위하고에 올림'(세 번째 써 보기 낮음)
     if sheet_rows:
         parts = ([f"계정 없음 {sheet_pick}"] if sheet_pick else []) + ([f"고칠 곳 {problems}"] if problems else []) \
             + ([f"읽지 못한 파일 {unreadable}"] if unreadable else [])

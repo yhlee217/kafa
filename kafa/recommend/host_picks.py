@@ -139,7 +139,7 @@ def scoped_key(sig: str, scope: str | None) -> str:
 _CORP = re.compile(r"\(주\)|㈜|주식회사|\(유\)|유한회사|\(사\)|사단법인")
 
 
-def clean_note(text: str, client: str = "", *, names=()) -> str:
+def clean_note(text: str, client: str = "", *, names=(), people=None) -> str:
     """수임처 지시 → 클로드에게 보낼 글. 수임처 이름(법인 표기를 뗀 것도)은 '이 수임처'로, 번호 덩어리는 # 으로,
     names(그 수임처의 거래처 · 다른 수임처 이름 — known_names)는 '(상호)'로 가린다. 질문에는 거래처 이름이 없어서
     지시 속 상호는 클로드가 쓸 수도 없다(보안 제0원칙)."""
@@ -148,6 +148,9 @@ def clean_note(text: str, client: str = "", *, names=()) -> str:
     own = {client.strip(), _CORP.sub("", client or "").strip()}
     for n in sorted((n for n in own if len(n) >= 2), key=len, reverse=True):
         t = t.replace(n, "이 수임처")
+    # people: 사람 이름 → 자리 말('홍길동' → '(대표)') — 대표 이름이 '(상호)'로 적혔다(세 번째 써 보기 낮음). 화면이 기본 정보에서 준다
+    for n, role in sorted(((str(k).strip(), str(v)) for k, v in (people or {}).items() if len(str(k).strip()) >= 2), key=lambda x: len(x[0]), reverse=True):
+        t = t.replace(n, role)
     others = [n for n in names if n not in own]
     t = mask_short_names(mask_names(t, others), others)
     return mask_numbers(t)[:500]

@@ -481,6 +481,6 @@ def resolve_account_text(text, config_dir: str | None = None) -> tuple[int | Non
     if pick:
         return pick[0][1], pick[0][0]
     if not cands:
-        return None, f"계정 코드표에 '{t}' 이(가) 없습니다(수임처가 따로 만든 계정이면 코드와 함께 그 수임처 계정으로 등록하세요)"
+        return None, f"계정 코드표에 '{t}' 계정이 없습니다(수임처가 따로 만든 계정이면 코드와 함께 그 수임처 계정으로 등록하세요)"
     return None, ("여러 계정이 맞습니다: " + ", ".join(n for n, _ in cands[:6])
                   + " — 정확한 이름이나 코드로 주세요")

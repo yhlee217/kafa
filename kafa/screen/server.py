@@ -140,9 +140,13 @@ def sheet_state(ctx: Ctx) -> dict:
         from kafa.config_loader import load_rules
         _ded = load_rules(ctx.config_dir).get("non_deductible") or {}
         nondeduct = [k for k, v in (_ded.get("by_account") or {}).items() if str(v) == "불공제"]
+        # 계정 찾기의 다른 이름(식대 → 복리후생비) — 찾기 도움만(config/rules.yaml account_aliases, 세 번째 써 보기 낮음)
+        aliases = {str(k): str(v) for k, v in (load_rules(ctx.config_dir).get("account_aliases") or {}).items() if k and v}
+        exempt_hint = load_rules(ctx.config_dir).get("exempt_store_hint") or {}   # 면세 가게로 보이는 세액 없는 건 — 안내만
     except Exception:  # noqa: BLE001
-        nondeduct = []
-    out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES), "nondeduct_accounts": nondeduct,
+        nondeduct, aliases, exempt_hint = [], {}, {}
+    out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES), "nondeduct_accounts": nondeduct, "account_aliases": aliases,
+           "exempt_hint": {"keywords": [str(x) for x in (exempt_hint.get("keywords") or [])], "note": str(exempt_hint.get("note") or "")},
            "clients": [], "has_type": False, "has_amounts": False, "legacy": False, "reference": _reference_rows(paths)}
     if sheet is None:
         return out
@@ -652,7 +656,8 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/finish": lambda: run_finish(ctx, client=body.get("client", ""), reviewed=body.get("reviewed"),
                                                period=body.get("period", "")),
              "/api/survey-template": lambda: a.survey_template(ctx),
-             "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", ""), bool(body.get("preview"))),
+             "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", ""), bool(body.get("preview")),
+                                                           restaurant=[str(x) for x in (body.get("restaurant") or []) if isinstance(x, str)]),
              "/api/personal-card": lambda: a.personal_card_add(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", ""),
                                                                preview=bool(body.get("preview")), force=bool(body.get("force"))),
              "/api/wehago-clients-preview": lambda: a.wehago_clients_preview(ctx, body.get("filename", ""), body.get("data", "")),
