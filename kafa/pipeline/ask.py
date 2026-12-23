@@ -112,13 +112,18 @@ def _write_question_rows(out_dir, qs) -> None:
     이 PC 안(_내부/_ai)에만 — 질문 파일(보내는 것)에는 넣지 않는다. 남겨 둔 앞 질문은 앞 기록의 키를 잇는다."""
     import json
 
-    from kafa.recommend.host_picks import QUESTION_ROWS, ai_dir
-    path = ai_dir(out_dir) / QUESTION_ROWS
+    from kafa.recommend.host_picks import KEY_DIR, QUESTION_ROWS
+    path = Path(out_dir) / KEY_DIR / QUESTION_ROWS     # _ai 밖 — Cowork 에 연결하는 _ai 폴더에 수임처 · 파일 이름이 든 키를 두지 않는다(검토 후속 · 보안 제0원칙)
     try:
         old = json.loads(path.read_text(encoding="utf-8"))
         old = old if isinstance(old, dict) else {}
     except (OSError, ValueError):
         old = {}
+    try:                                                 # 예전 자리(_ai 안)에 남은 것은 지운다
+        from kafa.recommend.host_picks import ai_dir
+        (ai_dir(out_dir) / QUESTION_ROWS).unlink(missing_ok=True)
+    except OSError:
+        pass
     keep = {qid: list(qs.rows_of.get(qid) or old.get(qid) or []) for qid in qs.questions}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

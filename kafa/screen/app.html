@@ -3756,7 +3756,10 @@ async function viewTrash() {
           await viewTrash(); refreshOverview();
           const place = String(r.where || "").replace(/(^|\/)\d+_/g, "$1").replace(/\//g, " › ");   // 폴더 번호(1_ …)는 떼고(전체 써 보기 낮음)
           banner("info", withGroup ? `${it.client} 수임처와 ${r.what}${josa(r.what, "을/를")} 되살렸습니다` : `${place ? place + "에 " : ""}되살렸습니다 — ${r.what}`, r.note ? [r.note] : []);   // 함께 되살린 수임처도 말한다(세 번째 써 보기 중간)
-        } catch (x) { banner("bad", x.message); }
+        } catch (x) {
+          try { await viewTrash(); refreshOverview(); } catch (e2) { /* 목록만 못 새로 그림 */ }   // 수임처는 되살아났을 수 있다 — 목록을 새로(검토 후속)
+          banner("bad", x.message);
+        }
       });
     } }) : el("span", { class: "note", text: "폴더에서 직접" });
     return el("tr", {}, el("td", { class: "num", style: "white-space:nowrap", text: krWhen(it.when) || "—" }),
@@ -7224,7 +7227,7 @@ function sortTh(label, key, attrs) {
 }
 function visible() {
   const f = (CHIPS.find((c) => c[0] === S.chip) || CHIPS[0])[2];
-  return sortRows(S.rows.filter((r) => inClient(r) && f(r) && (!S.flagOnly || flagged(r)) && (!S.blankOnly || (!r.exclude && !r.chosen)) && (!S.src || r.source === S.src) && found(r)));
+  return sortRows(S.rows.filter((r) => inClient(r) && f(r) && (!S.flagOnly || flagged(r)) && (!S.blankOnly || (!r.exclude && (!r.chosen || badAcct(r) || S.stuck.has(r.key)))) && (!S.src || r.source === S.src) && found(r)));
 }
 function period() {
   const m = {};

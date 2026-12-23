@@ -43,14 +43,14 @@ def test_guessed_company_type_is_not_saved_as_a_choice(tmp_path):
 def test_question_count_leaves_out_rows_already_decided(ctx):
     """'AI에게 물을 것'은 담당자가 계정을 고른 건만 걸린 질문은 뺀다."""
     from kafa.desk import QUESTION_FILE
-    from kafa.recommend.host_picks import QUESTION_ROWS, ai_dir
+    from kafa.recommend.host_picks import KEY_DIR, QUESTION_ROWS
     paths = a._paths(ctx)
     qfile = paths.claude / QUESTION_FILE
     qfile.parent.mkdir(parents=True, exist_ok=True)
     qfile.write_text(json.dumps({"questions": [{"id": "q1"}, {"id": "q2"}, {"id": "q3"}]}), encoding="utf-8")
     rows = [{"file": "가상A/3월.xlsx", "row": 1, "chosen": "", "exclude": ""},
             {"file": "가상B/3월.xlsx", "row": 1, "chosen": "(판)소모품비", "exclude": ""}]
-    side = ai_dir(paths.internal) / QUESTION_ROWS
+    side = paths.internal / KEY_DIR / QUESTION_ROWS
     side.parent.mkdir(parents=True, exist_ok=True)
     side.write_text(json.dumps({"q1": ["가상A/3월.xlsx#1"], "q2": ["가상B/3월.xlsx#1"]}), encoding="utf-8")
     assert a._question_count(qfile) == 3
@@ -58,12 +58,12 @@ def test_question_count_leaves_out_rows_already_decided(ctx):
 
 
 def test_prepare_keeps_question_rows_locally(ctx):
-    """처리하기가 질문 id → 건 키를 이 PC 안(_내부/_ai)에만 남긴다 — 질문 파일(보내는 것)에는 넣지 않는다."""
+    """처리하기가 질문 id → 건 키를 이 PC 안(_ai 밖 _exam)에만 남긴다 — 질문 파일(보내는 것) · _ai 폴더(Cowork 연결)에는 넣지 않는다."""
     from kafa.desk import QUESTION_FILE
-    from kafa.recommend.host_picks import QUESTION_ROWS, ai_dir
+    from kafa.recommend.host_picks import KEY_DIR, QUESTION_ROWS, ai_dir
     paths = a._paths(ctx)
-    side = ai_dir(paths.internal) / QUESTION_ROWS
-    assert side.exists()
+    side = paths.internal / KEY_DIR / QUESTION_ROWS
+    assert side.exists() and not (ai_dir(paths.internal) / QUESTION_ROWS).exists()
     keys = json.loads(side.read_text(encoding="utf-8"))
     q = paths.claude / QUESTION_FILE
     if q.exists():
@@ -141,3 +141,10 @@ def test_chart_preview_shows_a_code_that_moved(tmp_path):
     hit = next(r for r in rows if r["code"] == 856)
     assert hit["source"] == "코드가 다름" and hit["base_code"] == 848
     assert sum(1 for r in rows if r["source"] == "수임처 표에 없음") == pv["gone_n"]
+
+
+def test_withdrawal_is_nondeductible_and_not_hinted():
+    """인출금 · 가수금을 고르면 불공제(유형 '일반') — 카과 그대로 올라가 매입세액공제되지 않게(검토 후속)."""
+    from kafa.config_loader import load_rules
+    by = (load_rules(None).get("non_deductible") or {}).get("by_account") or {}
+    assert by.get("인출금") == "불공제" and by.get("가수금") == "불공제"

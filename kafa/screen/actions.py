@@ -1291,9 +1291,9 @@ def _question_count(path: Path, sheet_rows: list | None = None, internal: Path |
         return 0
     if sheet_rows is None or internal is None:
         return len(qs)
-    from kafa.recommend.host_picks import QUESTION_ROWS, ai_dir
+    from kafa.recommend.host_picks import KEY_DIR, QUESTION_ROWS
     try:
-        rows_of = json.loads((ai_dir(internal) / QUESTION_ROWS).read_text(encoding="utf-8"))
+        rows_of = json.loads((Path(internal) / KEY_DIR / QUESTION_ROWS).read_text(encoding="utf-8"))
         rows_of = rows_of if isinstance(rows_of, dict) else {}
     except (OSError, ValueError):
         rows_of = {}
@@ -2146,7 +2146,9 @@ def _merchant_hints(ctx, sheet_rows, found: dict) -> dict:
             continue
         with using_client(client):
             names = _names(ctx.config_dir)
-        best = next(((c, n) for c, n in cnt.most_common() if c in names), None)
+        from kafa.config_loader import load_credit_side_codes
+        credit = load_credit_side_codes(ctx.config_dir)       # 대변 쪽(인출금 · 가수금 · 손익 포함)은 담당자가 고를 수만 — 추천하지 않는다(검토 후속)
+        best = next(((c, n) for c, n in cnt.most_common() if c in names and c not in credit), None)
         if best is None:
             continue
         out[k] = {"code": best[0], "name": names[best[0]], "count": best[1], "total": sum(cnt.values()), "by": by,
@@ -3773,7 +3775,8 @@ def account_chart(ctx, client: str = "") -> dict:
     for n, c in base.items():
         base_aliases.setdefault(c, set()).add(n.replace(" ", ""))
     with using_client(client):
-        mapping, credit = load_account_codes(ctx.config_dir), unusable_debit_codes(ctx.config_dir)
+        from kafa.config_loader import load_credit_side_codes
+        mapping, credit = load_account_codes(ctx.config_dir), load_credit_side_codes(ctx.config_dir)   # 차대 칸은 실제 차대구분대로(인출금 · 가수금도 '대변' — 검토 후속)
     names: dict[int, str] = {}
     for n, c in mapping.items():
         names[c] = n                                   # 뒤에 온 이름(수임처 이름)이 이긴다 — 전표 검토 목록과 같은 셈
@@ -3941,7 +3944,11 @@ def progress(ctx, period: str = "") -> dict:
             first = _first_record(name, folder)                 # 그 수임처의 kafa 첫 기록(이 신고 기간 밖까지 — 검토 후속)
             # 처리 전 파일의 달도 첫 기록으로, 아무 기록이 없는 새 수임처는 이번 차례 달부터 — 앞선 달을 '덜 끝남'으로 세지 않는다
             # (세 번째 써 보기 중간: 새로 넣은 수임처의 지난 달이 모두 덜 끝남으로 세어 급한 것 · 보드 · 부가세 줄이 달랐다)
-            first = min([x for x in [first, *wm, *(m for (f, m) in unread if f == folder)] if x and re.fullmatch(r"\d{4}-\d{2}", str(x))] or [current])
+            seen = [x for x in [first, *wm, *(m for (f, m) in unread if f == folder),
+                                *(p for p in vat["months"] if p <= current and processed_in(p).get(name))]   # 처리 이력이 있는 달(업로드본을 지운 곳도 — 검토 후속)
+                    if x and re.fullmatch(r"\d{4}-\d{2}", str(x))]
+            marked = sorted(p for p, m in all_marks.items() if (m or {}).get(name) and re.fullmatch(r"\d{4}-\d{2}", str(p)))
+            first = min(seen) if seen else (marked[0] if marked else current)   # 기록이 표시뿐이면 가장 앞 표시부터(그 뒤 빈 달은 '덜 끝남' — 검토 후속)
             for m in months:
                 if first and m["state"] == "none" and m["period"] < first:
                     m["state"] = "skip"

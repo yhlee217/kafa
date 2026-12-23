@@ -63,7 +63,8 @@ def test_switch_off_in_config(tmp_path):
     cfg = tmp_path / "config"
     shutil.copytree(Path(__file__).resolve().parents[1] / "config", cfg)
     rules = cfg / "rules.yaml"
-    rules.write_text(rules.read_text(encoding="utf-8").replace(
-        "  by_account:\n    접대비: 불공제", "  by_account: {}"), encoding="utf-8")
+    import re as _re
+    rules.write_text(_re.sub(r"  by_account:\n(?:    .*\n)+", "  by_account: {}\n", rules.read_text(encoding="utf-8"), count=1),
+                     encoding="utf-8")   # 계정 규칙 모두 끔(접대비 · 인출금 · 가수금 …)
     c = classify_row(_row(), client_type="corporate", config_dir=str(cfg))
     assert c.공제여부 == Deduct.DEDUCTIBLE and c.유형코드 == 57
