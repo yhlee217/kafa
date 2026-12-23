@@ -345,6 +345,7 @@ def overview(ctx) -> dict:
     clients = clients_overview(ctx)
     sheet = find_sheet(paths)
     sheet_rows = sheet_left = 0
+    rows = None
     if sheet is not None:
         try:
             rows = read_sheet(sheet)
@@ -360,7 +361,7 @@ def overview(ctx) -> dict:
         "waiting_files": sum(c["waiting"] for c in clients),
         "waiting_clients": sum(1 for c in clients if c["waiting"]),
         "sheet": sheet is not None, "sheet_rows": sheet_rows, "sheet_left": sheet_left,
-        "questions": _question_count(q),
+        "questions": _question_count(q, rows, paths.internal),     # 담당자가 이미 고른 건만 걸린 질문은 빼고(세 번째 써 보기 중간)
         "uploads": len(list_uploads(ctx)),
         "claude_auto": claude_auto_ready(ctx),
         "office": _office_name(),                       # 관리 › 설정의 사무실 이름(수임처에 보내는 글의 보내는 사람)
@@ -1279,13 +1280,31 @@ def open_link(ctx, what: str, prefer_edge: bool = False) -> dict:
 
 # ── AI 질문 · 답 ──
 
-def _question_count(path: Path) -> int:
+def _question_count(path: Path, sheet_rows: list | None = None, internal: Path | None = None) -> int:
+    """물을 것(가지). sheet_rows · internal 을 주면 담당자가 이미 계정을 고르거나 '올리지 않음'으로 한 건만 걸린 질문은 뺀다
+    (세 번째 써 보기 중간 — 5건을 직접 골라도 'AI에게 물을 것 4가지'가 그대로였다). 건 기록이 없는 질문은 그대로 센다."""
     if not path.exists():
         return 0
     try:
-        return len(json.loads(path.read_text(encoding="utf-8")).get("questions") or [])
+        qs = json.loads(path.read_text(encoding="utf-8")).get("questions") or []
     except (ValueError, OSError):
         return 0
+    if sheet_rows is None or internal is None:
+        return len(qs)
+    from kafa.recommend.host_picks import QUESTION_ROWS, ai_dir
+    try:
+        rows_of = json.loads((ai_dir(internal) / QUESTION_ROWS).read_text(encoding="utf-8"))
+        rows_of = rows_of if isinstance(rows_of, dict) else {}
+    except (OSError, ValueError):
+        rows_of = {}
+    open_keys = {f"{r.get('file')}#{r.get('row')}" for r in sheet_rows
+                 if not r.get("chosen") and not str(r.get("exclude") or "").strip()}
+    n = 0
+    for q in qs:
+        keys = rows_of.get(q.get("id")) if isinstance(q, dict) else None
+        if not keys or any(k in open_keys for k in keys):
+            n += 1
+    return n
 
 
 def claude_state(ctx) -> dict:
@@ -3237,6 +3256,39 @@ def duplicate_clients(ctx, rows: list | None = None) -> list[dict]:
     return out
 
 
+_MERGE_WORDS = {"client_type": "구분", "has_employees": "직원", "vat_cycle": "부가세 신고 주기", "meal_account": "식대 계정",
+                "cargo_vehicle": "화물차", "restaurant": "음식점", "note": "비고"}
+
+
+def merge_preview(ctx, drop: str, keep: str) -> dict:
+    """합치기 전에 남길 수임처(keep)의 처리 기준 중 바뀌는 것 — 확인 창에 적는다(세 번째 써 보기 중간: 구분이 말없이 법인으로 바뀌었다).
+    merge_clients 4) 와 같은 셈(keep 에 적힌 것이 없는 항목만 drop 값으로)."""
+    from kafa.config_loader import client_profile
+    drop, keep = str(drop or "").strip(), str(keep or "").strip()
+    _, _, profiles = _client_store()
+    dp, kp = profiles.get(drop) or {}, profiles.get(keep) or {}
+    now = client_profile(keep, ctx.config_dir)
+
+    def word(k, v):
+        if k == "client_type":
+            return "법인" if v == "corporate" else "개인" if v == "individual" else str(v or "—")
+        if isinstance(v, bool):
+            return ("있음" if v else "없음") if k == "has_employees" else ("표시" if v else "표시 안 함")
+        return str(v) if v not in (None, "") else "—"
+    out = []
+    for k, v in dp.items():
+        if k not in _MERGE_WORDS or v in (None, ""):
+            continue
+        if k in kp and kp.get(k) not in (None, ""):
+            continue
+        before = now.get(k)
+        if word(k, before) == word(k, v):
+            continue
+        guess = " (이름으로 짐작한 값)" if k == "client_type" and now.get("client_type_by") == "name" else ""
+        out.append(f"{_MERGE_WORDS[k]}: {word(k, before)}{guess} → {word(k, v)}")
+    return {"changes": out}
+
+
 def merge_clients(ctx, drop: str, keep: str) -> dict:
     """같은 수임처가 두 이름으로 갈라진 것을 keep 하나로 — drop 의 받은자료 · 내부 · 보관함 · 업로드본 폴더, 지금 전표 검토의 건,
     처리 이력, 조사표 속성(빈 것만), 기본 정보(빈 칸만 — 사업자번호 등), 카드(겹친 번호는 하나로), 계정과목 · 위하고 기초정보 ·
@@ -3737,10 +3789,14 @@ def account_chart(ctx, client: str = "") -> dict:
     base_name = {}
     for n, c in base.items():
         base_name.setdefault(c, n)                     # 기본 계정표의 대표 이름(처음 나온 것)
+    base_by_bare = _base_by_bare(base)
     rows = []
     for code, name in sorted(names.items()):
         if code in custom:
             source = "직접 추가"
+        elif code in imported and code not in base_aliases and _moved_from(imported[code], code, base_by_bare) is not None \
+                and _moved_from(imported[code], code, base_by_bare) not in names:
+            source = "코드가 다름"                       # 기본표의 같은 이름 계정이 이 수임처에서는 다른 코드(잡비 848 → 856 — 세 번째 써 보기 중간)
         elif code in imported and code not in base_aliases:
             source = "수임처 표"
         elif code in imported and imported[code].replace(" ", "") not in base_aliases[code]:
@@ -3752,6 +3808,8 @@ def account_chart(ctx, client: str = "") -> dict:
         row = {"code": code, "name": name, "side": "대변" if code in credit else "차변", "source": source, "used": usage.get(code, 0)}
         if source == "수임처 이름":
             row["base_name"] = base_name.get(code, "")
+        if source == "코드가 다름":
+            row["base_code"] = _moved_from(imported[code], code, base_by_bare)
         rows.append(row)
     return {"client": client, "has_chart": chart is not None, "rows": rows}
 
@@ -3881,6 +3939,9 @@ def progress(ctx, period: str = "") -> dict:
             # kafa 를 쓰기 전 달 — 그 수임처의 첫 기록(진행 · 끝)보다 앞선 '없음'은 '확인 안 함'(덜 끝남으로 세지 않는다 — 전체 써 보기:
             # 위하고에서 이미 끝낸 7~10월이 신고일까지 '덜 끝남'으로 남았다)
             first = _first_record(name, folder)                 # 그 수임처의 kafa 첫 기록(이 신고 기간 밖까지 — 검토 후속)
+            # 처리 전 파일의 달도 첫 기록으로, 아무 기록이 없는 새 수임처는 이번 차례 달부터 — 앞선 달을 '덜 끝남'으로 세지 않는다
+            # (세 번째 써 보기 중간: 새로 넣은 수임처의 지난 달이 모두 덜 끝남으로 세어 급한 것 · 보드 · 부가세 줄이 달랐다)
+            first = min([x for x in [first, *wm, *(m for (f, m) in unread if f == folder)] if x and re.fullmatch(r"\d{4}-\d{2}", str(x))] or [current])
             for m in months:
                 if first and m["state"] == "none" and m["period"] < first:
                     m["state"] = "skip"
@@ -4304,6 +4365,30 @@ def client_accounts_import(ctx, name: str, filename: str, data_b64: str) -> dict
             "accounts": client_accounts_summary(ctx, name), **rematch_after_chart(ctx, name)}
 
 
+def _bare_acct(name: str) -> str:
+    """계정 이름 비교용 — 띄어쓰기와 앞의 (판) · (제) 같은 표시를 뗀다."""
+    return re.sub(r"^\([^)]*\)", "", re.sub(r"\s+", "", str(name or "")))
+
+
+def _base_by_bare(base: dict) -> dict:
+    """기본표 — 표시를 뗀 이름 → 코드들((제)잡비 536 · (판)잡비 848 처럼 여럿일 수 있다)."""
+    out: dict[str, list] = {}
+    for n, c in base.items():
+        out.setdefault(_bare_acct(n), [])
+        if c not in out[_bare_acct(n)]:
+            out[_bare_acct(n)].append(c)
+    return out
+
+
+def _moved_from(name: str, code: int, by_bare: dict):
+    """기본표에 없는 코드의 계정이 기본표의 같은 이름 계정(같은 백 단위 — 판관비 8xx 끼리)과 코드만 다르면 그 기본 코드. 아니면 None."""
+    try:
+        hit = [b for b in by_bare.get(_bare_acct(name), []) if int(b) // 100 == int(code) // 100]
+    except (TypeError, ValueError):
+        return None
+    return hit[0] if len(hit) == 1 else None
+
+
 def client_accounts_preview(ctx, name: str, filename: str, data_b64: str) -> dict:
     """계정표 파일을 가져오기 전에 무엇이 바뀌는지 — 읽기만(저장하지 않는다). 두 번째 써 보기: 처음 가져올 때 미리보기 없이 바로 적용돼
     기본 386개가 '수임처 표에 없음'이 되는 것 · 850 이름이 바뀌는 것을 적용한 뒤에야 알았다.
@@ -4364,11 +4449,19 @@ def client_accounts_preview(ctx, name: str, filename: str, data_b64: str) -> dic
         first.setdefault(c, n)
     renamed = [{"code": c, "name": n, "base": first[c]} for c, n in sorted(accounts.items())
                if c in by_code and client_accounts._norm(n) not in by_code[c]]   # 상세 요약(client_accounts.summary)과 같은 셈
-    new = [c for c in accounts if c not in by_code]
-    gone = len(set(by_code) - set(accounts))
+    # 기본표의 같은 이름 계정이 이 표에서는 다른 코드 — 기본 코드 줄은 목록에서 빠지고 새 코드로 고른다(세 번째 써 보기 중간: 잡비 848 → 856 이 보이지 않았다)
+    by_bare = _base_by_bare(base)
+    moved = []
+    for c, n in sorted(accounts.items()):
+        b = _moved_from(n, c, by_bare) if c not in by_code else None
+        if b is not None and b not in accounts:
+            moved.append({"name": first[b], "base": b, "code": c})
+    new = [c for c in accounts if c not in by_code and c not in {m["code"] for m in moved}]
+    gone = len(set(by_code) - set(accounts) - {m["base"] for m in moved})   # 가져온 뒤 칩과 같은 셈 — 코드가 바뀐 줄은 빼고
     had = len(((client_accounts.load(name) or {}).get("accounts")) or {})
     return {"chart": True, "count": len(accounts), "renamed": renamed[:5], "renamed_n": len(renamed),
-            "new_n": len(new), "gone_n": gone, "had": had}
+            "moved": moved[:5], "moved_n": len(moved),
+            "new_n": len(new), "gone_n": gone, "had": had, "kind_word": "CSV 파일" if suffix == ".csv" else ""}
 
 
 def client_accounts_add(ctx, name: str, account: str, code, force: bool = False) -> dict:
@@ -4716,7 +4809,7 @@ def client_info_form(ctx, name: str) -> dict:
     """기본 정보 수정 창 — 칸 목록과 지금 값(주민등록번호 포함 — 이 PC 화면에만)."""
     from kafa.client_info import ENGAGED, FIELDS, get
     d = client_detail(ctx, name)
-    return {"name": d["name"], "client_type": d["client_type"], "engaged_choices": list(ENGAGED),
+    return {"name": d["name"], "client_type": d["client_type"], "type_by_name": d["type_by_name"], "engaged_choices": list(ENGAGED),
             "fields": [{"key": k, "label": label, "group": g, "kind": kind} for k, label, g, kind in FIELDS],
             "values": get(d["name"])}
 
@@ -4725,7 +4818,7 @@ def client_info_save(ctx, name: str, client_type: str | None, fields: dict) -> d
     from kafa.client_info import save
     name = str(name or "").strip()
     client_detail(ctx, name)                                   # 없는 수임처면 여기서 멈춘다
-    if client_type:
+    if client_type:                                            # 사람이 회사구분을 눌렀을 때만 온다 — 이름으로 짐작한 값은 화면이 보내지 않는다(세 번째 써 보기 중간)
         client_save(ctx, name, {"client_type": client_type})
     warnings = save(name, fields or {})
     return {**client_detail(ctx, name), "ok": True, "warnings": warnings}
@@ -4752,6 +4845,39 @@ def _split_stamp(name: str) -> tuple[str, str]:
 
 def _trash_root(ctx) -> Path:
     return _paths(ctx).internal / TRASH
+
+
+def _sheet_trash_info(p: Path) -> dict:
+    """휴지통의 전표 검토 사본 — 담긴 건수와 달(수임처 하나만 지운 사본이면 그 수임처 건만). 읽지 못하면 빈 값."""
+    if p.suffix.lower() != ".xlsx":
+        return {}
+    try:
+        import openpyxl
+
+        from kafa.desk import SHEET, _txt
+        m = re.search(r"_(.+)삭제전\.xlsx$", _split_stamp(p.name)[1])
+        who = m.group(1) if m else ""
+        wb = openpyxl.load_workbook(p, read_only=True)
+        try:
+            ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
+            it = ws.iter_rows(values_only=True)
+            head = {_txt(v): i for i, v in enumerate(next(it, ()) or ()) if _txt(v)}
+            n, months = 0, set()
+            for row in it:
+                get = lambda k: _txt(row[head[k]]) if k in head and head[k] < len(row) else ""   # noqa: E731
+                if who and not (get("수임처") == who or get("파일").startswith(who + "/")):
+                    continue
+                if not get("파일"):
+                    continue
+                n += 1
+                d = get("거래일자")
+                if re.match(r"^\d{4}-\d{2}", d):
+                    months.add(d[:7])
+        finally:
+            wb.close()
+        return {"rows": n, "months": sorted(months)}
+    except Exception:  # noqa: BLE001 — 사본이 깨졌어도 목록은 그린다
+        return {}
 
 
 def trash_list(ctx) -> dict:
@@ -4828,7 +4954,7 @@ def trash_list(ctx) -> dict:
         elif sub == "전표검토":
             for p in sorted(top.iterdir()):
                 if _STAMP.match(p.name):
-                    add(p, sub, restorable=True)
+                    add(p, sub, restorable=True, **_sheet_trash_info(p))   # 건수 · 달(세 번째 써 보기 중간: '담긴 것 · 달'이 '—')
         elif sub == "계정과목":
             for p in sorted(top.iterdir()):
                 if p.suffix == ".yaml" and _STAMP.match(p.name):
@@ -4943,6 +5069,9 @@ def trash_restore(ctx, item_id: str, replace: bool = False) -> dict:
         m = re.search(r"_(.+)삭제전\.xlsx$", orig)
         if m and find_sheet(paths) is not None:            # 수임처 하나만 지운 것 — 그 수임처 건만 지금 전표 검토에 다시 넣는다(검토 후속)
             n = _restore_client_rows(ctx, src, m.group(1))
+            if not n:                                      # 다시 처리해서 같은 건이 이미 있다 — 휴지통 줄은 남기고 알린다(세 번째 써 보기 중간: '0건'에 줄만 사라졌다)
+                raise ActionError(f"{m.group(1)}의 전표 검토는 그 사이 다시 처리해서 되살릴 건이 없습니다 — 지금 전표 검토에 같은 건이 있습니다"
+                                  "(지금 것을 그대로 둡니다). 휴지통 줄은 그대로 남겨 둡니다.")
             src.unlink(missing_ok=True)
             return {"ok": True, "what": f"{m.group(1)} 전표 검토 {n}건", "where": "3_전표검토"}
         if find_sheet(paths) is not None:

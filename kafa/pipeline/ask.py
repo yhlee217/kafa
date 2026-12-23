@@ -69,7 +69,8 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
                 names = known_names(ctx.client, db=db, rows=ctx.rows, config_dir=config_dir)   # 가릴 상호(이 PC 안에서만)
                 qs.add(classified, picks, config_dir=config_dir,
                        scope=client_scope(ctx.client, prompt) if prompt else None,
-                       note=clean_note(prompt, ctx.client, names=names) if prompt else "", names=names)
+                       note=clean_note(prompt, ctx.client, names=names) if prompt else "", names=names,
+                       file_rel=f.relative_to(inbox).as_posix())
                 if on_file is not None:
                     on_file(f.relative_to(inbox).as_posix(), ctx, classified)
             except Exception as e:  # noqa: BLE001 — 파일별 격리(처리 단계에서 다시 걸린다)
@@ -102,4 +103,25 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
     res.questions = qs
     res.path = write_questions(out_dir, qs.questions,
                                account_catalog(usage, config_dir=config_dir))
+    _write_question_rows(out_dir, qs)
     return res
+
+
+def _write_question_rows(out_dir, qs) -> None:
+    """질문마다 걸린 전표 검토 건 키 — 홈이 담당자가 이미 고른 건을 '물을 것'에서 빼고 센다(세 번째 써 보기 중간).
+    이 PC 안(_내부/_ai)에만 — 질문 파일(보내는 것)에는 넣지 않는다. 남겨 둔 앞 질문은 앞 기록의 키를 잇는다."""
+    import json
+
+    from kafa.recommend.host_picks import QUESTION_ROWS, ai_dir
+    path = ai_dir(out_dir) / QUESTION_ROWS
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+        old = old if isinstance(old, dict) else {}
+    except (OSError, ValueError):
+        old = {}
+    keep = {qid: list(qs.rows_of.get(qid) or old.get(qid) or []) for qid in qs.questions}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(keep, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass

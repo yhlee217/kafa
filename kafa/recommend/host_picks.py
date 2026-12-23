@@ -32,6 +32,7 @@ from kafa.security import mask_names, mask_numbers, mask_short_names
 AI_DIR = "_ai"
 QUESTIONS = "questions.json"
 ANSWERS = "answers.json"
+QUESTION_ROWS = "question_rows.json"   # 질문 id → 전표 검토 건 키(파일#행) — 이 PC 안에서만(보내지 않는다). 홈의 '물을 것'을 남은 건 기준으로 센다
 PICKS = "picks.json"
 EXAM_QUESTIONS = "exam_questions.json"
 EXAM_ANSWERS = "exam_answers.json"
@@ -481,13 +482,14 @@ class QuestionSet:
     asked_rows: int = 0          # 이미 물었는데 '모름'·낮은 확신이라 남은 행
     no_info_rows: int = 0        # 업태·종목·품명이 비어 물어볼 거리가 없는 행
     agent_rows: int = 0          # 결제대행사 행(되찾기 흐름으로)
+    rows_of: dict[str, list] = field(default_factory=dict)   # 서명 → 그 질문에 걸린 건 키(파일#행, 이 PC 안에서만)
 
     @property
     def new_rows(self) -> int:
         return sum(q["rows"] for q in self.questions.values())
 
     def add(self, classified, picks: dict, *, config_dir: str | None = None,
-            scope: str | None = None, note: str = "", names=None) -> None:
+            scope: str | None = None, note: str = "", names=None, file_rel: str = "") -> None:
         """scope · note: 수임처 지시가 있는 수임처 — 질문을 그 수임처 몫으로 따로 만들고 지시(note)를 붙인다.
         names: 보내는 글에서 가릴 상호(known_names) — 없으면 이 파일 행들의 거래처 · 찾은 가게 이름. 질문 id(서명)는
         가리기 전 특징으로 정해 적용(HostPickRecommender)과 같은 키가 된다 — 이름 가림은 보내는 글에만."""
@@ -515,6 +517,8 @@ class QuestionSet:
             if q is None:
                 q = self.questions[sig] = {"id": sig, **sent_features(feats, names), "rows": 0, **({"note": note} if note else {})}
             q["rows"] += 1
+            if file_rel:
+                self.rows_of.setdefault(sig, []).append(f"{file_rel}#{row.raw_index}")
 
     def lines(self) -> list[str]:
         return [

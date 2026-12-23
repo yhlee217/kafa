@@ -2174,7 +2174,7 @@ def test_table_edit_then_detail_confirm_keeps_the_account(screen):
     p.locator(".detail").get_by_role("button", name="확정", exact=True).click()
     _saved(screen)
     r = p.evaluate(f"S.rows.find(r => r.key === {key!r})")
-    assert r["chosen"] == "소모품비" and key in p.evaluate("[...S.reviewed]")
+    assert r["chosen"] == "(판)소모품비" and key in p.evaluate("[...S.reviewed]")   # 저장한 정식 이름으로 바뀐다(세 번째 써 보기 중간 — '도서'로 남았다)
     assert not screen.errors, screen.errors
 
 
@@ -3281,4 +3281,38 @@ def test_progress_month_can_be_marked_done_in_wehago(screen):
     got = p.evaluate(f"(async () => (await api('/api/progress?period={per}')).clients.find(c => c.client === {who!r}).marked)()")
     assert got
     p.evaluate(f"api('/api/progress-mark', {{ client: {who!r}, period: {per!r}, on: false }})")   # 되돌려 둔다
+    assert not screen.errors, screen.errors
+
+
+def test_search_without_match_says_so_and_account_list_closes(screen):
+    """찾기에 맞는 건이 없으면 '남은 건이 없습니다'가 아니라 찾기 말 그대로, 상세도 비운다. 칸이 다시 그려지면 계정 목록 상자는 닫힌다(세 번째 써 보기 중간)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    p.evaluate("() => { S.one = false; S.chip = 'all'; renderDapji(); }")
+    p.locator(".grid tbody tr td.vend").first.click()
+    acct = p.locator(".detail #d-acct")
+    acct.click()
+    acct.fill("소모")
+    expect(p.locator("#acpop")).to_be_visible()
+    p.evaluate("() => { const i = $('d-acct'); if (i) { i.focus(); i.value = '소모'; acOpen(i, S.client); } renderDapji(); }")
+    expect(p.locator("#acpop")).to_be_hidden()                               # 빠진 칸의 목록이 왼쪽 위에 남지 않는다
+    p.evaluate("() => { S.find = '없는거래처'; renderDapji(); }")
+    grid = p.locator(".grid")
+    expect(grid).to_contain_text("'없는거래처'에 맞는 건이 없습니다")
+    assert p.evaluate("S.sel") is None
+    grid.get_by_role("button", name="찾기 지우기").click()
+    expect(p.locator(".grid tbody tr").first).to_be_visible()
+    assert not screen.errors, screen.errors
+
+
+def test_guessed_company_type_opens_unpressed(screen):
+    """이름으로 짐작한 회사구분은 기본 정보 창에서 눌리지 않은 채 'kafa 짐작'으로 — 사람이 누른 것만 저장(세 번째 써 보기 중간)."""
+    p = screen.page
+    _open(screen, "home")
+    p.evaluate("api('/api/client-add', { client: '가상상회', fields: {} })")
+    p.evaluate("basicInfoDialog({ name: '가상상회', client_type: 'individual' }, () => {})")
+    dlg = p.locator(".veil").last
+    expect(dlg).to_contain_text("kafa 짐작: 개인")
+    expect(dlg.locator(".seg button[aria-pressed='true']")).to_have_count(0)
     assert not screen.errors, screen.errors

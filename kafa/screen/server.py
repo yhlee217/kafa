@@ -303,7 +303,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         raise ScreenError("전표 검토 파일이 옛 엑셀 형식(.xls)으로 저장되어 있습니다. '처리하기'를 한 번 누르면 "
                           "고치신 칸은 그대로 두고 새 형식으로 바뀝니다.")
     labels = set(_type_labels(ctx.config_dir).values())
-    errors, clean = [], {}
+    errors, clean, names = [], {}, {}
     for ch in changes or []:
         key = (str(ch.get("file", "")), int(ch.get("row", -1)))
         item = {}
@@ -319,6 +319,8 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
                                    "message": f"'{text}': {got}", "register": hint})
                     text = None
                 else:
+                    if got != text:                               # 이름 일부 · 코드로 적은 것 — 저장한 정식 이름을 화면에 돌려준다(세 번째 써 보기 중간: '도서'로 남았다)
+                        names[f"{key[0]}#{key[1]}"] = got
                     text = got
             if text is not None:
                 item["확정 계정"] = text
@@ -336,7 +338,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         if item:
             clean[key] = item
     if not clean:
-        return {"ok": not errors, "errors": errors, "saved": 0}
+        return {"ok": not errors, "errors": errors, "saved": 0, "names": {}}
 
     wb = _open_sheet(sheet, openpyxl)
     ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
@@ -364,7 +366,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         _WB_CACHE.clear()                                    # 메모리의 것은 저장하지 못한 채 바뀌었다 — 다음엔 파일에서 다시
         raise ScreenError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 저장해 주세요.") from e
     _remember_sheet(sheet, wb)
-    return {"ok": not errors, "errors": errors, "saved": saved}
+    return {"ok": not errors, "errors": errors, "saved": saved, "names": names}
 
 
 def _only(client) -> list | None:
@@ -521,9 +523,14 @@ def _rows_by_client(ctx: Ctx, only, held=()) -> list[dict]:
         c = str(r.get("client") or "")
         if only and c not in only:
             continue
-        d = by.setdefault(c, {"client": c, "rows": 0, "pick": 0, "held": c in set(held or ())})   # 읽지 못해 전 그대로 둔 곳(네 번째 확인)
+        d = by.setdefault(c, {"client": c, "rows": 0, "pick": 0, "held": c in set(held or ()), "months": {}})   # 읽지 못해 전 그대로 둔 곳(네 번째 확인)
         d["rows"] += 1
         d["pick"] += 0 if (r.get("chosen") or r.get("exclude")) else 1
+        m = str(r.get("date") or "")[:7]                    # 달마다도 — 알림이 보드와 같은 달로 쓰고 다른 달은 따로 붙인다(세 번째 써 보기 중간)
+        if re.fullmatch(r"\d{4}-\d{2}", m):
+            dm = d["months"].setdefault(m, {"rows": 0, "pick": 0})
+            dm["rows"] += 1
+            dm["pick"] += 0 if (r.get("chosen") or r.get("exclude")) else 1
     return sorted(by.values(), key=lambda d: (not d["held"], -d["pick"], d["client"]))   # 못 한 곳을 먼저(잘려 안 보이지 않게)
 
 
@@ -605,6 +612,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/payroll-recon": lambda: a.payroll_recon(ctx, q.get("client", ""), q.get("month", "")),
             "/api/payroll-period": lambda: a.payroll_recon_period(ctx, q.get("client", ""), q.get("start", ""), q.get("end", "")),
             "/api/client-info": lambda: a.client_info_form(ctx, q.get("client", "")),
+            "/api/client-merge-preview": lambda: a.merge_preview(ctx, q.get("drop", ""), q.get("keep", "")),
             "/api/accounts": lambda: {"accounts": _accounts(ctx, q.get("client", ""))},
             "/api/account-chart": lambda: a.account_chart(ctx, q.get("client", "")),
             "/api/progress": lambda: a.progress(ctx, q.get("period", "")),

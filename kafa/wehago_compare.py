@@ -181,6 +181,12 @@ def compare(before: list[Line], after: list[Line], *, norm_acct=None, norm_type=
             if b.skip:
                 row["state"] = "skip"
                 row["note"] = "kafa 에서 올리지 않음 — 전송하지 말 줄"
+            elif (b.kafa_acct is None or not str(b.kafa_acct).strip()) and b.kafa_type and not _same(b.kafa_type, a.vtype, nt):
+                # 계정은 비었어도 유형을 바꿔 올린 줄(카과 → 일반 · 불공제) — 신고 금액이 바뀌니 고칠 줄로(세 번째 써 보기 중간)
+                row["state"] = "diff"
+                row["kafa"] = ["", b.kafa_type]
+                row["diff"] = ["type"]
+                row["note"] = "kafa 계정 없음 — 유형만 바꿈"
             elif b.kafa_acct is None or not str(b.kafa_acct).strip():
                 row["state"] = "no_kafa"
                 row["note"] = "kafa 계정 없음"
