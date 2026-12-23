@@ -41,6 +41,7 @@ FIELDS = [
     ("terminated_on", "해지 일자", "수임", "date"),
 ]
 KEYS = {k for k, *_ in FIELDS}
+PHONES = ("tel", "mobile", "fax", "tax_officer_tel")   # 숫자 · '-' · 띄어쓰기 · 괄호 · '+' 만(두 번째 써 보기 낮음 — 'abc'가 그대로 저장됐다)
 LABEL = {k: label for k, label, *_ in FIELDS}
 ENGAGED = ("수임", "해지")
 
@@ -126,6 +127,9 @@ def clean(fields: dict) -> tuple[dict, list[str]]:
                 continue
         elif kind == "choice" and v not in ENGAGED:
             warn.append(f"{label}: '수임' · '해지' 중에서 고르세요")
+        elif k in PHONES and (re.search(r"[^\d\-\s()+]", v) or not re.search(r"\d", v)):
+            warn.append(f"{label}: 숫자와 '-'만 적어 주세요 — 저장하지 않았습니다")
+            continue
         out[k] = v
     return out, warn
 
@@ -135,8 +139,8 @@ def save(name: str, fields: dict) -> list[str]:
     values, warn = clean(fields)
     data = load_all()
     old = data.get(name) or {}
-    for k, _, _, kind in FIELDS:                 # 없는 날짜를 적어 받지 않은 칸 — 전에 있던 날짜는 그대로 둔다
-        if kind == "date" and str((fields or {}).get(k) or "").strip() and k not in values and old.get(k):
+    for k, _, _, kind in FIELDS:                 # 없는 날짜 · 틀린 전화번호를 적어 받지 않은 칸 — 전에 있던 값은 그대로 둔다
+        if (kind == "date" or k in PHONES) and str((fields or {}).get(k) or "").strip() and k not in values and old.get(k):
             values[k] = old[k]
     if values:
         data[name] = values

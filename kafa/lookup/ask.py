@@ -280,6 +280,27 @@ def answer_line(a: dict) -> str:
     return f"[{head} {a.get('site', '')}] " + " · ".join(p for p in (a.get("merchant"), a.get("product")) if p)
 
 
+_WEEK = "월화수목금토일"
+
+
+def _kr_day(text: str) -> str:
+    """'2026-11-08' → '11월 8일(일)'. 모양이 다르면 그대로."""
+    from datetime import date as _date
+    try:
+        d = _date.fromisoformat(str(text).strip()[:10])
+    except ValueError:
+        return str(text)
+    return f"{d.month}월 {d.day}일({_WEEK[d.weekday()]})"
+
+
+def _kr_period(text: str) -> str:
+    """'2026-11-08 ~ 2026-11-20' → '11월 8일(일) ~ 11월 20일(금)', 같은 날이면 하루만."""
+    a, _, b = str(text or "").partition(" ~ ")
+    if not b or a.strip() == b.strip():
+        return _kr_day(a)
+    return f"{_kr_day(a)} ~ {_kr_day(b)}"
+
+
 def _write_xlsx(client: ClientAsk, path: Path, office: str = "") -> None:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -293,10 +314,13 @@ def _write_xlsx(client: ClientAsk, path: Path, office: str = "") -> None:
     제목.font = Font(size=14, bold=True)
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=7)
 
+    # 그 수임처 건에 있는 결제수단만 · 날짜는 '11월 8일(일)'(두 번째 써 보기 낮음 — 없는 '쿠팡'이 적히고 '2026-11-08 ~ 2026-11-08')
+    창구들 = list(dict.fromkeys((a.이름 or a.창구) for a in client.항목 if (a.이름 or a.창구)))
     안내문 = [
-        f"기간 {client.기간} / {client.건수}건 / 합계 {int(client.금액합):,}원",
+        f"기간 {_kr_period(client.기간)} / {client.건수}건 / 합계 {int(client.금액합):,}원",
         "",
-        "카드 사용 내역에 결제처가 '네이버페이', '쿠팡' 같은 결제 서비스 이름으로만 표시되어,",
+        "카드 사용 내역에 결제처가 " + (", ".join("'" + n + "'" for n in 창구들) + "처럼 결제 서비스 이름" if 창구들 else "결제 서비스 이름")
+        + "으로만 표시되어,",
         "실제로 어디서 무엇을 사셨는지 저희가 알 수 없는 결제입니다.",
         ("각 앱의" if len({a.창구 for a in client.항목}) > 1 else f"{client.항목[0].이름 if client.항목 else ''} 앱의") + " 주문 · 결제 내역에서 아래 날짜 · 금액의 결제를 찾아 노란 칸 두 개만 채워 보내 주세요.",
         "금액이 큰 건부터 채우셔도 되고, 찾지 못한 건은 비워 두셔도 됩니다. 구분이 '환불'인 줄은 결제를 취소한 건입니다.",

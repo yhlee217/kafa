@@ -68,7 +68,7 @@ def test_leaves_the_install_alone_when_it_should(repos, tmp_path, monkeypatch):
     assert up.check(pc).offline is False                                   # 일부러 쉰 것 — 확인을 못 한 게 아니다
     git(pc, "checkout", "-q", "--", "app.txt")
     git(pc, "checkout", "-q", "-b", "claude/작업")
-    assert "개발 브랜치" in up.apply(pc).reason
+    assert "시험용 판" in up.apply(pc).reason            # 화면 말(2026-12-23) — 브랜치 이름을 보이지 않는다
     git(pc, "checkout", "-q", "main")
     assert up.check(tmp_path).reason == "git 으로 받은 설치가 아닙니다"
     monkeypatch.setenv("KAFA_NO_UPDATE", "1")

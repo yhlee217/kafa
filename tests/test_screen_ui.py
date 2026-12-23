@@ -556,8 +556,7 @@ def test_client_work_screen_and_manage_tabs(screen):
     expect(steps.nth(1)).to_have_class(re.compile(r"\bnow\b"))                 # 처리하기 차례
     expect(steps.nth(1)).to_contain_text("다른 수임처는 그대로")
     expect(steps.nth(3).get_by_role("button", name="업로드본 만들기")).to_be_disabled()
-    expect(p.locator("#vh .crumb")).to_contain_text("가나상사")
-    assert "홈" not in p.locator("#vh .crumb").inner_text()                 # 지금 위치에 '홈'은 쓰지 않는다 — 왼쪽 K 단추가 홈
+    expect(p.locator("#vh .crumb")).to_have_count(0)                          # 한 단계 화면은 큰 제목과 같은 말이라 비운다 · '홈'은 쓰지 않는다 — 왼쪽 K 단추가 홈(2026-12-23)
     assert p.locator("#nav .brand .ic").inner_text().strip() == "K"
     p.locator("#nav").get_by_role("button", name="관리").click()               # 왼쪽 막대 '관리' → 옆 작은 창의 메뉴
     expect(p.locator(".rail-pop")).to_be_visible()
@@ -877,7 +876,7 @@ def test_office_name_is_saved_and_used_in_the_message(screen):
     _settled(screen)
     p.get_by_label("사무실 이름").fill("합성 세무회계")
     p.get_by_label("사무실 이름").press("Enter")
-    expect(p.locator("#banner-wrap")).to_contain_text("사무실 이름을 '합성 세무회계'로 저장했습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("사무실 이름을 저장했습니다 — '합성 세무회계'")   # 조사 없는 문장(2026-12-23)
     _settled(screen)
     msg = p.locator("section[data-ask='가나상사'] textarea").input_value()
     assert msg.startswith("안녕하세요. 합성 세무회계입니다.")
@@ -2822,7 +2821,7 @@ def test_compare_screen_before_after_tables(screen, tmp_path):
     _settled(screen)
     expect(p.locator("#vh h1")).to_have_text("대조표 — 가나상사")
     expect(p.locator("#view")).to_contain_text("위하고 — 고치기 전")
-    expect(p.locator("#view .strip")).to_contain_text("전표 수집")
+    expect(p.locator("#view .strip")).to_contain_text("받은 자료 기준")                # 수집 기록이 없으면(2026-12-23 — 전에는 '전표 수집 기록 없음')
     p.evaluate("() => { Object.defineProperty(navigator, 'clipboard', {value: {writeText: async (t) => { window.copied = t; }}}); }")
     p.locator("#vh").get_by_role("button", name="위하고 표 읽기", exact=True).click()   # S1 — 읽기만(도우미가 없으면 단추 안내 + 콘솔 스크립트 복사)
     expect(p.locator("#banner-wrap")).to_contain_text("위하고에서 표를 읽어 주세요")
@@ -3154,7 +3153,8 @@ def test_update_button_tells_a_pause_from_a_failure(screen):
     screen.ctx.update_latest = screen.ctx.updater.check()
     _open(screen, "home")
     p.locator('.rail-b[data-rail="u"]').click()
-    expect(p.locator(".upd button")).to_have_text("업데이트 쉼")
+    expect(p.locator(".upd button")).to_have_text("다시 확인")                  # 쉬는 까닭은 작은 창에 한 줄로(2026-12-23)
+    expect(p.locator(".rail-pop .upd-why")).to_contain_text("지금은 업데이트를 쉬고 있습니다")
     assert "개발 브랜치" in p.locator(".upd button").get_attribute("title")
     screen.ctx.updater.check = lambda root=None, **kw: up.UpdateInfo(state="skip", reason="인터넷이 느려 업데이트를 확인하지 못했습니다", offline=True)
     p.locator(".upd button").click()
