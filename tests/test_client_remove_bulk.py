@@ -149,3 +149,17 @@ def test_discard_sheet_also_trashes_other_saved_copies(tmp_path):
     _sh.copy(p.sheet, p.sheet.with_suffix(".xls"))
     a.discard_sheet(ctx)
     assert find_sheet(p) is None
+
+
+def test_restored_client_files_are_unprocessed_again(tmp_path):
+    """수임처를 지우면 그 수임처 파일의 처리 기록도 빠진다 — 휴지통에서 되살리면 '처리 전'으로 보여 [처리하기]가 나온다(세 번째 써 보기 높음)."""
+    import json as _json
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상가", {}, new=True)
+    folder = base / "1_받은자료" / "가상가"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "11월.xlsx").write_bytes(b"x")
+    a.record_processed(Paths(base), [folder / "11월.xlsx"])
+    assert "가상가/11월.xlsx" in a.processed_files(Paths(base))
+    a.remove_clients(ctx, ["가상가"])
+    assert "가상가/11월.xlsx" not in _json.loads((Paths(base).internal / a.PROCESSED_FILE).read_text(encoding="utf-8") or "{}")

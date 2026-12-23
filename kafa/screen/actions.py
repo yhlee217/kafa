@@ -2780,6 +2780,11 @@ def remove_client(ctx, name: str) -> dict:
         raise ActionError(f"{name}의 급여 파일을 읽지 못해 지우지 않았습니다 — {payroll_store.path_for(name)} 을 확인해 주세요.") from e
     # 지금 전표 검토의 그 수임처 건 — 엑셀에서 열려 있으면 여기서 멈춘다(아무것도 지우기 전에)
     sheet_rows = _drop_sheet_rows(ctx, lambda cl, f: cl == name or f.startswith(dirname + "/"))
+    try:                                                      # 전표 검토 건이 없어졌으니 그 수임처 파일은 '처리 전'으로 — 되살리면 [처리하기]가 보이게(세 번째 써 보기 높음)
+        from kafa.jsonstore import load_json as _lj
+        _forget_processed(_paths(ctx), {k for k in (_lj(_paths(ctx).internal / PROCESSED_FILE, {}) or {}) if k.startswith(dirname + "/")})
+    except Exception:  # noqa: BLE001
+        pass
     from kafa.client_info import remove as remove_info
     out, defaults, profiles = _client_store()
     removed = []

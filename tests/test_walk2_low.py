@@ -85,3 +85,13 @@ def test_assistant_alias_comes_back_with_the_client(tmp_path):
     r = a.trash_restore(ctx, it["id"])
     assert assistant.load_aliases().get("가상") == "가상상사"
     assert "업무 비서가 기억한 이름" in str(r)
+
+
+def test_withdrawal_and_suspense_can_be_chosen_but_not_recommended():
+    """업무무관 건 — 담당자가 인출금(338) · 가수금(257)을 고를 수 있다(전체 써 보기 세 번째 높음: 저장이 거절돼 빈 계정으로 올라갔다).
+    추천 후보에는 넣지 않는다(인출금 추천은 미정 — docs/domain_notes.md)."""
+    from kafa.desk import _names
+    from kafa.recommend.host_picks import account_names
+    names = _names(None)
+    assert names.get(338) == "인출금" and names.get(257) == "가수금"
+    assert 338 not in account_names(None) and 257 not in account_names(None)
