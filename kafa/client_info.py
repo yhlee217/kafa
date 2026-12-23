@@ -127,9 +127,11 @@ def clean(fields: dict) -> tuple[dict, list[str]]:
                 continue
         elif kind == "choice" and v not in ENGAGED:
             warn.append(f"{label}: '수임' · '해지' 중에서 고르세요")
-        elif k in PHONES and (re.search(r"[^\d\-\s()+]", v) or not re.search(r"\d", v)):
-            warn.append(f"{label}: 숫자와 '-'만 적어 주세요 — 저장하지 않았습니다")
+        elif k in PHONES and not re.search(r"\d", v):
+            warn.append(f"{label}: 숫자가 없습니다 — 저장하지 않았습니다")
             continue
+        elif k in PHONES and re.search(r"[^\d\-\s()+]", v):
+            warn.append(f"{label}: 숫자와 '-' 말고 다른 글자가 있습니다(점 · 내선 등) — 그대로 저장했습니다")   # 버리지 않는다(되살리기 · 합치기 · 가져오기에서 사라졌다 — 검토 후속)
         out[k] = v
     return out, warn
 

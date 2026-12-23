@@ -19,7 +19,10 @@ def _ctx(tmp_path):
 def test_phone_takes_digits_and_dashes_only():
     v, warn = ci.clean({"tel": "abc", "mobile": "010-1234-5678", "fax": "(02) 123-4567"})
     assert "tel" not in v and v["mobile"] == "010-1234-5678" and v["fax"] == "(02) 123-4567"
-    assert len(warn) == 1 and "숫자와 '-'만" in warn[0]
+    assert len(warn) == 1 and "숫자가 없습니다" in warn[0]
+    # 점 · 내선이 있는 번호는 버리지 않고 알리기만 — 되살리기 · 합치기 · 가져오기에서 사라지지 않게(검토 후속)
+    v, warn = ci.clean({"tel": "02.123.4567", "mobile": "02-123-4567 내선 3"})
+    assert v["tel"] == "02.123.4567" and v["mobile"] == "02-123-4567 내선 3" and len(warn) == 2
 
 
 def test_rejected_answer_file_is_not_kept(tmp_path):

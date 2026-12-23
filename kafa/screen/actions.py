@@ -2803,8 +2803,10 @@ def remove_client(ctx, name: str) -> dict:
             payroll_store.remove(name)                         # 사원별 계정 · 급여 맞추기 — 휴지통에서 되살린다
         if prof is not None:
             _save(out, profiles, defaults)
-        removed.append(" · ".join(x for x in ("조사표 속성" if prof is not None else "", "기본 정보" if info else "",
-                                              "계정과목" if chart else "", "급여" if pay else "") if x))
+        what = " · ".join(x for x in ("조사표 속성" if prof is not None else "", "기본 정보" if info else "",
+                                      "계정과목" if chart else "", "급여" if pay else "", "업무 비서가 기억한 이름" if aliases else "") if x)
+        if what and (prof is not None or info or chart or pay):    # 기억한 이름만 있으면 '지운 것'으로 세지 않는다(없는 수임처 오류를 가리지 않게 — 검토 후속)
+            removed.append(what)
     cards = load_cards()
     if cards.pop(name, None) is not None:
         save_cards(cards)
@@ -4183,7 +4185,11 @@ def pg_requests(ctx, include_chosen: bool = False) -> dict:
     uploaded = False
     if not has_sheet:                             # 업로드본으로 반영해 전표 검토가 비었다 — '처리하기부터'가 아니다(두 번째 써 보기 낮음)
         try:
-            uploaded = bool(list_uploads(ctx))
+            pp = _paths(ctx)
+            done = processed_files(pp)
+            pending = pp.inbox.is_dir() and any(str(f.relative_to(pp.inbox)).replace("\\", "/") not in done
+                                                for f in pp.inbox.glob("*/*.xlsx") if not f.name.startswith("~$"))
+            uploaded = bool(list_uploads(ctx)) and not pending   # 처리 안 한 받은 파일이 있으면 '처리하기부터'(검토 후속)
         except Exception:  # noqa: BLE001 — 안내 글만 달라진다
             uploaded = False
     return {"sheet": has_sheet, "uploaded": uploaded, "clients": out, "answered": answered, "office": load_name()}
