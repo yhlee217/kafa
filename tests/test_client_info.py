@@ -35,7 +35,8 @@ def test_saved_on_this_pc_only_and_not_used_by_processing():
     root = Path(__file__).resolve().parents[1] / "kafa"
     users = [f.relative_to(root).as_posix() for f in root.rglob("*.py")
              if "client_info" in f.read_text(encoding="utf-8") and f.name != "client_info.py"]
-    assert users and all(u.startswith("screen/") or u == "assistant.py" for u in users)   # 화면만 — 처리 · 추천 · 클로드는 읽지 않는다
+    # 화면만 — 처리 · 추천 · 클로드는 읽지 않는다. host_picks 는 보내기 전 가릴 이름(대표자 · 세무서 담당자)으로만(값을 보내지 않고 지운다)
+    assert users and all(u.startswith("screen/") or u in ("assistant.py", "recommend/host_picks.py") for u in users), users
     _only_in_vendor_mask(root, "client_info")                             # 업무 비서는 대표자 이름을 '가리려고'만(보내지 않는다)
     assert ci.rename("가나상사", "가나상사(주)") and ci.get("가나상사") == {}
     gone = ci.remove("가나상사(주)")

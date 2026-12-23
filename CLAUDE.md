@@ -96,7 +96,7 @@ kafa/
                       위하고 반영 0단계 시험: fetch/grid_try.py — `collect try-type` 신용카드 화면 첫째 줄 유형을 읽고 바꿔 보고 되돌림
                       (사람처럼 번호+Tab / 표 기능, 다른 칸은 지문으로만 비교, 설정 config/fetch/wehago_fix.yaml, 안내 docs/위하고_반영_0단계_시험.md)
   client_info.py      수임처 기본 정보(사업자번호 · 대표자 · 주민번호 · 주소 · 연락처 · 세무서 · 수임 여부) — ~/.kafa/client_info.yaml(0600).
-                      화면만 읽는다(처리 · 추천 · 클로드는 안 읽음). 주민번호는 상세에서 가림
+                      화면만 읽는다(처리 · 추천 · 클로드는 안 읽음 — 예외: host_picks.person_and_vendor_names 가 보내기 전 가릴 이름으로만). 주민번호는 상세에서 가림
                       위하고 수임처관리에서 한꺼번에: screen/wehago_export.js(위하고 화면 콘솔에서 목록을 눌러 읽고 파일로) →
                       screen/wehago_clients.py(맞춰 보고 채움, 칸 이름 config/fetch/wehago_clients.yaml)
   payroll/            급여(계획 docs/proposals/급여_일반전표_자동화_계획.md) — AI 를 쓰지 않음, 저장은 ~/.kafa/payroll/<수임처>.yaml(0600, 사원 이름).
