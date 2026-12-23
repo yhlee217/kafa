@@ -523,7 +523,9 @@ def upsert(client: str, tab: str, items: list[dict]) -> dict:
         i = next((have[k] for k in _keys(tab, it) if k in have), None)
         if i is not None:
             merged = {**cur[i], **it}
-            if merged != cur[i]:
+            same_code = "code" in it and "code" in cur[i] and _code(it["code"]) == _code(cur[i]["code"])
+            looks = {**merged, "code": cur[i]["code"]} if same_code else merged   # 앞자리 0만 다른 코드는 바뀐 것으로 세지 않는다(검토 후속)
+            if looks != cur[i]:
                 cur[i] = merged
                 updated += 1
         else:

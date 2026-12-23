@@ -148,3 +148,18 @@ def test_withdrawal_is_nondeductible_and_not_hinted():
     from kafa.config_loader import load_rules
     by = (load_rules(None).get("non_deductible") or {}).get("by_account") or {}
     assert by.get("인출금") == "불공제" and by.get("가수금") == "불공제"
+
+
+def test_ceo_name_inside_vendor_name_masks_the_whole_vendor():
+    """대표 이름이 든 상호('홍길동정밀')는 상호째 가린다 — '(대표)정밀'로 나머지가 새지 않게(검토 후속)."""
+    from kafa.recommend.host_picks import clean_note
+    out = clean_note("홍길동정밀 외주비는 외주가공비, 홍길동 개인 지출은 인출금", "가상상사",
+                     names={"홍길동정밀"}, people={"홍길동": "(대표)"})
+    assert "정밀" not in out and "홍길동" not in out and "(대표) 개인" in out
+
+
+def test_basics_reimport_with_leading_zero_is_not_counted_as_changed():
+    from kafa import client_basics as cb
+    cb.upsert("가상가", "일반", [{"code": "101", "name": "에이"}])
+    r = cb.upsert("가상가", "일반", [{"code": "00101", "name": "에이"}])
+    assert r["updated"] == 0 and r["added"] == 0

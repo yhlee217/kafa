@@ -38,6 +38,7 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
         client_scope,
         known_names,
         load_picks,
+        people_of,
         merge_answers,
         write_questions,
     )
@@ -69,7 +70,7 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
                 names = known_names(ctx.client, db=db, rows=ctx.rows, config_dir=config_dir)   # 가릴 상호(이 PC 안에서만)
                 qs.add(classified, picks, config_dir=config_dir,
                        scope=client_scope(ctx.client, prompt) if prompt else None,
-                       note=clean_note(prompt, ctx.client, names=names) if prompt else "", names=names,
+                       note=clean_note(prompt, ctx.client, names=names, people=people_of(ctx.client)) if prompt else "", names=names,   # 질문지로 가는 지시도 대표 → '(대표)'(검토 후속)
                        file_rel=f.relative_to(inbox).as_posix())
                 if on_file is not None:
                     on_file(f.relative_to(inbox).as_posix(), ctx, classified)

@@ -149,11 +149,26 @@ def clean_note(text: str, client: str = "", *, names=(), people=None) -> str:
     for n in sorted((n for n in own if len(n) >= 2), key=len, reverse=True):
         t = t.replace(n, "이 수임처")
     # people: 사람 이름 → 자리 말('홍길동' → '(대표)') — 대표 이름이 '(상호)'로 적혔다(세 번째 써 보기 낮음). 화면이 기본 정보에서 준다
+    pnames = [str(k).strip() for k in (people or {}) if len(str(k).strip()) >= 2]
+    others = [n for n in names if n not in own]
+    longer = [n for n in others if any(p in n and p != n for p in pnames)]   # 대표 이름이 든 상호('홍길동정밀')는 상호째 먼저 가린다(검토 후속)
+    if longer:
+        t = mask_names(t, longer)
     for n, role in sorted(((str(k).strip(), str(v)) for k, v in (people or {}).items() if len(str(k).strip()) >= 2), key=lambda x: len(x[0]), reverse=True):
         t = t.replace(n, role)
-    others = [n for n in names if n not in own]
     t = mask_short_names(mask_names(t, others), others)
     return mask_numbers(t)[:500]
+
+
+def people_of(client: str) -> dict[str, str]:
+    """그 수임처의 사람 이름 → 자리 말(대표 · 세무서 담당자) — AI 지시를 보내기 전 가릴 때만(이 PC 안에서만)."""
+    try:
+        from kafa.client_info import load_all as _info_all
+        info = (_info_all() or {}).get(str(client or "").strip()) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+    return {str(info.get(k) or "").strip(): role for k, role in (("ceo", "(대표)"), ("tax_officer", "(세무서 담당자)"))
+            if len(str(info.get(k) or "").strip()) >= 2}
 
 
 def known_names(client: str = "", *, db=None, rows=(), config_dir: str | None = None) -> set[str]:

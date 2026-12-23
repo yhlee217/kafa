@@ -2127,7 +2127,9 @@ async function viewHome() {
   });
   let lead = null;
   // 수임처는 넣었지만 아직 자료가 하나도 없다 — 2 · 3단계 안내를 남긴다(세 번째 써 보기 낮음: 한 곳 넣자마자 사라졌다)
-  const noDataYet = d.clients.length && !ov.sheet && d.clients.every((c) => !c.waiting && !c.sheet_rows && !c.uploads && !c.processed && !c.marked);
+  // 한 번이라도 일한 사무실(업로드본이 있거나 이번 신고 기간에 진행 · 끝인 달이 있음)은 달이 바뀌어도 처음 안내를 띄우지 않는다(검토 후속)
+  const everWorked = (ov.uploads || 0) > 0 || d.clients.some((c) => c.vat && (c.vat.months || []).some((m) => ["doing", "done"].includes(m.state)));
+  const noDataYet = d.clients.length && !ov.sheet && !everWorked && d.clients.every((c) => !c.waiting && !c.sheet_rows && !c.uploads && !c.processed && !c.marked);
   if (noDataYet) {
     lead = el("div", { class: "todo-empty" }, el("strong", { text: "다음 차례" }),
       el("ol", { start: "2", style: "margin:0;padding-left:20px;line-height:1.8" },
@@ -3130,11 +3132,12 @@ function scheduleDialog(done, opt) {
         try {
           if (mode === "event") {
             let cl = client.value.trim();
-            if (cl && names.length && !names.includes(cl)) {   // 업무 비서가 기억한 이름('가나' → 가나상사)이면 그 수임처로(두 번째 써 보기 낮음)
+            const keepOld = !!(ev && cl === ev.client);       // 원래 수임처 이름 그대로면 맞추지 않는다(해지 · 이름 바꾼 곳이 다른 곳으로 옮겨지지 않게 — 검토 후속)
+            if (cl && names.length && !names.includes(cl) && !keepOld) {   // 업무 비서가 기억한 이름('가나' → 가나상사)이면 그 수임처로(두 번째 써 보기 낮음)
               try { const al = await api("/api/assistant-aliases", undefined, { bg: true }); const hit = (al.aliases || []).find((x) => x.word === cl);
                 if (hit && names.includes(hit.client)) { cl = hit.client; client.value = cl; } } catch (e) { /* 별칭을 못 읽으면 그대로 검사 */ }
             }
-            if (cl && names.length && !names.includes(cl)) {   // 이름 일부('가나')가 한 곳에만 맞으면 그 이름으로, 여럿이면 고르게(세 번째 써 보기 낮음)
+            if (cl && names.length && !names.includes(cl) && !keepOld) {   // 이름 일부('가나')가 한 곳에만 맞으면 그 이름으로, 여럿이면 고르게(세 번째 써 보기 낮음)
               const key = (t) => String(t).replace(/\s+|\(주\)|㈜|주식회사/g, "").toLowerCase();
               const hits = names.filter((n) => key(n).includes(key(cl)));
               if (hits.length === 1) { cl = hits[0]; client.value = cl; }
@@ -4241,7 +4244,7 @@ function claudeKeyCard(k, c) {
         el("button", { class: "btn btn-sec btn-sm", type: "button", text: "연결 시험", onclick: async (e) => {
           const b = e.currentTarget; b.disabled = true;
           try { const r = await api("/api/claude-key-test", {}); store.set("kafa-ai-key-test", { masked: k.masked, ok: true }); banner("info", `AI에 연결됩니다 (${r.model}).`); }
-          catch (err) { store.set("kafa-ai-key-test", { masked: k.masked, ok: false, msg: err.message }); banner("bad", err.message); }
+          catch (err) { if (/키/.test(err.message)) store.set("kafa-ai-key-test", { masked: k.masked, ok: false, msg: err.message }); banner("bad", err.message); }   // 인터넷 · 서버 오류는 '키가 틀림'으로 남기지 않는다(검토 후속)
           b.disabled = false; S.toAI = true; viewSettings(); } }),
         k.from === "등록" ? el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad)", text: "키 삭제", onclick: async () => {
           if (!await askOk("AI 키 삭제", "등록한 AI 키를 이 PC 에서 삭제합니다. 그 뒤에는 붙여넣기(수동) 방식으로 돌아갑니다.", "삭제", true)) return;
@@ -4263,7 +4266,7 @@ function claudeKeyCard(k, c) {
       try {
         inp.value = "";
         let ok = true, msg = "";                              // 등록하자마자 연결 시험(두 번째 써 보기 — 틀린 키도 '켜져 있음'이었다)
-        try { await api("/api/claude-key-test", {}); } catch (err) { ok = false; msg = err.message; }
+        try { await api("/api/claude-key-test", {}); } catch (err) { ok = !/키/.test(err.message) ? null : false; msg = err.message; }   // 키가 아닌 오류는 '모름'(null)
         store.set("kafa-ai-key-test", { masked: r.masked, ok, msg });
         banner(ok ? "info" : "bad", ok ? `AI 키를 등록했습니다 (${r.masked}) — 연결 시험도 됐습니다.` : `AI 키를 등록했지만 연결 시험에 실패했습니다 — ${msg}`,
           ["키를 복사해 붙여넣으셨다면 Windows 클립보드 기록(Win+V)에서 그 키를 지워 주세요. 키는 이 칸 말고 다른 곳(업무 비서 대화 · AI 지시)에는 넣지 마세요."]); S.toAI = true; viewSettings(); }
@@ -5618,7 +5621,7 @@ async function viewClients() {
     kindChips,
     el("section", { class: "card list" }, el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, head), tbody))));
-  const reopen = !S.clReopened && sess.get("kafa-cl-open", null);   // 새로 고침 뒤 처음 한 번 — 보던 수임처 상세 · 칸
+  const reopen = !S.clReopened && S.bootRoute === "clients" && sess.get("kafa-cl-open", null);   // 새로 고침이 수임처 화면에서였을 때만(검토 후속 — 다른 화면에서 F5 뒤 나중에 저절로 떴다)
   S.clReopened = true;
   if (reopen && reopen.client && clients.some((c) => c.name === reopen.client) && !S.clAct) {
     S.clOpenTab = { client: reopen.client, tab: reopen.tab || "home" }; openClient(reopen.client);
@@ -5825,7 +5828,7 @@ function newClientDialog() {
     el("div", { class: "field" }, el("span", { text: "직원" }), segPick([[true, "있음"], [false, "없음"]], undefined, (x) => { f.has_employees = x; }),
       el("span", { class: "note", style: "font-size:.9em", text: "모르면 비워 두세요 — 조사표 · 처리 기준에서 나중에 정합니다" })),
     newMsg,
-    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
+    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => { S.clFrom = ""; v.remove(); } }),
       el("button", { class: "btn btn-pri", type: "button", text: "추가", onclick: async () => {
         let all = [];                                       // 수임처 이름 목록(개요는 수만 준다 — 두 번째 써 보기: 비교가 한 번도 돌지 않았다)
         try { all = ((await api("/api/clients", undefined, { bg: true })).clients || []).map((c) => c.name); } catch (e) { all = []; }
@@ -5842,7 +5845,7 @@ function newClientDialog() {
             w.querySelector(".btn-pri").focus();
           });
           if (pick === "open") { v.remove(); S.clFrom = ""; return openClient(similar[0]); }
-          if (pick !== "new") return;
+          if (pick !== "new") { S.clFrom = ""; return; }
         }
         try {
           const r = await api("/api/client-add", { client: nm.value, fields: f }); v.remove(); refreshOverview();
@@ -8897,6 +8900,8 @@ if ((location.hash.slice(1) || "") === "dapji") {     // 새로 고침 — 보�
   const keep = store.get("kafa-review-at", null);
   if (keep && typeof keep === "object") { S.client = keep.client || ""; S.one = keep.one !== false; S.sel = keep.sel || null; S.revMonthOpen = keep.month || ""; }
 }
+S.bootRoute = location.hash.slice(1) || "home";        // 처음 연(새로 고친) 화면 — 수임처 화면이 아니면 보던 상세를 다시 열지 않는다(검토 후속)
+if (S.bootRoute !== "clients") { try { sess.set("kafa-cl-open", null); } catch (e) { /* 기억 못 해도 된다 */ } }
 go(location.hash.slice(1) || "home");
 loadApp();                       // 처음 열 때도 — 버전 · 새 버전 · '파일만 새것'(다시 시작)을 본다
 </script>
