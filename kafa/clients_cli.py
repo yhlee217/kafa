@@ -163,7 +163,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[중단] 파일이 없습니다: {src}", file=sys.stderr)
         return 2
     issues: list = []
-    profiles = parse_template(src, issues=issues)
+    try:
+        profiles = parse_template(src, issues=issues)
+    except ValueError as e:                     # 조사표 양식이 아닌 엑셀(검토 후속)
+        print(f"[중단] {e}", file=sys.stderr)
+        return 2
     if not profiles:
         print("조사표에서 읽은 수임처가 없습니다(이름 칸이 비어 있는지 확인).",
               file=sys.stderr)

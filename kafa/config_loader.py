@@ -163,6 +163,8 @@ def client_profile(client_id: str | None, config_dir: str | None = None) -> dict
             prof["client_type"] = "corporate" if _has_corp_mark(client_id) else "individual"
             prof["client_type_by"] = "name"
         prof.update(own or {})
+        if "has_employees" not in (own or {}):
+            prof["has_employees_by"] = "default"   # 사람이 정하지 않은 직원 유무 — 화면이 '모름(기본 있음)'으로(처리는 기본값 그대로)
     return prof
 
 
@@ -279,6 +281,14 @@ def load_lookup_spec(config_dir: str | None = None) -> dict[str, Any]:
     """config/lookup/statements.yaml — 카드사 이용내역의 헤더 문구 별칭."""
     base = Path(config_dir) if config_dir else _DEFAULT_CONFIG_DIR
     return _load_yaml(base / "lookup" / "statements.yaml")
+
+
+@lru_cache(maxsize=None)
+def load_order_spec(config_dir: str | None = None) -> dict[str, Any]:
+    """config/lookup/orders.yaml — 간편결제 앱 주문내역의 머리줄 문구 · 낱말 · 맞추는 날수(kafa/lookup/orders.py)."""
+    base = Path(config_dir) if config_dir else _DEFAULT_CONFIG_DIR
+    path = base / "lookup" / "orders.yaml"
+    return _load_yaml(path) if path.exists() else {}
 
 
 @lru_cache(maxsize=None)

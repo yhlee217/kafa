@@ -117,7 +117,7 @@ def check(root: Path | None = None, *, config_dir: str | None = None) -> UpdateI
     try:
         branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=10)
         if branch not in TRACKED:
-            info.reason = f"개발 브랜치({branch})라 업데이트하지 않습니다"
+            info.reason = "시험용 판이라 저절로 받지 않습니다"   # 화면에 브랜치 이름을 보이지 않는다(2026-12-23 두 번째 써 보기 낮음)
             return info
         if _git(root, "status", "--porcelain", "--untracked-files=no", timeout=15):
             info.reason = "고친 파일이 있어 업데이트하지 않습니다"

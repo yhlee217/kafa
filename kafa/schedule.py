@@ -94,7 +94,7 @@ def _find(items: list, id_: str, what: str) -> dict:
     for x in items:
         if x.get("id") == id_:
             return x
-    raise ScheduleError(f"그 {what}을(를) 찾지 못했습니다(이미 지웠을 수 있습니다).")
+    raise ScheduleError(f"그 {what}을 찾지 못했습니다(이미 지웠을 수 있습니다).")   # 일정 · 예약 — 둘 다 받침이 있다
 
 
 def remove_event(internal, id_: str) -> dict:
@@ -102,6 +102,19 @@ def remove_event(internal, id_: str) -> dict:
         data = load(internal)
         ev = _find(data["events"], str(id_), "일정")
         data["events"] = [e for e in data["events"] if e is not ev]
+        _save(internal, data)
+    return ev
+
+
+def update_event(internal, id_: str, *, date_: str, title: str, time_: str = "", client: str = "") -> dict:
+    """넣은 일정 고치기 — 날짜 · 시간 · 이름 · 수임처(메모 · 만든 때는 그대로)."""
+    title = _text(title, 120)
+    if not title:
+        raise ScheduleError("일정 이름을 적어 주세요.")
+    with _LOCK:
+        data = load(internal)
+        ev = _find(data["events"], str(id_), "일정")
+        ev.update(date=_date(date_), time=_time(time_), title=title, client=_text(client, 80))
         _save(internal, data)
     return ev
 
@@ -270,8 +283,13 @@ def due_runs(internal, now: datetime | None = None, *, catch_up_days: int = CATC
 def describe_when(w: dict) -> str:
     if w.get("repeat") == "monthly":
         return f"매달 {w.get('day')}일 {w.get('time')}"
-    if w.get("repeat") == "once":
-        return f"{w.get('date')} {w.get('time')} 한 번"
+    if w.get("repeat") == "once":                      # 카드 · 일정 상자와 같은 날짜 모양(다섯 번째 써 보기 — '2027-01-01'만 옛 모양이었다)
+        try:
+            d = date.fromisoformat(str(w.get("date"))[:10])
+            day = (f"{d.year}년 " if d.year != date.today().year else "") + f"{d.month}월 {d.day}일({'월화수목금토일'[d.weekday()]})"
+        except (TypeError, ValueError):
+            day = str(w.get("date") or "")
+        return f"한 번 {day} {w.get('time')}"
     return ""
 
 

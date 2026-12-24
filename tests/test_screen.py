@@ -84,6 +84,7 @@ def test_prepare_edit_save_and_finish(srv):
         {"file": p["file"], "row": p["row"], "chosen": "도서인쇄비", "type_chosen": "일반"},
         {"file": ph["file"], "row": ph["row"], "exclude": True, "memo": "업무무관"}]})
     assert code == 200 and res["saved"] == 2
+    assert res["names"] == {f"{p['file']}#{p['row']}": "(판)도서인쇄비"}          # 이름 일부로 적은 것은 정식 이름을 돌려준다(세 번째 써 보기 중간)
     got = {r["file"] + str(r["row"]): r for r in read_sheet(base / "3_전표검토" / "전표검토.xlsx")}
     a, b = got[p["file"] + str(p["row"])], got[ph["file"] + str(ph["row"])]
     assert a["chosen"] == "(판)도서인쇄비" and a["type_chosen"] == "일반"      # 이름 일부도 정식 이름으로

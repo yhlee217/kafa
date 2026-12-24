@@ -32,6 +32,7 @@ from kafa.security import mask_names, mask_numbers, mask_short_names
 AI_DIR = "_ai"
 QUESTIONS = "questions.json"
 ANSWERS = "answers.json"
+QUESTION_ROWS = "question_rows.json"   # 질문 id → 전표 검토 건 키(파일#행) — 이 PC 안에서만(보내지 않는다). 홈의 '물을 것'을 남은 건 기준으로 센다
 PICKS = "picks.json"
 EXAM_QUESTIONS = "exam_questions.json"
 EXAM_ANSWERS = "exam_answers.json"
@@ -138,7 +139,7 @@ def scoped_key(sig: str, scope: str | None) -> str:
 _CORP = re.compile(r"\(주\)|㈜|주식회사|\(유\)|유한회사|\(사\)|사단법인")
 
 
-def clean_note(text: str, client: str = "", *, names=()) -> str:
+def clean_note(text: str, client: str = "", *, names=(), people=None) -> str:
     """수임처 지시 → 클로드에게 보낼 글. 수임처 이름(법인 표기를 뗀 것도)은 '이 수임처'로, 번호 덩어리는 # 으로,
     names(그 수임처의 거래처 · 다른 수임처 이름 — known_names)는 '(상호)'로 가린다. 질문에는 거래처 이름이 없어서
     지시 속 상호는 클로드가 쓸 수도 없다(보안 제0원칙)."""
@@ -147,9 +148,27 @@ def clean_note(text: str, client: str = "", *, names=()) -> str:
     own = {client.strip(), _CORP.sub("", client or "").strip()}
     for n in sorted((n for n in own if len(n) >= 2), key=len, reverse=True):
         t = t.replace(n, "이 수임처")
+    # people: 사람 이름 → 자리 말('홍길동' → '(대표)') — 대표 이름이 '(상호)'로 적혔다(세 번째 써 보기 낮음). 화면이 기본 정보에서 준다
+    pnames = [str(k).strip() for k in (people or {}) if len(str(k).strip()) >= 2]
     others = [n for n in names if n not in own]
+    longer = [n for n in others if any(p in n and p != n for p in pnames)]   # 대표 이름이 든 상호('홍길동정밀')는 상호째 먼저 가린다(검토 후속)
+    if longer:
+        t = mask_names(t, longer)
+    for n, role in sorted(((str(k).strip(), str(v)) for k, v in (people or {}).items() if len(str(k).strip()) >= 2), key=lambda x: len(x[0]), reverse=True):
+        t = t.replace(n, role)
     t = mask_short_names(mask_names(t, others), others)
     return mask_numbers(t)[:500]
+
+
+def people_of(client: str) -> dict[str, str]:
+    """그 수임처의 사람 이름 → 자리 말(대표 · 세무서 담당자) — AI 지시를 보내기 전 가릴 때만(이 PC 안에서만)."""
+    try:
+        from kafa.client_info import load_all as _info_all
+        info = (_info_all() or {}).get(str(client or "").strip()) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+    return {str(info.get(k) or "").strip(): role for k, role in (("ceo", "(대표)"), ("tax_officer", "(세무서 담당자)"))
+            if len(str(info.get(k) or "").strip()) >= 2}
 
 
 def known_names(client: str = "", *, db=None, rows=(), config_dir: str | None = None) -> set[str]:
@@ -170,7 +189,35 @@ def known_names(client: str = "", *, db=None, rows=(), config_dir: str | None = 
         for v in (getattr(r, "거래처", ""), getattr(r, "실제가맹점", "")):
             if v:
                 out.add(str(v))
+    out |= person_and_vendor_names(client)
     return {n.strip() for n in out if n and n.strip()}
+
+
+def person_and_vendor_names(client: str = "") -> set[str]:
+    """사람 이름(대표자 · 세무서 담당자 — 기본 정보)과 기초정보 거래처 · 카드 이름 — client 를 주면 그 수임처, 아니면 전부.
+    AI 지시 요약뿐 아니라 처리하기 때 질문지 · 자동 묻기로 가는 지시도 이 목록으로 가린다(전체 써 보기 두 번째 · 검토 후속 — 보안 제0원칙).
+    금융 탭(계좌 이름 '보통예금' 등)은 넣지 않는다 — 계정 낱말이 가려져 지시가 망가졌다. 이 PC 안에서만 쓴다."""
+    out: set[str] = set()
+    want = str(client or "").strip()
+    try:
+        from kafa.client_info import load_all as _info_all
+        for name, info in (_info_all() or {}).items():
+            if not want or name == want:
+                out |= {str((info or {}).get(k) or "").strip() for k in ("ceo", "tax_officer")}
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from kafa import client_basics
+        for name, tabs in (client_basics._view() or {}).items():   # 읽기만(잠금 없이)
+            if want and name != want:
+                continue
+            for tab, items in (tabs or {}).items():
+                if tab == "금융" or not isinstance(items, list):
+                    continue
+                out |= {str((x or {}).get("name") or "").strip() for x in items if isinstance(x, dict)}
+    except Exception:  # noqa: BLE001
+        pass
+    return {n for n in out if len(n) >= 2}
 
 
 def sent_features(feats: dict, names) -> dict:
@@ -453,13 +500,14 @@ class QuestionSet:
     asked_rows: int = 0          # 이미 물었는데 '모름'·낮은 확신이라 남은 행
     no_info_rows: int = 0        # 업태·종목·품명이 비어 물어볼 거리가 없는 행
     agent_rows: int = 0          # 결제대행사 행(되찾기 흐름으로)
+    rows_of: dict[str, list] = field(default_factory=dict)   # 서명 → 그 질문에 걸린 건 키(파일#행, 이 PC 안에서만)
 
     @property
     def new_rows(self) -> int:
         return sum(q["rows"] for q in self.questions.values())
 
     def add(self, classified, picks: dict, *, config_dir: str | None = None,
-            scope: str | None = None, note: str = "", names=None) -> None:
+            scope: str | None = None, note: str = "", names=None, file_rel: str = "") -> None:
         """scope · note: 수임처 지시가 있는 수임처 — 질문을 그 수임처 몫으로 따로 만들고 지시(note)를 붙인다.
         names: 보내는 글에서 가릴 상호(known_names) — 없으면 이 파일 행들의 거래처 · 찾은 가게 이름. 질문 id(서명)는
         가리기 전 특징으로 정해 적용(HostPickRecommender)과 같은 키가 된다 — 이름 가림은 보내는 글에만."""
@@ -487,6 +535,8 @@ class QuestionSet:
             if q is None:
                 q = self.questions[sig] = {"id": sig, **sent_features(feats, names), "rows": 0, **({"note": note} if note else {})}
             q["rows"] += 1
+            if file_rel:
+                self.rows_of.setdefault(sig, []).append(f"{file_rel}#{row.raw_index}")
 
     def lines(self) -> list[str]:
         return [

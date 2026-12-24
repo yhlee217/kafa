@@ -152,7 +152,7 @@ def _scan(ctx, todo: list) -> int:
             g = a._read_grid_json(raw)
         except (OSError, a.ActionError):
             ctx.grid_seen[f.name] = mark
-            _event(ctx, "bad", f"'{f.name}' 을 위하고 표 읽기 파일로 읽지 못했습니다 — 콘솔 스크립트를 다시 붙여 넣어 받아 주세요.")
+            _event(ctx, "bad", f"'{f.name}' 파일을 위하고 표 읽기 파일로 읽지 못했습니다 — 콘솔 스크립트를 다시 붙여 넣어 받아 주세요.")
             continue
         found.append((str(g.get("read_at") or ""), f, mark, raw, g))
     done = 0
@@ -162,7 +162,7 @@ def _scan(ctx, todo: list) -> int:
         except Exception as e:  # noqa: BLE001 — 한 파일이 깨져도 다른 파일은 넣는다(값은 남기지 않는다)
             log.info("위하고 표 읽기 파일 넣기 실패: %s", type(e).__name__)
             why = str(e) if isinstance(e, a.ActionError) else type(e).__name__      # ActionError 글은 kafa 가 만든 안내(값 없음)
-            _event(ctx, "bad", f"'{f.name}' 을 넣지 못했습니다({why}) — 자료 넣기에서 그 수임처 줄에 끌어다 놓아 주세요.")
+            _event(ctx, "bad", f"'{f.name}' 파일을 넣지 못했습니다({why}) — 자료 넣기에서 그 수임처 줄에 끌어다 놓아 주세요.")
             ok = None
         if not ok:
             ctx.grid_seen[f.name] = mark
@@ -173,7 +173,7 @@ def _scan(ctx, todo: list) -> int:
             ctx.grid_seen.pop(f.name, None)
         except OSError:
             ctx.grid_seen[f.name] = mark                    # 다시 넣지 않는다(3초마다 되풀이하지 않게)
-            _event(ctx, "bad", f"'{f.name}' 을 넣었지만 내려받기 폴더에서 지우지 못했습니다 — 거래처 이름이 들어 있으니 손으로 지워 주세요.")
+            _event(ctx, "bad", f"'{f.name}' 파일을 넣었지만 내려받기 폴더에서 지우지 못했습니다 — 거래처 이름이 들어 있으니 손으로 지워 주세요.")
         done += 1
     while len(ctx.grid_seen) > 500:                         # 끝없이 커지지 않게
         ctx.grid_seen.pop(next(iter(ctx.grid_seen)))
@@ -375,7 +375,7 @@ def assign(ctx, pid: str, client: str) -> dict:
                 path.unlink()
                 ctx.grid_seen.pop(path.name, None)
             except OSError:
-                _event(ctx, "bad", f"'{path.name}' 을 넣었지만 내려받기 폴더에서 지우지 못했습니다 — 거래처 이름이 들어 있으니 손으로 지워 주세요.")
+                _event(ctx, "bad", f"'{path.name}' 파일을 넣었지만 내려받기 폴더에서 지우지 못했습니다 — 거래처 이름이 들어 있으니 손으로 지워 주세요.")
         return {"ok": bool(ok), "events": [e for e in ctx.grid_events if e["id"] > before], "left": len(ctx.grid_pending)}
     finally:
         ctx.lock.release()
@@ -402,7 +402,7 @@ def discard(ctx, pid: str) -> dict:
                 a._to_trash(ctx, path, "위하고 표 읽기")
             except Exception as e:                           # 열려 있어 못 옮김(_move 는 ActionError 로) — 기다리는 표로 되돌린다
                 ctx.grid_pending[str(pid)] = v
-                raise a.ActionError(f"'{path.name}' 을 옮기지 못했습니다 — 열려 있으면 닫고 다시 눌러 주세요.") from e
+                raise a.ActionError(f"'{path.name}' 파일을 옮기지 못했습니다 — 열려 있으면 닫고 다시 눌러 주세요.") from e
             ctx.grid_seen.pop(path.name, None)
         return {"ok": True, "name": v["name"], "left": len(ctx.grid_pending)}
     finally:

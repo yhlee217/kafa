@@ -153,6 +153,8 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
             notes.append(f"{label}: 거래처 '{tname}'의 코드를 기초정보에서 찾지 못했습니다 — 위하고에서 넣을 때 고르세요.")
         vouchers.append({"kind": kind, "label": label, "total": total, "worker": worker, "company": company,
                          "office": off, "lines": lines})
+    if site == "(판)" and vouchers:                    # 안내('비워 두면 전부 현장 계정')와 다르게 보이는 까닭(세 번째 써 보기 낮음)
+        notes.append("사원이 모두 판관(8xx)이라 회사분을 모두 (판) 계정으로 넣었습니다.")
     if used_payroll:
         notes.append(f"{' · '.join(used_payroll)}: 근로자분을 급여자료 공제로 계산했습니다 — 급여 전표의 예수금과 다르면 예수금 잔액이 남습니다"
                      "(일반전표 칸을 채우면 그것으로).")

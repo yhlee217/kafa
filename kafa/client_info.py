@@ -41,6 +41,7 @@ FIELDS = [
     ("terminated_on", "해지 일자", "수임", "date"),
 ]
 KEYS = {k for k, *_ in FIELDS}
+PHONES = ("tel", "mobile", "fax", "tax_officer_tel")   # 숫자 · '-' · 띄어쓰기 · 괄호 · '+' 만(두 번째 써 보기 낮음 — 'abc'가 그대로 저장됐다)
 LABEL = {k: label for k, label, *_ in FIELDS}
 ENGAGED = ("수임", "해지")
 
@@ -85,13 +86,14 @@ def _date(v: str) -> tuple[str, str]:
     d = _digits(v)
     if not v.strip():
         return "", ""
+    from datetime import date as _d
     m = re.match(r"^\s*(\d{4})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})\s*[.일]?\s*$", v)
-    if m:
-        y, mo, da = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        if 1 <= mo <= 12 and 1 <= da <= 31:
-            return f"{y:04d}-{mo:02d}-{da:02d}", ""
-    if len(d) == 8:
-        return f"{d[:4]}-{d[4:6]}-{d[6:]}", ""
+    ymd = (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else (int(d[:4]), int(d[4:6]), int(d[6:])) if len(d) == 8 else None
+    if ymd:
+        try:                                     # 없는 날짜(13월 40일)는 받지 않는다 — 해지 · 정리 판단이 이 날짜를 쓴다(전체 써 보기)
+            return _d(*ymd).isoformat(), ""
+        except ValueError:
+            return "", f"없는 날짜입니다('{v.strip()}') — 저장하지 않았습니다"
     return v.strip(), "날짜는 2026-01-31 처럼 적어 주세요"
 
 
@@ -121,8 +123,15 @@ def clean(fields: dict) -> tuple[dict, list[str]]:
             v, w = _date(v)
             if w:
                 warn.append(f"{label}: {w}")
+            if not v:
+                continue
         elif kind == "choice" and v not in ENGAGED:
             warn.append(f"{label}: '수임' · '해지' 중에서 고르세요")
+        elif k in PHONES and not re.search(r"\d", v):
+            warn.append(f"{label}: 숫자가 없습니다 — 저장하지 않았습니다")
+            continue
+        elif k in PHONES and re.search(r"[^\d\-\s()+]", v):
+            warn.append(f"{label}: 숫자와 '-' 말고 다른 글자가 있습니다(점 · 내선 등) — 그대로 저장했습니다")   # 버리지 않는다(되살리기 · 합치기 · 가져오기에서 사라졌다 — 검토 후속)
         out[k] = v
     return out, warn
 
@@ -131,6 +140,10 @@ def save(name: str, fields: dict) -> list[str]:
     name = str(name or "").strip()
     values, warn = clean(fields)
     data = load_all()
+    old = data.get(name) or {}
+    for k, _, _, kind in FIELDS:                 # 없는 날짜 · 틀린 전화번호를 적어 받지 않은 칸 — 전에 있던 값은 그대로 둔다
+        if (kind == "date" or k in PHONES) and str((fields or {}).get(k) or "").strip() and k not in values and old.get(k):
+            values[k] = old[k]
     if values:
         data[name] = values
     else:

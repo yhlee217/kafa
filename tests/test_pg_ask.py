@@ -77,7 +77,7 @@ def test_export_writes_one_file_per_client_without_others_rows(tmp_path):
 def test_no_sheet_yet(tmp_path):
     b = tmp_path / "kafa"
     Paths(b).ensure()
-    assert a.pg_requests(Ctx(base=b)) == {"sheet": False, "clients": [], "answered": 0, "office": ""}
+    assert a.pg_requests(Ctx(base=b)) == {"sheet": False, "uploaded": False, "clients": [], "answered": 0, "office": ""}
 
 
 # ── 수임처가 채워 보낸 자료요청서 되받기 ──

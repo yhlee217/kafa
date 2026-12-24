@@ -96,7 +96,7 @@ kafa/
                       위하고 반영 0단계 시험: fetch/grid_try.py — `collect try-type` 신용카드 화면 첫째 줄 유형을 읽고 바꿔 보고 되돌림
                       (사람처럼 번호+Tab / 표 기능, 다른 칸은 지문으로만 비교, 설정 config/fetch/wehago_fix.yaml, 안내 docs/위하고_반영_0단계_시험.md)
   client_info.py      수임처 기본 정보(사업자번호 · 대표자 · 주민번호 · 주소 · 연락처 · 세무서 · 수임 여부) — ~/.kafa/client_info.yaml(0600).
-                      화면만 읽는다(처리 · 추천 · 클로드는 안 읽음). 주민번호는 상세에서 가림
+                      화면만 읽는다(처리 · 추천 · 클로드는 안 읽음 — 예외: host_picks.person_and_vendor_names 가 보내기 전 가릴 이름으로만). 주민번호는 상세에서 가림
                       위하고 수임처관리에서 한꺼번에: screen/wehago_export.js(위하고 화면 콘솔에서 목록을 눌러 읽고 파일로) →
                       screen/wehago_clients.py(맞춰 보고 채움, 칸 이름 config/fetch/wehago_clients.yaml)
   payroll/            급여(계획 docs/proposals/급여_일반전표_자동화_계획.md) — AI 를 쓰지 않음, 저장은 ~/.kafa/payroll/<수임처>.yaml(0600, 사원 이름).
@@ -165,6 +165,9 @@ kafa/
                       ask.py: 카드번호로 조회할 수 없는 간편결제(네이버페이 · 카카오페이 · 쿠팡 …) — 수임처마다 보낼 글 ·
                       자료요청서(대행사 조회 › 수임처에 확인 요청, 5_대행사조회/자료요청). 수임처마다 따로.
                       채워 보낸 요청서는 '수임처 답 넣기'로 되받아 전표 검토의 같은 건에(_내부/client_answers.json)
+                      orders.py: 앱 주문내역(엑셀 · CSV · 화면 캡처 · 복사한 글) → 날짜 · 금액으로 간편결제 건에 맞춤, 이 PC 안에서만
+                      (칸 이름 config/lookup/orders.yaml · 같은 날 먼저 ±2일 · 후보가 하나뿐일 때만 — 여럿이면 담당자가 고름 · 받은 파일은 남기지 않음).
+                      화면 '주문내역 넣기' → 맞춰 보기 → 적기(수임처 답 · 메모만, 계정은 그대로)
   learn/              처리 이력 → 보류 규칙 추정(infer, 자동적용 금지·근거 제시) + CLI(kafa-learn)
                       type_check.py: 유형 기준표를 담당자가 정한 행과 맞춰 보기(건수만)
   store/              베이스 데이터 SQLite 누적(VoucherStore, 멱등 upsert) — 로컬 단일 원본.

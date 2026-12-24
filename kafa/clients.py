@@ -344,6 +344,9 @@ def parse_template(path, issues: list | None = None) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for i, row in enumerate(_template_rows(path)):
         if i == 0:
+            head = " ".join(_norm(v) for v in row)
+            if not (("개인" in head or "법인" in head) and "직원" in head):   # 조사표 양식이 아니면 받지 않는다(전체 써 보기 높음 — 아무 엑셀로 수임처가 생겼다)
+                raise ValueError("조사표 양식이 아닙니다(첫 줄에 '개인/법인' · '직원 있나요?' 칸이 있어야 합니다)")
             continue                       # 헤더
         name = _norm(row[0] if len(row) > 0 else "")
         if not name:
@@ -478,6 +481,6 @@ def resolve_account_text(text, config_dir: str | None = None) -> tuple[int | Non
     if pick:
         return pick[0][1], pick[0][0]
     if not cands:
-        return None, f"계정 코드표에 '{t}' 이(가) 없습니다(수임처가 따로 만든 계정이면 코드와 함께 그 수임처 계정으로 등록하세요)"
+        return None, f"계정 코드표에 '{t}' 계정이 없습니다(수임처가 따로 만든 계정이면 코드와 함께 그 수임처 계정으로 등록하세요)"
     return None, ("여러 계정이 맞습니다: " + ", ".join(n for n, _ in cands[:6])
                   + " — 정확한 이름이나 코드로 주세요")

@@ -101,7 +101,7 @@ def save_person(client: str, code, name="", account=None, note="", *, old_code=N
     data = store.load(client)
     old = _code(old_code) if old_code not in (None, "") else None
     if code != old and code in data["people"]:
-        raise PayrollError(f"사원코드 {code} 는 이미 있습니다.")
+        raise PayrollError(f"사원코드 {code} — 이미 있습니다.")
     if old is not None:
         data["people"].pop(old, None)
     data["people"][code] = {"name": str(name or "").strip()[:40], "account": acc, "note": str(note or "").strip()[:100]}

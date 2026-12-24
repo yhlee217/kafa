@@ -214,3 +214,28 @@ def test_import_reports_linked_and_uncovered_counts(tmp_path, capsys):
     assert "표기만 다른 이름의 값을 이어 쓴 곳: 1곳" in said
     assert "직원 유무가 없는 곳: 1곳" in said                # 차카상회
     assert "가나상사" not in said and "차카상회" not in said
+
+
+def test_survey_import_refuses_a_non_survey_sheet_and_can_preview(tmp_path, monkeypatch):
+    """조사표 양식이 아닌 엑셀은 받지 않고, 넣기 전에 미리 보기로 새로 더할 곳 · 바뀔 곳을 셀 수 있다(전체 써 보기 높음)."""
+    import base64
+    import openpyxl
+    import pytest as _pt
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    from kafa.desk import Paths
+    monkeypatch.setenv("KAFA_CLIENTS", str(tmp_path / "c.yaml"))
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    wb = openpyxl.Workbook(); ws = wb.active
+    ws.append(["이름", "금액"]); ws.append(["아무거나", 1000])
+    p = tmp_path / "x.xlsx"; wb.save(p)
+    with _pt.raises(a.ActionError, match="조사표 양식이 아닙니다"):
+        a.import_survey(ctx, "x.xlsx", base64.b64encode(p.read_bytes()).decode())
+    assert not (b / "1_받은자료" / "아무거나").exists()
+    wb = openpyxl.Workbook(); ws = wb.active
+    ws.append(["수임처 이름", "개인/법인", "직원 있나요?", "업종(선택)", "비고(선택)"]); ws.append(["가상상회", "법인", "예", "", ""])
+    q = tmp_path / "s.xlsx"; wb.save(q)
+    pv = a.import_survey(ctx, "s.xlsx", base64.b64encode(q.read_bytes()).decode(), preview=True)
+    assert pv["preview"] and pv["new_count"] == 1 and not (b / "1_받은자료" / "가상상회").exists()

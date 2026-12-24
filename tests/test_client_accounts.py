@@ -280,3 +280,36 @@ def test_remembered_address_is_used_only_inside_its_fiscal_period():
     assert a._acc_url_current(base + span, "")
     assert not a._acc_url_current(base + old, today.strftime("%Y"))          # 3월 결산 법인 — 해는 같아도 기수가 지났으면 쓰지 않는다
     assert a._acc_url_current("https://smarta.wehago.com/x?cno=1", today.strftime("%Y"))
+
+
+def test_chart_import_keeps_the_previous_chart_in_trash(tmp_path):
+    """계정표를 다시 가져오면 앞 표는 휴지통에 남는다(전체 써 보기 높음 — 묻지 않고 바꾸고 앞 표가 사라졌다)."""
+    from kafa import client_accounts
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    from kafa.desk import Paths
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    client_accounts.save("가상수임처", {"source": "x", "imported_at": "", "kind": "smarta", "accounts": {811: "(판)복리후생비"}, "credit": [], "custom": {}})
+    assert a._backup_chart(ctx, "가상수임처", client_accounts.load("가상수임처"))
+    items = a.trash_list(ctx)["items"] if isinstance(a.trash_list(ctx), dict) else a.trash_list(ctx)
+    assert any(i.get("kind") == "수임처 계정과목" for i in items)
+
+
+def test_chart_preview_says_what_changes_without_saving(tmp_path):
+    """가져오기 전 미리보기 — 계정 수 · 이름이 다른 줄 · 기본표에서 '수임처 표에 없음'이 될 수, 저장은 하지 않는다(두 번째 써 보기)."""
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    a.add_client_folder(ctx, "고객P")
+    buf = io.BytesIO()
+    _smarta(buf, ROWS)
+    pv = a.client_accounts_preview(ctx, "고객P", "추출.xlsx", base64.b64encode(buf.getvalue()).decode())
+    assert pv["chart"] and pv["count"] == 4 and pv["had"] == 0
+    assert any(x["code"] == 845 and x["name"] == "(판)거래처접대비" for x in pv["renamed"]) and pv["new_n"] >= 1
+    assert pv["gone_n"] > 100                                          # 기본표 대부분이 '수임처 표에 없음'
+    assert ca.load("고객P") is None                                     # 미리보기는 저장하지 않는다
+    other = io.BytesIO()
+    wb = openpyxl.Workbook(); wb.active.append(["거래처명", "사업자번호"]); wb.active.append(["가상상사", "1234567890"]); wb.save(other)
+    assert a.client_accounts_preview(ctx, "고객P", "거래처.xlsx", base64.b64encode(other.getvalue()).decode())["chart"] is False

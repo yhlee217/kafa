@@ -122,7 +122,8 @@ def test_account_exists_check_compares_the_whole_name(ctx):
     a.client_save(ctx, "가나상사", {}, new=True)
     assert a.client_accounts_add(ctx, "가나상사", "교통비", "812")["ok"] is False      # (판)여비교통비 — 끝만 같아도 묻는다
     assert a.client_accounts_add(ctx, "가나상사", "수수료", "831")["ok"] is False
-    assert a.client_accounts_add(ctx, "가나상사", "여비교통비", "812")["ok"]            # 같은 이름이면 바로
+    with pytest.raises(a.ActionError, match="이미 계정표에 있는"):                      # 같은 이름 · 코드는 넣지 않는다(전체 써 보기 낮음 — '다른 것'으로 칠해졌다)
+        a.client_accounts_add(ctx, "가나상사", "여비교통비", "812")
 
 
 def test_name_ending_with_a_dot_says_so(ctx):

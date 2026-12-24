@@ -140,6 +140,12 @@ def classify_rows(rows: list[InputRow], *,
         if type_hint:
             c.add_rule(RULE_TYPE_HIST)
         if c.skipped:                       # 1.8 중복전표 등 — 집계용으로 보존
+            if dup is not None and (row.전표상태 or "").strip() == "담당자제외":
+                # '올리지 않음'으로 고른 거래 — 다른 파일에 든 같은 거래도 함께 빠지게 열쇠를 남긴다(반박 검토: 겹친 파일 몫으로 올라갔다)
+                base = make_key(f"{row.연도}-{row.일자}", row.거래처, row.사업자등록번호, row.합계, row.품명)
+                occurrence = in_batch.get(base, 0)
+                in_batch[base] = occurrence + 1
+                dup.record(make_key(f"{row.연도}-{row.일자}", row.거래처, row.사업자등록번호, row.합계, row.품명, occurrence))
             skipped += 1
             classified.append(c)
             continue

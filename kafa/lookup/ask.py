@@ -102,17 +102,22 @@ def collect_rows(rows, *, config_dir: str | None = None) -> list[ClientAsk]:
             창구=창구, 안내=str(안내표.get(창구, "")), 대행사=대행사,
             이름=display_name(창구, config_dir=config_dir))))
 
-    # 결제와 취소가 짝을 이뤄 순액이 0인 건은 묻지 않는다 — 물어봐야 살 게 없다.
-    def 짝(key: str, a: Ask) -> tuple:
-        return (key, a.거래일자, a.대행사, abs(a.금액))
-
-    양수 = {짝(k, a) for k, _, _, a in 골라낸 if a.금액 > 0}
-    음수 = {짝(k, a) for k, _, _, a in 골라낸 if a.금액 < 0}
-    상쇄 = 양수 & 음수
+    # 결제와 취소가 짝을 이뤄 순액이 0인 건은 묻지 않는다 — 물어봐야 살 게 없다. 같은 달 안이면 날짜가 달라도(며칠 뒤 반품) 짝으로
+    # 본다(전체 써 보기: 11-03 결제 · 11-15 환불을 둘 다 물었다). 하나씩만 짝짓는다(같은 금액 두 번 결제 · 한 번 환불이면 하나는 남는다).
+    상쇄_번호: set[int] = set()
+    for i, (k, _, _, a) in enumerate(골라낸):
+        if a.금액 >= 0:
+            continue
+        cand = [j for j, (k2, _, _, b) in enumerate(골라낸)
+                if j not in 상쇄_번호 and b.금액 > 0 and k2 == k and b.대행사 == a.대행사 and b.금액 == -a.금액
+                and str(b.거래일자)[:7] == str(a.거래일자)[:7] and str(b.거래일자) <= str(a.거래일자)]
+        if cand:                                       # 가장 가까운 앞 결제와 짝(검토 후속 — 먼저 나온 것과 짝지으면 엉뚱한 건을 물었다)
+            j = max(cand, key=lambda x: str(골라낸[x][3].거래일자))
+            상쇄_번호.update((i, j))
 
     per: dict[str, ClientAsk] = {}
-    for key, 번호, 수임처, a in 골라낸:
-        if a.금액 == 0 or 짝(key, a) in 상쇄:
+    for n, (key, 번호, 수임처, a) in enumerate(골라낸):
+        if a.금액 == 0 or n in 상쇄_번호:
             continue
         entry = per.get(key)
         if entry is None:
@@ -275,6 +280,27 @@ def answer_line(a: dict) -> str:
     return f"[{head} {a.get('site', '')}] " + " · ".join(p for p in (a.get("merchant"), a.get("product")) if p)
 
 
+_WEEK = "월화수목금토일"
+
+
+def _kr_day(text: str) -> str:
+    """'2026-11-08' → '11월 8일(일)'. 모양이 다르면 그대로."""
+    from datetime import date as _date
+    try:
+        d = _date.fromisoformat(str(text).strip()[:10])
+    except ValueError:
+        return str(text)
+    return f"{d.month}월 {d.day}일({_WEEK[d.weekday()]})"
+
+
+def _kr_period(text: str) -> str:
+    """'2026-11-08 ~ 2026-11-20' → '11월 8일(일) ~ 11월 20일(금)', 같은 날이면 하루만."""
+    a, _, b = str(text or "").partition(" ~ ")
+    if not b or a.strip() == b.strip():
+        return _kr_day(a)
+    return f"{_kr_day(a)} ~ {_kr_day(b)}"
+
+
 def _write_xlsx(client: ClientAsk, path: Path, office: str = "") -> None:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -288,12 +314,15 @@ def _write_xlsx(client: ClientAsk, path: Path, office: str = "") -> None:
     제목.font = Font(size=14, bold=True)
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=7)
 
+    # 그 수임처 건에 있는 결제수단만 · 날짜는 '11월 8일(일)'(두 번째 써 보기 낮음 — 없는 '쿠팡'이 적히고 '2026-11-08 ~ 2026-11-08')
+    창구들 = list(dict.fromkeys((a.이름 or a.창구) for a in client.항목 if (a.이름 or a.창구)))
     안내문 = [
-        f"기간 {client.기간} / {client.건수}건 / 합계 {int(client.금액합):,}원",
+        f"기간 {_kr_period(client.기간)} / {client.건수}건 / 합계 {int(client.금액합):,}원",
         "",
-        "카드 사용 내역에 결제처가 '네이버페이', '쿠팡' 같은 결제 서비스 이름으로만 표시되어,",
+        "카드 사용 내역에 결제처가 " + (", ".join("'" + n + "'" for n in 창구들) + "처럼 결제 서비스 이름" if 창구들 else "결제 서비스 이름")
+        + "으로만 표시되어,",
         "실제로 어디서 무엇을 사셨는지 저희가 알 수 없는 결제입니다.",
-        "각 앱의 주문 · 결제 내역에서 아래 날짜 · 금액의 결제를 찾아 노란 칸 두 개만 채워 보내 주세요.",
+        ("각 앱의" if len({a.창구 for a in client.항목}) > 1 else f"{client.항목[0].이름 if client.항목 else ''} 앱의") + " 주문 · 결제 내역에서 아래 날짜 · 금액의 결제를 찾아 노란 칸 두 개만 채워 보내 주세요.",
         "금액이 큰 건부터 채우셔도 되고, 찾지 못한 건은 비워 두셔도 됩니다. 구분이 '환불'인 줄은 결제를 취소한 건입니다.",
     ] + ([f"보낸 곳: {office}"] if office else [])
     for i, line in enumerate(안내문, start=2):

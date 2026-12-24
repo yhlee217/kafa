@@ -49,7 +49,9 @@ ACCOUNT_SHEET = "계정목록"
 HOWTO_SHEET = "작성방법"
 COLUMNS = ["수임처", "거래일자", "거래처", "공급가액", "세액", "비과세", "합계", "업태", "종목", "품명",
            "추천 계정", "근거", "확신", "확정 계정", "추천 유형", "확정 유형", "올리지 않음", "메모",
-           "파일", "행"]
+           "파일", "행", "거래열쇠"]
+# 거래열쇠 — 중복 가드와 같은 열쇠(날짜 · 가맹점 · 사업자번호 · 합계 · 품명의 해시, 원문 없음). 줄 번호가 밀리거나 같은 거래가 다른 파일로
+# 들어와도 고친 칸을 그 거래에 잇는다(2026-12-22 반박 검토 — 줄 번호 · 화면용 거래처 이름으로 맞추다 엉뚱한 거래에 붙었다). 숨김 칸
 MINE = ("확정 계정", "확정 유형", "올리지 않음", "메모")   # 아버님이 고치는 칸
 AMOUNTS = ("공급가액", "세액", "비과세", "합계")              # 숫자 칸(보이기만 — 금액은 원본 그대로 올라간다)
 TYPE_CHOICES = ("카과", "일반", "카면")                     # 전표 검토 목록(그 밖의 유형 이름도 받는다)
@@ -299,6 +301,7 @@ class SheetRow:
     supply: str = ""        # 공급가액 · 세액 · 비과세 — 공제 판단용으로 보이기만(담당자 2026-12-20). 고치지 않는다
     vat: str = ""
     service: str = ""
+    tx: str = ""            # 거래열쇠(위 COLUMNS 설명) — 예전 전표 검토에는 없다
 
     @property
     def key(self) -> tuple[str, int]:
@@ -360,7 +363,26 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
         유형=vat, suggested=suggested, basis=plain(" / ".join(parts)), conf=conf,
         chosen=suggested, exclude="", memo="", file=file_rel, row=int(r.raw_index),
         type_chosen=vat, supply=str(getattr(r, "공급가액", "")), vat=str(getattr(r, "세액", "")),
-        service=str(getattr(r, "비과세", "")))
+        service=str(getattr(r, "비과세", "")), tx=tx_key(r))   # 순번은 처리하기가 파일 전체를 보고 다시 매긴다
+
+
+def tx_key(r, occurrence: int = 0) -> str:
+    """받은 파일의 한 줄 → 거래열쇠(dup_guard 와 같은 바탕). occurrence = 같은 파일 안에서 앞에 나온 똑같은 거래 수 —
+    같은 날 같은 곳 같은 금액 두 번(커피 두 잔)을 따로 센다(반박 검토: 한 건에 고른 '올리지 않음'이 둘 다에 붙었다)."""
+    from kafa.dup_guard import make_key
+    return make_key(f"{r.연도}-{r.일자}", r.거래처, r.사업자등록번호, r.합계, r.품명, occurrence)
+
+
+def tx_keys(rows) -> list[str]:
+    """한 파일의 줄들(파일 순서) → 줄마다 거래열쇠(같은 거래 반복은 순번으로)."""
+    seen: dict[str, int] = {}
+    out = []
+    for r in rows:
+        base = tx_key(r)
+        n = seen.get(base, 0)
+        seen[base] = n + 1
+        out.append(tx_key(r, n))
+    return out
 
 
 def _type_labels(config_dir=None) -> dict[int, str]:
@@ -443,12 +465,12 @@ def read_sheet(path: Path) -> list[dict]:
             ri = int(float(r))
         except ValueError:
             continue
-        out.append({"sheet_row": n, "file": f, "row": ri, "client": get(row, "수임처"), "date": get(row, "거래일자"),
+        out.append({"sheet_row": n, "file": f, "row": ri, "client": get(row, "수임처"), "date": get(row, "거래일자"), "vendor": get(row, "거래처"),
                     "total": get(row, "합계"), "suggested": get(row, "추천 계정"),
                     "chosen": get(row, "확정 계정"), "exclude": get(row, "올리지 않음"),
                     "memo": get(row, "메모"),
                     # 예전 전표 검토에는 이 두 칸이 없다 — 비어 있으면 유형은 손대지 않는다
-                    "type_suggested": get(row, "추천 유형"), "type_chosen": get(row, "확정 유형")})
+                    "type_suggested": get(row, "추천 유형"), "type_chosen": get(row, "확정 유형"), "tx": get(row, "거래열쇠")})
     return out
 
 
@@ -500,7 +522,7 @@ def read_sheet_rows(path: Path) -> list[SheetRow]:
                             유형=get(row, "추천 유형"), suggested=get(row, "추천 계정"), basis=get(row, "근거"),
                             conf=get(row, "확신"), chosen=get(row, "확정 계정"), exclude=get(row, "올리지 않음"),
                             memo=get(row, "메모"), file=f, row=ri, type_chosen=get(row, "확정 유형"),
-                            supply=get(row, "공급가액"), vat=get(row, "세액"), service=get(row, "비과세")))
+                            supply=get(row, "공급가액"), vat=get(row, "세액"), service=get(row, "비과세"), tx=get(row, "거래열쇠")))
     return out
 
 
@@ -545,12 +567,32 @@ def sheet_accounts(config_dir=None, usage: dict | None = None, clients=()) -> li
     return out
 
 
-def _keep_father_edits(new: list[SheetRow], existing: list[dict]) -> int:
+def _keep_father_edits(new: list[SheetRow], existing: list[dict], used: set | None = None) -> int:
     """다시 만들 때 아버님이 이미 고친 칸은 살린다. 고치지 않은 추천은 새 추천으로 바꾼다."""
     old = {(e["file"], e["row"]): e for e in existing}
+    # 같은 줄 번호라도 다른 거래면 고친 칸을 붙이지 않는다 — 같은 이름으로 다시 받아 넣은 파일은 줄이 밀릴 수 있다(반박 검토:
+    # '올리지 않음'이 다른 거래로 옮겨 붙어 개인 사용 건이 올라갔다). 그 파일 안에서 같은 거래(날짜 · 합계)를 찾아 붙인다
+    # 거래열쇠가 둘 다 있으면 그것으로(거래처 이름표 · 줄 번호가 바뀌어도), 한쪽이라도 없으면(예전 전표 검토) 날짜 · 합계 · 거래처로
+    plain_id = lambda d, t, v: (str(d or "")[:10], str(t or "").replace(",", "").strip(), str(v or "").strip())
+    def same_tx(e, r) -> bool:
+        if e.get("tx") and r.tx:
+            return e["tx"] == r.tx
+        return plain_id(e["date"], e["total"], e.get("vendor")) == plain_id(r.date, r.total, r.vendor)
+    by_file: dict[str, list] = {}
+    for e in existing:
+        by_file.setdefault(e["file"], []).append(e)
+    taken: set = set()
     kept = 0
     for r in new:
         e = old.get(r.key)
+        if e is not None and ((e["file"], e["row"]) in taken or not same_tx(e, r)):
+            e = None                               # 같은 줄 번호라도 다른 거래 · 이미 다른 건에 이은 것은 붙이지 않는다
+        if e is None:
+            e = next((x for x in by_file.get(r.file) or [] if (x["file"], x["row"]) not in taken and same_tx(x, r)), None)
+        if e is not None:
+            taken.add((e["file"], e["row"]))
+            if used is not None:
+                used.add((e["file"], e["row"]))
         if not e:
             continue
         changed = False
@@ -587,7 +629,7 @@ def write_sheet(path: Path, rows: list[SheetRow], accounts: list[str]) -> Path:
         ws.append([r.client, r.date, r.vendor, _amount(r.supply), _amount(r.vat), _amount(r.service),
                    _amount(r.total), r.업태, r.종목, r.품명,
                    r.suggested, r.basis, r.conf, r.chosen, r.유형, r.type_chosen or r.유형,
-                   r.exclude, r.memo, r.file, r.row])
+                   r.exclude, r.memo, r.file, r.row, r.tx])
     last = max(len(rows) + 1, 2)
     col = {name: openpyxl.utils.get_column_letter(i + 1) for i, name in enumerate(COLUMNS)}
     for row in ws.iter_rows(min_row=2, max_row=last):
@@ -596,6 +638,7 @@ def write_sheet(path: Path, rows: list[SheetRow], accounts: list[str]) -> Path:
         for name in MINE:
             row[COLUMNS.index(name)].fill = mine
 
+    ws.column_dimensions[col["거래열쇠"]].hidden = True   # 사람이 볼 칸이 아니다
     lists = wb.create_sheet(ACCOUNT_SHEET)
     lists.append(["계정"])
     for a in accounts:
@@ -656,7 +699,9 @@ class PrepareReport:
     dup_skipped: int = 0       # 이미 업로드본을 만들었거나 다른 파일과 겹쳐서 전표 검토에서 뺀 행
     reference: int = 0         # 이미 위하고에서 전표확정한 행 — 참고로만 읽고 전표 검토 · 업로드본에서 뺐다
     held_rows: int = 0         # 받은 파일을 읽지 못한 수임처의 앞 전표 검토 건(지우지 않고 그대로 둔 것)
-    held_clients: list = field(default_factory=list)   # 그 수임처(전표 검토를 다시 만들지 않음)
+    held_clients: list = field(default_factory=list)   # 받은 파일을 하나라도 읽지 못한 수임처(그 파일 몫만 붙잡고 다른 파일은 처리했다)
+    dup_of_held: int = 0       # 다른 파일에 새로 들어온 같은 거래(읽지 못한 파일의 옛 건이 있어 뺀 것)
+    hidden_files: set = field(default_factory=set)   # 그렇게 뺀 건이 있는 파일 — 처리함으로 적지 않는다
 
 
 REFERENCE_FILE = "reference_rows.json"   # _내부/ — 처리하기가 참고로만 읽은 위하고 '전표확정' 건(전표 검토 화면의 '전표확정 N건')
@@ -689,6 +734,54 @@ def reference_row(client: str, file_rel: str, c, names: dict[int, str]) -> dict:
             "type": _type_labels().get(c.유형코드, r.유형 or "") if c.유형코드 is not None else (r.유형 or "")}
 
 
+DECISIONS_FILE = "decisions.json"   # _내부/ — 거래열쇠 → 담당자가 정한 것(올리지 않음 · 계정 · 유형 · 메모). 파일과 떨어져 거래를 따라간다
+
+
+def _decision_folder(r) -> str:
+    f = str(r.file if isinstance(r, SheetRow) else r.get("file") or "").replace("\\", "/")
+    return f.split("/")[0] if "/" in f else Path(f).stem
+
+
+def remember_decisions(paths, rows) -> dict:
+    """전표 검토에서 담당자가 고친 건을 거래열쇠로 기억한다(2026-12-22 반박 검토 — 파일을 지우거나 · 다시 받거나 · 달별로 나누면
+    줄 번호로 붙어 있던 '올리지 않음'이 사라지거나 다른 건으로 옮겨 붙었다). 고친 것을 되돌린 건은 지운다. 400일 넘은 것은 정리."""
+    from datetime import datetime, timedelta
+    from kafa.jsonstore import load_json
+    store = paths.internal / DECISIONS_FILE
+    mem = load_json(store, {}) or {}
+    now = datetime.now()
+    for r in rows:
+        tx = r.tx if isinstance(r, SheetRow) else r.get("tx")
+        if not tx:
+            continue
+        get = (lambda k: getattr(r, k)) if isinstance(r, SheetRow) else (lambda k: r.get(k) or "")
+        excl = str(get("exclude") or "").strip().lower() in _EXCLUDE_WORDS
+        chosen, sug = str(get("chosen") or ""), str(get("suggested") or "")
+        typ = str(get("type_chosen") or "")
+        typ_sug = str((get("유형") if isinstance(r, SheetRow) else get("type_suggested")) or "")
+        memo = str(get("memo") or "")
+        folder = _decision_folder(r)
+        box = mem.setdefault(folder, {})
+        if excl or memo or chosen != sug or (typ and typ != typ_sug):
+            box[tx] = {"exclude": "예" if excl else "", "chosen": chosen if chosen != sug else "", "blank": chosen == "" and sug != "",
+                       "type": typ if typ and typ != typ_sug else "", "memo": memo, "at": now.strftime("%Y-%m-%d")}
+        else:
+            box.pop(tx, None)                          # 되돌렸다
+    cut = (now - timedelta(days=400)).strftime("%Y-%m-%d")
+    mem = {f: {k: v for k, v in box.items() if str(v.get("at") or "") >= cut} for f, box in mem.items()}
+    mem = {f: box for f, box in mem.items() if box}
+    try:
+        store.write_text(json.dumps(mem, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return mem
+
+
+def decisions(paths) -> dict:
+    from kafa.jsonstore import load_json
+    return load_json(paths.internal / DECISIONS_FILE, {}) or {}
+
+
 def prepare(base=None, *, config_dir: str | None = None, clients=None) -> PrepareReport:
     """처리하기. clients 가 있으면 그 수임처의 받은 자료만 다시 처리하고, 다른 수임처의 전표 검토 행 · 참고 행은 그대로 둔다
     (수임처 하나씩 처리 — 2026-12-14). AI 질문 파일은 이번에 물을 것이 있으면 이번 수임처 것으로 바뀐다."""
@@ -696,6 +789,12 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     from kafa.recommend.host_picks import is_ai_basis
 
     paths = Paths(base_dir(base)).ensure()
+    from kafa.pipeline.runner import list_inbox
+    only_c = set(clients) if clients else None
+    read_now = list_inbox(paths.inbox, paths.internal, clients=only_c)   # 이번에 읽는 파일 — 끝에 처리함 · 읽지 못함 기록(화면 · 명령 같은 기준)
+    old0 = find_sheet(paths)
+    if old0 is not None:
+        remember_decisions(paths, read_sheet(old0))   # 다시 만들기 전에 담당자가 고친 것을 거래로 기억
     rep = PrepareReport(claude_notes=ingest_claude_answers(paths, config_dir=config_dir))
     rows: list[SheetRow] = []
     refs: list[dict] = []
@@ -713,6 +812,8 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
             save_snapshot(paths.internal, ctx.client, Path(file_rel).name, classified, "prepare")
         except Exception:  # noqa: BLE001
             pass
+        srcs = sorted((c.source for c in classified if c.source is not None and c.source.raw_index is not None), key=lambda s: int(s.raw_index))
+        occ = dict(zip((int(s.raw_index) for s in srcs), tx_keys(srcs)))   # 줄 번호 → 순번까지 넣은 거래열쇠
         for c in classified:
             src = c.source
             if src is not None and src.raw_index is not None and getattr(src, "승인번호", ""):
@@ -723,6 +824,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
                 continue
             r = sheet_row(ctx.client, file_rel, c, names)
             if r is not None:
+                r.tx = occ.get(r.row, r.tx)
                 rows.append(r)
 
     only = set(clients) if clients else None
@@ -744,38 +846,101 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
 
     old = find_sheet(paths)
     if old is not None:
-        rep.kept = _keep_father_edits(rows, read_sheet(old))
+        used_old: set = set()                      # 이번 건에 이미 이어 붙인 옛 건 — 아래에서 또 넣지 않는다(줄이 줄어든 파일에서 두 번 보였다)
+        rep.kept = _keep_father_edits(rows, read_sheet(old), used_old)
         # 이번에 다시 처리한 수임처의 행 중 담당자가 고친 것(올리지 않음 · 메모 · 바꾼 계정 · 유형)이 새로 만든 목록에서 빠졌으면 그대로 남긴다 —
         # 계정표가 바뀌어 더는 확인할 것이 없어진 건이라도 담당자의 결정이 말없이 사라지지 않게(반박 검토 2026-12-20, 업로드본 만들기가 그 결정을 쓴다)
         have = {r.key for r in rows}
+        # 같은 거래 — 거래열쇠가 둘 다 있으면 그것, 아니면 수임처 · 날짜 · 거래처 · 합계 · 품명 · 업태 · 종목
+        plain = lambda r: (r.client, r.date, r.vendor, r.total, r.품명, r.업태, r.종목)
+        by_tx: dict[tuple, list] = {}
+        for r in rows:
+            by_tx.setdefault(plain(r), []).append(r)
+            if r.tx:
+                by_tx.setdefault((r.client, r.tx), []).append(r)
+        same = lambda r: (r.client, r.tx) if r.tx else plain(r)   # 열쇠가 있으면 열쇠로만(다른 사업자번호의 같은 이름 · 금액에 붙지 않게 — 반박 검토)
         for r in read_sheet_rows(old):
-            if r.key in have or (only and not _of(r, only)) or not (paths.inbox / r.file).exists():
+            if r.key in have or r.key in used_old or (only and not _of(r, only)):
                 continue
+            gone = not (paths.inbox / r.file).exists()
             edited = r.exclude or r.memo or (r.chosen != r.suggested) or (r.type_chosen and r.type_chosen != r.유형)
+            if gone and not (edited and by_tx.get(same(r))):
+                continue                           # 지운 · 보관한 파일의 건 — 같은 거래가 다른 파일로 들어온 때만 고친 칸을 옮긴다(아래)
             if edited and (not only or _of(r, only)):
+                # 같은 거래가 이번에 다른 파일 몫으로 들어왔으면(앞서 막던 파일이 다시 읽혀 이 파일 건이 겹쳐 빠짐) 고친 칸을 그 건으로 옮긴다 —
+                # 옛 건을 또 넣으면 같은 거래가 두 번 보이고, 업로드본은 고치지 않은 쪽으로 나갔다(반박 검토)
+                twin = next((n for n in by_tx.get(same(r), []) if n.file != r.file and n.chosen == n.suggested
+                             and not n.exclude and not n.memo), None)
+                if twin is not None:
+                    twin.chosen, twin.exclude, twin.memo = r.chosen, r.exclude, r.memo
+                    if r.type_chosen and r.type_chosen != r.유형:
+                        twin.type_chosen = r.type_chosen
+                    for lst in by_tx.values():
+                        if twin in lst:
+                            lst.remove(twin)
+                    rep.kept += 1
+                    continue
+                if gone:
+                    continue
                 rows.append(r)
                 rep.kept += 1
     # 받은 파일을 하나라도 읽지 못한 수임처는 전에 만든 전표 검토 그대로(고친 칸까지) — 그 파일을 빼고 다시 만들면 건이 사라지거나
     # (세 번째 써 보기: 고쳐 둔 6건이 다 지워졌다) 그 파일이 막던 겹친 건이 다른 파일 몫으로 두 번 들어온다(검토 후속)
     from kafa.pipeline.runner import resolve_client
     failed_clients = {resolve_client(paths.inbox, paths.inbox / str(k).replace("\\", "/")) for k in rep.failures}
+    failed_files = {str(k).replace("\\", "/") for k in rep.failures}
     if failed_clients:
+        # 파일 하나만 붙잡는다(다섯 번째 써 보기: 수임처를 통째로 붙잡아 잘 읽은 파일도 '처리 전'으로 남았다).
+        # 읽지 못한 파일의 앞 전표 검토 건은 그 열쇠(파일 · 줄) 그대로 둔다 — 같은 이름으로 다시 받아 덮어 넣으면 고친 칸이 그대로 이어진다.
+        # 다른 파일에 같은 거래가 새로 들어왔으면 그 새 건은 뺀다(두 번 들어오지 않게 — 그 파일이 막던 겹친 거래). 고친 칸을 다른 건으로
+        # 옮기지는 않는다(검토 후속: 옮기면 확정 표시 · 승인번호 · 조회 결과가 떨어지고, 고친 파일을 다시 넣을 때 두 번 들어왔다)
         rep.held_clients = sorted(failed_clients)
-        rows = [r for r in rows if not _of(r, failed_clients)]
-        refs = [x for x in refs if x.get("client") not in failed_clients and str(x.get("file") or "").split("/")[0] not in failed_clients]
+        rows = [r for r in rows if r.file.replace("\\", "/") not in failed_files]   # 위 '고친 칸 살리기'가 넣은 그 파일 건은 아래에서 한 번만
         if old is not None:
-            held = [r for r in read_sheet_rows(old) if _of(r, failed_clients) and (paths.inbox / r.file).exists()]
-            rows += held
+            held = [r for r in read_sheet_rows(old) if r.file.replace("\\", "/") in failed_files and (paths.inbox / r.file).exists()]
+            plain_h = lambda r: (r.client, r.date, r.vendor, r.total, r.품명, r.업태, r.종목)
+            pool = list(held)                       # 아직 짝을 찾지 않은 옛 건
+            def twin_of(r):
+                for h in pool:
+                    if (h.tx and r.tx and h.client == r.client and h.tx == r.tx) or ((not h.tx or not r.tx) and plain_h(h) == plain_h(r)):
+                        return h
+                return None
+            kept = []
+            for r in rows:
+                h = twin_of(r) if _of(r, failed_clients) else None
+                if h is not None:
+                    pool.remove(h)
+                    rep.dup_of_held += 1
+                    rep.hidden_files.add(r.file.replace("\\", "/"))   # 그 파일은 '처리함'으로 적지 않는다(건이 전표 검토에 없다 — 반박 검토)
+                    continue
+                kept.append(r)
+            rows = kept + held
             rep.held_rows = len(held)
-        try:
+        try:                                       # 읽지 못한 파일의 옛 참고 행(전표확정)도 그대로
             refs += [x for x in json.loads((paths.internal / REFERENCE_FILE).read_text(encoding="utf-8")).get("rows") or []
-                     if x.get("client") in failed_clients]
+                     if str(x.get("file") or "").replace("\\", "/") in failed_files]
         except (OSError, ValueError):
             pass
     mine = len(rows)
     if only and old is not None:                    # 다른 수임처 행은 그대로(고친 칸까지)
         rows += [r for r in read_sheet_rows(old) if not _of(r, only)
                  and (paths.inbox / r.file).exists()]   # 받은 파일이 아직 있는 행만(업로드본을 만들어 보관한 것은 뺀다)
+    mem = decisions(paths)                          # 기억한 결정 — 아직 손대지 않은 같은 거래에 잇는다(파일이 바뀌었어도)
+    for r in rows:
+        d = (mem.get(_decision_folder(r)) or {}).get(r.tx) if r.tx else None
+        if not d or r.exclude or r.memo or r.chosen != r.suggested:
+            continue
+        if d.get("exclude"):
+            r.exclude = EXCLUDE_MARK
+        if d.get("chosen"):
+            r.chosen = d["chosen"]
+        elif d.get("blank"):
+            r.chosen = ""
+        if d.get("type"):
+            r.type_chosen = d["type"]
+        if d.get("memo"):
+            r.memo = d["memo"]
+        rep.kept += 1
     rows.sort(key=lambda r: (r.client, r.date, r.vendor, r.row))
     rep.sheet = write_sheet(paths.sheet, rows, sheet_accounts(config_dir, _usage(paths), {r.client for r in rows}))
     if old is not None and old != paths.sheet:
@@ -796,6 +961,24 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     rep.rows = mine if only else len(rows)
     rep.unresolved = sum(1 for r in counted if not r.chosen and not r.exclude)
     rep.ai_filled = sum(1 for r in counted if is_ai_basis(r.basis))
+    try:                                            # 처리함 · 읽지 못함 · 겹쳐 뺀 파일 기록 — 명령(kafa-desk) · 계정표 바뀜 다시 맞추기도 같게(반박 검토)
+        from kafa.screen import actions as _A
+        ok_read = [f for f in read_now if str(f.relative_to(paths.inbox)) not in rep.failures
+                   and str(f.relative_to(paths.inbox)).replace("\\", "/") not in rep.hidden_files]
+        _A.record_processed(paths, ok_read)
+        _A.record_hidden(paths, read_now, rep.hidden_files)
+        _A.record_failed(paths, ok_read, {k: str(v) for k, v in rep.failures.items()})
+        from datetime import datetime as _dt
+        from kafa.jsonstore import load_json as _lj
+        pa_path = paths.internal / "prepared_at.json"      # 수임처를 처리한 때 — 업무 비서 카드가 '그 사이 바뀜'을 안다(다섯 번째 검토 후속)
+        pa = _lj(pa_path, {}) or {}
+        stamp = _dt.now().isoformat(timespec="seconds")
+        for f in read_now:
+            rel = str(f.relative_to(paths.inbox)).replace("\\", "/")
+            pa[rel.split("/")[0] if "/" in rel else Path(rel).stem] = stamp
+        pa_path.write_text(json.dumps(pa, ensure_ascii=False), encoding="utf-8")
+    except Exception:  # noqa: BLE001 — 기록을 못 해도 처리하기는 끝났다
+        pass
     return rep
 
 
@@ -806,6 +989,11 @@ class FinishReport:
     answered: int = 0
     excluded: int = 0
     kept: int = 0                  # 확정하지 않은 추천을 그대로 올린 건(처리 이력 '추천')
+    # 결과 창이 나눠 보이는 셈(두 번째 써 보기 — '고친 계정 4건'이 담당자 확정 3건 · 추천 1건을 합친 수였다). 전표 검토 행만 센다
+    decided: int = 0               # 담당자가 정한(고쳤거나 확정한) 계정으로 올린 건
+    reco: int = 0                  # 손대지 않은 추천 계정 그대로 올린 건
+    blank: int = 0                 # 계정 없이 올린 건(비워 두고 확정 · 추천 없음)
+    wehago: int = 0                # 손대지 않은, 위하고가 채운 계정 그대로 올린 건
     result: object = None          # PipelineResult
     copied: list = field(default_factory=list)
     archived: Path | None = None
@@ -875,7 +1063,8 @@ def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
         untouched = (r["chosen"] == r.get("suggested", "")
                      and (not vat or vat == (r.get("type_suggested") or "").strip()))
         answers[(r["file"], r["row"])] = {"name": name, "exclude": exclude, "blank": not (exclude or name),
-                                          "untouched": untouched, "total": r["total"], "type": vat}
+                                          "untouched": untouched, "total": r["total"], "type": vat,
+                                          "key": f"{r['file']}#{r['row']}", "tx": r.get("tx") or ""}
     if errors:
         raise DeskError("전표 검토에서 고칠 곳이 있습니다(업로드본을 만들지 않았습니다):\n  "
                         + "\n  ".join(errors[:15])
@@ -926,6 +1115,8 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
             raise DeskError(f"{', '.join(sorted(only)) + ' 의 ' if only else '그 달 '}받은 자료 파일이 없습니다. '자료 넣기'에서 파일을 넣고 '처리하기'를 눌러 주세요."
                             + ((" (전표 검토의 그 수임처 건은 그대로 두었습니다.)" if only else " (전표 검토의 그 달 건은 그대로 두었습니다.)")
                                if rows_now else ""))
+    remember_decisions(paths, read_sheet(sheet))     # 업로드본 직전의 결정도 거래로 기억(고른 달만 만들 때도 — 반박 검토)
+    mem = decisions(paths)
     answers = _answers_from_sheet(rows_now, config_dir)
     seen = None if reviewed is None else {str(k) for k in reviewed}
     rep = FinishReport(answered=sum(1 for a in answers.values() if a["name"]),
@@ -935,20 +1126,57 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
     _, desk_status = status_settings(config_dir)
     kept_status, blank_status = desk_marks(config_dir)
 
+    # 같은 거래가 다른 파일 몫으로 올라갈 때도 담당자가 정한 것(올리지 않음 · 계정)을 쓴다 — 거래열쇠로(반박 검토: 읽지 못한 · 지운 파일의
+    # 건에 고른 '올리지 않음'이 겹친 파일 몫으로 무시되고 올라갔다). 한 답은 한 번만 쓴다
+    # 대신 쓰는 답은 그 줄의 파일이 이번에 읽히지 않는 것(지웠거나 · 읽지 못함)만 — 읽히는 파일의 답은 제 줄에만(반박 검토: 위하고 중복전표 ·
+    # 전표확정 · 중복으로 빠질 줄이 먼저 답을 가져가 정작 그 줄은 답 없이 올라갔다)
+    folder_of = lambda f: str(f).replace("\\", "/").split("/")[0] if "/" in str(f).replace("\\", "/") else Path(str(f)).stem
+    from kafa.config_loader import load_rules, reference_statuses
+    no_take = set(load_rules(config_dir).get("skip_status") or []) | set(reference_statuses(config_dir))
+    from kafa.pipeline.runner import list_inbox
+    live = {str(p.relative_to(paths.inbox)).replace("\\", "/") for p in list_inbox(paths.inbox, paths.internal, None, None)}
+    try:
+        from kafa.jsonstore import load_json
+        live -= set(load_json(paths.internal / "failed_files.json", {}) or {})
+    except Exception:  # noqa: BLE001
+        pass
+    by_tx: dict[tuple, list] = {}
+    for (f, _r), a in answers.items():
+        if a.get("tx") and str(f).replace("\\", "/") not in live:
+            by_tx.setdefault((folder_of(f), a["tx"]), []).append(a)
+    used_ans: set = set()
+
     def hook(file_rel, rows):
+        keys_now = tx_keys(rows)
         for i, row in enumerate(rows):
+            tk = keys_now[i]
             a = answers.get((file_rel, row.raw_index))
+            if a is not None and a.get("tx") and a["tx"] not in (tk, tx_key(row)):   # 예전 열쇠(순번 없음)도 받는다
+                raise DeskError(f"{file_rel}: 전표 검토와 파일 내용이 다릅니다(파일이 바뀐 것 같습니다). "
+                                "'처리하기'를 다시 눌러 전표 검토를 새로 만들어 주세요.")   # 줄 번호가 같아도 다른 거래면 붙이지 않는다(반박 검토)
+            if a is not None and a["key"] in used_ans:
+                a = None
+            if a is None and (row.전표상태 or "").strip() not in no_take:
+                cands = [x for x in by_tx.get((folder_of(file_rel), tk)) or [] if x["key"] not in used_ans]
+                a = cands[0] if cands else None
             if a is None:
+                # 전표 검토에 답이 없는 줄 — 같은 거래를 담당자가 '올리지 않음'으로 정해 둔 적이 있으면 그대로 뺀다
+                # (지운 · 다시 받은 · 나눈 파일의 건, 위하고가 계정을 채워 검토 줄이 아닌 같은 거래 — 반박 검토)
+                d = (mem.get(folder_of(file_rel)) or {}).get(tk)
+                if d and d.get("exclude") and (row.전표상태 or "").strip() not in no_take:
+                    rows[i] = replace(row, 전표상태=EXCLUDED_STATUS)
                 continue
+            used_ans.add(a["key"])
             if a["total"] and not _same_amount(a["total"], row.합계):
                 raise DeskError(f"{file_rel}: 전표 검토와 파일 내용이 다릅니다(파일이 바뀐 것 같습니다). "
                                 "'처리하기'를 다시 눌러 전표 검토를 새로 만들어 주세요.")
             if a["exclude"]:
                 rows[i] = replace(row, 전표상태=EXCLUDED_STATUS)
-            elif a["blank"]:
+                continue
+            if a["blank"]:
                 # 담당자가 확정 계정을 비웠다 — 계정 없이 올린다(위하고가 채운 계정도 비운다). 업로드본 만들기 때 다시 추천하지 않는다.
                 rows[i] = replace(row, 차변계정="", 전표상태=blank_status, 유형=a.get("type") or row.유형)
-            elif seen is not None and a["untouched"] and f"{file_rel}#{row.raw_index}" not in seen:
+            elif seen is not None and a["untouched"] and a["key"] not in seen:
                 # 손대지도 확정하지도 않았다 — 보인 그대로 올리되(2026-12-06 결정) 담당자 판단으로 치지 않는다.
                 # 위하고가 이미 채운 행은 그대로 둔다(처리 이력 '위하고'). 프로그램이 채운 계정은 '추천'으로 남는다.
                 if (row.차변계정 or "").strip():
@@ -962,6 +1190,15 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                 # 같은 가맹점의 계정·유형을 정하는 데 쓰인다. 확정 유형이 있으면 그 유형으로.
                 rows[i] = replace(row, 차변계정=a["name"], 전표상태=desk_status,
                                   유형=a.get("type") or row.유형)
+            if not (rows[i].차변계정 or "").strip():
+                rep.blank += 1
+            elif seen is not None and a["untouched"] and a["key"] not in seen:
+                if (row.차변계정 or "").strip():
+                    rep.wehago += 1
+                else:
+                    rep.reco += 1
+            else:
+                rep.decided += 1
 
     rep.result = run_pipeline(paths.inbox, paths.internal, row_hook=hook, config_dir=config_dir, clients=only, files=keep)
     for o in rep.result.outcomes:

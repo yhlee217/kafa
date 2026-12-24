@@ -83,10 +83,14 @@ def test_import_fills_info_adds_new_and_keeps_client_type(tmp_path):
         a.wehago_clients_preview(ctx, "x.xlsx", b64)
 
 
-def test_prompt_for_chrome_extension_embeds_the_script():
-    p = wc.prompt()
-    assert "{SCRIPT}" not in p and wc.script().rstrip() in p
-    assert "대화에 쓰지 마" in p and "저장 · 수정 · 삭제" in p
+def test_no_prompt_for_browser_extension_ai():
+    """브라우저 확장 AI 에게 맡기는 글은 없다 — 로그인한 위하고 화면(이름 · 번호)을 AI 가 보게 된다(보안 제0원칙, 2026-12-24 사용자)."""
+    from pathlib import Path
+    from kafa.screen import actions as _a
+    assert not hasattr(wc, "prompt") and not (Path(wc.__file__).parent / "wehago_prompt.txt").exists()
+    assert "prompt" not in _a.wehago_clients_script(type("C", (), {"config_dir": None})())
+    html = (Path(wc.__file__).parent / "app.html").read_text(encoding="utf-8")
+    assert "크롬 확장 클로드" not in html and "Claude in Chrome" not in html
 
 
 def test_same_name_but_different_bizno_is_another_business():

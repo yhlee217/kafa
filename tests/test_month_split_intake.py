@@ -569,5 +569,188 @@ def test_prepare_keeps_review_rows_of_a_file_it_cannot_read(tmp_path):
     (folder / "이번달.xlsx").write_bytes(b"not an excel file")
     again = run_prepare(ctx, client="고객A", auto=False)
     assert again["failures"] and "엑셀 파일이 아니거나 깨졌습니다" in again["failures"][0]["why"]
-    assert again["held_rows"] == n and again["rows"] == n and again["held_clients"] == ["고객A"]
-    assert len(read_sheet(find_sheet(Paths(b)))) == n          # 전표 검토 건은 그대로 — 겹친 파일 건이 두 번 들어오지 않는다(검토 후속)
+    # 이제 그 파일만 붙잡는다 — 그 파일의 앞 건은 그대로(열쇠 그대로), 다른 파일에 새로 들어온 같은 거래는 뺀다(다섯 번째 써 보기 · 검토 후속)
+    assert again["held_clients"] == ["고객A"] and again["held_rows"] == n and again["dup_of_held"] == n and again["rows"] == n
+    rows = read_sheet(find_sheet(Paths(b)))
+    assert len(rows) == n and {r["file"] for r in rows} == {"고객A/이번달.xlsx"}         # 두 번 들어오지 않는다(검토 후속)
+    from kafa.screen import actions as a
+    files = {f["name"]: f for f in a.waiting_files(ctx, "고객A")}
+    # 겹친 건을 뺀 파일은 아직 '처리 전'(그 건을 검토하지 않았다 — 반박 검토), 읽지 못한 파일은 '처리 전'으로 세지 않는다
+    assert not files["이번달_겹침.xlsx"]["processed"] and files["이번달.xlsx"]["failed"]
+    from kafa.assistant_tasks import _fresh_count
+    assert _fresh_count(ctx, "고객A") == 1
+
+
+def test_unreadable_file_keeps_its_rows_and_edits_until_replaced_with_the_same_name(tmp_path):
+    """읽지 못한 파일의 건(고친 칸까지)은 그 열쇠 그대로 남고, 같은 이름으로 다시 받아 덮어 넣으면 고친 칸이 이어진다.
+    같은 거래가 겹친 다른 파일 · 한 파일 안의 똑같은 두 거래도 빠지거나 두 번 들어오지 않는다(다섯 번째 검토 후속)."""
+    from kafa.desk import find_sheet, read_sheet
+    from kafa.screen.server import run_prepare
+    import openpyxl
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    _drop_in(b, tmp_path, [now, now, now], name="이번달_겹침.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    sheet = find_sheet(Paths(b))
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.active
+    head = [c.value for c in ws[1]]
+    memo_col = head.index("메모") + 1
+    ws.cell(row=2, column=memo_col, value="확인함")
+    wb.save(sheet)
+    good = (folder / "이번달.xlsx").read_bytes()
+    (folder / "이번달.xlsx").write_bytes(b"not an excel file")
+    run_prepare(ctx, client="고객A", auto=False)
+    rows = read_sheet(find_sheet(Paths(b)))
+    assert len(rows) == 3 and sum(1 for r in rows if r["memo"] == "확인함") == 1
+    assert {r["file"] for r in rows} == {"고객A/이번달.xlsx"}
+    (folder / "이번달.xlsx").write_bytes(good)                       # 같은 이름으로 다시 받아 덮어 넣음
+    from kafa.screen import actions as a
+    assert not a.failed_files(Paths(b))                              # 바뀐 파일은 더는 '읽지 못함'이 아니다
+    run_prepare(ctx, client="고객A", auto=False)
+    rows = read_sheet(find_sheet(Paths(b)))
+    assert len(rows) == 3 and sum(1 for r in rows if r["memo"] == "확인함") == 1
+    assert {r["file"] for r in rows} == {"고객A/이번달.xlsx"}
+
+
+def test_finish_refuses_while_a_file_is_unreadable_or_changed(tmp_path):
+    """읽지 못한 파일 · 처리한 뒤 바뀐 파일이 있는 수임처는 업로드본을 만들지 않는다 — 그 파일 건이 검토 없이 올라가지 않게(반박 검토)."""
+    from kafa.screen.server import run_finish, run_prepare
+    from kafa.screen import actions as a
+    import base64
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    good = (folder / "이번달.xlsx").read_bytes()
+    run_prepare(ctx, client="고객A", auto=False)
+    (folder / "이번달.xlsx").write_bytes(b"not an excel file")
+    run_prepare(ctx, client="고객A", auto=False)
+    with pytest.raises(a.ActionError, match="읽지 못한 파일"):
+        run_finish(ctx, client="고객A")
+    out = a.save_upload(ctx, "고객A", "이번달.xlsx", base64.b64encode(good).decode())   # 같은 이름으로 다시 넣으면 덮어 넣는다
+    assert out["ok"] and out.get("replaced") and out["file"] == "이번달.xlsx"
+    with pytest.raises(a.ActionError, match="처리하기를 먼저"):
+        run_finish(ctx, client="고객A")
+    run_prepare(ctx, client="고객A", auto=False)
+    assert run_finish(ctx, client="고객A")["ok"]
+
+
+def test_repaired_file_does_not_duplicate_edited_rows_of_the_overlapping_file(tmp_path):
+    """깨진 채 처음 넣은 파일을 고쳐 넣으면, 그동안 겹친 다른 파일 건에 고친 칸은 그 거래로 옮겨 한 번만 보인다(반박 검토)."""
+    from kafa.desk import find_sheet, read_sheet
+    from kafa.screen.server import run_prepare
+    import openpyxl
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    good = (folder / "이번달.xlsx").read_bytes()
+    (folder / "이번달.xlsx").write_bytes(b"not an excel file")
+    _drop_in(b, tmp_path, [now, now, now], name="이번달_겹침.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    sheet = find_sheet(Paths(b))
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.active
+    head = [c.value for c in ws[1]]
+    ws.cell(row=2, column=head.index("메모") + 1, value="확인함")
+    wb.save(sheet)
+    (folder / "이번달.xlsx").write_bytes(good)
+    run_prepare(ctx, client="고객A", auto=False)
+    rows = read_sheet(find_sheet(Paths(b)))
+    assert len(rows) == 3 and sum(1 for r in rows if r["memo"] == "확인함") == 1
+
+
+def test_finish_refuses_unprocessed_files_and_excluded_twin_is_not_uploaded(tmp_path):
+    """처리하기 전 파일이 있으면 업로드본을 만들지 않고, '올리지 않음'으로 고른 거래는 다른 파일의 같은 거래도 함께 빠진다(반박 검토)."""
+    from kafa.desk import find_sheet
+    from kafa.screen.server import run_finish, run_prepare
+    from kafa.screen import actions as a
+    import openpyxl
+    import xlrd
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    sheet = find_sheet(Paths(b))
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.active
+    head = [c.value for c in ws[1]]
+    ws.cell(row=2, column=head.index("올리지 않음") + 1, value="예")
+    wb.save(sheet)
+    _drop_in(b, tmp_path, [now, now, now], name="이번달_겹침.xlsx")
+    with pytest.raises(a.ActionError, match="처리하기를 먼저"):
+        run_finish(ctx, client="고객A")
+    run_prepare(ctx, client="고객A", auto=False)
+    out = run_finish(ctx, client="고객A")
+    assert out["ok"]
+    written = sum(o["written"] for o in out["outcomes"])
+    assert written == 2                                              # 고른 1건은 어느 파일 몫으로도 올라가지 않는다
+
+
+def test_deleting_the_broken_file_moves_its_edits_to_the_same_transaction_in_another_file(tmp_path):
+    """읽지 못한 파일을 지워도 그 건에 고른 '올리지 않음'은 다른 파일에 든 같은 거래로 이어진다 — 지운 뒤 검토 없이 올라가지 않게(반박 검토)."""
+    from kafa.desk import find_sheet, read_sheet
+    from kafa.screen.server import run_finish, run_prepare
+    import openpyxl
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    sheet = find_sheet(Paths(b))
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.active
+    head = [c.value for c in ws[1]]
+    ws.cell(row=2, column=head.index("올리지 않음") + 1, value="예")
+    wb.save(sheet)
+    (folder / "이번달.xlsx").write_bytes(b"not an excel file")
+    _drop_in(b, tmp_path, [now, now, now], name="이번달_겹침.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    (folder / "이번달.xlsx").unlink()                                   # 탐색기에서 지움
+    run_prepare(ctx, client="고객A", auto=False)
+    rows = read_sheet(find_sheet(Paths(b)))
+    assert len(rows) == 3 and sum(1 for r in rows if r["exclude"]) == 1
+    out = run_finish(ctx, client="고객A")
+    assert out["ok"] and sum(o["written"] for o in out["outcomes"]) == 2
+
+
+def test_hidden_overlap_file_blocks_finish_until_processed_again(tmp_path):
+    """읽지 못한 파일의 옛 건과 겹쳐 뺀 건이 있는 파일은 '처리 전' — 깨진 파일을 지운 뒤 처리하기 없이 업로드본을 만들지 않는다.
+    거래열쇠로 고친 칸이 이어져 '올리지 않음'은 올라가지 않는다(반박 검토)."""
+    from kafa.screen.server import run_finish, run_prepare
+    from kafa.screen import actions as a
+    from kafa.desk import find_sheet
+    import openpyxl
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    now = pg.default_period()
+    folder = _drop_in(b, tmp_path, [now, now, now], name="이번달.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    sheet = find_sheet(Paths(b))
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.active
+    head = [c.value for c in ws[1]]
+    assert "거래열쇠" in head
+    ws.cell(row=2, column=head.index("올리지 않음") + 1, value="예")
+    wb.save(sheet)
+    (folder / "이번달.xlsx").write_bytes(b"not an excel file")
+    _drop_in(b, tmp_path, [now, now, now, now], name="이번달_겹침.xlsx")
+    run_prepare(ctx, client="고객A", auto=False)
+    files = {f["name"]: f for f in a.waiting_files(ctx, "고객A")}
+    assert not files["이번달_겹침.xlsx"]["processed"]
+    (folder / "이번달.xlsx").unlink()
+    with pytest.raises(a.ActionError, match="처리하기를 먼저"):
+        run_finish(ctx, client="고객A")
+    run_prepare(ctx, client="고객A", auto=False)
+    out = run_finish(ctx, client="고객A")
+    assert out["ok"] and sum(o["written"] for o in out["outcomes"]) == 3

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import sys
 
 
@@ -36,6 +37,14 @@ def _prepare(args) -> int:
 
 def _finish(args) -> int:
     from kafa.desk import UPLOADS, finish
+    from kafa.screen.actions import finish_blockers
+    from kafa.screen.server import Ctx
+    block = finish_blockers(Ctx(base=Path(args.base), config_dir=args.config_dir))   # 화면과 같은 막기(반박 검토 — 명령으로는 막지 않았다)
+    if block:
+        print("업로드본을 만들지 않았습니다:")
+        for b in block:
+            print("  - " + b)
+        return 1
     rep = finish(args.base, config_dir=args.config_dir)
     res = rep.result
     print(f"전표 검토에서 계정 {rep.answered}건, 올리지 않음 {rep.excluded}건을 반영했습니다.")

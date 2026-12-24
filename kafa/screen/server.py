@@ -136,7 +136,17 @@ def sheet_state(ctx: Ctx) -> dict:
     from kafa.desk import TYPE_CHOICES, _cells, _txt, _type_labels, account_list, find_sheet
     paths = _paths(ctx)
     sheet = find_sheet(paths)
-    out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES),
+    try:                                                # 계정이 불공제를 정하는 말(접대비 …) — 화면이 그 계정을 고르면 유형을 '일반'으로(전체 써 보기)
+        from kafa.config_loader import load_rules
+        _ded = load_rules(ctx.config_dir).get("non_deductible") or {}
+        nondeduct = [k for k, v in (_ded.get("by_account") or {}).items() if str(v) == "불공제"]
+        # 계정 찾기의 다른 이름(식대 → 복리후생비) — 찾기 도움만(config/rules.yaml account_aliases, 세 번째 써 보기 낮음)
+        aliases = {str(k): str(v) for k, v in (load_rules(ctx.config_dir).get("account_aliases") or {}).items() if k and v}
+        exempt_hint = load_rules(ctx.config_dir).get("exempt_store_hint") or {}   # 면세 가게로 보이는 세액 없는 건 — 안내만
+    except Exception:  # noqa: BLE001
+        nondeduct, aliases, exempt_hint = [], {}, {}
+    out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES), "nondeduct_accounts": nondeduct, "account_aliases": aliases,
+           "exempt_hint": {"keywords": [str(x) for x in (exempt_hint.get("keywords") or [])], "note": str(exempt_hint.get("note") or "")},
            "clients": [], "has_type": False, "has_amounts": False, "legacy": False, "reference": _reference_rows(paths)}
     if sheet is None:
         return out
@@ -196,6 +206,7 @@ def sheet_state(ctx: Ctx) -> dict:
     out["client_codes"] = {}
     from kafa.desk import _names
     out["codes"] = {str(c): n for c, n in _names(ctx.config_dir).items()}     # 코드 → 이름(차변 쪽) — 확정 계정 칸에 코드로 넣기
+    out["used_codes"] = sorted(str(c) for c, n in (usage or {}).items() if n)   # 이 사무실이 쓴 적 있는 코드 — 쓴 적 없는 계정끼리는 (판) 먼저(두 번째 써 보기)
     for c in client_accounts.clients_with_charts(r["client"] for r in out["rows"]):
         with using_client(c):
             out["client_accounts"][c] = account_list(ctx.config_dir, usage)
@@ -208,7 +219,7 @@ def sheet_state(ctx: Ctx) -> dict:
     for name in sorted(counts):
         prof = client_profile(name, ctx.config_dir)
         kind = "법인" if prof.get("client_type") == "corporate" else "개인"
-        emp = "직원 있음" if prof.get("has_employees", True) else "직원 없음"
+        emp = ("직원 있음" if prof.get("has_employees", True) else "직원 없음") if prof.get("has_employees_by") != "default" else f"직원 모름(기본 {'있음' if prof.get('has_employees', True) else '없음'})"
         out["clients"].append({"name": name, "rows": counts[name], "left": left[name],
                                "profile": f"{kind} · {emp}"})
     out["accounts"] = _accounts(ctx)
@@ -296,7 +307,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         raise ScreenError("전표 검토 파일이 옛 엑셀 형식(.xls)으로 저장되어 있습니다. '처리하기'를 한 번 누르면 "
                           "고치신 칸은 그대로 두고 새 형식으로 바뀝니다.")
     labels = set(_type_labels(ctx.config_dir).values())
-    errors, clean = [], {}
+    errors, clean, names = [], {}, {}
     for ch in changes or []:
         key = (str(ch.get("file", "")), int(ch.get("row", -1)))
         item = {}
@@ -312,6 +323,8 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
                                    "message": f"'{text}': {got}", "register": hint})
                     text = None
                 else:
+                    if got != text:                               # 이름 일부 · 코드로 적은 것 — 저장한 정식 이름을 화면에 돌려준다(세 번째 써 보기 중간: '도서'로 남았다)
+                        names[f"{key[0]}#{key[1]}"] = got
                     text = got
             if text is not None:
                 item["확정 계정"] = text
@@ -329,7 +342,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         if item:
             clean[key] = item
     if not clean:
-        return {"ok": not errors, "errors": errors, "saved": 0}
+        return {"ok": not errors, "errors": errors, "saved": 0, "names": {}}
 
     wb = _open_sheet(sheet, openpyxl)
     ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
@@ -357,7 +370,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         _WB_CACHE.clear()                                    # 메모리의 것은 저장하지 못한 채 바뀌었다 — 다음엔 파일에서 다시
         raise ScreenError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 저장해 주세요.") from e
     _remember_sheet(sheet, wb)
-    return {"ok": not errors, "errors": errors, "saved": saved}
+    return {"ok": not errors, "errors": errors, "saved": saved, "names": names}
 
 
 def _only(client) -> list | None:
@@ -423,10 +436,11 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     from kafa.pipeline.runner import list_inbox
     read = list_inbox(paths.inbox, paths.internal, clients=only)   # 이번에 읽는 파일 — 처리한 뒤 '처리함'으로
     rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)
-    from kafa.pipeline.runner import resolve_client as _rc
-    held_c = set(rep.held_clients or [])                 # 전표 검토를 다시 만들지 않은 수임처의 다른 파일은 '처리함'으로 적지 않는다(검토 후속)
-    ok_read = [f for f in read if str(f.relative_to(paths.inbox)) not in rep.failures and _rc(paths.inbox, f) not in held_c]
+    # 읽지 못한 파일만 빼고 '처리함'(다섯 번째 써 보기 — 이제 수임처가 아니라 그 파일만 붙잡는다)
+    ok_read = [f for f in read if str(f.relative_to(paths.inbox)) not in rep.failures
+               and str(f.relative_to(paths.inbox)).replace("\\", "/") not in rep.hidden_files]   # 건을 뺀 파일도 아직 '처리 전'(반박 검토)
     a.record_processed(paths, ok_read)
+    a.record_hidden(paths, read, rep.hidden_files)
     a.record_failed(paths, ok_read,
                     {k: _plain_why(v) for k, v in rep.failures.items()})
     asked = None
@@ -441,7 +455,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
             "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
             "by_month": _rows_by_month(ctx, only), "skipped": _skipped_clients(ctx, _only(client), read),
-            "held_rows": rep.held_rows, "held_clients": rep.held_clients,
+            "held_rows": rep.held_rows, "held_clients": rep.held_clients, "dup_of_held": rep.dup_of_held,
             "failures": [{"file": k, "why": _plain_why(v)} for k, v in rep.failures.items()]
             + [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 이 수임처는 처리하지 않았습니다 — " + x["why"]} for x in split["failed"]]}
 
@@ -452,7 +466,7 @@ def _plain_why(v) -> str:
     low = s.lower()
     if any(k in low for k in ("zip", "invalidfile", "not a valid", "unsupported format", "corrupt", "no valid workbook",
                               "format cannot be determined", "file is not", "xlrd", "openpyxl does not support")):
-        return "엑셀 파일이 아니거나 깨졌습니다 — 위하고에서 다시 받아 넣어 주세요"
+        return "엑셀 파일이 아니거나 깨졌습니다 — 위하고에서 다시 받아 같은 이름으로 넣어 주세요(고친 칸은 그대로 이어집니다)"
     if "permission" in low:
         return "다른 프로그램(엑셀)에서 열려 있어 읽지 못했습니다 — 닫고 다시 해 주세요"
     if re.match(r"^[A-Za-z_.]+(Error|Exception)\b", s):
@@ -513,9 +527,14 @@ def _rows_by_client(ctx: Ctx, only, held=()) -> list[dict]:
         c = str(r.get("client") or "")
         if only and c not in only:
             continue
-        d = by.setdefault(c, {"client": c, "rows": 0, "pick": 0, "held": c in set(held or ())})   # 읽지 못해 전 그대로 둔 곳(네 번째 확인)
+        d = by.setdefault(c, {"client": c, "rows": 0, "pick": 0, "held": c in set(held or ()), "months": {}})   # 읽지 못해 전 그대로 둔 곳(네 번째 확인)
         d["rows"] += 1
         d["pick"] += 0 if (r.get("chosen") or r.get("exclude")) else 1
+        m = str(r.get("date") or "")[:7]                    # 달마다도 — 알림이 보드와 같은 달로 쓰고 다른 달은 따로 붙인다(세 번째 써 보기 중간)
+        if re.fullmatch(r"\d{4}-\d{2}", m):
+            dm = d["months"].setdefault(m, {"rows": 0, "pick": 0})
+            dm["rows"] += 1
+            dm["pick"] += 0 if (r.get("chosen") or r.get("exclude")) else 1
     return sorted(by.values(), key=lambda d: (not d["held"], -d["pick"], d["client"]))   # 못 한 곳을 먼저(잘려 안 보이지 않게)
 
 
@@ -541,6 +560,9 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
                             + " · ".join(f"{x['client']} '{x['file'].split('/')[-1]}'({x['months'][0]} ~ {x['months'][-1]})" for x in multi[:5])
                             + (f" 외 {len(multi) - 5}개" if len(multi) > 5 else ""))
     seen = [str(k) for k in reviewed] if isinstance(reviewed, list) else None
+    block = a.finish_blockers(ctx, only, files)                # 읽지 못한 · 바뀐 파일이 있는 수임처는 만들지 않는다(반박 검토 — 검토하지 않은 건이 올라갔다)
+    if block:
+        raise a.ActionError("업로드본을 만들지 않았습니다 — " + " / ".join(block[:4]) + (f" 외 {len(block) - 4}곳" if len(block) > 4 else ""))
     if period:
         if not files:
             raise a.ActionError(f"{period[:4]}년 {int(period[5:])}월분 받은 자료가 없습니다"
@@ -556,7 +578,7 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
                            for p in e.problems]}
     res = rep.result
     return {"ok": res.ok, "client": str(client or "").strip(), "answered": rep.answered, "excluded": rep.excluded,
-            "kept": rep.kept,
+            "kept": rep.kept, "decided": rep.decided, "reco": rep.reco, "blank": rep.blank, "wehago": rep.wehago,
             "outcomes": [{"client": o.client, "period": o.period, "written": o.written,
                           "skipped": o.skipped, "dup": o.dup, "integrity": str(o.integrity)}
                          for o in res.outcomes],
@@ -594,6 +616,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/payroll-recon": lambda: a.payroll_recon(ctx, q.get("client", ""), q.get("month", "")),
             "/api/payroll-period": lambda: a.payroll_recon_period(ctx, q.get("client", ""), q.get("start", ""), q.get("end", "")),
             "/api/client-info": lambda: a.client_info_form(ctx, q.get("client", "")),
+            "/api/client-merge-preview": lambda: a.merge_preview(ctx, q.get("drop", ""), q.get("keep", "")),
             "/api/accounts": lambda: {"accounts": _accounts(ctx, q.get("client", ""))},
             "/api/account-chart": lambda: a.account_chart(ctx, q.get("client", "")),
             "/api/progress": lambda: a.progress(ctx, q.get("period", "")),
@@ -629,10 +652,12 @@ def _post_routes(ctx: Ctx, body: dict):
     from kafa.screen import assistant_actions as asst
     heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
              "/api/prepare": lambda: run_prepare(ctx, client=body.get("client", "")),
-             "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", "")),
+             "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", ""), bool(body.get("replace"))),
              "/api/finish": lambda: run_finish(ctx, client=body.get("client", ""), reviewed=body.get("reviewed"),
                                                period=body.get("period", "")),
-             "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", "")),
+             "/api/survey-template": lambda: a.survey_template(ctx),
+             "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", ""), bool(body.get("preview")),
+                                                           restaurant=[str(x) for x in (body.get("restaurant") or []) if isinstance(x, str)]),
              "/api/personal-card": lambda: a.personal_card_add(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", ""),
                                                                preview=bool(body.get("preview")), force=bool(body.get("force"))),
              "/api/wehago-clients-preview": lambda: a.wehago_clients_preview(ctx, body.get("filename", ""), body.get("data", "")),
@@ -665,6 +690,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/remove-clients": lambda: a.remove_clients(ctx, body.get("clients") or []),
              "/api/import-undo": lambda: a.import_undo(ctx),
              "/api/client-save": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}),
+             "/api/client-accounts-preview": lambda: a.client_accounts_preview(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", "")),
              "/api/client-accounts-import": lambda: a.client_accounts_import(ctx, body.get("client", ""), body.get("filename", ""),
                                                                             body.get("data", "")),
              "/api/client-accounts-add": lambda: a.client_accounts_add(ctx, body.get("client", ""), body.get("name", ""),
@@ -691,6 +717,10 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/grid-push": lambda: __import__("kafa.screen.grid_inbox", fromlist=["take_push"]).take_push(ctx, body.get("text", ""), body.get("client", "")),
              "/api/pg-answer-parse": lambda: a.pg_answer_parse(ctx, body.get("client", ""), body.get("text", "")),
              "/api/pg-answer-add": lambda: a.pg_answer_add(ctx, body.get("client", ""), body.get("items") or []),
+             # 앱 주문내역 넣기 — 맞춰 보기는 저장하지 않는다(받은 파일은 임시로만), 적기는 받은 답과 같은 곳에(2026-12-24)
+             "/api/pg-orders-preview": lambda: a.pg_orders_preview(ctx, body.get("client", ""), body.get("filename", ""),
+                                                                   body.get("data", ""), body.get("text", "")),
+             "/api/pg-orders-apply": lambda: a.pg_orders_apply(ctx, body.get("client", ""), body.get("items") or []),
              "/api/pg-approval": lambda: a.pg_approval_save(ctx, body.get("key", ""), body.get("approval", "")),
              "/api/pg-answers-import": lambda: a.pg_answers_import(ctx, body.get("filename", ""), body.get("data", ""),
                                                                    body.get("client", "")),
@@ -716,6 +746,7 @@ def _post_routes(ctx: Ctx, body: dict):
                                                           body.get("client", "")),
              "/api/pg-file-start": lambda: a.pg_file_start(ctx, body.get("client", ""), body.get("number", "")),
              "/api/pg-file-export": lambda: a.pg_file_export(ctx),
+             "/api/pg-file-reopen": lambda: a.pg_file_reopen(ctx, body.get("name", "")),
              "/api/pg-one-start": lambda: a.pg_one_start(ctx, body.get("site", ""), body.get("date", ""),
                                                         body.get("amount", 0), body.get("client", ""),
                                                         body.get("card_index"), body.get("number", ""),
@@ -733,9 +764,10 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/card-add": lambda: a.card_add(ctx, body.get("client", ""), body.get("number", ""),
                                                  body.get("label", "")),
              "/api/card-remove": lambda: a.card_remove(ctx, body.get("client", ""), body.get("index", -1)),
+             "/api/card-copy": lambda: a.card_copy(ctx, body.get("client", ""), body.get("index", -1)),   # 이 PC 클립보드로만(화면은 가림)
              # 업무 비서 — 묻기는 AI 를 기다리는 동안 다른 작업을 막지 않게 가벼운 쪽(대화마다 따로 잠금)
              "/api/assistant-ask": lambda: asst.ask(ctx, body.get("text", ""), body.get("attach", ""), body.get("attach_kind", "photo"),
-                                                    body.get("keep") or [], body.get("fixes") or [], body.get("helper")),
+                                                    body.get("keep") or [], body.get("fixes") or [], body.get("helper"), body.get("shown") or ""),
              "/api/assistant-photo": lambda: asst.photo(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/assistant-file": lambda: asst.file(ctx, body.get("filename", ""), body.get("data", "")),   # 알아보기만(바꾸지 않음)
              # 파일 넣기 3단계 — 가린 요약(보낼 글은 화면이 먼저 보인다) · 칸 대응 묻기 · 이 PC 에서 바꾸기 · 기억 지우기
@@ -755,6 +787,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/assistant-login": lambda: asst.login(ctx),
              "/api/assistant-check": lambda: asst.check(ctx),
              "/api/schedule-add-event": lambda: asst.add_event(ctx, body.get("fields") or {}),
+             "/api/schedule-update-event": lambda: asst.update_event(ctx, body.get("id", ""), body.get("fields") or {}),
              "/api/schedule-add-run": lambda: asst.add_run(ctx, body.get("fields") or {}),
              "/api/schedule-remove": lambda: asst.remove(ctx, body.get("kind", ""), body.get("id", "")),
              "/api/schedule-toggle": lambda: asst.toggle_run(ctx, body.get("id", ""), bool(body.get("enabled"))),
