@@ -841,6 +841,36 @@ def test_reply_by_text_message_fills_the_answer(screen):
     assert not screen.errors, screen.errors
 
 
+def test_app_order_history_is_matched_and_written(screen):
+    """앱 주문내역 넣기 — 복사한 주문내역을 붙여넣고 '맞춰 보기' → 맞은 건은 미리 골라져 있고, '적기'로 전표 검토 메모에 붙는다."""
+    from kafa.screen import actions as a
+    _prepare(screen)
+    row = a._app_order_rows(screen.ctx, "가나상사")[0]
+    p = screen.page
+    # 전표 검토 한 건씩 보기의 간편결제 건에도 같은 단추
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip=''")
+    p.locator(".queue .q", has_text="네이버파이낸셜").click()
+    p.locator(".detail.one .ask-in").get_by_role("button", name="주문내역 넣기").click()
+    expect(p.locator(".veil").last).to_contain_text("주문내역 넣기 — 가나상사")
+    p.locator(".veil").last.get_by_role("button", name="취소").click()
+    _open(screen, "pg")
+    p.get_by_role("button", name="수임처에 확인 요청").first.click()
+    _settled(screen)
+    p.locator("[data-ask='가나상사']").get_by_role("button", name="주문내역 넣기").click()
+    dlg = p.locator(".veil").last
+    expect(dlg).to_contain_text("쿠팡 · 네이버페이 앱의 주문 · 결제 내역")
+    dlg.get_by_label("복사한 주문내역 붙여넣기").fill(
+        f"{row['date'].replace('-', '.')} 합성문구, 복사용지 {abs(row['amount']):,}원\n{row['date'].replace('-', '.')} 다른 카드 1,234원")
+    dlg.get_by_role("button", name="맞춰 보기").click()
+    expect(dlg).to_contain_text("맞춘 것 1건 · 고를 것 0건 · 카드 결제와 맞지 않은 주문 1건")
+    expect(dlg.locator("input[type=checkbox]")).to_be_checked()
+    dlg.get_by_role("button", name="적기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("1건에 산 곳 · 산 것을 적었습니다")
+    assert any(str(v or "").startswith("[수임처 답 ") and "합성문구 · 복사용지" in str(v) for v in _sheet_cells(screen, "메모"))
+    assert not screen.errors, screen.errors
+
+
 def test_found_merchant_offers_the_account_from_history(screen, monkeypatch):
     """대행사 조회로 찾은 가게 → '이력: … (판)소모품비' → '이 계정으로' 누르면 확정 계정 칸에, Enter 로 확정."""
     import json

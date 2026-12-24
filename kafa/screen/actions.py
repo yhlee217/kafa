@@ -4231,10 +4231,11 @@ def pg_approval_save(ctx, key: str, approval: str) -> dict:
     return {"ok": True, "key": key, "approval": value}
 
 
-def pg_answer_add(ctx, client: str, items: list) -> dict:
-    """화면에서 적은 답(전표 검토 건 key 와 산 곳 · 산 것) — 문자 · 카톡으로 받은 답. 받은 엑셀과 같은 곳에 쌓는다."""
+def _keyed_answers(ctx, client: str, items: list, with_pg: bool = True) -> list[dict]:
+    """화면이 보낸 답(전표 검토 건 key 와 산 곳 · 산 것)을 그 수임처의 간편결제 건에만 — 다른 수임처 건 · 모르는 건 · 빈 답은 뺀다.
+    날짜 · 금액 · 결제수단은 전표 검토 건의 것(받은 글 · 주문의 날짜가 아니라)."""
     client = str(client or "").strip()
-    rows = {r["key"]: r for r in _app_order_rows(ctx, client, with_pg=True)} if client else {}
+    rows = {r["key"]: r for r in _app_order_rows(ctx, client, with_pg=with_pg)} if client else {}
     got = []
     for it in items or []:
         r = rows.get(str((it or {}).get("key") or ""))
@@ -4243,9 +4244,90 @@ def pg_answer_add(ctx, client: str, items: list) -> dict:
         if r and (merchant or product):
             got.append({"date": r["date"], "amount": r["amount"], "site": r["site"], "merchant": merchant, "product": product,
                         "key": r["key"], **({"self": True} if r.get("pg") else {})})   # 결제대행사 건 — 조회 화면에서 직접 찾은 가게
+    return got
+
+
+def pg_answer_add(ctx, client: str, items: list) -> dict:
+    """화면에서 적은 답(전표 검토 건 key 와 산 곳 · 산 것) — 문자 · 카톡으로 받은 답. 받은 엑셀과 같은 곳에 쌓는다."""
+    got = _keyed_answers(ctx, client, items)
     if not got:
         raise ActionError("적은 답이 없습니다 — 산 곳이나 산 것을 한 칸 이상 적어 주세요.")
-    return _store_answers(ctx, client, got, "직접 적음")
+    return _store_answers(ctx, str(client or "").strip(), got, "직접 적음")
+
+
+ORDERS_SHOW = 200     # 맞춰 보기 결과에 함께 보일 '맞지 않은 주문' · '주문이 없는 결제' 줄 수(화면에만)
+
+
+def pg_orders_preview(ctx, client: str, filename: str = "", data_b64: str = "", text: str = "") -> dict:
+    """수임처가 보낸 앱 주문내역(엑셀 · CSV · 화면 캡처 · PDF, 또는 복사한 글)을 그 수임처의 간편결제 건과 날짜 · 금액으로 맞춰 본다.
+    저장하지 않는다 — 받은 파일은 읽는 동안만 임시 폴더에 두고 지운다(주문내역에는 실명 · 상품이 있다, 이 PC 화면에만).
+    한 건씩 확실한 것(matched)만 미리 고르고, 후보가 둘 이상인 주문(ambiguous)은 담당자가 고른다(kafa/lookup/orders.py)."""
+    import tempfile
+    from collections import Counter
+
+    from kafa.lookup import orders as od
+    client = str(client or "").strip()
+    if not client:
+        raise ActionError("수임처를 골라 주세요.")
+    items = _app_order_rows(ctx, client)
+    if not items:
+        raise ActionError(f"{client}: 전표 검토에 간편결제(네이버페이 · 쿠팡 등) 건이 없습니다.")
+    years = Counter(i["date"][:4] for i in items if i.get("date"))
+    year = int(years.most_common(1)[0][0]) if years else None
+    try:
+        if data_b64:
+            name = Path(str(filename or "").replace("\\", "/")).name or "주문내역"
+            ext = Path(name).suffix.lower()
+            if ext not in od.FILE_EXT and ext not in {".heic", ".heif"}:
+                raise ActionError("주문내역 엑셀(.xlsx · .xls) · .csv · PDF · 화면 캡처(PNG · JPG)를 넣어 주세요.")
+            try:
+                raw = base64.b64decode(data_b64, validate=True)
+            except (ValueError, TypeError) as e:
+                raise ActionError("파일을 읽지 못했습니다. 다시 넣어 주세요.") from e
+            with tempfile.TemporaryDirectory(prefix="kafa-orders-") as d:   # 읽고 바로 지운다 — 받은자료 · _내부에 남기지 않는다
+                tmp = Path(d) / ("주문내역" + ext)
+                tmp.write_bytes(raw)
+                try:
+                    got = od.read_orders(tmp, ctx.config_dir, year=year, name=name)
+                except od.OrdersError:
+                    raise
+                except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일
+                    raise ActionError(f"{name}: 파일을 읽지 못했습니다 — 열리지 않는 파일입니다.") from e
+        elif str(text or "").strip():
+            got = od.read_orders(str(text), ctx.config_dir, year=year)
+        else:
+            raise ActionError("주문내역 파일을 고르거나 복사한 글을 붙여넣어 주세요.")
+    except od.OrdersError as e:
+        raise ActionError(str(e)) from e
+    if not got:
+        raise ActionError("주문을 하나도 찾지 못했습니다 — 날짜 · 금액이 보이는 앱의 주문 · 결제 내역인지 확인해 주세요."
+                          + (" 화면 캡처는 글자가 또렷하게 보이게 찍어 주세요." if got.how == "글자 읽기" else ""))
+    res = od.match_orders(got, items, config_dir=ctx.config_dir)
+
+    def order(o):
+        return {k: o.get(k, "") for k in ("date", "amount", "merchant", "product", "app", "order_no")}
+
+    def card(i):
+        return {k: i[k] for k in ("key", "date", "amount", "site")}
+    return {"client": client, "how": got.how, "orders": len(got), "cards": len(items),
+            "matched": [{**card(m["item"]), "order_date": m["order"]["date"], "merchant": m["order"].get("merchant", ""),
+                         "product": m["order"].get("product", ""), "app": m["order"].get("app", "")} for m in res["matched"]],
+            "ambiguous": [{"order": order(a["order"]), "candidates": [card(c) for c in a["candidates"]]} for a in res["ambiguous"]],
+            "unmatched": len(res["unmatched"]), "unmatched_orders": [order(o) for o in res["unmatched"][:ORDERS_SHOW]],
+            "missing": len(res["missing"]), "missing_cards": [card(i) for i in res["missing"][:ORDERS_SHOW]]}
+
+
+def pg_orders_apply(ctx, client: str, items: list) -> dict:
+    """맞춰 본 주문(전표 검토 건 key 와 산 곳 · 산 것)을 수임처 답으로 적는다 — 받은 답 · 메모와 같은 곳(_store_answers, 출처 '주문내역').
+    계정 · 유형은 바꾸지 않는다. 한 결제에 두 주문을 고르면 받지 않는다."""
+    client = str(client or "").strip()
+    keys = [str((it or {}).get("key") or "") for it in items or []]
+    if len(set(keys)) != len(keys):
+        raise ActionError("같은 결제에 주문을 두 번 고르셨습니다 — 한 결제에는 주문 하나만 고르세요.")
+    got = _keyed_answers(ctx, client, items, with_pg=False)      # 간편결제 건만(결제대행사 건은 주문내역으로 잇지 않는다)
+    if not got:
+        raise ActionError("적을 주문이 없습니다 — 맞춘 주문을 하나 이상 골라 주세요.")
+    return _store_answers(ctx, client, got, "주문내역")
 
 
 def _asks_from_rows(ctx, sheet_rows, include_chosen: bool = False):

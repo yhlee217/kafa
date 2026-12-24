@@ -284,6 +284,14 @@ def load_lookup_spec(config_dir: str | None = None) -> dict[str, Any]:
 
 
 @lru_cache(maxsize=None)
+def load_order_spec(config_dir: str | None = None) -> dict[str, Any]:
+    """config/lookup/orders.yaml — 간편결제 앱 주문내역의 머리줄 문구 · 낱말 · 맞추는 날수(kafa/lookup/orders.py)."""
+    base = Path(config_dir) if config_dir else _DEFAULT_CONFIG_DIR
+    path = base / "lookup" / "orders.yaml"
+    return _load_yaml(path) if path.exists() else {}
+
+
+@lru_cache(maxsize=None)
 def load_agent(config_dir: str | None = None) -> dict[str, Any]:
     """config/agent.yaml 로드 — 세무대리인 보조 업무(kafa/agent) 설정(율·목록)."""
     base = Path(config_dir) if config_dir else _DEFAULT_CONFIG_DIR

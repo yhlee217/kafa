@@ -717,6 +717,10 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/grid-push": lambda: __import__("kafa.screen.grid_inbox", fromlist=["take_push"]).take_push(ctx, body.get("text", ""), body.get("client", "")),
              "/api/pg-answer-parse": lambda: a.pg_answer_parse(ctx, body.get("client", ""), body.get("text", "")),
              "/api/pg-answer-add": lambda: a.pg_answer_add(ctx, body.get("client", ""), body.get("items") or []),
+             # 앱 주문내역 넣기 — 맞춰 보기는 저장하지 않는다(받은 파일은 임시로만), 적기는 받은 답과 같은 곳에(2026-12-24)
+             "/api/pg-orders-preview": lambda: a.pg_orders_preview(ctx, body.get("client", ""), body.get("filename", ""),
+                                                                   body.get("data", ""), body.get("text", "")),
+             "/api/pg-orders-apply": lambda: a.pg_orders_apply(ctx, body.get("client", ""), body.get("items") or []),
              "/api/pg-approval": lambda: a.pg_approval_save(ctx, body.get("key", ""), body.get("approval", "")),
              "/api/pg-answers-import": lambda: a.pg_answers_import(ctx, body.get("filename", ""), body.get("data", ""),
                                                                    body.get("client", "")),

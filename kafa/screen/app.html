@@ -4440,7 +4440,7 @@ async function viewPgAsk() {
     sameView(viewPg).catch((x) => banner("bad", x.message)).finally(() => { if (t.isConnected) t.disabled = false; }); } });
   const intro = el("div", { class: "card", style: "padding:14px 18px" },
     el("p", { style: "margin:0", text: "간편결제 · 오픈마켓(네이버페이 · 카카오페이 · 쿠팡 등) 결제는 카드번호로 조회할 수 없습니다. 실제 판매자와 상품이 그 앱의 주문내역 — 수임처 대표 본인 계정 — 에만 남아서, 수임처에 날짜 · 금액을 알려 주고 물어봐야 합니다." }),
-    el("p", { class: "note", text: "보낼 글과 엑셀은 수임처마다 따로 만듭니다(다른 수임처 거래가 보이지 않게). 같은 달 안에서 결제와 그 환불(날짜가 달라도 같은 금액)이 짝을 이루는 건은 묻지 않습니다. 수임처가 엑셀을 채워 보내면 '수임처 답 넣기'로, 문자 · 카톡으로 답하면 '받은 답 적기'로 넣으세요 — 전표 검토의 같은 건 메모와 오른쪽에 붙습니다. 고쳐 보낸 답을 다시 넣으면 프로그램이 쓴 메모도 새 답으로 바뀝니다." }),
+    el("p", { class: "note", text: "보낼 글과 엑셀은 수임처마다 따로 만듭니다(다른 수임처 거래가 보이지 않게). 같은 달 안에서 결제와 그 환불(날짜가 달라도 같은 금액)이 짝을 이루는 건은 묻지 않습니다. 수임처가 엑셀을 채워 보내면 '수임처 답 넣기'로, 문자 · 카톡으로 답하면 '받은 답 적기'로, 앱 주문 · 결제 내역(엑셀 · 화면 캡처)을 보내면 '주문내역 넣기'로 넣으세요 — 전표 검토의 같은 건 메모와 오른쪽에 붙습니다. 고쳐 보낸 답을 다시 넣으면 프로그램이 쓴 메모도 새 답으로 바뀝니다." }),
     st.answered ? el("p", { class: "note", text: `답을 받은 ${st.answered}건은 목록에서 뺐습니다(전표 검토에서 그 건을 보세요).` }) : null,
     el("label", { class: "note", style: "display:flex;gap:6px;align-items:center;margin:6px 0 0" }, all, "계정을 이미 고른 건도 포함"),
     officeField(),
@@ -4476,7 +4476,9 @@ async function viewPgAsk() {
         el("span", { class: "note", text: `${c.count}건 · 합계 ${won(c.total)}원${c.period ? " · " + krPeriod(c.period) : ""}` }),   // 표와 같은 날짜 모양(두 번째 써 보기 낮음)
         el("span", { style: "margin-left:auto;display:flex;gap:6px" }, copyBtn, xlsBtn,
           el("button", { class: "btn btn-sec btn-sm", type: "button", text: "받은 답 적기", title: "문자 · 카톡으로 받은 답을 붙여넣거나 칸에 적습니다",
-            onclick: () => answerDialog(c.client, "", () => viewPg()) }))),
+            onclick: () => answerDialog(c.client, "", () => viewPg()) }),
+          el("button", { class: "btn btn-sec btn-sm", type: "button", text: "주문내역 넣기", title: "수임처가 보낸 쿠팡 · 네이버페이 앱의 주문 · 결제 내역(엑셀 · 화면 캡처 · 복사한 글)을 날짜 · 금액으로 맞춥니다",
+            onclick: () => ordersDialog(c.client, () => viewPg()) }))),
       el("div", { class: "scroll", style: "margin-top:10px" }, el("table", {},
         el("thead", {}, el("tr", {}, ["결제일", "구분", "금액", "결제수단", "어디서 찾나"].map((h) => el("th", { text: h })))),
         el("tbody", {}, rows))),
@@ -7870,6 +7872,88 @@ async function answerDialog(client, onlyKey, after) {
       } })));
   (onlyKey ? ins.get(onlyKey).m : paste).focus();
 }
+async function ordersDialog(client, after) {
+  // 주문내역 넣기(2026-12-24) — 수임처가 보낸 앱 주문 · 결제 내역(엑셀 · 화면 캡처 · 복사한 글)을 간편결제 건과 날짜 · 금액으로 맞춰 '산 곳 · 산 것'을 적는다.
+  // 맞춰 보기는 저장하지 않는다(받은 파일은 이 PC 에서 읽기만). 확실히 맞은 건만 미리 고르고, 후보가 둘 이상인 주문은 담당자가 고른다. 계정 · 유형은 바꾸지 않는다
+  let file = null, res = null;
+  const pick = el("input", { type: "file", accept: ".xlsx,.xls,.csv,.png,.jpg,.jpeg,.pdf", style: "display:none", "aria-label": "주문내역 파일",
+    onchange: (e) => { file = e.target.files[0] || null; e.target.value = ""; fileSaid(); } });
+  const fileName = el("span", { class: "note" });
+  const clearBtn = el("button", { class: "link", type: "button", text: "파일 빼기", style: "display:none", onclick: () => { file = null; fileSaid(); } });
+  function fileSaid() { fileName.textContent = file ? `고른 파일: ${file.name}` : ""; clearBtn.style.display = file ? "" : "none"; }
+  const paste = el("textarea", { rows: 4, style: "width:100%", "aria-label": "복사한 주문내역 붙여넣기",
+    placeholder: "앱 화면에서 복사한 주문내역을 붙여넣어도 됩니다 — 예: 2026.11.25 합성 볼펜 12,900원" });
+  const said = el("p", { class: "note", role: "status", style: "margin:0" });
+  const out = el("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  const checks = [], selects = [];
+  const tbl = (heads, rows) => el("div", { class: "scroll", style: "max-height:34vh;overflow:auto" }, el("table", { class: "wgrid", style: "width:100%" },
+    el("thead", {}, el("tr", {}, heads.map((h) => el("th", { text: h })))), el("tbody", {}, rows)));
+  const what = (o) => [o.merchant, o.product].filter(Boolean).join(" · ") || "(상품 이름 없음)";
+  function draw() {
+    checks.length = 0; selects.length = 0;
+    const parts = [el("p", { style: "margin:0", text: `주문 ${res.orders}건을 읽었습니다(${res.how}) — 맞춘 것 ${res.matched.length}건 · 고를 것 ${res.ambiguous.length}건 · 카드 결제와 맞지 않은 주문 ${res.unmatched}건` })];
+    if (res.matched.length) {
+      parts.push(el("b", { text: "맞춘 것 — 적지 않을 건은 체크를 끄세요" }), tbl(["적기", "결제일", "결제수단", "금액", "주문일", "산 곳 · 산 것"], res.matched.map((m) => {
+        const c = el("input", { type: "checkbox", checked: true, "aria-label": `${md(m.date)} ${won(m.amount)}원 적기` });
+        checks.push([c, m]);
+        return el("tr", {}, el("td", {}, c), el("td", { class: "num", text: krDay(m.date) }), el("td", { text: m.site }),
+          el("td", { class: "num r", text: won(m.amount) }), el("td", { class: "num", text: m.order_date === m.date ? "같은 날" : krDay(m.order_date) }), el("td", { text: what(m) }));
+      })));
+    }
+    if (res.ambiguous.length) {
+      parts.push(el("b", { text: "고를 것 — 같은 금액 결제가 여럿이라 프로그램이 정하지 않았습니다. 맞는 결제를 고르세요" }), tbl(["주문일", "금액", "산 곳 · 산 것", "어느 결제?"], res.ambiguous.map((a) => {
+        const s = el("select", { "aria-label": `${md(a.order.date)} ${won(a.order.amount)}원 주문의 결제`, style: "max-width:100%", onchange: (e) => {
+          const t = e.target;
+          if (t.value && selects.some(([o]) => o !== t && o.value === t.value)) { t.value = ""; said.textContent = "그 결제는 다른 주문에 이미 골랐습니다 — 한 결제에는 주문 하나만."; }
+        } }, el("option", { value: "", text: "고르지 않음" }), a.candidates.map((c) => el("option", { value: c.key, text: `${krDay(c.date)} · ${c.site} · ${won(c.amount)}원` })));
+        selects.push([s, a.order]);
+        return el("tr", {}, el("td", { class: "num", text: krDay(a.order.date) }), el("td", { class: "num r", text: won(a.order.amount) }), el("td", { text: what(a.order) }), el("td", {}, s));
+      })));
+    }
+    if (res.unmatched) {
+      parts.push(el("details", {}, el("summary", { class: "note", text: `카드 결제와 맞지 않은 주문 ${res.unmatched}건 — 다른 카드 · 다른 달 결제이거나 금액이 다릅니다` }),
+        tbl(["주문일", "금액", "산 곳 · 산 것"], res.unmatched_orders.map((o) => el("tr", {}, el("td", { class: "num", text: krDay(o.date) }), el("td", { class: "num r", text: won(o.amount) }), el("td", { text: what(o) }))))));
+    }
+    if (res.missing) {
+      parts.push(el("details", {}, el("summary", { class: "note", text: `주문내역에서 찾지 못한 결제 ${res.missing}건 — 다른 앱이나 다른 기간의 주문일 수 있습니다` }),
+        tbl(["결제일", "결제수단", "금액"], res.missing_cards.map((c) => el("tr", {}, el("td", { class: "num", text: krDay(c.date) }), el("td", { text: c.site }), el("td", { class: "num r", text: won(c.amount) }))))));
+    }
+    out.replaceChildren(...parts);
+  }
+  const run = el("button", { class: "btn btn-sec", type: "button", text: "맞춰 보기", onclick: async () => {
+    if (!file && !paste.value.trim()) { said.textContent = "주문내역 파일을 고르거나 복사한 글을 붙여넣어 주세요."; return; }
+    said.textContent = file && /\.(png|jpe?g|pdf)$/i.test(file.name) ? "글자를 읽는 중… (사진은 조금 걸립니다)" : "맞춰 보는 중…";
+    run.disabled = true;
+    try {
+      res = await api("/api/pg-orders-preview", file ? { client, filename: file.name, data: await readB64(file) } : { client, text: paste.value });
+      said.textContent = ""; draw();
+    } catch (e) { said.textContent = e.message; res = null; out.replaceChildren(); }
+    finally { run.disabled = false; }
+  } });
+  const v = veil(el("h2", { text: `주문내역 넣기 — ${client}` }),
+    el("p", { class: "note", text: "수임처에게 받을 것: 쿠팡 · 네이버페이 앱의 주문 · 결제 내역 — 엑셀 · 화면 캡처 · 복사한 글. 날짜 · 금액으로 이 수임처의 간편결제 건에 맞춰 산 곳 · 산 것을 적습니다(계정은 그대로). 받은 파일은 이 PC 에서 읽기만 하고 남기지 않습니다." }),
+    el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
+      el("button", { class: "btn btn-sec btn-sm", type: "button", text: "파일 고르기", onclick: () => pick.click() }), pick, fileName, clearBtn),
+    paste,
+    el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, run, said),
+    out,
+    el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
+      el("button", { class: "btn btn-pri", type: "button", text: "적기", onclick: async () => {
+        if (!res) { said.textContent = "먼저 '맞춰 보기'를 눌러 주세요."; return; }
+        const items = [...checks.filter(([c]) => c.checked).map(([, m]) => ({ key: m.key, merchant: m.merchant, product: m.product })),
+          ...selects.filter(([s]) => s.value).map(([s, o]) => ({ key: s.value, merchant: o.merchant, product: o.product }))]
+          .filter((i) => i.merchant || i.product);
+        if (!items.length) { said.textContent = "적을 주문이 없습니다 — 맞춘 것에 체크하거나 고를 것에서 결제를 고르세요."; return; }
+        if (S.route === "dapji") await saveNow();                // 메모를 붙이기 전에 고친 칸부터 저장
+        try {
+          const r = await api("/api/pg-orders-apply", { client, items });
+          v.remove();
+          banner("info", `${r.filled}건에 산 곳 · 산 것을 적었습니다 — 전표 검토 메모 ${r.memo}건.`, answerSaid({ ...r, client: "" }, []));
+          if (after) after();
+        } catch (e) { said.textContent = e.message; }
+      } })));
+  paste.focus();
+}
 function askInline(r) {
   // 한 건씩 보기 — 간편결제 건을 그 자리에서 수임처에 묻는다: 이 건만의 보낼 글 · 그 수임처 요청서 엑셀 · 받은 답 넣기
   const box = el("div", { class: "ask-in", style: "display:flex;flex-direction:column;gap:8px" }, el("span", { class: "note", text: "보낼 글을 만드는 중…" }));
@@ -7904,7 +7988,9 @@ function askInline(r) {
           try { const x = await api("/api/pg-request-export", { client: r.client, all: true }); banner("info", `'${x.file}' 파일을 만들었습니다 — 수임처에 보내세요.`, [], [{ label: "폴더 열기", run: () => openFolder("pg_ask") }]); } catch (y) { banner("bad", y.message); } } }),
         el("button", { class: "btn btn-sec btn-sm", type: "button", text: "수임처 답 넣기", title: "채워 보낸 자료요청서 엑셀", onclick: () => pick.click() }), pick,
         el("button", { class: "btn btn-sec btn-sm", type: "button", text: "받은 답 적기", title: "문자 · 카톡으로 받은 답",
-          onclick: () => answerDialog(r.client, r.key, async () => { await pgRefresh(); viewDapji(); }) })));
+          onclick: () => answerDialog(r.client, r.key, async () => { await pgRefresh(); viewDapji(); }) }),
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "주문내역 넣기", title: "수임처가 보낸 앱 주문 · 결제 내역 — 이 수임처의 간편결제 건을 한꺼번에 맞춥니다",
+          onclick: () => ordersDialog(r.client, async () => { await pgRefresh(); viewDapji(); }) })));
   })();
   return box;
 }
