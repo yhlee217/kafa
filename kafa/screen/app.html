@@ -5694,14 +5694,6 @@ function wehagoClientsDialog() {
       copyBtn.textContent = "복사했습니다 ✓";
     } catch (e) { banner("bad", "복사하지 못했습니다: " + e.message); }
   } });
-  const promptBtn = el("button", { class: "btn btn-sec", type: "button", text: "크롬 확장 클로드에게 시킬 글 복사",
-    title: "Claude in Chrome 확장에 붙여넣으면 클로드가 이 조각을 대신 돌립니다(값은 읽지 말라고 적혀 있습니다)", onclick: async () => {
-    try {
-      const { prompt } = await api("/api/wehago-clients-script");
-      await navigator.clipboard.writeText(prompt);
-      promptBtn.textContent = "복사했습니다 ✓";
-    } catch (e) { banner("bad", "복사하지 못했습니다: " + e.message); }
-  } });
   const result = el("div", { style: "display:flex;flex-direction:column;gap:10px" });
   let file = null;
   const input = el("input", { type: "file", accept: ".json", style: "display:none", onchange: async (e) => {
@@ -5788,7 +5780,7 @@ function wehagoClientsDialog() {
       el("div", { class: "row" }, go));
   }
   // 도우미 하나를 주 길로 — 콘솔 · 파일 고르기는 '다른 방법(어려움)'에 접어 둔다(두 번째 써 보기: F12 · allow pasting · .json 중심이었다).
-  // 크롬 확장 단추는 사용자 결정을 기다리는 중이라 그대로 두되 접힌 칸 안에
+  // 브라우저 확장 AI 에게 맡기는 글 복사 단추는 뺐다 — 로그인한 위하고 화면을 AI 가 보게 된다(보안 제0원칙, 2026-12-24 사용자)
   const v = veil(el("h2", { text: "위하고에서 수임처 정보 가져오기" }),
     el("ol", { style: "margin:0;padding-left:20px;line-height:1.8" },
       el("li", {}, "평소 Edge 의 위하고에서 ", el("strong", { text: "수임처정보 › 수임처관리" }), "를 열어 왼쪽에 수임처 목록이 보이게 합니다."),
@@ -5801,8 +5793,7 @@ function wehagoClientsDialog() {
         el("li", {}, el("strong", { text: "콘솔에 붙여넣을 글 복사" }), "를 누르고, 위하고 화면에서 ", el("strong", { text: "F12 › Console" }),
           "에 붙여넣고 Enter(처음이면 ", el("code", { text: "allow pasting" }), " 을 먼저 치고 Enter). 목록을 읽어 파일을 내려받기 폴더에 저장합니다."),
         el("li", {}, el("strong", { text: "내려받은 파일 고르기" }), "로 그 파일(위하고_수임처정보_….json)을 고릅니다.")),
-      el("p", { class: "note", text: "1번을 크롬 확장 클로드(Claude in Chrome)에게 맡기려면 '크롬 확장 클로드에게 시킬 글 복사'를 눌러 확장 대화창에 붙여넣으세요. 다만 확장은 화면을 찍어 보므로 화면에 보이는 이름 · 번호가 클로드에게 갈 수 있습니다." }),
-      el("div", { class: "row", style: "justify-content:flex-start" }, copyBtn, pickBtn, promptBtn, input)),
+      el("div", { class: "row", style: "justify-content:flex-start" }, copyBtn, pickBtn, input)),
     result,
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() })));
 }
