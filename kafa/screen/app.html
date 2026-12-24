@@ -7889,25 +7889,34 @@ async function ordersDialog(client, after) {
   const tbl = (heads, rows) => el("div", { class: "scroll", style: "max-height:34vh;overflow:auto" }, el("table", { class: "wgrid", style: "width:100%" },
     el("thead", {}, el("tr", {}, heads.map((h) => el("th", { text: h })))), el("tbody", {}, rows)));
   const what = (o) => [o.merchant, o.product].filter(Boolean).join(" · ") || "(상품 이름 없음)";
+  const priorSaid = (c) => c.prior ? `전에 받은 답: ${[c.prior.merchant, c.prior.product].filter(Boolean).join(" · ") || "(빈 답)"} — 바꾸려면 체크` : "";
+  const WHY = { several: "같은 금액 결제가 여럿", app: "앱을 모름 — 다른 앱 결제일 수 있음", unsure: "금액 · 취소가 확실하지 않음 — 주문내역과 맞춰 보세요" };
   function draw() {
     checks.length = 0; selects.length = 0;
     const parts = [el("p", { style: "margin:0", text: `주문 ${res.orders}건을 읽었습니다(${res.how}) — 맞춘 것 ${res.matched.length}건 · 고를 것 ${res.ambiguous.length}건 · 카드 결제와 맞지 않은 주문 ${res.unmatched}건` })];
     if (res.matched.length) {
-      parts.push(el("b", { text: "맞춘 것 — 적지 않을 건은 체크를 끄세요" }), tbl(["적기", "결제일", "결제수단", "금액", "주문일", "산 곳 · 산 것"], res.matched.map((m) => {
-        const c = el("input", { type: "checkbox", checked: true, "aria-label": `${md(m.date)} ${won(m.amount)}원 적기` });
+      const held = res.matched.filter((m) => m.app_unknown || m.prior).length;
+      parts.push(el("b", { text: "맞춘 것 — 적지 않을 건은 체크를 끄세요" }));
+      if (held) parts.push(el("p", { class: "note", style: "margin:0", text: `${held}건은 앱을 모르거나 이미 받은 답이 있어 미리 체크하지 않았습니다 — 확인 후 체크하세요.` }));
+      parts.push(tbl(["적기", "결제일", "결제수단", "금액", "주문일", "산 곳 · 산 것"], res.matched.map((m) => {
+        const c = el("input", { type: "checkbox", checked: !m.app_unknown && !m.prior, "aria-label": `${md(m.date)} ${won(m.amount)}원 적기` });
         checks.push([c, m]);
+        const notes = [m.app_unknown ? "앱을 모름 — 확인 후 체크" : "", priorSaid(m)].filter(Boolean);
         return el("tr", {}, el("td", {}, c), el("td", { class: "num", text: krDay(m.date) }), el("td", { text: m.site }),
-          el("td", { class: "num r", text: won(m.amount) }), el("td", { class: "num", text: m.order_date === m.date ? "같은 날" : krDay(m.order_date) }), el("td", { text: what(m) }));
+          el("td", { class: "num r", text: won(m.amount) }), el("td", { class: "num", text: m.order_date === m.date ? "같은 날" : krDay(m.order_date) }),
+          el("td", {}, el("span", { text: what(m) }), ...notes.map((t) => el("div", { class: "note", text: t }))));
       })));
     }
     if (res.ambiguous.length) {
-      parts.push(el("b", { text: "고를 것 — 같은 금액 결제가 여럿이라 프로그램이 정하지 않았습니다. 맞는 결제를 고르세요" }), tbl(["주문일", "금액", "산 곳 · 산 것", "어느 결제?"], res.ambiguous.map((a) => {
+      parts.push(el("b", { text: "고를 것 — 프로그램이 정하지 않았습니다. 맞는 결제를 고르세요" }), tbl(["주문일", "금액", "산 곳 · 산 것", "어느 결제?"], res.ambiguous.map((a) => {
         const s = el("select", { "aria-label": `${md(a.order.date)} ${won(a.order.amount)}원 주문의 결제`, style: "max-width:100%", onchange: (e) => {
           const t = e.target;
           if (t.value && selects.some(([o]) => o !== t && o.value === t.value)) { t.value = ""; said.textContent = "그 결제는 다른 주문에 이미 골랐습니다 — 한 결제에는 주문 하나만."; }
-        } }, el("option", { value: "", text: "고르지 않음" }), a.candidates.map((c) => el("option", { value: c.key, text: `${krDay(c.date)} · ${c.site} · ${won(c.amount)}원` })));
-        selects.push([s, a.order]);
-        return el("tr", {}, el("td", { class: "num", text: krDay(a.order.date) }), el("td", { class: "num r", text: won(a.order.amount) }), el("td", { text: what(a.order) }), el("td", {}, s));
+        } }, el("option", { value: "", text: "고르지 않음" }), a.candidates.map((c) => el("option", { value: c.key,
+          text: `${krDay(c.date)} · ${c.site} · ${won(c.amount)}원${c.prior ? " · 이미 받은 답 있음" : ""}` })));
+        selects.push([s, a.order, a.candidates]);
+        return el("tr", {}, el("td", { class: "num", text: krDay(a.order.date) }), el("td", { class: "num r", text: won(a.order.amount) }),
+          el("td", {}, el("span", { text: what(a.order) }), el("div", { class: "note", text: WHY[a.why] || WHY.several })), el("td", {}, s));
       })));
     }
     if (res.unmatched) {
@@ -7938,19 +7947,25 @@ async function ordersDialog(client, after) {
     el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, run, said),
     out,
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }),
-      el("button", { class: "btn btn-pri", type: "button", text: "적기", onclick: async () => {
+      el("button", { class: "btn btn-pri", type: "button", text: "적기", onclick: async (ev) => {
+        const btn = ev.currentTarget;
+        if (btn.disabled) return;
         if (!res) { said.textContent = "먼저 '맞춰 보기'를 눌러 주세요."; return; }
-        const items = [...checks.filter(([c]) => c.checked).map(([, m]) => ({ key: m.key, merchant: m.merchant, product: m.product })),
-          ...selects.filter(([s]) => s.value).map(([s, o]) => ({ key: s.value, merchant: o.merchant, product: o.product }))]
+        const items = [...checks.filter(([c]) => c.checked).map(([, m]) => ({ key: m.key, merchant: m.merchant, product: m.product, replace: !!m.prior })),
+          ...selects.filter(([s]) => s.value).map(([s, o, cands]) => ({ key: s.value, merchant: o.merchant, product: o.product,
+            replace: !!(cands.find((c) => c.key === s.value) || {}).prior }))]
           .filter((i) => i.merchant || i.product);
         if (!items.length) { said.textContent = "적을 주문이 없습니다 — 맞춘 것에 체크하거나 고를 것에서 결제를 고르세요."; return; }
-        if (S.route === "dapji") await saveNow();                // 메모를 붙이기 전에 고친 칸부터 저장
+        btn.disabled = true; run.disabled = true;
+        said.textContent = "적는 중…";
         try {
+          if (S.route === "dapji") await saveNow();              // 메모를 붙이기 전에 고친 칸부터 저장
           const r = await api("/api/pg-orders-apply", { client, items });
           v.remove();
-          banner("info", `${r.filled}건에 산 곳 · 산 것을 적었습니다 — 전표 검토 메모 ${r.memo}건.`, answerSaid({ ...r, client: "" }, []));
+          const more = [r.replaced ? ` 전에 받은 답 ${r.replaced}건을 바꿨습니다.` : "", r.kept_prior ? ` 이미 답이 있는 ${r.kept_prior}건은 그대로 두었습니다.` : ""].join("");
+          banner("info", `${r.filled}건에 산 곳 · 산 것을 적었습니다 — 전표 검토 메모 ${r.memo}건.${more}`, answerSaid({ ...r, client: "" }, []));
           if (after) after();
-        } catch (e) { said.textContent = e.message; }
+        } catch (e) { said.textContent = e.message; btn.disabled = false; run.disabled = false; }
       } })));
   paste.focus();
 }

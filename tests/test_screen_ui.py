@@ -860,14 +860,34 @@ def test_app_order_history_is_matched_and_written(screen):
     p.locator("[data-ask='가나상사']").get_by_role("button", name="주문내역 넣기").click()
     dlg = p.locator(".veil").last
     expect(dlg).to_contain_text("쿠팡 · 네이버페이 앱의 주문 · 결제 내역")
-    dlg.get_by_label("복사한 주문내역 붙여넣기").fill(
-        f"{row['date'].replace('-', '.')} 합성문구, 복사용지 {abs(row['amount']):,}원\n{row['date'].replace('-', '.')} 다른 카드 1,234원")
+    lines = f"{row['date'].replace('-', '.')} 합성문구, 복사용지 {abs(row['amount']):,}원\n{row['date'].replace('-', '.')} 다른 카드 1,234원"
+    # 앱을 모르는 글 — 맞춰도 미리 체크하지 않는다(검토 후속)
+    dlg.get_by_label("복사한 주문내역 붙여넣기").fill(lines)
     dlg.get_by_role("button", name="맞춰 보기").click()
     expect(dlg).to_contain_text("맞춘 것 1건 · 고를 것 0건 · 카드 결제와 맞지 않은 주문 1건")
+    expect(dlg).to_contain_text("앱을 모름 — 확인 후 체크")
+    expect(dlg.locator("input[type=checkbox]")).not_to_be_checked()
+    # 앱 이름이 보이는 글 — 미리 체크
+    dlg.get_by_label("복사한 주문내역 붙여넣기").fill("네이버페이 결제내역\n" + lines)
+    dlg.get_by_role("button", name="맞춰 보기").click()
     expect(dlg.locator("input[type=checkbox]")).to_be_checked()
+    expect(dlg).not_to_contain_text("앱을 모름")
     dlg.get_by_role("button", name="적기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("1건에 산 곳 · 산 것을 적었습니다")
     assert any(str(v or "").startswith("[수임처 답 ") and "합성문구 · 복사용지" in str(v) for v in _sheet_cells(screen, "메모"))
+    # 이미 답이 있는 건 — 받은 답을 보이고 미리 체크하지 않는다. 체크해서 적으면 바꾼 건수를 알린다
+    _settled(screen)
+    p.evaluate("ordersDialog('가나상사', null)")          # 그 수임처에 물을 건이 남지 않아 카드가 없다 — 창만 바로 연다
+    dlg = p.locator(".veil").last
+    dlg.get_by_label("복사한 주문내역 붙여넣기").fill(f"네이버페이\n{row['date'].replace('-', '.')} 다른문구, 다른 용지 {abs(row['amount']):,}원")
+    dlg.get_by_role("button", name="맞춰 보기").click()
+    expect(dlg).to_contain_text("전에 받은 답: 합성문구 · 복사용지 — 바꾸려면 체크")
+    box = dlg.locator("input[type=checkbox]")
+    expect(box).not_to_be_checked()
+    box.check()
+    dlg.get_by_role("button", name="적기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("전에 받은 답 1건을 바꿨습니다")
+    assert any("다른문구 · 다른 용지" in str(v or "") for v in _sheet_cells(screen, "메모"))
     assert not screen.errors, screen.errors
 
 

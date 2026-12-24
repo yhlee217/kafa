@@ -4294,7 +4294,7 @@ def pg_orders_preview(ctx, client: str, filename: str = "", data_b64: str = "", 
                 except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일
                     raise ActionError(f"{name}: 파일을 읽지 못했습니다 — 열리지 않는 파일입니다.") from e
         elif str(text or "").strip():
-            got = od.read_orders(str(text), ctx.config_dir, year=year)
+            got = od.read_orders(None, ctx.config_dir, text=str(text), year=year)   # 붙여넣은 글은 글로만 — 경로 모양이어도 파일을 열지 않는다
         else:
             raise ActionError("주문내역 파일을 고르거나 복사한 글을 붙여넣어 주세요.")
     except od.OrdersError as e:
@@ -4303,23 +4303,34 @@ def pg_orders_preview(ctx, client: str, filename: str = "", data_b64: str = "", 
         raise ActionError("주문을 하나도 찾지 못했습니다 — 날짜 · 금액이 보이는 앱의 주문 · 결제 내역인지 확인해 주세요."
                           + (" 화면 캡처는 글자가 또렷하게 보이게 찍어 주세요." if got.how == "글자 읽기" else ""))
     res = od.match_orders(got, items, config_dir=ctx.config_dir)
+    from kafa.screen.server import sheet_state
+    prior = _answers_linked(ctx, sheet_state(ctx)["rows"])   # 이미 받은 답(자료요청서 · 받은 답 적기 · 전에 넣은 주문내역)
 
     def order(o):
         return {k: o.get(k, "") for k in ("date", "amount", "merchant", "product", "app", "order_no")}
 
     def card(i):
-        return {k: i[k] for k in ("key", "date", "amount", "site")}
+        was = prior.get(i["key"])
+        return {**{k: i[k] for k in ("key", "date", "amount", "site")},
+                **({"prior": {"merchant": was.get("merchant", ""), "product": was.get("product", ""), "file": was.get("file", "")}}
+                   if was else {})}
+    # 화면은 앱을 모르는 것(app_unknown) · 이미 답이 있는 것(prior)을 미리 체크하지 않는다 — 담당자가 보고 체크
     return {"client": client, "how": got.how, "orders": len(got), "cards": len(items),
             "matched": [{**card(m["item"]), "order_date": m["order"]["date"], "merchant": m["order"].get("merchant", ""),
-                         "product": m["order"].get("product", ""), "app": m["order"].get("app", "")} for m in res["matched"]],
-            "ambiguous": [{"order": order(a["order"]), "candidates": [card(c) for c in a["candidates"]]} for a in res["ambiguous"]],
+                         "product": m["order"].get("product", ""), "app": m["order"].get("app", ""),
+                         **({"app_unknown": True} if m.get("app_unknown") else {})} for m in res["matched"]],
+            "ambiguous": [{"order": order(a["order"]), "candidates": [card(c) for c in a["candidates"]], "why": a.get("why", "several")}
+                          for a in res["ambiguous"]],
             "unmatched": len(res["unmatched"]), "unmatched_orders": [order(o) for o in res["unmatched"][:ORDERS_SHOW]],
             "missing": len(res["missing"]), "missing_cards": [card(i) for i in res["missing"][:ORDERS_SHOW]]}
 
 
 def pg_orders_apply(ctx, client: str, items: list) -> dict:
     """맞춰 본 주문(전표 검토 건 key 와 산 곳 · 산 것)을 수임처 답으로 적는다 — 받은 답 · 메모와 같은 곳(_store_answers, 출처 '주문내역').
-    계정 · 유형은 바꾸지 않는다. 한 결제에 두 주문을 고르면 받지 않는다."""
+    계정 · 유형은 바꾸지 않는다. 한 결제에 두 주문을 고르면 받지 않는다.
+    이미 다른 답이 있는 건은 화면이 그 건을 체크해 replace 를 함께 보낼 때만 바꾼다(수임처가 직접 한 답을 몰래 덮지 않는다) —
+    replaced: 바꾼 건수, kept_prior: replace 없이 와서 전에 받은 답을 그대로 둔 건수."""
+    from kafa.screen.server import sheet_state
     client = str(client or "").strip()
     keys = [str((it or {}).get("key") or "") for it in items or []]
     if len(set(keys)) != len(keys):
@@ -4327,7 +4338,20 @@ def pg_orders_apply(ctx, client: str, items: list) -> dict:
     got = _keyed_answers(ctx, client, items, with_pg=False)      # 간편결제 건만(결제대행사 건은 주문내역으로 잇지 않는다)
     if not got:
         raise ActionError("적을 주문이 없습니다 — 맞춘 주문을 하나 이상 골라 주세요.")
-    return _store_answers(ctx, client, got, "주문내역")
+    allow = {str((it or {}).get("key") or "") for it in items or [] if (it or {}).get("replace") is True}
+    prior = _answers_linked(ctx, sheet_state(ctx)["rows"])
+    keep, replaced, kept_prior = [], 0, 0
+    for a in got:
+        was = prior.get(a["key"])
+        if was and (was.get("merchant") or "", was.get("product") or "") != (a["merchant"], a["product"]):
+            if a["key"] not in allow:
+                kept_prior += 1
+                continue
+            replaced += 1
+        keep.append(a)
+    if not keep:
+        raise ActionError("이미 받은 답이 있는 건이라 적지 않았습니다 — 바꾸려면 그 건을 체크해 주세요.")
+    return {**_store_answers(ctx, client, keep, "주문내역"), "replaced": replaced, "kept_prior": kept_prior}
 
 
 def _asks_from_rows(ctx, sheet_rows, include_chosen: bool = False):
