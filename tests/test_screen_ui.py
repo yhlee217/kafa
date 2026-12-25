@@ -224,7 +224,7 @@ def test_finish_makes_the_upload(screen):
     _open(screen, "dapji")
     p = screen.page
     p.get_by_role("button", name="업로드본 만들기").first.click()
-    p.locator(".veil .btn-pri").click()                                      # '그대로 만들기' 또는 '만들기'
+    p.locator(".veil [data-make]").click()                                    # '그대로 만들기' 또는 '만들기'
     expect(p.locator(".veil")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
     assert p.evaluate("S.route") == "uploads"
     assert list(screen.base.joinpath("4_업로드본").rglob("*.xls"))
@@ -2215,6 +2215,33 @@ def test_review_detail_edits_are_saved_without_confirm(screen):
     assert not screen.errors, screen.errors
 
 
+def test_unpicked_text_is_not_saved_when_leaving_the_account_field(screen):
+    """계정 칸에 '소모'만 두고 벗어나거나 [확정]을 눌러도 첫 후보를 저장하지 않는다 — 빨간 칸으로 남고, 목록에서 고르면 저장(네 번째 써 보기 중간)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    key = p.evaluate("(S.rows.filter(inClient).find(r => !r.chosen && !r.exclude) || {}).key")
+    assert key, "합성 자료에 계정 없는 건이 있어야 한다"
+    p.evaluate(f"S.chip = 'all'; S.sel = {key!r}; renderDapji()")
+    acct = p.locator(".detail #d-acct")
+    acct.fill("소모")
+    acct.press("Escape")                                                  # 목록만 닫는다
+    acct.press("Tab")                                                     # 칸을 벗어남
+    expect(p.locator(".detail #d-acct")).to_have_class(re.compile(r"\berr\b"))
+    _settled(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == ""
+    p.locator(".detail").get_by_role("button", name="확정", exact=True).click()
+    assert key not in p.evaluate("[...S.reviewed]") and p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == ""
+    acct = p.locator(".detail #d-acct")
+    acct.fill("소모")
+    acct.press("ArrowDown")
+    acct.press("Enter")                                                   # 목록에서 고른 것은 저장
+    _settled(screen)
+    got = p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen")
+    assert "소모" in got and got.startswith("(")
+    assert not screen.errors, screen.errors
+
+
 def test_table_edit_then_detail_confirm_keeps_the_account(screen):
     """표 칸에 계정을 넣고 오른쪽 '확정' — 넣은 계정이 지워지지 않는다(H2). 칩 숫자 · 줄 색도 바로 바뀐다."""
     _prepare(screen)
@@ -2228,7 +2255,7 @@ def test_table_edit_then_detail_confirm_keeps_the_account(screen):
     box.click()
     box.fill("소모품비")
     box.press("Tab")
-    expect(p.locator(".detail #d-acct")).to_have_value("소모품비")          # 상세 칸도 같은 값
+    expect(p.locator(".detail #d-acct")).to_have_value("(판)소모품비")      # 상세 칸도 같은 값 — 맨 위 줄 그 계정 이름으로(네 번째 써 보기 중간)
     expect(p.locator('.chips .chip[data-tone="warn"] .num')).to_have_text(str(before - 1))   # '계정 없음' 칩 숫자
     expect(p.locator(f'tbody tr[data-key="{key}"] td.pickc')).not_to_have_class(re.compile(r"lane-warn"))
     p.locator(".detail").get_by_role("button", name="확정", exact=True).click()
@@ -2252,7 +2279,8 @@ def test_bad_cell_does_not_block_other_saves_and_leaving_asks(screen):
     acct.fill("없는계정가나다")
     p.locator(".detail").get_by_role("button", name="확정", exact=True).click()
     p.wait_for_function(f"() => S.errs.has({k2!r})", timeout=8000)
-    expect(p.locator("#banner-wrap")).to_contain_text("나머지는 저장했습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("계정표에 없어 저장하지 않았습니다")   # 한 번만 짧게(네 번째 써 보기 중간)
+    expect(p.locator(".detail #d-acct")).to_have_class(re.compile(r"\berr\b"))   # 거절된 칸은 빨갛게
     assert k2 not in p.evaluate("[...S.reviewed]")                       # 저장 못 한 건은 확정으로 보이지 않는다
     p.locator("#nav .brand").click()                                       # 홈으로 — 저장 못 한 칸이 있다고 묻는다
     ask = p.locator(".veil").last
@@ -2686,7 +2714,7 @@ def test_round5_intake_checks(screen, tmp_path):
     sec.locator(".filerow", has_text="11월.xlsx").get_by_role("button", name="삭제").click()
     ask = p.locator(".veil").last
     expect(ask).to_contain_text("전표 검토")                                 # 함께 빠질 건수를 먼저 알린다
-    expect(ask).to_contain_text("아주 지움(되살릴 수 없음): 이 파일로 만든 전표 검토")   # 휴지통 · 아주 지움을 줄로 나눠(두 번째 써 보기)
+    expect(ask).to_contain_text("휴지통으로(파일과 함께 되살림): 이 파일로 만든 전표 검토")   # 전표 검토도 파일과 함께 휴지통에(네 번째 써 보기 중간)
     expect(ask).not_to_contain_text("언제든 되살릴 수 있습니다")
     p.keyboard.press("Escape")
     assert (screen.base / "1_받은자료" / "가나상사" / "11월.xlsx").exists()
@@ -2699,7 +2727,7 @@ def test_round6_uploads_list_and_mark(screen):
     _open(screen, "dapji")
     p = screen.page
     p.get_by_role("button", name="업로드본 만들기").first.click()
-    p.locator(".veil .btn-pri").click()
+    p.locator(".veil [data-make]").click()
     expect(p.locator(".veil")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
     p.keyboard.press("Escape")
     _go(screen, "uploads")

@@ -166,14 +166,19 @@ def test_client_screen_discard_removes_only_that_client(ctx):
     assert not any(k.startswith("가상A/") for k in done) and any(k.startswith("가상B/") for k in done)
 
 
-def test_removed_then_restored_file_counts_as_unprocessed(ctx):
-    """파일을 지웠다 되살리면 다시 '처리 전' — 처리 기록이 남아 보드가 '자료 없음'으로 보였다(두 번째 써 보기)."""
+def test_removed_then_restored_file_comes_back_with_its_review_rows(ctx):
+    """파일을 지우면 그 사이에는 '처리 전'(처리 기록을 뺌 — 두 번째 써 보기), 되살리면 그 파일의 전표 검토 건과 함께 '처리함'으로
+    돌아온다(네 번째 써 보기 중간 — 전표 검토가 되살릴 수 없게 지워졌다)."""
     from kafa.screen import actions as a
+    from kafa.screen.server import sheet_state
+    before = len([r for r in sheet_state(ctx)["rows"] if r["client"] == "가상A"])
     a.remove_waiting(ctx, "가상A", "3월.xlsx")
+    assert not [r for r in sheet_state(ctx)["rows"] if r["client"] == "가상A"]
     item = next(i for i in a.trash_list(ctx)["items"] if i.get("name") == "3월.xlsx")
     a.trash_restore(ctx, item["id"])
     files = a.waiting_files(ctx, "가상A")
-    assert files and not files[0]["processed"]
+    assert files and files[0]["processed"]
+    assert len([r for r in sheet_state(ctx)["rows"] if r["client"] == "가상A"]) == before
 
 
 def test_client_discard_copy_restores_only_that_client(ctx):

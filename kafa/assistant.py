@@ -1760,7 +1760,7 @@ def confirm(ctx, conv: Conversation, pid: str, ok: bool = True) -> dict:
     _log_apply(ctx, p, p.done, ok=True)
     if p.run_at == "server":
         _settle_twins(conv, p, f"같은 일을 다른 카드에서 이미 했습니다({datetime.now().strftime('%H:%M')})")
-    out = {"ok": True, "message": p.done, **{k: v for k, v in (p.extra or {}).items() if k == "changed_keys"}}
+    out = {"ok": True, "message": p.done, **{k: v for k, v in (p.extra or {}).items() if k in ("changed_keys", "reviewed_back")}}
     if p.run_at == "screen":                          # 화면이 허락표(runDirective)로 기존 기능을 부른다 — 등록부에 적은 값만 넘긴다
         keep = (op.args if op is not None else ()) or ()
         out["directive"] = {"screen": p.screen, "args": {k: v for k, v in p.args.items() if k in keep}}

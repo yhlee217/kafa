@@ -72,3 +72,37 @@ def test_undecided_employees_show_as_unknown_until_picked(tmp_path):
     a.client_save(ctx, "새가게", {"has_employees": False})
     d = a.client_detail(ctx, "새가게")
     assert d["employees_known"] is True and d["has_employees"] is False
+
+
+def test_terminated_at_month_end_stays_on_that_months_board(tmp_path):
+    """해지 일자가 그 달 말일이면 그 달 보드에 남고 '해지 예정 — 마지막 달' 꼬리표, 다음 달부터는 빠진다(네 번째 써 보기 중간)."""
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    ctx = Ctx(base=base)
+    for n in ("하늘상사", "다른상사"):
+        a.client_save(ctx, n, {"client_type": "corporate"}, new=True)
+    ci.save("하늘상사", {"engaged": "해지", "terminated_on": "2026-11-30"})
+    nov = {c["client"]: c for c in a.progress(ctx, "2026-11")["clients"]}
+    assert "하늘상사" in nov and "해지 예정 — 마지막 달" in nov["하늘상사"]["label"] and nov["하늘상사"]["ending"] == "2026-11"
+    oct_ = {c["client"]: c for c in a.progress(ctx, "2026-10")["clients"]}
+    assert "해지 예정(11월까지)" in oct_["하늘상사"]["label"]
+    dec = {c["client"] for c in a.progress(ctx, "2026-12")["clients"]}
+    assert "하늘상사" not in dec and "다른상사" in dec
+    ci.save("하늘상사", {"engaged": "해지", "terminated_on": ""})                 # 해지 일자를 모르면 예전처럼 뺀다
+    assert "하늘상사" not in {c["client"] for c in a.progress(ctx, "2026-11")["clients"]}
+
+
+def test_new_client_type_guessed_from_name_stays_a_guess(tmp_path):
+    """새 수임처에서 고르지 않고 이름((주))으로 짐작한 구분은 정한 값으로 저장하지 않는다 — 합치기 미리보기도 '짐작'으로."""
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    ctx = Ctx(base=base)
+    a.client_save(ctx, "주식회사 가나 상사", {"client_type": "corporate", "client_type_guessed": True}, new=True)
+    assert a._client_store()[2]["주식회사 가나 상사"]["client_type_by"] == "name"
+    row = next(c for c in a.clients_overview(ctx) if c["name"] == "주식회사 가나 상사")
+    assert row["kind_guessed"]
+    a.client_save(ctx, "가나상사", {"has_employees": True}, new=True)
+    ch = a.merge_preview(ctx, "주식회사 가나 상사", "가나상사")["changes"]
+    assert any("법인 (이름으로 짐작한 값)" in x for x in ch), ch
+    a.client_save(ctx, "주식회사 가나 상사", {"client_type": "corporate"})       # 사람이 고르면 짐작 표시를 뗀다
+    assert "client_type_by" not in a._client_store()[2]["주식회사 가나 상사"]

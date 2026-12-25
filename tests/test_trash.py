@@ -140,7 +140,10 @@ def test_restore_does_not_overwrite_info_entered_again(tmp_path):
     a.client_save(ctx, "가상상사", {"client_type": "corporate"}, new=True)
     ci.save("가상상사", {"bizno": "2222222227", "tel": "02-999-9999", "ceo_rrn": "9001011000000"})
     it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
-    a.trash_restore(ctx, it["id"])
+    r = a.trash_restore(ctx, it["id"])
+    assert r == {"ok": False, "ask_merge": "가상상사"}                       # 같은 이름이 있으면 말없이 합치지 않고 묻는다(네 번째 써 보기 중간)
+    assert ci.load_all()["가상상사"]["tel"] == "02-999-9999"
+    a.trash_restore(ctx, it["id"], merge=True)                              # 합쳐 되살리기
     now = ci.load_all()["가상상사"]
     assert now["tel"] == "02-999-9999" and now.get("ceo_rrn")
 
@@ -254,3 +257,113 @@ def test_survey_template_makes_a_blank_form(tmp_path):
     r = a.survey_template(ctx)
     p = base / r["file"]
     assert p.exists() and opened == [p] and parse_template(p) == {}
+
+
+def _sheet_with(ctx, base, client, file_rel, chosen="(판)소모품비", memo="합성 메모"):
+    """처리하기를 거친 것처럼 — 넣은 파일의 처리 기록과 전표 검토 한 줄(고친 계정 · 메모)."""
+    import json
+
+    import openpyxl
+    sheet = base / "3_전표검토" / "전표검토.xlsx"
+    sheet.parent.mkdir(parents=True, exist_ok=True)
+    if sheet.exists():
+        wb = openpyxl.load_workbook(sheet)
+        ws = wb.active
+    else:
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "전표검토"
+        ws.append(["수임처", "파일", "행", "거래일자", "거래처", "합계", "추천 계정", "확정 계정", "올리지 않음", "메모", "추천 유형", "확정 유형"])
+    ws.append([client, file_rel, 2, "2026-11-02", "합성가게", 11000, "", chosen, "", memo, "카과", "카과"])
+    wb.save(sheet)
+    st = (base / "1_받은자료" / file_rel).stat()
+    store = base / "_내부" / "processed_files.json"
+    data = json.loads(store.read_text(encoding="utf-8")) if store.exists() else {}
+    data[file_rel] = [st.st_mtime_ns, st.st_size]
+    store.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return sheet
+
+
+def _sheet_rows(sheet):
+    from kafa.desk import read_sheet
+    return read_sheet(sheet) if sheet.exists() else []
+
+
+def test_deleted_file_takes_its_review_rows_to_the_trash_and_back(tmp_path):
+    """넣은 파일을 지우면 그 파일의 전표 검토(고친 계정 · 메모 · 확정 표시)도 휴지통에 — 되살리면 함께(네 번째 써 보기 중간)."""
+    ctx, base = _ctx(tmp_path)
+    _put(ctx, "가상상사")
+    _put(ctx, "나상사")
+    sheet = _sheet_with(ctx, base, "가상상사", "가상상사/11월.xlsx")
+    _sheet_with(ctx, base, "나상사", "나상사/11월.xlsx", chosen="(판)도서인쇄비")
+    pv = a.remove_waiting(ctx, "가상상사", "11월.xlsx", preview=True)
+    assert pv["rows"] == 1 and pv["keys"] == ["가상상사/11월.xlsx#2"]
+    r = a.remove_waiting(ctx, "가상상사", "11월.xlsx", reviewed={"가상상사/11월.xlsx#2": "2026-11-02|11000", "나상사/11월.xlsx#2": "x"})
+    assert r["sheet_rows"] == 1
+    assert [x["client"] for x in _sheet_rows(sheet)] == ["나상사"]
+    items = [x for x in a.trash_list(ctx)["items"] if x["sub"] == "받은자료"]
+    assert len(items) == 1 and items[0]["name"] == "11월.xlsx"              # 옆에 둔 전표 검토는 따로 줄이 생기지 않는다
+    assert "가상상사/11월.xlsx" not in a.processed_files(a._paths(ctx))
+    back = a.trash_restore(ctx, items[0]["id"])
+    assert "전표 검토 1건" in back["what"] and back["reviewed_back"] == {"가상상사/11월.xlsx#2": "2026-11-02|11000"}
+    row = next(x for x in _sheet_rows(sheet) if x["client"] == "가상상사")
+    assert row["chosen"] == "(판)소모품비" and row["memo"] == "합성 메모" and row["file"] == "가상상사/11월.xlsx"
+    assert "가상상사/11월.xlsx" in a.processed_files(a._paths(ctx))          # 다시 '처리함'(줄이 돌아왔으니)
+    assert not list((base / "_내부" / "휴지통" / "받은자료").rglob("*.전표검토.*"))
+
+
+def test_restored_file_under_a_new_name_keeps_its_rows_apart(tmp_path):
+    """같은 이름 파일을 다시 넣은 뒤 되살리면 '(되살림)' 파일로 — 옛 줄은 그 새 이름에 붙고 지금 파일 줄은 그대로."""
+    ctx, base = _ctx(tmp_path)
+    _put(ctx, "가상상사", data=_wehago_bytes("처음가게"))
+    sheet = _sheet_with(ctx, base, "가상상사", "가상상사/11월.xlsx", memo="옛 메모")
+    a.remove_waiting(ctx, "가상상사", "11월.xlsx")
+    _put(ctx, "가상상사", data=_wehago_bytes("새가게"))
+    _sheet_with(ctx, base, "가상상사", "가상상사/11월.xlsx", memo="새 메모")
+    it = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "받은자료")
+    a.trash_restore(ctx, it["id"])
+    rows = {x["file"]: x["memo"] for x in _sheet_rows(sheet)}
+    assert rows == {"가상상사/11월.xlsx": "새 메모", "가상상사/11월 (되살림).xlsx": "옛 메모"}
+
+
+def test_file_restore_without_a_review_sheet_says_so(tmp_path):
+    ctx, base = _ctx(tmp_path)
+    _put(ctx, "가상상사")
+    sheet = _sheet_with(ctx, base, "가상상사", "가상상사/11월.xlsx")
+    a.remove_waiting(ctx, "가상상사", "11월.xlsx")
+    sheet.unlink()
+    it = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "받은자료")
+    r = a.trash_restore(ctx, it["id"])
+    assert "처리하기" in r["note"] and "가상상사/11월.xlsx" not in a.processed_files(a._paths(ctx))
+
+
+def test_deleted_client_review_rows_come_back(tmp_path):
+    """수임처 삭제 — 그 수임처의 전표 검토 건은 묶음에 한 벌, 되살리면 지금 전표 검토에 다시 붙는다(창의 말과 같게)."""
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상상사", {"client_type": "corporate"}, new=True)
+    _put(ctx, "가상상사")
+    _put(ctx, "나상사")
+    sheet = _sheet_with(ctx, base, "가상상사", "가상상사/11월.xlsx")
+    _sheet_with(ctx, base, "나상사", "나상사/11월.xlsx")
+    a.remove_client(ctx, "가상상사", reviewed={"가상상사/11월.xlsx#2": "fp", "나상사/11월.xlsx#2": "x"})
+    assert [x["client"] for x in _sheet_rows(sheet)] == ["나상사"]
+    it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
+    assert "전표 검토" in it["parts"]
+    r = a.trash_restore(ctx, it["id"])
+    assert "전표 검토 1건" in r["what"] and r["reviewed_back"] == {"가상상사/11월.xlsx#2": "fp"}
+    row = next(x for x in _sheet_rows(sheet) if x["client"] == "가상상사")
+    assert row["chosen"] == "(판)소모품비" and row["memo"] == "합성 메모"
+    assert "가상상사/11월.xlsx" in a.processed_files(a._paths(ctx))
+
+
+def test_same_name_client_restore_asks_before_merging(tmp_path):
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "한빛상사", {"client_type": "corporate"}, new=True)
+    a.remove_client(ctx, "한빛상사")
+    a.client_save(ctx, "한빛상사", {"client_type": "individual"}, new=True)   # 같은 이름으로 새로 만들었다
+    it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
+    assert a.trash_restore(ctx, it["id"]) == {"ok": False, "ask_merge": "한빛상사"}
+    assert [x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처"]   # 묻기만 — 휴지통에 그대로
+    r = a.trash_restore(ctx, it["id"], merge=True)
+    assert r["ok"]
+    assert a._client_store()[2]["한빛상사"]["client_type"] == "individual"   # 지금 값은 그대로

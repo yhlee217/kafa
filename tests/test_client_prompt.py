@@ -104,3 +104,33 @@ def test_processing_note_hides_ceo_and_basics_names(tmp_path):
     note = hp.clean_note("대표 홍길동 · 거래처 한빛가상인쇄는 외주가공비, 체크카드는 보통예금", "가상상사", names=names)
     assert "홍길동" not in note and "한빛가상인쇄" not in note and "보통예금" in note
     assert "홍길동" in hp.known_names("")                    # 모든 수임처를 가릴 때(자동 묻기)도
+
+
+def test_prompt_masks_names_from_every_client_and_unknown_name_shapes(tmp_path):
+    """AI 지시 — 다른 수임처의 대표 · 받은 파일 · 전표 검토 거래처까지 가리고, 목록에 없는 이름 모양도 가린다.
+    화면에는 실제로 보낼 가린 글만(전체 시스템 네 번째 써 보기 중간 — 보안 제0원칙). 합성 이름만."""
+    import base64 as b64
+
+    from kafa import client_info as ci
+    from kafa.desk import Paths
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    from tests.test_trash import _sheet_with, _wehago_bytes
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    ctx = Ctx(base=base)
+    fake = FakeClient()
+    ctx.claude_client = fake
+    for c in ("가상인쇄", "나상회"):
+        a.client_save(ctx, c, {"client_type": "individual"}, new=True)
+    ci.save("나상회", {"ceo": "합성대표"})                                       # 다른 수임처의 대표
+    a.save_upload(ctx, "나상회", "11월.xlsx", b64.b64encode(_wehago_bytes("파일속가게")).decode(), force=True)
+    _sheet_with(ctx, base, "나상회", "나상회/11월.xlsx")                          # 전표 검토 거래처 '합성가게'
+    text = "합성대표 식대는 복리후생비. 파일속가게 · 합성가게는 소모품비, 소망철물은 원재료, 대표 홍길동 출장은 여비교통비"
+    r = a.client_prompt_save(ctx, "가상인쇄", text)
+    sent = json.dumps(fake.calls[-1]["messages"], ensure_ascii=False)
+    for w in ("합성대표", "파일속가게", "합성가게", "소망철물", "홍길동"):
+        assert w not in sent and w not in r["prompt_sent"] and w not in r["prompt_summary"], w
+    assert set(r["prompt_guessed"]) == {"소망철물", "홍길동"}                    # 목록에 없어 모양으로 찾은 것 — 화면이 다시 적어 달라고
+    assert "복리후생비" in r["prompt_sent"] and "(상호)" in r["prompt_sent"] and "(사람)" in r["prompt_sent"]
+    assert r["prompt"] == text                                                 # 원문은 이 PC 에만 그대로

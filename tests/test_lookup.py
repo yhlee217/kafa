@@ -475,3 +475,16 @@ def test_the_form_has_blank_columns_for_the_client_to_fill(tmp_path):
     assert header[:3] == ["결제일", "구분", "금액"]
     assert header[-2:] == ["실제 구입처", "무엇을 구입"]
     assert [c.value for c in ws[10]][-2:] == [None, None]
+
+
+def test_file_results_use_the_shown_agent_name(tmp_path):
+    """'파일로 한꺼번에' 결과 엑셀의 대행사 이름은 화면과 같은 모양(KG이니시스) — 네 번째 써 보기 중간. 합성 값만."""
+    import openpyxl
+
+    from kafa.lookup.pg_auto import Target
+    from kafa.lookup.pg_file import result_path, write_results
+    t = Target(key="파일:x.xlsx#2", file="x.xlsx", row=2, client="", date="2026-11-02", amount=33000, vendor="(주)케이지이니시스",
+               site="케이지이니시스", driver="inicis", auto=False)
+    write_results(tmp_path, "x.xlsx", [t], {})
+    ws = openpyxl.load_workbook(result_path(tmp_path, "x.xlsx")).active
+    assert ws.cell(2, 4).value == "KG이니시스"

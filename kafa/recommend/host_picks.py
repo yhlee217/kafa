@@ -139,10 +139,56 @@ def scoped_key(sig: str, scope: str | None) -> str:
 _CORP = re.compile(r"\(주\)|㈜|주식회사|\(유\)|유한회사|\(사\)|사단법인")
 
 
-def clean_note(text: str, client: str = "", *, names=(), people=None) -> str:
+def clean_note(text: str, client: str = "", *, names=(), people=None, config_dir: str | None = None) -> str:
     """수임처 지시 → 클로드에게 보낼 글. 수임처 이름(법인 표기를 뗀 것도)은 '이 수임처'로, 번호 덩어리는 # 으로,
     names(그 수임처의 거래처 · 다른 수임처 이름 — known_names)는 '(상호)'로 가린다. 질문에는 거래처 이름이 없어서
-    지시 속 상호는 클로드가 쓸 수도 없다(보안 제0원칙)."""
+    지시 속 상호는 클로드가 쓸 수도 없다(보안 제0원칙). 목록에 없는 이름도 모양으로 찾아 가린다(note_suspects)."""
+    return clean_note_report(text, client, names=names, people=people, config_dir=config_dir)[0]
+
+
+_JOSA = r"(?:으로|에게|에서|하고|께서|이랑|랑|은|는|이|가|을|를|의|에|와|과|도|로|만|께|님|씨)"
+
+
+def _guard(config_dir: str | None) -> dict:
+    try:
+        from kafa.config_loader import load_rules
+        return ((load_rules(config_dir).get("recommend") or {}).get("prompt_guard") or {})
+    except Exception:  # noqa: BLE001 — 설정을 못 읽으면 모양 찾기만 빠진다(목록 가림은 그대로)
+        return {}
+
+
+def note_suspects(text: str, config_dir: str | None = None) -> list[tuple[str, str]]:
+    """가린 뒤에도 남은 이름 같은 낱말 — [(낱말, '(상호)' | '(사람)')]. 이 PC 의 이름 목록에 없는 거래처 · 사람이 지시에 적힌 경우
+    (전체 시스템 네 번째 써 보기 중간: '소망철물은 소모품비 · 대표 홍길동 식대'가 그대로 갔다). 모양만 본다 — config recommend.prompt_guard."""
+    g = _guard(config_dir)
+    t = str(text or "")
+    out: list[tuple[str, str]] = []
+    sufs = sorted({str(x) for x in g.get("store_suffixes") or () if str(x)}, key=len, reverse=True)
+    generic = {str(x) for x in g.get("generic_prefixes") or ()}
+    if sufs:
+        pat = re.compile(r"(?<![가-힣A-Za-z0-9&])([가-힣A-Za-z0-9&]{2,}?)(" + "|".join(map(re.escape, sufs)) + r")(?=" + _JOSA + r"?(?![가-힣]))")
+        for m in pat.finditer(t):
+            if m.group(1) in generic:
+                continue
+            out.append((m.group(1) + m.group(2), "(상호)"))
+    titles = sorted({str(x) for x in g.get("person_titles") or () if str(x)}, key=len, reverse=True)
+    sur = str(g.get("surnames") or "")
+    stop = {str(x) for x in g.get("person_stopwords") or ()}
+    if titles and sur:
+        tt = "|".join(map(re.escape, titles))
+        nm = rf"([{re.escape(sur)}][가-힣]{{1,2}}?)"
+        for pat in (re.compile(rf"(?<![가-힣])(?:{tt})\s*{nm}(?={_JOSA}?(?![가-힣]))"),
+                    re.compile(rf"(?<![가-힣]){nm}\s*(?:{tt})(?![가-힣])")):
+            for m in pat.finditer(t):
+                w = m.group(1)
+                if w in stop or any(w == x for x in titles):
+                    continue
+                out.append((w, "(사람)"))
+    return list(dict.fromkeys(out))
+
+
+def clean_note_report(text: str, client: str = "", *, names=(), people=None, config_dir: str | None = None) -> tuple[str, list[str]]:
+    """clean_note 과 같다 + 목록에 없어 모양으로 찾아 가린 낱말(화면이 '이름 없이 다시 적어 달라'고 보일 것 — 이 PC 에서만)."""
     from kafa.security import mask_secrets
     t = mask_secrets(" ".join(str(text or "").split()))     # 예전에 넣은 지시 속 키도 보내지 않는다(키 유출 검토 후속)
     own = {client.strip(), _CORP.sub("", client or "").strip()}
@@ -157,7 +203,13 @@ def clean_note(text: str, client: str = "", *, names=(), people=None) -> str:
     for n, role in sorted(((str(k).strip(), str(v)) for k, v in (people or {}).items() if len(str(k).strip()) >= 2), key=lambda x: len(x[0]), reverse=True):
         t = t.replace(n, role)
     t = mask_short_names(mask_names(t, others), others)
-    return mask_numbers(t)[:500]
+    found = note_suspects(t, config_dir)
+    for w, role in sorted(found, key=lambda x: len(x[0]), reverse=True):
+        if role == "(상호)":
+            t = t.replace(w, role)
+        else:                                               # 사람 이름은 낱말째만(다른 낱말 속 같은 글자는 두고)
+            t = re.sub(rf"(?<![가-힣]){re.escape(w)}(?={_JOSA}?(?![가-힣]))", role, t)
+    return mask_numbers(t)[:500], [w for w, _ in found]
 
 
 def people_of(client: str) -> dict[str, str]:
