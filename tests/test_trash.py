@@ -262,6 +262,44 @@ def test_survey_template_makes_a_blank_form(tmp_path):
     assert p2 != p and parse_template(p2) == {"합성상사": {}}
 
 
+def test_untouched_prefilled_survey_changes_nothing(tmp_path, monkeypatch):
+    """이름을 미리 채운 조사표를 손대지 않고 다시 넣으면 아무것도 바뀌지 않는다 — 그 사이 이름을 바꾼 곳이 옛 이름으로 다시 생기지 않는다.
+    값을 적은 줄만 가져오고, 작성방법 시트에 이름을 미리 채웠다고 적는다(검토 후속)."""
+    import base64
+
+    import openpyxl
+    monkeypatch.setenv("KAFA_CLIENTS", str(tmp_path / "c.yaml"))
+    ctx, base = _ctx(tmp_path)
+    ctx.opener = lambda p: None
+    a.client_save(ctx, "합성상사", {"client_type": "corporate"}, new=True)
+    a.client_save(ctx, "옛이름상회", {}, new=True)
+    p = base / a.survey_template(ctx)["file"]
+    wb = openpyxl.load_workbook(p)
+    assert any("이름은 미리 채워" in str(r[0] or "") for r in wb["작성방법"].iter_rows(values_only=True))
+    a.rename_client(ctx, "옛이름상회", "새이름상회")
+    before = sorted(c["name"] for c in a.clients_overview(ctx))
+    data = base64.b64encode(p.read_bytes()).decode()
+    with pytest.raises(a.ActionError, match="적은 값이 없습니다"):
+        a.import_survey(ctx, p.name, data, preview=True)
+    with pytest.raises(a.ActionError, match="적은 값이 없습니다"):
+        a.import_survey(ctx, p.name, data)
+    assert sorted(c["name"] for c in a.clients_overview(ctx)) == before
+    assert not (base / "1_받은자료" / "옛이름상회").exists()
+    # 한 줄만 적으면 그 줄만 — 이름만 있는 줄은 건너뛴 수로 알린다
+    ws = wb["수임처"] if "수임처" in wb.sheetnames else wb.worksheets[0]
+    for row in ws.iter_rows(min_row=2):
+        if row[0].value == "합성상사":
+            row[2].value = "예"
+    wb.save(p)
+    data = base64.b64encode(p.read_bytes()).decode()
+    pv = a.import_survey(ctx, p.name, data, preview=True)
+    assert pv["new_count"] == 0 and pv["changed"] == ["합성상사"] and pv["name_only"] == 1
+    r = a.import_survey(ctx, p.name, data)
+    assert r["clients"] == 1 and r["name_only"] == 1
+    assert sorted(c["name"] for c in a.clients_overview(ctx)) == before
+    assert not (base / "1_받은자료" / "옛이름상회").exists()
+
+
 def _sheet_with(ctx, base, client, file_rel, chosen="(판)소모품비", memo="합성 메모"):
     """처리하기를 거친 것처럼 — 넣은 파일의 처리 기록과 전표 검토 한 줄(고친 계정 · 메모)."""
     import json

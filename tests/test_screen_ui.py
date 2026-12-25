@@ -2514,6 +2514,56 @@ def test_discard_with_a_bad_cell_does_not_ask(screen):
     assert not screen.errors, screen.errors
 
 
+def test_held_review_marks_bind_type_and_count_the_same_everywhere(screen):
+    """지운 전표 검토의 묶어 둔 '확정' 표시(검토 후속) — 유형까지 묶어, 다시 처리해 유형이 추천으로 돌아오면 확정이 아니다.
+    홈 보드 셈(recoLeft)도 전표 검토와 같은 셈이고, 다른 수임처를 확정해도(saveReviewed) 묶어 둔 표시는 지워지지 않는다."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    k = p.evaluate("S.rows.find((r) => r.client === '가나상사' && r.chosen && !r.exclude).key")
+    # 확정한 뒤 지움 — 그때 유형은 고친 값('일반'이 아니면 '일반', 맞으면 '카과')
+    got = p.evaluate("""(k) => { const r = S.rows.find((x) => x.key === k); const orig = r.type_chosen;
+      S.reviewed.add(k); saveReviewed(); const typ = orig === '일반' ? '카과' : '일반';
+      r.type_chosen = typ; holdReviewed([r]); const held = store.get(REVIEWED_KEY, {})[k];
+      r.type_chosen = orig; return { held, orig, typ, now: loadReviewed().has(k), left: k in (store.get(REVIEWED_KEY, {}) || {}) }; }""", k)
+    assert got["held"].startswith("?") and got["held"].endswith("|" + got["typ"])
+    assert got["now"] is False and got["left"] is False                   # 유형이 돌아왔다 — 확정으로 돌아오지 않고 표시도 버린다
+    # 같은 값이면 확정으로 — 홈 보드 셈도 같게(서버가 보낸 묶음 모양이 화면 heldFp 와 같다)
+    held = p.evaluate("(k) => { const r = S.rows.find((x) => x.key === k); S.reviewed.add(k); saveReviewed(); holdReviewed([r]); return heldFp(r); }", k)
+    prog = p.evaluate("(k) => api('/api/progress?period=' + encodeURIComponent(S.rows.find((x) => x.key === k).date.slice(0, 7)))", k)
+    c = next(x for x in prog["clients"] if x["client"] == "가나상사")
+    hit = [e for e in c["sheet_reco"] if e[0] == k]
+    assert hit and hit[0][2] == held                                       # 서버가 보낸 묶음 모양 = 화면 heldFp
+    assert p.evaluate("(c) => recoLeft(c)", c) == len(c["sheet_reco"]) - 1  # 홈 셈도 확정으로(전표 검토와 같게)
+    # 다른 수임처 줄만 남은 화면에서 저장해도 묶어 둔 표시는 남는다
+    p.evaluate("(k) => { S.rows = S.rows.filter((r) => r.key !== k); saveReviewed(); }", k)
+    assert p.evaluate("(k) => store.get(REVIEWED_KEY, {})[k]", k) == held
+    assert p.evaluate("(k) => markDone(store.get(REVIEWED_KEY, {})[k], 'x|y', null)", k) is False   # 묶어 둔 표시는 지문만으로는 확정이 아니다
+
+
+def test_schedule_edit_keeps_a_client_list_it_cannot_show(screen):
+    """예약 고치기 — 여러 수임처(업무 비서가 넣은 것) · 이름을 바꾼 곳 목록은 고르기에 '(그대로: …)'로 두고, 때만 고쳐도 그 목록 그대로(검토 후속:
+    '모든 수임처'로 넓어져 사람 없는 처리하기가 모든 곳을 돌았다)."""
+    from datetime import datetime
+
+    from kafa import schedule
+    internal = screen.base / "_내부"
+    run = schedule.add_run(internal, kind="prepare", when={"repeat": "monthly", "day": 16, "time": "09:00"},
+                           clients=["가나상사", "없는상회"], now=datetime(2026, 12, 1, 8, 0))
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator(".asst-list .asst-it", has_text="매달 16일").first.click()
+    p.locator(".veil").get_by_role("button", name="고치기").click()
+    who = p.locator(".veil").get_by_label("어느 수임처")
+    expect(who.locator("option:checked")).to_have_text("(그대로: 가나상사, 없는상회)")
+    p.locator(".veil").get_by_label("며칠").select_option("20")
+    p.locator(".veil").get_by_role("button", name="고치기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("예약을 고쳤습니다")
+    got = next(r for r in schedule.load(internal)["runs"] if r["id"] == run["id"])
+    assert got["when"]["day"] == 20 and got["clients"] == ["가나상사", "없는상회"]
+
+
 def test_dialogs_escape_enter_focus_and_errors_inside(screen):
     """가운데 창 공통(사용성 점검 2차) — Enter = 기본 단추, 오류는 그 창 안에도, Tab 은 창 안에서만, 닫으면 커서 제자리,
     알림 닫기 단추, 영어 오류 이름은 빼고, '프로그램이 꺼져 있습니다'는 Esc 로 안 닫힘."""

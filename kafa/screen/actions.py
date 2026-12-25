@@ -1065,7 +1065,7 @@ def split_waiting(ctx, client: str, filename: str, months=None, period: str = ""
             got = (sheet.get("months") or {}).get(p_["month"]) or {}
             p_["sheet_rows"], p_["sheet_edited"] = got.get("rows", 0), got.get("edited", 0)
         return {"ok": True, "split": {"file": target.name, "client": folder.name, "period": period, "months": plan,
-                                      "existing": True, "keys": sheet.get("keys", {}),
+                                      "existing": True, "keys": sheet.get("keys", {}), "marks": sheet.get("marks", {}),
                                       "legacy": bool(sheet.get("legacy")), "unknown": bool(sheet.get("unknown"))}}
     if getattr(ctx, "pg_job", None) and ctx.pg_job.running:
         raise ActionError("대행사 조회가 진행 중입니다 — 끝나거나 멈춘 뒤 나눠 주세요(조회 결과가 옛 파일에 붙지 않게).")
@@ -1248,6 +1248,12 @@ def _drop_made(made) -> None:
             pass
 
 
+def _held_fp(r: dict) -> str:
+    """화면 heldFp 와 같은 모양 — '?거래일자|합계|확정 계정|올리지 않음(1/0)|확정 유형'. 지운 전표 검토의 '확정' 표시(이 PC 화면에만)를
+    그때 값과 묶은 것과 맞춰, 홈 보드 · 달 나누기 창이 전표 검토와 같은 셈을 하게(검토 후속). app.html heldFp 를 고치면 함께."""
+    return f"?{r.get('date') or ''}|{r.get('total') or ''}|{r.get('chosen') or ''}|{1 if r.get('exclude') else 0}|{r.get('type_chosen') or ''}"
+
+
 def _sheet_month_rows(ctx, rel: str) -> dict:
     """그 파일의 전표 검토 줄 — 달마다 건수 · 고친 건수, 행 번호 → 키(화면이 '확정' 표시를 더 센다)."""
     from kafa.desk import _cells, _day, _txt, find_sheet
@@ -1265,8 +1271,10 @@ def _sheet_month_rows(ctx, rel: str) -> dict:
 
     def get(row, k):
         return row[head[k]] if k in head and head[k] < len(row) else ""
+    from kafa.desk import _EXCLUDE_WORDS
     out: dict[str, dict] = {}
     keys: dict[str, str] = {}
+    marks: dict[str, list] = {}
     n = 0
     for row in cells[1:]:
         if _txt(get(row, "파일")) != rel:
@@ -1279,8 +1287,12 @@ def _sheet_month_rows(ctx, rel: str) -> dict:
         got = out.setdefault(m, {"rows": 0, "edited": 0})
         got["rows"] += 1
         got["edited"] += int(edited)
-        keys[f"{rel}#{_txt(get(row, '행'))}"] = m
-    return {"rows": n, "months": out, "keys": keys, "legacy": legacy}
+        k = f"{rel}#{_txt(get(row, '행'))}"
+        keys[k] = m
+        fp = {"date": _txt(get(row, "거래일자")), "total": _txt(get(row, "합계")), "chosen": _txt(get(row, "확정 계정")),
+              "exclude": _txt(get(row, "올리지 않음")).lower() in _EXCLUDE_WORDS, "type_chosen": _txt(get(row, "확정 유형"))}
+        marks[k] = [f"{fp['date']}|{fp['total']}", _held_fp(fp)]   # 화면이 '확정' 표시를 전표 검토와 같은 셈으로(검토 후속)
+    return {"rows": n, "months": out, "keys": keys, "marks": marks, "legacy": legacy}
 
 
 def _remap_sheet_rows(ctx, rel: str, moved: dict) -> tuple[int, int]:
@@ -1897,6 +1909,12 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
             raise ActionError("조사표를 읽지 못했습니다. 보내 드린 조사표 양식인지 확인해 주세요.") from e
     if not profiles:
         raise ActionError("조사표에서 읽은 수임처가 없습니다(이름 칸이 비어 있는지 확인).")
+    # 이름만 있는 줄(값을 하나도 적지 않은 줄)은 건너뛴다 — 양식에 미리 채운 이름을 손대지 않고 다시 넣어도 아무것도 바뀌지 않게,
+    # 그 사이 이름을 바꾼 · 지운 수임처가 옛 이름으로 다시 생기지 않게(검토 후속). 새 수임처는 값을 적은 줄이나 '새 수임처'로
+    name_only = sorted(n for n, v in profiles.items() if not v)
+    profiles = {n: v for n, v in profiles.items() if v}
+    if not profiles:
+        raise ActionError(f"조사표에 적은 값이 없습니다(이름만 있는 줄 {len(name_only)}개) — '개인/법인' · '직원 있나요?'를 적은 뒤 넣어 주세요. 수임처는 바꾸지 않았습니다.")
     profiles = _same_names(ctx, profiles)                  # '[(109)] 갈비왕' ↔ 이미 있는 '갈비왕' — 같은 수임처로
     gone = _removed_clients(ctx)
     skipped = sorted(n for n in profiles if n in gone)     # kafa 에서 지운 수임처 — 조사표에 남아 있어도 다시 더하지 않는다
@@ -1920,7 +1938,7 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
                 "changed": changed[:30], "changed_count": len(changed),
                 "changed_detail": [f"{n}({_survey_diff(existing.get(n) or {}, profiles[n])})" for n in changed[:30]],   # 무엇이 바뀌나(두 번째 써 보기 낮음)
                 "issues": [f"{_ordinal(r)} 줄 {c} 칸 '{v}'" for r, c, v in issues[:10]],
-                "skipped_removed": skipped, "restaurant_ask": eatery[:30]}
+                "skipped_removed": skipped, "restaurant_ask": eatery[:30], "name_only": len(name_only)}
     for n in restaurant or []:                             # 미리보기에서 [켜기]를 누른 곳만
         if n in eatery:
             profiles[n] = {**profiles[n], "restaurant": True}
@@ -1936,7 +1954,7 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
     return {"ok": True, "clients": len(profiles),
             "individual": n("client_type", "individual"), "corporate": n("client_type", "corporate"),
             "employees": n("has_employees", True), "no_employees": n("has_employees", False),
-            "issues": len(issues), "skipped_removed": skipped,
+            "issues": len(issues), "skipped_removed": skipped, "name_only": len(name_only),
             "restaurant_on": [n for n in (restaurant or []) if n in eatery]}
 
 
@@ -4243,9 +4261,10 @@ def progress(ctx, period: str = "") -> dict:
         mine = sheet_by.get(name, [])
         pick = sum(1 for r in mine if not r.get("chosen") and not r.get("exclude"))
         # 추천이 채워진 건(키 · 지문) — 화면이 이 PC 의 '확정' 표시와 맞춰 전표 검토와 같은 '남은 건'을 센다(두 번째 써 보기 낮음)
-        reco = [[str(r.get("key") or ""), f"{r.get('date') or ''}|{r.get('total') or ''}"] for r in mine if r.get("chosen") and not r.get("exclude")]
+        # 셋째 값은 지운 전표 검토의 묶어 둔 '확정' 표시와 맞출 모양(_held_fp) — 홈도 전표 검토와 같은 셈(검토 후속)
+        reco = [[str(r.get("key") or ""), f"{r.get('date') or ''}|{r.get('total') or ''}", _held_fp(r)] for r in mine if r.get("chosen") and not r.get("exclude")]
         # 계정이 빈 건(키 · 지문) — '계정 비워 두고 확정'한 건은 화면이 남은 일에서 빼고 따로 센다(네 번째 써 보기 중간: 화면마다 달랐다)
-        blank = [[str(r.get("key") or ""), f"{r.get('date') or ''}|{r.get('total') or ''}"] for r in mine if not r.get("chosen") and not r.get("exclude")]
+        blank = [[str(r.get("key") or ""), f"{r.get('date') or ''}|{r.get('total') or ''}", _held_fp(r)] for r in mine if not r.get("chosen") and not r.get("exclude")]
         problems = sum(1 for r in mine if r.get("problem"))
         wm = waiting_by_month(folder)
         waiting = wm.get(period, 0)
@@ -6880,6 +6899,7 @@ def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, 
         from kafa.dup_guard import SKIP_REASON
         before: list[Line] = []
         personal: set[int] = set()                          # 대표자 개인카드 줄 — 위하고 원본에 없다(네 번째 써 보기 낮음: '미추천'으로 섞였다)
+        files: set[str] = set()                             # 그 달 줄이 든 받은 파일 — 대조표 머리 '받은 파일 N개'(수집 기록 수가 아니라 — 검토 후속)
         for fname, rec in sorted(snap.items()):
             for ri, x in (rec.get("rows") or {}).items():
                 if norm_date(x.get("date"))[:7] != period:
@@ -6898,6 +6918,7 @@ def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, 
                                    acct=x.get("w_acct") or "", vtype=x.get("w_type") or "", bizno=x.get("bizno") or "", item=x.get("item") or "",
                                    supply=x.get("supply") or "", tax=x.get("tax") or "", status=x.get("w_status") or "",
                                    kafa_acct=k_acct, kafa_type=k_type, skip=skip))
+                files.add(str(fname))
                 if str(fname).startswith("개인카드_"):
                     personal.add(id(before[-1]))
         before.sort(key=lambda b: (b.date, b.idx))
@@ -6944,7 +6965,7 @@ def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, 
             b.update({"fixed": info["fixed"], "state": info["state"]})
         out_after = [{**row(a), **info} for a, info in zip(after, res.after)]
     return {"client": folder, "period": period, "events": events(paths.internal, folder, period),
-            "has_snapshot": bool(before), "before": out_before, "after": out_after,
+            "has_snapshot": bool(before), "before": out_before, "after": out_after, "files": len(files),
             "summary": res.summary if res is not None else None}
 
 
@@ -7026,8 +7047,10 @@ def fix_list(ctx, client: str, period: str) -> dict:
             nm = str((x["kafa"] or ["", ""])[0] or "")
             c = getattr(map_account_name_to_code(nm, config_dir=ctx.config_dir), "value", None) if nm else None
             x["kafa_code"] = str(c) if c is not None else ""
-    from kafa.wehago_compare import load_snapshot
-    uploaded = any(rec.get("stage") == "finish" for rec in load_snapshot(_paths(ctx).internal, folder).values())
+    from kafa.wehago_compare import load_snapshot, norm_date
+    # 그 달 줄이 든 파일만 — 다른 달 파일의 업로드본으로 이 달 안내를 바꾸지 않는다(검토 후속: 10월을 올리자 11월도 '위하고에서 직접'이라 했다)
+    uploaded = any(rec.get("stage") == "finish" and any(norm_date(x.get("date"))[:7] == period for x in (rec.get("rows") or {}).values())
+                   for rec in load_snapshot(_paths(ctx).internal, folder).values())
     missing = []
     if src is not None:
         for b in st.get("before") or []:

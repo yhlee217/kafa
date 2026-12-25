@@ -330,3 +330,39 @@ def test_fix_list_counts_unknown_lines_and_no_snapshot(tmp_path, monkeypatch):
     a.save_upload(ctx, "고객A", "kafa_위하고표_t.json", base64.b64encode(json.dumps(body, ensure_ascii=False).encode()).decode())
     fl = a.fix_list(ctx, "고객A", "2026-03")
     assert fl["counts"]["only_after"] == 1 and fl["has_snapshot"]
+
+
+def test_fix_list_uploaded_looks_only_at_files_of_that_month(tmp_path):
+    """'uploaded'(위하고에서 직접 채우라는 안내)는 그 달 줄이 든 파일의 업로드본만 본다 — 다른 달을 올렸다고 이 달 안내가 바뀌지 않는다(검토 후속)."""
+    import base64
+
+    from kafa.desk import Paths, prepare
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    from kafa.wehago_compare import _save, _snap_path, load_snapshot
+    from tests.test_desk import _done, _xlsx
+    b = tmp_path / "kafa"
+    Paths(b).ensure()
+    ctx = Ctx(base=b)
+    src = tmp_path / "3월.xlsx"
+    _xlsx(src, [_done()])
+    a.save_upload(ctx, "고객A", "3월.xlsx", base64.b64encode(src.read_bytes()).decode())
+    prepare(b)
+    internal = b / "_내부"
+    snap = load_snapshot(internal, "고객A")
+    assert a.fix_list(ctx, "고객A", "2026-03")["uploaded"] is False
+    # 2월 파일만 업로드본을 만든 기록 — 3월 안내는 그대로
+    snap["2월.xlsx"] = {"stage": "finish", "at": "2026-12-01 09:00", "rows": {"0": {"date": "2026-02-10", "vendor": "x", "total": 1000}}}
+    _save(_snap_path(internal, "고객A"), snap)
+    assert a.fix_list(ctx, "고객A", "2026-03")["uploaded"] is False
+    # 3월 줄이 든 파일의 업로드본이면 그 달은 올린 것
+    snap["2월.xlsx"]["rows"]["1"] = {"date": "2026-03-02", "vendor": "y", "total": 2000}
+    _save(_snap_path(internal, "고객A"), snap)
+    assert a.fix_list(ctx, "고객A", "2026-03")["uploaded"] is True
+    # 대조표 머리 '받은 파일 N개' — 그 달 줄이 든 파일 수(같은 파일을 다시 넣어 수집 기록이 늘어도 그대로)
+    assert a.compare_state(ctx, "고객A", "2026-03")["files"] == 2
+    assert a.compare_state(ctx, "고객A", "2026-02")["files"] == 1
+    from kafa.wehago_compare import log_event
+    for _ in range(3):
+        log_event(internal, "고객A", "2026-03", "수집", "직접 넣기", 1, "3월.xlsx")
+    assert a.compare_state(ctx, "고객A", "2026-03")["files"] == 2

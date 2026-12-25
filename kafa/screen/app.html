@@ -981,7 +981,7 @@ function plain(text) {
 function bannerAdd(text) {
   // 지금 알림에 한 줄 더한다(없으면 새 알림) — 앞 알림(특히 오류)을 지우지 않게
   const b = document.querySelector("#banner-wrap .banner");
-  if (!b) return banner("info", text);
+  if (!b) { banner("info", text); if (S.bannerNow) S.bannerNow._keep = true; return; }   // 뒤늦게 온 결과 줄 — 저절로 걷지 않는다(검토 후속)
   let ul = b.querySelector("ul");
   if (!ul) { ul = el("ul", {}); b.append(ul); }
   ul.append(el("li", { text: plain(text) }));
@@ -999,6 +999,14 @@ function refreshHomeQuiet() {
     if (findFocus !== null) { const f = document.querySelector(".board-find"); if (f) { f.focus(); f.setSelectionRange(findFocus, findFocus); } }
   }).catch(() => {});
 }
+function quietBanner(b) {
+  // 저절로 걷어도 되는 띠 — 한 줄 성공 알림 그대로일 때만(줄 · 단추가 붙지 않았고 경고 · 오류가 아니고 진행 중 알림이 아님)
+  if (b._keep || b._kind !== "info" || b.classList.contains("warn") || !b.classList.contains("info")) return false;
+  if (b.querySelector("ul, li, .fold-t")) return false;
+  if ([...b.querySelectorAll("button")].some((x) => !x.classList.contains("banner-x"))) return false;
+  const t = (b.querySelector("strong") || {}).textContent || "";
+  return !/…|중입니다/.test(t);
+}
 function banner(kind, title, items, acts) {
   // acts: [{label, run}] — 알림 안의 단추(예: [AI 설정]). 글로 '관리 › 설정의 …'라고 길을 말하는 대신(두 번째 써 보기)
   const wrap = $("banner-wrap");
@@ -1015,7 +1023,9 @@ function banner(kind, title, items, acts) {
   S.bannerNow = b;                                       // 지금 띠 — 걷을 때 남의 띠를 지우지 않게(검토 후속)
   b._at = Date.now(); b._kind = kind;
   // 짧은 성공 알림(자세히 · 단추 없음)은 몇 초 뒤 걷는다 — 오류는 남긴다(네 번째 써 보기 낮음: '저장했습니다'가 1분 넘게 아래 글을 가렸다)
-  if (kind === "info" && !items.length && !(acts || []).length) setTimeout(() => { if (S.bannerNow === b && b.isConnected && !b.matches(":hover")) banner(); }, 15000);
+  // 걷을지는 15초 뒤에 그때 모양으로 정한다 — 그 사이 bannerAdd · 단추(수임처 골라 넣기 · 결과 표 보기)가 붙었거나 경고로 바뀐 띠,
+  // 진행 중 알림('…읽는 중입니다…')은 남긴다(검토 후속: 뒤에 붙은 줄 · 단추까지 사라졌다)
+  if (kind === "info" && !items.length && !(acts || []).length) setTimeout(() => { if (S.bannerNow === b && b.isConnected && !b.matches(":hover") && quietBanner(b)) banner(); }, 15000);
   // 가운데 창이 열려 있으면 그 창 맨 위에도 — 뒤쪽 어두운 화면에 가려 못 보던 것(H11)
   const top = topVeil();
   const box = top && top.querySelector(".box");
@@ -1142,7 +1152,9 @@ function monthSplitDialog(client, sp) {
     const ex = !!sp.existing;
     const mine = {};                                     // 이 PC에서 '확정'만 누른 건도 고친 것으로 센다
     const saved = store.get(REVIEWED_KEY, {}) || {};       // 전표 검토 화면 밖에서는 S.reviewed 가 비어 있을 수 있다 — 저장한 표시로
-    for (const [k, m] of Object.entries(sp.keys || {})) if ((S.reviewed && S.reviewed.has(k)) || k in saved) mine[m] = (mine[m] || 0) + 1;
+    const marks = sp.marks || {};                          // 건마다 [날짜|합계, 묶어 둔 모양] — 묶어 둔 표시('?…')도 전표 검토와 같은 셈으로(검토 후속)
+    const isDone = (k) => (S.reviewed && S.reviewed.has(k)) || (marks[k] ? markDone(saved[k], marks[k][0], marks[k][1]) : typeof saved[k] === "string" && !saved[k].startsWith("?"));
+    for (const [k, m] of Object.entries(sp.keys || {})) if (isDone(k)) mine[m] = (mine[m] || 0) + 1;
     const rows = sp.months.map((m) => {
       // 한 달뿐이면 켜 둔다 — 아직 차례가 아닌 달도(전체 시스템 네 번째 써 보기 중간: '12월분으로 넣기'를 눌러도 들어가지 않았다)
       const box = el("input", { type: "checkbox", checked: m.state === "now" || (sp.months.length === 1 && !["filed", "done"].includes(m.state)), disabled: m.state === "filed", "aria-label": `${ym(m.month)} 넣기` });
@@ -1295,7 +1307,7 @@ function takeReviewed(map) {
   const ks = Object.keys(map || {});
   if (!ks.length) return;
   const saved = store.get(REVIEWED_KEY, {}) || {};
-  for (const k of ks) { saved[k] = map[k]; if (S.reviewed) S.reviewed.add(k); }
+  for (const k of ks) { saved[k] = map[k]; if (S.reviewed && !String(map[k]).startsWith("?")) S.reviewed.add(k); }   // 묶어 둔 표시('?…')는 값을 맞춰 본 뒤에만(loadReviewed)
   store.set(REVIEWED_KEY, saved);
 }
 const TRASH_ACT = [{ label: "휴지통에서 되살리기", run: () => go("trash") }];   // 삭제 뒤 알림의 단추(두 번째 써 보기)
@@ -3222,7 +3234,10 @@ function scheduleDialog(done, opt) {
   const day = el("select", { "aria-label": "며칠" }, ...Array.from({ length: 31 }, (_, i) => el("option", { value: String(i + 1), text: `${i + 1}일`, selected: i + 1 === day0 })));
   const who = el("select", { "aria-label": "어느 수임처" }, el("option", { value: "", text: "모든 수임처" }),
     ...names.map((n) => el("option", { value: n, text: n })));   // 수임처 고르기 — 전에는 수만 받아 목록이 비었다
-  if (run && (run.clients || []).length === 1 && names.includes(run.clients[0])) who.value = run.clients[0];
+  // 고르기에 담을 수 없는 수임처 목록(여러 곳 · 이름을 바꾼 · 해지한 곳 · 아직 목록을 못 읽음)은 그대로 둔다 — '모든 수임처'로 넓히지 않게(검토 후속)
+  const keepWho = run && (run.clients || []).length && !((run.clients || []).length === 1 && names.includes(run.clients[0])) ? run.clients.slice() : null;
+  if (keepWho) { who.prepend(el("option", { value: "__keep", text: `(그대로: ${keepWho.join(", ")})` })); who.value = "__keep"; }
+  else if (run && (run.clients || []).length === 1) who.value = run.clients[0];
   const rdate = el("input", { type: "date", value: rw.date || opt.date || today }), rtime = el("input", { type: "time", value: rw.time || "09:00" });
   const dayNote = el("p", { class: "note", style: "margin:0" });   // 고른 날에 맞춰 sync() 가 채운다
   const msg = el("p", { class: "bad", role: "alert", style: "margin:0;color:var(--bad);display:none" });   // 오류는 창 안에만
@@ -3274,7 +3289,7 @@ function scheduleDialog(done, opt) {
             return;
           }
           else {
-            const rf = { kind: kind.value, repeat: repeat.value, day: Number(day.value), date: rdate.value, time: rtime.value, clients: who.value ? [who.value] : [],
+            const rf = { kind: kind.value, repeat: repeat.value, day: Number(day.value), date: rdate.value, time: rtime.value, clients: who.value === "__keep" ? keepWho : who.value ? [who.value] : [],
               ...(run && (run.parts || []).length ? { parts: run.parts } : {}) };
             const rr = run ? await api("/api/schedule-update-run", { id: run.id, fields: rf }) : await api("/api/schedule-add-run", { fields: rf });
             if (rr && rr.text) pushFresh(rr.text);          // 직접 넣은 예약도 칠한다(네 번째 확인)
@@ -3282,7 +3297,8 @@ function scheduleDialog(done, opt) {
             const nx = rr && rr.next ? new Date(rr.next.slice(0, 10) + "T00:00:00") : null;   // 다음 때가 주말이면 한 줄(세 번째 써 보기 낮음)
             const wk = nx && !isNaN(nx) && (nx.getDay() === 0 || nx.getDay() === 6);
             banner("info", `예약을 ${run ? "고쳤습니다" : "넣었습니다"}${rr && rr.text ? ": " + rr.text : ""}.` + (rr && rr.next ? ` 다음 실행 ${krWhen(rr.next)}` : ""),
-              wk ? [`${WEEK[nx.getDay()]}요일입니다 — 그날 kafa가 꺼져 있으면 다음에 켤 때(7일 안) 따라잡습니다.`] : undefined);
+              (wk ? [`${WEEK[nx.getDay()]}요일입니다 — 그날 kafa가 꺼져 있으면 다음에 켤 때(7일 안) 따라잡습니다.`] : [])
+                .concat(rr && rr.run && rr.run.kept ? [`${krWhen(rr.run.kept)} 차례는 아직 하지 않았습니다 — 홈 '먼저 할 것'의 '지금 하기'로 할 수 있습니다.`] : []));
             return;
           }
         } catch (e) { say(e.message); }
@@ -3337,12 +3353,12 @@ function boardCol(c) {
 function recoLeft(c) {
   // 추천이 채워졌지만 아직 '확정'하지 않은 건 — 전표 검토의 '추천 검토'와 같은 셈('확정' 표시는 이 PC 화면에만 있다 — 두 번째 써 보기 낮음)
   const saved = store.get(REVIEWED_KEY, {}) || {};
-  return (c.sheet_reco || []).filter(([k, fp]) => saved[k] !== fp).length;
+  return (c.sheet_reco || []).filter(([k, fp, held]) => !markDone(saved[k], fp, held)).length;
 }
 function blankDone(c) {
   // '계정 비워 두고 확정'한 건 — 남은 일이 아니다(전표 검토와 같은 셈 — 네 번째 써 보기 중간: 홈 7 · 전표 검토 6)
   const saved = store.get(REVIEWED_KEY, {}) || {};
-  return (c.sheet_blank || []).filter(([k, fp]) => saved[k] === fp).length;
+  return (c.sheet_blank || []).filter(([k, fp, held]) => markDone(saved[k], fp, held)).length;
 }
 function stageLabel(c) {
   // 보드 카드 · 진행표의 단계 글 — 검토 중이면 전표 검토와 같은 '6건 남음(계정 없음 5 · 추천 검토 1)'
@@ -5489,7 +5505,8 @@ async function viewCompare() {
   const last = (what) => [...(d.events || [])].reverse().find((e) => e.what === what);
   const when = (e) => e ? krWhen(e.at.slice(0, 10) + " " + e.at.slice(11, 16)) : "";   // '12월 22일(화) 22:49'(두 번째 써 보기 낮음)
   const col = last("수집"), refl = last("반영"), re = last("다시 받음");
-  const colN = (d.events || []).filter((e) => e.what === "수집").length;
+  // 받은 파일 수는 지금 그 달 줄이 든 파일(서버가 셈) — 수집 기록은 다시 넣을 때마다 쌓여 실제보다 많았다(검토 후속)
+  const colN = Number.isFinite(d.files) ? d.files : new Set((d.events || []).filter((e) => e.what === "수집").map((e) => e.file || e.at)).size;
   // 무엇을 센 것인지 밝힌다 — 마지막 파일의 '3줄'과 모두 '11줄'이 함께 보여 흐렸다(네 번째 써 보기 낮음)
   const times = el("div", { class: "note", style: "flex-basis:100%;margin:-4px 0 -6px;display:flex;gap:16px;flex-wrap:wrap" },
     el("span", { text: col ? `받은 파일 ${colN}개 · 거래 ${(d.before || []).length}건 — 마지막 ${when(col)} ${col.how}${col.rows ? ` ${col.rows}건` : ""}` : "받은 자료 기준(수집 기록 없음)" }),
@@ -5701,7 +5718,8 @@ async function viewClients() {
         const ok = await askOk("조사표 가져오기", `새로 더할 곳 ${pv.new_count}곳 · 바뀔 곳 ${pv.changed_count}곳`
           + (pv.new_count ? ` — 새로: ${pv.new.slice(0, 8).join(", ")}${pv.new_count > 8 ? " 외" : ""}` : "")
           + (pv.changed_count ? `\n바뀔 곳: ${(pv.changed_detail || pv.changed).slice(0, 8).join(", ")}${pv.changed_count > 8 ? " 외" : ""}` : "")   // 이름과 무엇이 바뀌는지(두 번째 써 보기 낮음)
-          + (pv.issues.length ? `. 알아듣지 못한 표기: ${pv.issues.slice(0, 3).join(" · ")}` : "") + ". 가져올까요? 나중에 '가져오기 되돌리기'로 되돌릴 수 있습니다.", "가져오기", "plain");
+          + (pv.issues.length ? `. 알아듣지 못한 표기: ${pv.issues.slice(0, 3).join(" · ")}` : "")
+          + (pv.name_only ? `. 이름만 있는 줄 ${pv.name_only}개는 건너뜁니다` : "") + ". 가져올까요? 나중에 '가져오기 되돌리기'로 되돌릴 수 있습니다.", "가져오기", "plain");
         if (!ok) return;
         // 업종에 음식점 · 식당이 있으면 처리 기준의 '음식점' 표시도 켤지 묻는다(세 번째 써 보기 낮음 — 비고로만 들어갔다)
         const eat = pv.restaurant_ask || [];
@@ -5709,6 +5727,7 @@ async function viewClients() {
         const r = await api("/api/import-survey", { filename: f.name, data, restaurant });
         banner("info", `조사표에서 수임처 ${r.clients}곳을 가져왔습니다.`, [surveyKinds(r), `직원 있음 ${r.employees} / 없음 ${r.no_employees}`]
           .concat(r.issues ? [`알아듣지 못한 표기 ${r.issues}건은 빈칸으로 봤습니다`] : [])
+          .concat(r.name_only ? [`이름만 있는 줄 ${r.name_only}개는 건너뛰었습니다(값을 적은 줄만 가져옵니다)`] : [])
           .concat(r.skipped_removed && r.skipped_removed.length ? [`kafa에서 지운 수임처 ${r.skipped_removed.length}곳은 다시 더하지 않았습니다: ${r.skipped_removed.join(", ")}`] : [])
           .concat(r.restaurant_on && r.restaurant_on.length ? [`'음식점' 표시를 켰습니다: ${r.restaurant_on.join(", ")}`] : []));
         await viewClients();
@@ -7473,12 +7492,18 @@ function nameOfCode(client, text) {
 const REVIEWED_KEY = "kafa-reviewed-rows";
 function reviewKey() { return "kafa-reviewed:" + (S.rows.length ? S.rows[0].key + "|" + S.rows.length : "none"); }   // 예전 자리(옮겨 읽기만)
 function rowFp(r) { return `${r.date || ""}|${r.total || ""}`; }
-// 지운 전표 검토 건의 '확정' 표시는 그때 계정 · 제외 값과 함께 묶어 둔다('?날짜|합계|계정|제외') — 휴지통에서 되살리면(같은 값) 그대로 '확정',
-// 다시 처리해 추천이 다른 계정이면 확정으로 보이지 않는다(네 번째 써 보기 낮음: 다시 만들면 추천 계정이 '확정 1'로 셌다)
-function heldFp(r) { return `?${rowFp(r)}|${r.chosen || ""}|${r.exclude ? 1 : 0}`; }
-function holdReviewed(rows) {
+// 지운 전표 검토 건의 '확정' 표시는 그때 계정 · 제외 · 유형 값과 함께 묶어 둔다('?날짜|합계|계정|제외|유형') — 휴지통에서 되살리면(같은 값) 그대로 '확정',
+// 다시 처리해 추천이 다른 계정이면 확정으로 보이지 않는다(네 번째 써 보기 낮음: 다시 만들면 추천 계정이 '확정 1'로 셌다).
+// 유형도 묶는다 — 고친 유형이 다시 처리해 추천 유형으로 돌아왔는데 '확정'으로 돌아와 담당자 판단으로 배우지 않게(검토 후속).
+// 서버(actions._held_fp)가 홈 보드 · 달 나누기 창에 같은 모양을 보낸다 — 고치면 함께
+function heldFp(r) { return `?${rowFp(r)}|${r.chosen || ""}|${r.exclude ? 1 : 0}|${r.type_chosen || ""}`; }
+// 저장한 표시가 이 건을 '확정'으로 보나 — 그대로 표시(날짜|합계)가 같거나, 묶어 둔 표시('?…')가 지금 값과 같을 때.
+// 전표 검토 · 홈 보드 셈 · 달 나누기 창이 이 하나로 센다(검토 후속: 홈은 묶어 둔 표시를 몰라 '추천 검토 5' · 전표 검토는 '확정 3')
+function markDone(v, fp, held) { return typeof v === "string" && (v === fp || (!!held && v.charAt(0) === "?" && v === held)); }
+function holdReviewed(rows, skip) {
+  // skip: 저장하지 못한 고침이 있던 건 — 화면 값이 휴지통 사본과 달라 묶지 않고 버린다(검토 후속)
   const saved = store.get(REVIEWED_KEY, {}) || {};
-  for (const r of rows) if (saved[r.key] === rowFp(r)) saved[r.key] = heldFp(r);
+  for (const r of rows) if (saved[r.key] === rowFp(r)) { if (skip && skip.has(r.key)) delete saved[r.key]; else saved[r.key] = heldFp(r); }
   store.set(REVIEWED_KEY, saved);
   if (S.reviewed) for (const r of rows) S.reviewed.delete(r.key);
 }
@@ -7490,10 +7515,10 @@ function loadReviewed() {
   for (const r of S.rows) {
     const v = saved[r.key];
     if (typeof v === "string" && v.startsWith("?")) {   // 묶어 둔 표시 — 값이 같을 때만 되살리고, 다르면 버린다
-      if (v === heldFp(r)) { saved[r.key] = rowFp(r); out.add(r.key); } else delete saved[r.key];
+      if (markDone(v, rowFp(r), heldFp(r))) { saved[r.key] = rowFp(r); out.add(r.key); } else delete saved[r.key];
       back = true; continue;
     }
-    if (v === rowFp(r) || (Array.isArray(old) && old.includes(r.key))) out.add(r.key);
+    if (markDone(v, rowFp(r)) || (Array.isArray(old) && old.includes(r.key))) out.add(r.key);
   }
   if (back) store.set(REVIEWED_KEY, saved);
   return out;
@@ -7501,7 +7526,12 @@ function loadReviewed() {
 function saveReviewed() {
   const saved = store.get(REVIEWED_KEY, {}) || {};
   const now = new Map(S.rows.map((r) => [r.key, r]));
-  for (const k of Object.keys(saved)) if (!now.has(k) || !S.reviewed.has(k)) delete saved[k];   // 전표 검토에 없는 건 · 취소한 건은 지운다
+  for (const k of Object.keys(saved)) {               // 전표 검토에 없는 건 · 취소한 건은 지운다
+    // 지운 전표 검토의 묶어 둔 표시('?…')는 그 건이 다시 올 때까지 둔다 — 다른 수임처를 확정하다 지워지지 않게(검토 후속).
+    // 다시 온 건의 묶어 둔 표시는 loadReviewed 가 이미 풀었다(같으면 확정 · 다르면 버림)
+    if (!now.has(k) && typeof saved[k] === "string" && saved[k].startsWith("?")) continue;
+    if (!now.has(k) || !S.reviewed.has(k)) delete saved[k];
+  }
   for (const k of S.reviewed) if (now.has(k)) saved[k] = rowFp(now.get(k));
   store.set(REVIEWED_KEY, saved);
 }
@@ -7757,6 +7787,7 @@ function renderDapji() {
     const why = `${what}.\n· 휴지통으로(되살릴 수 있음): 지운 전표 검토${edited ? ` — 고친 칸이 있는 ${edited}건도 고친 그대로` : ""}. 다시 '처리하기'를 하기 전에 되살리면 그대로 돌아옵니다`
       + "\n· 남김: 넣은 파일 — '처리하기'로 새로 만들 수 있습니다(새로 만들면 계정은 다시 추천으로 채워집니다 — 추천이 전에 확정한 계정과 같은 건만 '확정'으로 돌아오고, 다른 건은 다시 확인할 건이 됩니다)";   // 실제에 맞춘다(네 번째 써 보기 낮음)
     if (!await askOk("전표 검토 삭제", why, "전표 검토 삭제", "mixed")) return;
+    const unsaved = new Set([...S.dirty.keys(), ...S.stuck.keys()]);   // 저장하지 못한 고침이 있던 건 — '확정' 표시를 묶지 않는다(화면 값이 휴지통 사본과 다르다)
     if (who) {                                         // 다른 수임처 고침을 잃지 않게 먼저 저장(검토 후속) — 지울 수임처 자신의 고침 · 틀린 칸은 함께 버린다
       const mine = new Set(S.rows.filter((r) => r.client === who).map((r) => r.key));
       for (const k of [...S.dirty.keys()]) if (mine.has(k)) S.dirty.delete(k);
@@ -7766,7 +7797,7 @@ function renderDapji() {
     }
     try {
       await api("/api/discard-sheet", who ? { client: who } : {});
-      holdReviewed(S.rows.filter((r) => !who || r.client === who));   // 다시 만든 건이 다른 계정인데 '확정'으로 보이지 않게(네 번째 써 보기 낮음)
+      holdReviewed(S.rows.filter((r) => !who || r.client === who), unsaved);   // 다시 만든 건이 다른 계정인데 '확정'으로 보이지 않게(네 번째 써 보기 낮음)
       S.sheet = null; S.dirty.clear(); S.stuck.clear(); S.errs.clear(); refreshOverview();
       await go("home");                                  // 화면을 옮긴 뒤에 알린다(옮기면서 알림을 지웠다)
       banner("info", who ? `전표 검토를 지웠습니다(${who} — 다른 수임처는 그대로). 받은 파일은 그대로이니 '처리하기'를 누르면 다시 만듭니다.`

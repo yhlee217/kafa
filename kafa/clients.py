@@ -45,6 +45,12 @@ _HOWTO = [
     [],
     ["※ 사업자번호·거래처 실명 같은 민감정보는 적지 않으셔도 됩니다."],
 ]
+_PREFILLED = [
+    ["이름은 미리 채워 두었습니다"],
+    ["  · '수임처' 시트의 이름은 지금 프로그램에 있는 수임처입니다 — 이름은 고치지 말고 옆 칸만 적어 주세요."],
+    ["  · 값을 하나도 적지 않은 줄(이름만 있는 줄)은 가져올 때 건너뜁니다 — 그대로 다시 넣어도 아무것도 바뀌지 않습니다."],
+    ["  · 새 수임처는 맨 아래 빈 줄에 이름과 '개인/법인' · '직원 있나요?'를 함께 적어 주세요."],
+]
 
 
 def write_template(path, clients=None) -> Path:
@@ -88,6 +94,10 @@ def write_template(path, clients=None) -> Path:
     how = wb.create_sheet("작성방법")
     for line in _HOWTO:
         how.append(line)
+    if clients:                    # 이름을 미리 채운 양식 — 이름은 고치지 말고, 값을 적지 않은 줄은 가져올 때 건너뛴다(검토 후속)
+        how.append([])
+        for line in _PREFILLED:
+            how.append(line)
     how.column_dimensions["A"].width = 78
     how["A1"].font = Font(bold=True, size=13)
 
