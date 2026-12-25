@@ -150,6 +150,16 @@ def test_review_sort_search_confirm_and_bulk(screen):
     p.locator("#d-acct").fill("소모품비")
     p.keyboard.press("Enter")
     assert p.evaluate(f"S.reviewed.has({key!r})")
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == "(판)소모품비"   # 맨 위 그 계정 이름 그대로(네 번째 써 보기 높음)
+
+    # '소모품'(172 자산 계정과 이름이 같음)+Enter 는 바로 넣지 않고 맨 위(비용 계정)를 밝힌다 — 한 번 더 Enter 에 그 계정
+    _settled(screen)
+    nxt = p.evaluate("(() => { const r = visible().find(x => !S.reviewed.has(x.key) && !x.exclude); S.sel = r.key; renderDapji(); return r.key; })()")
+    _settled(screen)
+    p.locator("#d-acct").fill("소모품")
+    p.keyboard.press("Enter")
+    lit = p.evaluate("(() => { const o = document.querySelector('#acpop .ao[aria-selected=true]'); return o ? o.textContent : ''; })()")
+    assert not p.evaluate(f"S.reviewed.has({nxt!r})") and "소모품비" in lit
 
     # 일괄은 체크한 건만 — 체크가 없으면 일괄 단추가 없다
     assert p.locator(".bulk button", has_text="업로드 제외").count() == 0
@@ -3366,3 +3376,4 @@ def test_guessed_company_type_opens_unpressed(screen):
     expect(dlg).to_contain_text("kafa 짐작: 개인")
     expect(dlg.locator(".seg button[aria-pressed='true']")).to_have_count(0)
     assert not screen.errors, screen.errors
+
