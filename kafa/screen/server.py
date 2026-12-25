@@ -687,7 +687,7 @@ def _post_routes(ctx: Ctx, body: dict):
                                                               reviewed=body.get("reviewed")),
              "/api/remove-upload": lambda: a.remove_upload(ctx, body.get("client", ""), body.get("period", ""),
                                                           body.get("name", "")),
-             "/api/remove-client": lambda: a.remove_client(ctx, body.get("client", "")),
+             "/api/remove-client": lambda: a.remove_client(ctx, body.get("client", ""), reviewed=body.get("reviewed")),
              "/api/remove-clients": lambda: a.remove_clients(ctx, body.get("clients") or [], reviewed=body.get("reviewed")),
              "/api/import-undo": lambda: a.import_undo(ctx),
              "/api/client-save": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}),
@@ -805,7 +805,8 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
     client = str(body.get("client") or "")
     line = {"/api/discard-sheet": (f"담당자가 {client} 전표 검토 건을 지웠습니다(다른 수임처는 그대로 · 받은 파일도 그대로)" if client
                                    else "담당자가 전표 검토를 지웠습니다(받은 파일은 그대로 — 처리하기를 하면 다시 만듭니다)"),
-            "/api/trash-restore": "담당자가 휴지통에서 되살렸습니다" + (f" — {data.get('what')}" if data.get("what") else ""),
+            "/api/trash-restore": ("담당자가 휴지통에서 되살렸습니다" + (f" — {data.get('what')}" if data.get("what") else "")
+                                   if data.get("ok") else ""),       # 같은 이름을 묻고 멈춘 것(ask_merge)은 되살린 것이 아니다(검토 후속)
             "/api/remove-file": "" if data.get("preview") else f"담당자가 {client or '받은'} 파일 하나를 지웠습니다(휴지통)",
             "/api/remove-upload": f"담당자가 {client or ''} 업로드본을 지웠습니다(휴지통)",
             "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")

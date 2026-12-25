@@ -3,6 +3,8 @@ import base64
 import json
 import threading
 
+import pytest
+
 from kafa.recommend import host_picks as hp
 from tests.test_claude_auto import FakeClient
 
@@ -134,3 +136,44 @@ def test_prompt_masks_names_from_every_client_and_unknown_name_shapes(tmp_path):
     assert set(r["prompt_guessed"]) == {"소망철물", "홍길동"}                    # 목록에 없어 모양으로 찾은 것 — 화면이 다시 적어 달라고
     assert "복리후생비" in r["prompt_sent"] and "(상호)" in r["prompt_sent"] and "(사람)" in r["prompt_sent"]
     assert r["prompt"] == text                                                 # 원문은 이 PC 에만 그대로
+
+
+@pytest.mark.parametrize("text, name", [
+    ("홍길동대표 식대", "홍길동"),
+    ("식대는 홍길동대표 개인", "홍길동"),
+    ("홍길동 대표는 접대비", "홍길동"),
+    ("김철수 사장님이 쓴 건은 복리후생비", "김철수"),
+    ("대표 홍길동 출장은 여비교통비", "홍길동"),
+    ("대표 이영도 식대", "이영도"),
+    ("직원 박영희 식대", "박영희"),
+    ("홍길동대표는 접대비, 홍길동 개인 건은 가지급금", "홍길동"),
+    ("소망철물점에서 산 건 소모품비", "소망철물점"),
+    ("소망철물은 원재료", "소망철물"),
+    ("한빛가구점 구입은 비품", "한빛가구점"),
+    ("세븐편의점 간식은 복리후생비", "세븐편의점"),
+    ("하나마트에서 산 것", "하나마트"),
+    ("김밥천국식당은 복리후생비", "김밥천국식당"),
+])
+def test_note_guard_masks_every_guessed_name(text, name):
+    """모양으로 찾은 이름은 보내는 글에서 실제로 빠진다 — 자리 말이 붙어도 · 조사가 붙어도 · '점'으로 끝나도
+    (전체 시스템 네 번째 써 보기 중간 검토 후속: '홍길동대표'는 찾았다고 하고 그대로 갔다 — 보안 제0원칙). 합성 이름만."""
+    sent, guessed = hp.clean_note_report(text, "테스트상사")
+    assert name in guessed
+    for w in guessed:
+        assert w not in sent, (text, sent)
+    assert name not in sent and ("(사람)" in sent or "(상호)" in sent)
+
+
+@pytest.mark.parametrize("text", [
+    "공장 직원 식대는 (제)복리후생비",
+    "배달 기사 유류대",
+    "주방 직원 회식",
+    "신규 직원 교육비",
+    "대표이사 식대",
+    "구내식당 식대",
+    "정규직 직원 식대",
+])
+def test_note_guard_keeps_ordinary_words(text):
+    """성씨 글자로 시작하는 흔한 낱말('공장' · '유류대')은 이름으로 가리지 않는다 — 지시의 뜻이 사라졌다(검토 후속)."""
+    sent, guessed = hp.clean_note_report(text, "테스트상사")
+    assert sent == text and guessed == []

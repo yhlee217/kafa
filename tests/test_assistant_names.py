@@ -267,6 +267,17 @@ def test_screen_notes_tell_failures_and_light_routes(ctx):
     assert "만들지 못했습니다" in notes[0] and "파일 하나를 지웠습니다" in notes[1]
 
 
+def test_restore_that_stopped_to_ask_is_not_noted_as_restored(ctx):
+    """같은 이름을 묻고 멈춘 되살리기(ask_merge)는 '되살렸습니다'로 적지 않는다(검토 후속 — 비서가 잘못 알았다)."""
+    from kafa.screen import assistant_actions as AA
+    from kafa.screen.server import _screen_note
+    conv = AA._conv(ctx)
+    _screen_note(ctx, "/api/trash-restore", {"id": "x"}, {"ok": False, "ask_merge": "나라상사"})
+    assert not [t for t in conv.turns if t["role"] == "note"]
+    _screen_note(ctx, "/api/trash-restore", {"id": "x"}, {"ok": True, "what": "합성 파일"})
+    assert [t["text"] for t in conv.turns if t["role"] == "note"] == ["담당자가 휴지통에서 되살렸습니다 — 합성 파일"]
+
+
 def test_held_prepare_result_is_not_shown_as_success(ctx):
     from kafa.assistant_mcp import Server
     from kafa.screen import assistant_actions as AA

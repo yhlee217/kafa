@@ -2080,8 +2080,8 @@ async function doPrepare(btn, client, say) {
         setTimeout(() => pgReviewStart(allAuto, true), 0);
       }
       // 그 수임처 몫만 센다(사용성 점검 4차 — 다른 수임처의 간편결제 · 대행사 건수가 섞여 나왔다)
-      const autoKeys = allAuto.filter((k) => inView(k));   // 아래 '카드 등록 · 보안문자' 셈은 같은 달끼리(검토 후속)
       const inView = (k) => { const m = S.revMonthNow ? monthOf(rowOf(k)) : ""; return !m || m === S.revMonthNow; };   // 보는 달 것만(네 번째 확인), 날짜를 모르는 건은 보인다(inMonth 와 같게)
+      const autoKeys = allAuto.filter((k) => inView(k));   // 아래 '카드 등록 · 보안문자' 셈은 같은 달끼리(검토 후속 — inView 보다 먼저 써서 멈췄다)
       const mineKey = (k) => rowOf(k).client === client && inView(k);
       const pgTodo = Object.entries(pg.rows || {}).filter(([k, g]) => (g.client ? g.client === client && inView(k) : mineKey(k)) && g.status !== "찾음").length;
       const asks = (pg.asks || []).filter(mineKey).length;
@@ -3769,7 +3769,7 @@ async function viewWork() {
       : newAfter ? `새로 넣은 파일 ${pfiles.length}개 · 모두 ${fileRows.length}개` : has.files ? `넣은 파일 ${pfiles.length}개` : s1 ? "다 했어요" : "아직 없음",
     d.folder_missing ? el("p", { class: "warnbox", style: "margin:0", text: "받은자료 폴더가 없습니다 — 파일을 넣으면 다시 생깁니다." }) : null,
     ...(canPut ? fileRows : []),
-    laterFiles.length ? el("p", { class: "note", style: "margin:0", text: [...new Set(laterFiles.map((f) => f.month))].map((m) => `${ym(m).replace(/^\d{4}년 /, "")}분 파일 ${laterFiles.filter((f) => f.month === m).length}개는 ${ym(m).replace(/^\d{4}년 /, "").replace(/분$/, "")}에 처리합니다`).join(" · ") + ` — 지금 ${ym(thisMonth).replace(/^\d{4}년 /, "")} 업로드본은 그대로 만들 수 있습니다.` }) : null,
+    laterFiles.length ? el("p", { class: "note", style: "margin:0", text: [...new Set(laterFiles.map((f) => f.month))].map((m) => `${ym(m).replace(/^\d{4}년 /, "")} 파일 ${laterFiles.filter((f) => f.month === m).length}개는 ${ym(m).replace(/^\d{4}년 /, "").replace(/분$/, "")}에 처리합니다`).join(" · ") + ` — 지금 ${ym(thisMonth).replace(/^\d{4}년 /, "")} 업로드본은 그대로 만들 수 있습니다.` }) : null,
     canPut ? drop : el("p", { class: "note", style: "margin:0", text: "이미 신고한 기간의 달입니다 — 넣어도 이번 신고에 쓰이지 않아 넣지 않습니다." }),
     !current && canPut ? el("p", { class: "note", style: "margin:0", text: `${ym(period)}은 이번 부가세 신고에 들어가는 달입니다 — 넣은 파일은 거래 날짜대로 그 달로 처리됩니다.` }) : null,
     el("div", { class: "acts" }, autoBtn, el("button", { class: "btn btn-sec", type: "button", text: "파일 넣기", disabled: !canPut, onclick: () => pickFile.click() }), pickFile,
@@ -6018,8 +6018,12 @@ async function viewClient() {
       ["표시", (d.cargo_vehicle || d.restaurant) ? el("span", {}, d.cargo_vehicle ? pill("화물차") : null, d.restaurant ? pill("음식점") : null) : "없음"],
       ["비고", d.note || "—"]]));
   const removeClient = async () => {
-      if (!await askOk("수임처 삭제", `${d.name}${josa(d.name, "을/를")} 삭제합니다 — 받은자료 폴더${d.files.length ? `(넣은 파일 ${d.files.length}개 포함)` : ""} · 업로드본 · 처리 중간 파일 · 자료요청서 · 조사표 속성 · 기본 정보${d.info.ceo_rrn ? "(대표자 주민등록번호 빼고)" : ""} · AI 지시 · 사원 · 급여 맞추기 · 업무 비서가 기억한 이름은 휴지통으로(되살릴 수 있음), 지금 전표 검토의 그 수임처 건 · '위하고 올림' 표시${d.cards.length ? ` · 카드번호 ${d.cards.length}장` : ""}${d.info.ceo_rrn ? " · 대표자 주민등록번호" : ""}은 아주 지웁니다(되살려도 돌아오지 않습니다). 처리 이력은 남습니다.`)) return;
-      try { const r = await api("/api/remove-client", { client: d.name }); const what = r.removed.filter((x) => x !== "수임처 목록에서"); banner("info", what.length ? `${d.name}: ${what.join(" · ")}${josa(what[what.length - 1], "을/를")} 삭제했습니다.` : `${d.name}${josa(d.name, "을/를")} 수임처 목록에서 뺐습니다.`, ["처리 이력은 남겨 둡니다(휴지통을 비워도 목록에 다시 나타나지 않습니다)."], [{ label: "휴지통 열기", run: () => go("trash") }]); S.cSel = ""; store.set("kafa-client", ""); v.remove(); S.clWant = 0; refreshOverview(); go(S.route === "work" ? "home" : "clients"); }
+      // 일괄 삭제 창과 같은 말 — 실제로 되살아나는 것과 같게(검토 후속: 이 창만 '전표 검토 건 · 위하고 올림은 아주 지움'이라 했다)
+      const text = `${d.name}${josa(d.name, "을/를")} 삭제합니다.\n· 휴지통으로(되살릴 수 있음): 받은자료 폴더${d.files.length ? `(넣은 파일 ${d.files.length}개)` : ""} · 지금 전표 검토의 그 수임처 건(고른 계정 · 메모 · 확정 표시 — 지금 전표 검토에 다시 붙입니다) · 업로드본 · 처리 중간 파일 · 자료요청서와 받은 답 · 대행사 조회 기록 · '위하고 올림' 표시 · 조사표 속성 · 기본 정보(대표자 주민등록번호 빼고) · 계정과목 · AI 지시 · 사원 · 급여 맞추기 · 업무 비서가 기억한 이름`
+        + `\n· 아주 지움(되살릴 수 없음): ${d.cards.length ? `카드번호 ${d.cards.length}장 · ` : ""}대표자 주민등록번호(넣었으면 — 되살린 뒤 다시 넣어야 합니다) · 적어 둔 승인번호 · 위하고 기초정보(위하고에서 다시 가져올 수 있습니다)`
+        + "\n· 남김: 처리 이력(추천의 재료)";
+      if (!await askOk("수임처 삭제", text, "삭제", "mixed")) return;
+      try { const r = await api("/api/remove-client", { client: d.name, reviewed: store.get(REVIEWED_KEY, {}) || {} }); const what = r.removed.filter((x) => x !== "수임처 목록에서"); banner("info", what.length ? `${d.name}: ${what.join(" · ")}${josa(what[what.length - 1], "을/를")} 삭제했습니다.` : `${d.name}${josa(d.name, "을/를")} 수임처 목록에서 뺐습니다.`, ["처리 이력은 남겨 둡니다(휴지통을 비워도 목록에 다시 나타나지 않습니다)."], [{ label: "휴지통 열기", run: () => go("trash") }]); S.cSel = ""; store.set("kafa-client", ""); v.remove(); S.clWant = 0; refreshOverview(); go(S.route === "work" ? "home" : "clients"); }
       catch (e) { banner("bad", e.message); } };
 
   const stat = (n, label) => el("div", {}, el("b", { text: n }), el("span", { text: label }));
@@ -6773,7 +6777,7 @@ function withCodeHelp(input, client) {
   input.addEventListener("keydown", (e) => {
     if (e.key !== "F2") return;
     e.preventDefault(); e.stopPropagation();
-    codeHelp(client, (r) => { input.value = r.name; input.dispatchEvent(new Event("change", { bubbles: true })); input.focus(); });
+    codeHelp(client, (r) => { input.value = r.name; input._picked = r.name; input.dispatchEvent(new Event("change", { bubbles: true })); input.focus(); });   // 코드도움에서 고른 것도 고른 것(검토 후속)
   });
   return input;
 }
@@ -6807,7 +6811,7 @@ function nextType(input) {
 function fit(input) { input.style.flex = "1 1 auto"; input.style.minWidth = "0"; input.style.width = "auto"; return input; }
 function helpBtn(input, client) {
   return el("button", { class: "btn btn-sec btn-sm", type: "button", title: "계정과목 코드도움 (F2)", "aria-label": "계정과목 코드도움",
-    onclick: () => codeHelp(client, (r) => { input.value = r.name; input.dispatchEvent(new Event("change", { bubbles: true })); input.focus(); }) }, icon("search"));
+    onclick: () => codeHelp(client, (r) => { input.value = r.name; input._picked = r.name; input.dispatchEvent(new Event("change", { bubbles: true })); input.focus(); }) }, icon("search"));
 }
 function registerBox(r, e) {
   // 계정표에 없어 막힌 값 — 그 수임처 계정으로 등록한다(숫자면 이름을, 이름이면 코드를 받는다)
@@ -7276,19 +7280,29 @@ function acctFind(input, client) {
   }, true);
   return input;
 }
-// 계정 칸을 벗어날 때(change) 저장해도 되는 값 — 목록에서 고른 것 · 코드 세 자리 · 맨 위 줄과 같은 온전한 이름 · 빈 칸만.
-// 목록에 맞는 후보가 있는데 고르지 않은 글자('소모')는 null — 짐작해 넣지 않는다(전체 시스템 네 번째 써 보기 중간: 첫 후보가 말없이 저장됐다).
+// 계정 칸을 벗어날 때(change) 저장해도 되는 값 — 목록 · 코드도움에서 고른 것 · 이미 저장된(추천) 값 · 코드 세 자리 · 계정 이름과 똑같은 글자 · 빈 칸.
+// 목록에 맞는 후보가 있는데 어느 계정 이름과도 똑같지 않은 글자('소모')는 null — 짐작해 넣지 않는다(전체 시스템 네 번째 써 보기 중간: 첫 후보가 말없이 저장됐다).
+// 똑같은 이름은 맨 위 줄이 아니어도 받는다('소모품' 172 — (판)소모품비가 맨 위라 거절됐다, 검토 후속). 접두를 뗀 이름이 여럿((판)/(제)복리후생비)이면 많이 쓴 순 · (판) 먼저.
 // 맞는 후보가 하나도 없는 이름은 그대로 돌려준다 — 저장하면 서버가 거절하고 '이 수임처 계정으로 등록'을 묻는다(짐작은 하지 않는다)
+function exactAcct(client, text) {
+  const t = String(text || "").trim(), q = bare(t);
+  if (!q) return null;
+  const byCode = nameOfCode(client, t);
+  if (byCode) return byCode;
+  const all = acctEntries(client);
+  const same = all.filter((a) => bare(a.name) === q);
+  const pool = same.length ? same : all.filter((a) => unprefixed(a.name) === q);
+  if (!pool.length) return null;
+  return [...pool].sort((x, y) => x.rank - y.rank || band(x.name) - band(y.name))[0].name;
+}
 function pickedAcct(input, client) {
   const t = String(input.value || "").trim();
   if (!t) return "";
   if (input._picked && input._picked === t) return t;
-  const byCode = nameOfCode(client, t);
-  if (byCode) return byCode;
-  const hits = acctMatches(client, t);
-  if (!hits.length) return /^\d+$/.test(t) ? null : t;
-  const top = hits[0];
-  if (bare(top.name) === bare(t) || unprefixed(top.name) === bare(t)) return top.name;
+  const exact = exactAcct(client, t);
+  if (exact) return exact;
+  if (/^\d{3}$/.test(t)) return t;                       // 계정표에 없는 코드 — 저장하면 서버가 '등록'을 묻는다
+  if (!acctMatches(client, t).length) return /^\d+$/.test(t) ? null : t;
   return null;
 }
 function acctUnpicked(input, client) {
@@ -7808,7 +7822,7 @@ function rowEl(r, idx) {
       const got = pickedAcct(e.target, r.client);
       if (got === null) { e.target._bad = true; return acctUnpicked(e.target, r.client); }   // 고르지 않은 글자는 저장하지 않는다
       e.target._bad = false; acctPickedOk(e.target);
-      e.target.value = got;
+      e.target.value = got; e.target._picked = got;
       if (got !== (r.chosen || "")) setField(r, "chosen", got);   // 바뀐 것만 — 같은 값 Enter 는 다음 줄로만
     },
     onkeydown: (e) => {
@@ -7823,6 +7837,7 @@ function rowEl(r, idx) {
       if (e.target._bad) { e.target.select(); return; }          // 고르지 않은 글자 — 그 칸에 머문다
       nextAcct(e.target);
     } });
+  acct._picked = r.exclude ? "" : (r.chosen || "");          // 저장된(추천 · 위하고) 값은 고른 것 — 맨 위 줄이 아니어도 Enter · 확정이 막히지 않게(검토 후속)
   withCodeHelp(acctFind(acct, r.client), r.client);
   // 확정 유형 — 확정 계정과 같게(2026-12-16 사용자): 이름(카과 · 일반 · 카면)이나 코드를 치고 Enter → 다음 줄 유형 칸으로
   const typeSel = S.hasType ? el("input", { class: "ty" + (r.type_chosen && r.type_chosen !== r.type_suggested ? " chg" : ""),
@@ -7886,12 +7901,13 @@ function detailPane() {
   const acct = acctFind(el("input", { id: "d-acct", class: "big-in" + (badAcct(r) && !r.exclude ? " err" : ""), value: r.exclude ? "" : r.chosen, placeholder: "코드나 이름 일부", title: "계정 고르기 — 코드(5 · 52 · 830)나 이름 일부", disabled: r.exclude }), r.client);   // 저장이 거절된 칸은 빨갛게(네 번째 써 보기 중간)
   // 상세 칸에서 고친 것은 그 자리에서 저장한다 — '확정'은 확인 표시만(2026-12-16 사용성 점검 H1: 확정 없이 다른 건으로 가면 사라졌다)
   const cur = () => S.rows.find((x) => x.key === r.key);   // 다시 읽은 뒤에도 지금의 그 줄(옛 줄에 쓰지 않게)
+  acct._picked = r.exclude ? "" : (r.chosen || "");          // 저장된(추천 · 위하고) 값은 고른 것 — 다시 고르지 않아도 확정된다(검토 후속)
   acct.addEventListener("change", () => {
     const now = cur(); if (!now) return;
     const got = pickedAcct(acct, now.client);
     if (got === null) return acctUnpicked(acct, now.client);   // 고르지 않은 글자는 저장하지 않는다(빨간 칸 그대로)
     acctPickedOk(acct);
-    acct.value = got;
+    acct.value = got; acct._picked = got;
     if (!now.exclude && got !== (now.chosen || "")) setField(now, "chosen", got);
   });
   const seg = S.hasType ? el("div", { class: "seg", role: "group", "aria-label": "확정 유형" },
@@ -7915,7 +7931,8 @@ function detailPane() {
   const sameDone = S.rows.find((x) => x.client === r.client && x.vendor === r.vendor && x.key !== r.key && x.chosen && !x.exclude && S.reviewed.has(x.key));   // 이번 전표 검토에서 확정한 같은 거래처
   const segField = seg ? el("fieldset", {}, el("legend", {}, "확정 유형 ", tip(TYPE_HELP + (r.type_suggested ? ` · 추천 ${r.type_suggested}` : ""))), seg) : null;
   const typeFirst = !!segField && (!!exemptNote(r) || /유형을/.test(r.basis || ""));
-  const values = (blank) => ({ chosen: acct.value.trim(), unpicked: !ex.checked && !blank && pickedAcct(acct, r.client) === null, type: r.type_chosen, memo: memo.value, exclude: ex.checked, all: all && all.checked, blank });
+  // blank('계정 비워 두고 확정') — 칸에 남은 고르지 않은 글자는 보내지 않는다(검토 후속: '소모'가 저장 · 확정됐다)
+  const values = (blank) => ({ chosen: blank ? "" : acct.value.trim(), unpicked: !ex.checked && !blank && pickedAcct(acct, r.client) === null, type: r.type_chosen, memo: memo.value, exclude: ex.checked, all: all && all.checked, blank });
   box.append(...[
     el("div", { style: "display:flex;flex-direction:column;gap:4px" }, el("span", { style: "align-self:flex-start" }, tag),
       el("span", { class: "v", text: r.vendor }), el("span", { class: "meta", text: `${krDay(r.date)} · ${won(r.total)}원`, title: r.date }),   // '11월 2일(월)'(두 번째 써 보기 낮음)

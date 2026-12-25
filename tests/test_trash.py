@@ -367,3 +367,152 @@ def test_same_name_client_restore_asks_before_merging(tmp_path):
     r = a.trash_restore(ctx, it["id"], merge=True)
     assert r["ok"]
     assert a._client_store()[2]["한빛상사"]["client_type"] == "individual"   # 지금 값은 그대로
+
+
+def _trash_side_files(base):
+    return sorted(p.name for p in (base / "_내부" / "휴지통").rglob("*.전표검토.*"))
+
+
+def test_file_delete_keeps_review_rows_when_the_file_cannot_move(tmp_path, monkeypatch):
+    """넣은 파일이 엑셀에서 열려 옮기지 못하면 전표 검토 줄 · 처리 기록은 그대로, 옆 파일도 남지 않는다
+    (검토 후속 — 줄을 먼저 빼서 다시 지울 때 고친 칸 · 확정 표시가 사라졌다)."""
+    ctx, base = _ctx(tmp_path)
+    _put(ctx, "가상상사")
+    sheet = _sheet_with(ctx, base, "가상상사", "가상상사/11월.xlsx")
+
+    def locked(src, dest):
+        raise a.ActionError("'11월.xlsx' 파일이 다른 프로그램(엑셀 · 탐색기)에서 열려 있습니다.")
+    monkeypatch.setattr(a, "_move", locked)
+    with pytest.raises(a.ActionError):
+        a.remove_waiting(ctx, "가상상사", "11월.xlsx", reviewed={"가상상사/11월.xlsx#2": "fp"})
+    assert [x["client"] for x in _sheet_rows(sheet)] == ["가상상사"]
+    assert (base / "1_받은자료" / "가상상사" / "11월.xlsx").exists()
+    assert "가상상사/11월.xlsx" in a.processed_files(a._paths(ctx))
+    assert _trash_side_files(base) == []
+    monkeypatch.undo()
+    r = a.remove_waiting(ctx, "가상상사", "11월.xlsx", reviewed={"가상상사/11월.xlsx#2": "fp"})   # 닫고 다시 — 줄이 함께 간다
+    assert r["sheet_rows"] == 1
+
+
+def test_file_delete_puts_the_file_back_when_the_sheet_is_open(tmp_path, monkeypatch):
+    """전표 검토가 엑셀에서 열려 줄을 빼지 못하면 옮긴 파일을 제자리로 · 옆 파일은 지운다."""
+    ctx, base = _ctx(tmp_path)
+    _put(ctx, "가상상사")
+    sheet = _sheet_with(ctx, base, "가상상사", "가상상사/11월.xlsx")
+
+    def open_sheet(ctx_, match):
+        raise a.ActionError("전표 검토 파일이 엑셀에서 열려 있습니다.")
+    monkeypatch.setattr(a, "_drop_sheet_rows", open_sheet)
+    with pytest.raises(a.ActionError):
+        a.remove_waiting(ctx, "가상상사", "11월.xlsx")
+    assert (base / "1_받은자료" / "가상상사" / "11월.xlsx").exists()
+    assert [x["client"] for x in _sheet_rows(sheet)] == ["가상상사"]
+    assert _trash_side_files(base) == [] and not [x for x in a.trash_list(ctx)["items"] if x["sub"] == "받은자료"]
+
+
+def test_file_restore_with_the_sheet_open_can_be_retried(tmp_path, monkeypatch):
+    """되살릴 때 전표 검토가 엑셀에서 열려 있으면 파일을 옮기기 전에 멈춘다 — 휴지통 줄 · 옆 파일이 그대로라 다시 누를 수 있다
+    (검토 후속 — 파일만 돌아오고 고친 줄 · 확정 표시는 휴지통에 숨은 채 남았다)."""
+    import openpyxl
+    ctx, base = _ctx(tmp_path)
+    _put(ctx, "가상상사")
+    sheet = _sheet_with(ctx, base, "가상상사", "가상상사/11월.xlsx")
+    a.remove_waiting(ctx, "가상상사", "11월.xlsx", reviewed={"가상상사/11월.xlsx#2": "fp"})
+    it = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "받은자료")
+    real = openpyxl.load_workbook
+
+    def opened(path, *aa, **kw):
+        if str(path) == str(sheet):
+            raise PermissionError("열려 있음")
+        return real(path, *aa, **kw)
+    monkeypatch.setattr(openpyxl, "load_workbook", opened)
+    with pytest.raises(a.ActionError):
+        a.trash_restore(ctx, it["id"])
+    assert not (base / "1_받은자료" / "가상상사" / "11월.xlsx").exists()
+    assert [x["id"] for x in a.trash_list(ctx)["items"] if x["sub"] == "받은자료"] == [it["id"]]
+    assert len(_trash_side_files(base)) == 2
+    monkeypatch.undo()
+    back = a.trash_restore(ctx, it["id"])
+    assert "전표 검토 1건" in back["what"] and back["reviewed_back"] == {"가상상사/11월.xlsx#2": "fp"}
+    assert _trash_side_files(base) == []
+
+
+def test_file_restore_takes_rows_back_out_when_the_file_cannot_move(tmp_path, monkeypatch):
+    """줄을 붙인 뒤 파일을 옮기지 못하면 붙인 줄을 다시 뺀다 — 휴지통 줄은 그대로."""
+    ctx, base = _ctx(tmp_path)
+    _put(ctx, "가상상사")
+    sheet = _sheet_with(ctx, base, "가상상사", "가상상사/11월.xlsx")
+    _put(ctx, "나상사")
+    _sheet_with(ctx, base, "나상사", "나상사/11월.xlsx")
+    a.remove_waiting(ctx, "가상상사", "11월.xlsx")
+    it = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "받은자료")
+
+    def locked(src, dest):
+        raise a.ActionError("열려 있음")
+    monkeypatch.setattr(a, "_move", locked)
+    with pytest.raises(a.ActionError):
+        a.trash_restore(ctx, it["id"])
+    assert [x["client"] for x in _sheet_rows(sheet)] == ["나상사"]
+    assert [x["id"] for x in a.trash_list(ctx)["items"] if x["sub"] == "받은자료"] == [it["id"]]
+
+
+def test_restored_file_does_not_double_the_same_transactions(tmp_path):
+    """'(되살림)'으로 돌아온 파일의 줄 가운데 같은 거래(거래열쇠)가 이미 전표 검토에 있으면 붙이지 않는다 — 같은 건이 두 번 보였다(검토 후속)."""
+    import openpyxl
+    ctx, base = _ctx(tmp_path)
+    _put(ctx, "가상상사")
+    sheet = base / "3_전표검토" / "전표검토.xlsx"
+    sheet.parent.mkdir(parents=True, exist_ok=True)
+    head = ["수임처", "파일", "행", "거래일자", "거래처", "합계", "추천 계정", "확정 계정", "올리지 않음", "메모", "추천 유형", "확정 유형", "거래열쇠"]
+
+    def write(rows):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "전표검토"
+        ws.append(head)
+        for r in rows:
+            ws.append(r)
+        wb.save(sheet)
+    write([["가상상사", "가상상사/11월.xlsx", 2, "2026-11-02", "합성가게", 11000, "", "(판)소모품비", "", "옛 메모", "카과", "카과", "tx-a"],
+           ["가상상사", "가상상사/11월.xlsx", 3, "2026-11-03", "합성가게", 22000, "", "(판)소모품비", "", "", "카과", "카과", "tx-b"]])
+    a.remove_waiting(ctx, "가상상사", "11월.xlsx")
+    _put(ctx, "가상상사")                                                       # 같은 파일을 다시 넣고 처리했다
+    write([["가상상사", "가상상사/11월.xlsx", 2, "2026-11-02", "합성가게", 11000, "", "(판)소모품비", "", "", "카과", "카과", "tx-a"]])
+    it = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "받은자료")
+    r = a.trash_restore(ctx, it["id"])
+    rows = [(x["file"], x["tx"]) for x in _sheet_rows(sheet)]
+    assert rows == [("가상상사/11월.xlsx", "tx-a"), ("가상상사/11월 (되살림).xlsx", "tx-b")]
+    assert "같은 거래 1건" in r["note"]
+
+
+def test_client_delete_with_the_sheet_open_leaves_no_empty_group(tmp_path, monkeypatch):
+    """수임처 삭제가 전표 검토가 열려 있어 멈추면 빈 묶음 폴더가 남지 않는다(검토 후속)."""
+    import openpyxl
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상상사", {"client_type": "corporate"}, new=True)
+    _put(ctx, "가상상사")
+    sheet = _sheet_with(ctx, base, "가상상사", "가상상사/11월.xlsx")
+    real = openpyxl.load_workbook
+
+    def opened(path, *aa, **kw):
+        if str(path) == str(sheet):
+            raise PermissionError("열려 있음")
+        return real(path, *aa, **kw)
+    monkeypatch.setattr(openpyxl, "load_workbook", opened)
+    with pytest.raises(a.ActionError):
+        a.remove_client(ctx, "가상상사")
+    group = base / "_내부" / "휴지통" / a.CLIENT_GROUP
+    assert not group.exists() or not any(group.iterdir())
+
+
+def test_client_detail_delete_route_keeps_confirm_marks(tmp_path):
+    """상세 화면의 삭제(/api/remove-client)도 화면의 '확정' 표시를 함께 넘긴다 — 되살리면 확정 그대로(검토 후속)."""
+    from kafa.screen.server import _post_routes
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상상사", {"client_type": "corporate"}, new=True)
+    _put(ctx, "가상상사")
+    _sheet_with(ctx, base, "가상상사", "가상상사/11월.xlsx")
+    heavy, light = _post_routes(ctx, {"client": "가상상사", "reviewed": {"가상상사/11월.xlsx#2": "fp"}})
+    (heavy.get("/api/remove-client") or light.get("/api/remove-client"))()
+    it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
+    assert a.trash_restore(ctx, it["id"])["reviewed_back"] == {"가상상사/11월.xlsx#2": "fp"}

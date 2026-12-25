@@ -2242,6 +2242,87 @@ def test_unpicked_text_is_not_saved_when_leaving_the_account_field(screen):
     assert not screen.errors, screen.errors
 
 
+def test_code_help_pick_of_a_non_top_account_confirms(screen):
+    """F2 코드도움에서 고른 계정은 맨 위 줄이 아니어도 저장 · 확정된다 — '172 소모품'이 (판)소모품비에 밀려 빨갛게 거절됐다(검토 후속)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    key = p.evaluate("(S.rows.filter(inClient).find(r => !r.chosen && !r.exclude) || {}).key")
+    assert key, "합성 자료에 계정 없는 건이 있어야 한다"
+    p.evaluate(f"S.chip = 'all'; S.sel = {key!r}; renderDapji()")
+    _settled(screen)
+    p.locator(".detail #d-acct").focus()
+    p.keyboard.press("F2")
+    expect(p.locator(".veil")).to_contain_text("계정과목 코드도움")
+    p.keyboard.type("172")
+    p.keyboard.press("Enter")
+    expect(p.locator(".detail #d-acct")).to_have_value("소모품")
+    expect(p.locator(".detail #d-acct")).not_to_have_class(re.compile(r"\berr\b"))
+    _saved(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == "소모품"
+    p.locator(".detail").get_by_role("button", name="확정", exact=True).click()
+    assert key in p.evaluate("[...S.reviewed]")
+    assert not screen.errors, screen.errors
+
+
+def test_exact_account_name_that_is_not_the_top_hit_is_saved(screen):
+    """계정 이름과 똑같이 친 글자('원재료' 153)는 맨 위 줄((제)원재료비)이 아니어도 저장된다. 저장된 값은 다시 고르지 않아도 확정되고,
+    표 칸에서도 받는다(검토 후속 — 맨 위가 아니면 거절해 수정이 말없이 사라졌다). 이름 일부('소모')는 여전히 저장하지 않는다."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    keys = p.evaluate("S.rows.filter(inClient).filter(r => !r.chosen && !r.exclude).map(r => r.key)")
+    assert len(keys) >= 2, "합성 자료에 계정 없는 건이 둘 있어야 한다"
+    key, other = keys[0], keys[1]
+    p.evaluate(f"S.chip = 'all'; S.sel = {key!r}; renderDapji()")
+    _settled(screen)
+    acct = p.locator(".detail #d-acct")
+    acct.fill("원재료")
+    acct.press("Escape")
+    acct.press("Tab")
+    _saved(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == "원재료"
+    p.evaluate(f"S.sel = {key!r}; renderDapji()")                          # 다시 연 건 — 저장된 값 그대로 확정
+    _settled(screen)
+    p.locator(".detail").get_by_role("button", name="확정", exact=True).click()
+    assert key in p.evaluate("[...S.reviewed]")
+    expect(p.locator(".detail #d-need")).not_to_contain_text("저장하지 않았습니다")
+    # 표 칸: 똑같은 이름은 저장, 이름 일부는 저장하지 않는다
+    cell = p.locator(f'tbody tr[data-key="{other}"] input.acct')
+    cell.fill("원재료")
+    cell.press("Escape")
+    cell.press("Tab")
+    _saved(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {other!r}).chosen") == "원재료"
+    cell = p.locator(f'tbody tr[data-key="{other}"] input.acct')
+    cell.fill("소모")
+    cell.press("Escape")
+    cell.press("Tab")
+    _saved(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {other!r}).chosen") == "원재료"
+    assert not screen.errors, screen.errors
+
+
+def test_blank_confirm_does_not_save_leftover_unpicked_text(screen):
+    """'계정 비워 두고 확정'은 칸에 남은 고르지 않은 글자('소모')를 저장하지 않고 빈 계정으로 확정한다(검토 후속)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    key = p.evaluate("(S.rows.filter(inClient).find(r => !r.chosen && !r.exclude) || {}).key")
+    p.evaluate(f"S.chip = 'all'; S.sel = {key!r}; renderDapji()")
+    _settled(screen)
+    acct = p.locator(".detail #d-acct")
+    acct.fill("소모")
+    acct.press("Escape")
+    acct.press("Tab")
+    expect(p.locator(".detail #d-acct")).to_have_class(re.compile(r"\berr\b"))
+    p.locator(".detail").get_by_role("button", name="계정 비워 두고 확정").click()
+    assert key in p.evaluate("[...S.reviewed]")
+    _saved(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == ""
+    assert not screen.errors, screen.errors
+
+
 def test_table_edit_then_detail_confirm_keeps_the_account(screen):
     """표 칸에 계정을 넣고 오른쪽 '확정' — 넣은 계정이 지워지지 않는다(H2). 칩 숫자 · 줄 색도 바로 바뀐다."""
     _prepare(screen)

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import base64
+import contextvars
 import json
 import os
 import re
@@ -894,19 +895,33 @@ def _file_trash_plan(ctx, folder: Path, files) -> dict:
 
 
 def _trash_files(ctx, folder: Path, files, reviewed=None) -> int:
-    """넣은 파일들을 휴지통으로 — 그 파일들의 전표 검토 줄은 파일 옆에 한 벌 두고 지금 전표 검토에서 뺀다(되살리면 함께 돌아온다)."""
+    """넣은 파일들을 휴지통으로 — 그 파일들의 전표 검토 줄은 파일 옆에 한 벌 두고 지금 전표 검토에서 뺀다(되살리면 함께 돌아온다).
+    순서: 옆 파일 → 파일 옮기기 → 전표 검토에서 빼기 → 처리 기록 잊기. 파일이 엑셀에서 열려 있어 옮기지 못하거나 전표 검토가
+    열려 있어 빼지 못하면 옮긴 파일을 제자리로 · 옆 파일을 지우고 멈춘다 — 전표 검토 줄이 파일보다 먼저 사라지지 않게(검토 후속)."""
     paths = _paths(ctx)
     plan = _file_trash_plan(ctx, folder, files)
     kept = _keep_file_rows(ctx, plan, reviewed)
-    try:
-        rows = _drop_sheet_rows(ctx, lambda cl, f: f in plan) if plan else 0
-    except Exception:
+    moved: list[tuple[Path, Path]] = []
+
+    def undo() -> None:
+        for src, dest in reversed(moved):
+            try:
+                shutil.move(str(dest), str(src))
+            except OSError:
+                pass
         for w in kept:
             w.unlink(missing_ok=True)
+
+    try:
+        for f in files:
+            dest = plan[f"{folder.name}/{f.name}"]
+            _move(f, dest)
+            moved.append((f, dest))
+        rows = _drop_sheet_rows(ctx, lambda cl, f: f in plan) if plan else 0
+    except Exception:
+        undo()
         raise
-    _forget_processed(paths, set(plan))             # 옮기기 전에(중간에 멈춰도 옮긴 파일이 '처리함'으로 남지 않게 — 검토 후속)
-    for f in files:
-        _move(f, plan[f"{folder.name}/{f.name}"])
+    _forget_processed(paths, set(plan))             # 파일도 줄도 휴지통에 간 뒤에(되살리면 옆에 둔 처리 기록이 돌아온다)
     return rows
 
 
@@ -938,8 +953,10 @@ def remove_all_waiting(ctx, client: str, preview: bool = False, reviewed=None) -
 
 
 def _restore_file_rows(ctx, trashed: Path, new_rel: str) -> dict:
-    """휴지통의 넣은 파일을 되살린 뒤 — 옆에 둔 전표 검토 줄을 지금 전표 검토에 다시 붙이고(파일 이름이 바뀌었으면 새 이름으로),
-    처리 기록 · '확정' 표시도 돌려준다. 지금 전표 검토가 없으면 줄은 붙이지 않는다(처리하기가 새로 만든다 — 고친 칸은 기억해 둔 대로)."""
+    """휴지통의 넣은 파일을 되살리기 **전에** — 옆에 둔 전표 검토 줄을 지금 전표 검토에 다시 붙인다(파일 이름이 바뀌었으면 새 이름으로).
+    전표 검토가 엑셀에서 열려 있으면 여기서 멈춘다(파일은 아직 휴지통 — 다시 누를 수 있게, 검토 후속). 같은 거래(거래열쇠)가
+    지금 전표 검토에 이미 있으면 붙이지 않는다('(되살림)'으로 돌아온 파일이 같은 건을 두 번 보이지 않게). 처리 기록 · '확정' 표시는
+    파일을 옮긴 뒤 _finish_file_restore 가. 지금 전표 검토가 없으면 줄은 붙이지 않는다(처리하기가 새로 만든다 — 고친 칸은 기억해 둔 대로)."""
     import openpyxl
 
     from kafa.desk import SHEET, _txt, find_sheet
@@ -947,7 +964,7 @@ def _restore_file_rows(ctx, trashed: Path, new_rel: str) -> dict:
     side, info_p = trashed.with_name(trashed.name + SHEET_SIDE), trashed.with_name(trashed.name + SHEET_SIDE_INFO)
     info = load_json(info_p, {}) or {}
     old_rel = str(info.get("rel") or "")
-    out: dict = {"rows": 0, "reviewed": {}}
+    out: dict = {"rows": 0, "dup": 0, "reviewed": {}, "info": info, "old_rel": old_rel, "side": side, "info_p": info_p}
     paths = _paths(ctx)
     sheet = find_sheet(paths)
     if side.exists() and old_rel:
@@ -964,12 +981,19 @@ def _restore_file_rows(ctx, trashed: Path, new_rel: str) -> dict:
             shead = {_txt(c.value): c.column for c in sws[1] if _txt(c.value)}
             head = {_txt(c.value): c.column for c in ws[1] if _txt(c.value)}
             key = lambda w, h, r: tuple(_txt(w.cell(r, h[k]).value) for k in ("파일", "행") if k in h)   # noqa: E731
+            txk = lambda w, h, r: (_txt(w.cell(r, h["수임처"]).value) if "수임처" in h else "",            # noqa: E731
+                                   _txt(w.cell(r, h["거래열쇠"]).value) if "거래열쇠" in h else "")
             have = {key(ws, head, r) for r in range(2, ws.max_row + 1)}
+            have_tx = {k for k in (txk(ws, head, r) for r in range(2, ws.max_row + 1)) if k[1]}
             for r in range(2, sws.max_row + 1):
                 if _txt(sws.cell(r, shead["파일"]).value if "파일" in shead else "") != old_rel:
                     continue
                 k = (new_rel, _txt(sws.cell(r, shead["행"]).value)) if "행" in shead else (new_rel,)
                 if k in have:
+                    continue
+                t = txk(sws, shead, r)
+                if t[1] and t in have_tx:                   # 같은 거래가 다른 파일로 이미 들어와 있다
+                    out["dup"] += 1
                     continue
                 row = ws.max_row + 1
                 for name, col in head.items():
@@ -981,8 +1005,17 @@ def _restore_file_rows(ctx, trashed: Path, new_rel: str) -> dict:
                     wb.save(sheet)
                 except OSError as e:
                     raise ActionError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 해 주세요.") from e
+    return out
+
+
+def _finish_file_restore(ctx, got: dict, new_rel: str) -> dict:
+    """파일을 받은자료로 옮긴 뒤 — 처리 기록 · '확정' 표시를 돌려주고 옆 파일을 지운다."""
+    from kafa.jsonstore import load_json
+    paths = _paths(ctx)
+    info, old_rel, side = got["info"], got["old_rel"], got["side"]
+    attached = got["rows"] or not side.exists()
     sig = info.get("processed")
-    if sig and old_rel and (out["rows"] or not side.exists()):     # 처리한 파일이었다 — 그대로면 다시 '처리함'으로(줄이 돌아왔을 때)
+    if sig and old_rel and attached and not got["dup"]:   # 처리한 파일이었다 — 그대로면 다시 '처리함'으로(줄이 다 돌아왔을 때만)
         try:
             st = (paths.inbox / new_rel).stat()
             if [st.st_mtime_ns, st.st_size] == list(sig):
@@ -992,11 +1025,11 @@ def _restore_file_rows(ctx, trashed: Path, new_rel: str) -> dict:
                 store.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         except OSError:
             pass
-    if old_rel and (out["rows"] or not side.exists()):
-        out["reviewed"] = {new_rel + k[len(old_rel):]: v for k, v in (info.get("reviewed") or {}).items() if str(k).startswith(old_rel + "#")}
-    for p in (side, info_p):
+    if old_rel and attached:
+        got["reviewed"] = {new_rel + k[len(old_rel):]: v for k, v in (info.get("reviewed") or {}).items() if str(k).startswith(old_rel + "#")}
+    for p in (side, got["info_p"]):
         p.unlink(missing_ok=True)
-    return out
+    return got
 
 
 def split_waiting(ctx, client: str, filename: str, months=None, period: str = "") -> dict:
@@ -2961,8 +2994,9 @@ def _client_store():
 GROUP_SHEET = "전표검토.xlsx"           # 수임처 삭제 묶음 안 — 지울 때 지금 전표 검토에 있던 그 수임처 건(고친 칸 그대로)
 
 
-def _copy_sheet_rows(ctx, match, dest: Path) -> int:
-    """지금 전표 검토에서 match(수임처, 파일)이 참인 줄만 dest(.xlsx)에 한 벌 — 머리줄 그대로. 줄 수(없으면 파일을 만들지 않는다)."""
+def _copy_sheet_rows(ctx, match, dest) -> int:
+    """지금 전표 검토에서 match(수임처, 파일)이 참인 줄만 dest(.xlsx)에 한 벌 — 머리줄 그대로. 줄 수(없으면 파일을 만들지 않는다).
+    dest 는 경로나 경로를 돌려주는 함수 — 함수면 옮길 줄이 있을 때만 부른다(엑셀에서 열려 있어 멈출 때 빈 묶음 폴더가 남지 않게, 검토 후속)."""
     import openpyxl
 
     from kafa.desk import SHEET, _txt, find_sheet
@@ -2986,6 +3020,7 @@ def _copy_sheet_rows(ctx, match, dest: Path) -> int:
     ws2.append(head)
     for r in rows:
         ws2.append(r)
+    dest = Path(dest()) if callable(dest) else Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     out.save(dest)
     return len(rows)
@@ -3051,7 +3086,7 @@ def remove_client(ctx, name: str, reviewed=None) -> dict:
     # 엑셀에서 열려 있으면 여기서 멈춘다(아무것도 지우기 전에)
     group = _ClientTrash(ctx, name, dirname)
     mine = lambda cl, f: cl == name or f.startswith(dirname + "/")   # noqa: E731
-    kept = _copy_sheet_rows(ctx, mine, group._ensure() / GROUP_SHEET)
+    kept = _copy_sheet_rows(ctx, mine, lambda: group._ensure() / GROUP_SHEET)
     if kept:
         from kafa.jsonstore import load_json as _lj0
         group.record["sheet"] = {"rows": kept,
@@ -4987,6 +5022,8 @@ def _client_history(paths, name: str) -> dict:
 
 
 _VENDOR_CACHE: dict = {}                   # 받은 파일의 거래처 이름 — (경로, 바뀐 때, 크기)마다 한 번만 읽는다(이 PC 메모리에만)
+_SHEET_NAMES_CACHE: dict = {}              # 전표 검토의 거래처 이름 — 같은 (경로, 바뀐 때, 크기)면 다시 읽지 않는다(한 벌만)
+_NAMES_MEMO = contextvars.ContextVar("kafa_known_names_memo", default=None)   # 한 요청 안에서 가릴 이름 목록을 한 번만 모은다
 
 
 def _inbox_vendor_names(paths) -> set:
@@ -4995,6 +5032,7 @@ def _inbox_vendor_names(paths) -> set:
     out: set = set()
     if not paths.inbox.is_dir():
         return out
+    seen: set = set()
     for f in sorted(paths.inbox.glob("*/*")):
         if not f.is_file() or f.suffix.lower() not in DATA_EXT or f.name.startswith("~$"):
             continue
@@ -5010,7 +5048,10 @@ def _inbox_vendor_names(paths) -> set:
             except Exception:  # noqa: BLE001 — 위하고 파일이 아니거나 깨졌으면 그 파일만 빠진다
                 got = frozenset()
             _VENDOR_CACHE[key] = got
+        seen.add(key)
         out |= got
+    for k in [k for k in _VENDOR_CACHE if k not in seen]:   # 지웠거나 바뀐 파일의 옛 항목은 버린다(메모리가 쌓이지 않게 — 검토 후속)
+        _VENDOR_CACHE.pop(k, None)
     return out
 
 
@@ -5021,10 +5062,18 @@ def _sheet_vendor_names(ctx) -> set:
     sheet = find_sheet(_paths(ctx))
     if sheet is not None:
         try:
-            for r in read_sheet(sheet):
-                v = re.sub(r"\s*\(거래처등록\)$", "", str(r.get("vendor") or "")).strip()
-                if v and not v.startswith("(이름 없음"):
-                    out.add(v)
+            st = sheet.stat()
+            key = (str(sheet), st.st_mtime_ns, st.st_size)
+            got = _SHEET_NAMES_CACHE.get(key)
+            if got is None:
+                got = set()
+                for r in read_sheet(sheet):
+                    v = re.sub(r"\s*\(거래처등록\)$", "", str(r.get("vendor") or "")).strip()
+                    if v and not v.startswith("(이름 없음"):
+                        got.add(v)
+                _SHEET_NAMES_CACHE.clear()
+                _SHEET_NAMES_CACHE[key] = frozenset(got)
+            out |= got
         except Exception:  # noqa: BLE001 — 읽지 못하면(열림 · 옛 형식) 그것만 빠진다
             pass
     for a in _load_answers(ctx):
@@ -5038,6 +5087,17 @@ def _known_names(ctx, name: str) -> set:
     """AI에게 보내기 전에 가릴 이름 — 수임처 이름 전부 · 모든 수임처의 대표 · 기초정보 거래처 · 처리 이력의 거래처 ·
     지금 전표 검토와 받은 파일의 거래처 · 받은 답의 가게(전체 시스템 네 번째 써 보기 중간: 그 수임처 이력에만 기대어 다른 곳 이름이
     그대로 갔다). 이력을 못 열면(잠김 · 깨짐) 나머지만 — 지시 저장 · 자동 묻기 자체는 막지 않는다."""
+    memo = _NAMES_MEMO.get()
+    if memo is not None and "names" in memo:                # 지시 저장 한 번에 세 번 모으던 것을 한 번으로(검토 후속 — 속도)
+        return set(memo["names"])
+    got = _collect_known_names(ctx)
+    if memo is not None:
+        memo["names"] = frozenset(got)
+    return got
+
+
+def _collect_known_names(ctx) -> set:
+    """_known_names 의 실제 모으기 — 모든 수임처 몫(그 수임처 몫은 이 안에 든다)."""
     from kafa.recommend.host_picks import known_names
     from kafa.store.db import VoucherStore
     paths = _paths(ctx)
@@ -5051,7 +5111,7 @@ def _known_names(ctx, name: str) -> set:
     if db_path.exists():
         try:
             with VoucherStore(db_path) as store:
-                return out | known_names(name, db=store, config_dir=ctx.config_dir) | known_names(db=store, config_dir=ctx.config_dir)
+                return out | known_names(db=store, config_dir=ctx.config_dir)   # client 없이 = 모든 수임처의 거래처 · 사람 · 기초정보
         except Exception:  # noqa: BLE001
             pass
     return out | known_names(config_dir=ctx.config_dir)
@@ -5067,6 +5127,14 @@ def _prompt_sent(ctx, name: str, text: str, names=None) -> tuple[str, list[str]]
 def client_prompt_save(ctx, name: str, prompt: str) -> dict:
     """수임처 지시(원문)를 저장하고 AI 요약을 만든다. AI에게는 이름 · 숫자를 가린 글만 간다.
     키가 없거나 요약이 안 되면 앞부분을 요약 대신 보인다."""
+    token = _NAMES_MEMO.set({})                                # 이 저장 동안 가릴 이름 목록은 한 번만 모은다
+    try:
+        return _client_prompt_save(ctx, name, prompt)
+    finally:
+        _NAMES_MEMO.reset(token)
+
+
+def _client_prompt_save(ctx, name: str, prompt: str) -> dict:
     from kafa.clients_cli import _save
     from kafa.config_loader import load_clients
     from kafa.recommend.claude_auto import ClaudeKeyError, summarize_note
@@ -5530,13 +5598,29 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False)
     when, orig = _split_stamp(src.name)
     if sub == "받은자료":
         dest = _free(paths.inbox / rel[1] / orig)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        _move(src, dest)
-        got = _restore_file_rows(ctx, src, f"{rel[1]}/{dest.name}")   # 함께 지운 전표 검토 줄도(네 번째 써 보기 중간)
+        new_rel = f"{rel[1]}/{dest.name}"
+        got = _restore_file_rows(ctx, src, new_rel)        # 함께 지운 전표 검토 줄을 먼저(전표 검토가 열려 있으면 파일을 옮기기 전에 멈춘다)
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            _move(src, dest)
+        except Exception:
+            if got["rows"]:                                # 붙인 줄을 다시 뺀다 — 파일은 휴지통에 그대로(다시 누를 수 있게)
+                try:
+                    _drop_sheet_rows(ctx, lambda cl, f: f == new_rel)
+                except Exception:  # noqa: BLE001
+                    pass
+            raise
+        got = _finish_file_restore(ctx, got, new_rel)
         res = {"ok": True, "what": f"{rel[1]} 넣은 파일 '{dest.name}'" + (f"과 전표 검토 {got['rows']}건" if got["rows"] else ""),
                "where": "1_받은자료", "reviewed_back": got["reviewed"]}
+        notes = []
         if got.get("no_sheet"):
-            res["note"] = f"지금 전표 검토가 없어 그 파일의 전표 검토 {got['no_sheet']}건은 붙이지 않았습니다 — 처리하기를 누르면 다시 만들어집니다(고친 계정 · 메모는 기억해 둔 대로)."
+            notes.append(f"지금 전표 검토가 없어 그 파일의 전표 검토 {got['no_sheet']}건은 붙이지 않았습니다 — 처리하기를 누르면 다시 만들어집니다(고친 계정 · 메모는 기억해 둔 대로).")
+        if got["dup"]:
+            notes.append(f"같은 거래 {got['dup']}건은 다른 파일로 이미 전표 검토에 있어 다시 붙이지 않았습니다"
+                         + (" — 되살린 파일은 '처리 전'으로 두었습니다(처리하기가 같은 거래를 묻습니다)." if not got["rows"] else "."))
+        if notes:
+            res["note"] = " ".join(notes)
         return res
     if sub == "업로드본":                                   # 같은 때 지운 묶음(나눈 part · 검토 리포트)을 함께
         stamp = src.name.split("_", 1)[0]
