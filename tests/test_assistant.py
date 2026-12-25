@@ -77,6 +77,23 @@ def test_run_created_after_this_months_time_waits_for_next_month(ctx):
     assert schedule.due_runs(i, datetime(2026, 12, 16, 10, 1)) == []
 
 
+def test_edit_run_changes_when_and_does_not_catch_up_past_times(ctx):
+    """예약 고치기(네 번째 써 보기 낮음) — 고친 때부터 센다: 이번 달 이미 지난 날로 고쳐도 바로 돌지 않는다."""
+    i = _internal(ctx)
+    run = schedule.add_run(i, kind="prepare", when={"repeat": "monthly", "day": 28, "time": "09:00"},
+                           now=datetime(2026, 12, 1, 8, 0))
+    got = schedule.edit_run(i, run["id"], kind="prepare", when={"repeat": "monthly", "day": 10, "time": "10:30"},
+                            clients=["가상상사"], now=datetime(2026, 12, 16, 9, 0))
+    assert got["id"] == run["id"] and got["when"] == {"repeat": "monthly", "day": 10, "time": "10:30"} and got["clients"] == ["가상상사"]
+    assert len(schedule.load(i)["runs"]) == 1
+    assert schedule.due_runs(i, datetime(2026, 12, 16, 9, 1)) == []               # 12월 10일은 고치기 전 — 따라잡지 않는다
+    assert schedule.due_runs(i, datetime(2027, 1, 10, 10, 30))[0][1] == datetime(2027, 1, 10, 10, 30)
+    with pytest.raises(schedule.ScheduleError):
+        schedule.edit_run(i, run["id"], kind="prepare", when={"repeat": "once", "date": "2020-01-01", "time": "09:00"})
+    with pytest.raises(schedule.ScheduleError):
+        schedule.edit_run(i, "없는예약", kind="prepare", when={"repeat": "monthly", "day": 1, "time": "09:00"})
+
+
 def test_once_run_rejects_past_and_validates(ctx):
     i = _internal(ctx)
     with pytest.raises(schedule.ScheduleError):

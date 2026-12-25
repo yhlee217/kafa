@@ -84,6 +84,7 @@ employer:
     health:
       label: 건강보험
       memo: 건강보험료
+      part_memo: {care: 장기요양보험료}    # 대변 장기요양 줄의 적요
       bill: [health, care]                 # 대변 두 줄(건강 · 장기요양)
       employee: [health, care]             # 차변 예수금 한 줄(합쳐서)
       account: [보험료]

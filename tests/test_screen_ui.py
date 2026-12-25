@@ -123,7 +123,7 @@ def test_prepare_button_opens_the_review(screen):
     screen.page.get_by_role("button", name="처리하기").first.click()
     expect(screen.page.locator("#banner-wrap")).to_contain_text("처리했습니다", timeout=20000)
     # 모두 처리하기 — 첫 수임처 표 대신 홈에서 수임처별로(사용성 점검 4차)
-    expect(screen.page.locator("#banner-wrap")).to_contain_text("수임처별:")
+    expect(screen.page.locator("#banner-wrap")).to_contain_text("수임처별 —")
     assert screen.page.evaluate("S.route") == "home"
     expect(screen.page.locator(".bcol[data-col=review] .bcard")).not_to_have_count(0)
 
@@ -178,11 +178,11 @@ def test_review_sort_search_confirm_and_bulk(screen):
     expect(p.locator("#save")).to_contain_text("저장됨")
     assert _sheet_cells(screen, "올리지 않음").count("예") == 0
 
-    # 찾기 → 거름 지우기 → 다른 수임처로 → 두 줄만 체크(Shift 로 사이까지) → 'N건 확정'('추천'을 붙이지 않는다) → 계정 바꾸기는 고른 건만
+    # 찾기 → 찾기 지우기 → 다른 수임처로 → 두 줄만 체크(Shift 로 사이까지) → 'N건 확정'('추천'을 붙이지 않는다) → 계정 바꾸기는 고른 건만
     p.locator("button.chip", has_text="전체").click()
     p.locator("#gfind").fill("꽃")
     p.wait_for_function("() => visible().length === 1")
-    p.locator(".bulk button", has_text="거름 지우기").click()
+    p.locator(".bulk button", has_text="찾기 지우기").click()
     p.evaluate("pickClient('가나상사'); S.chip = 'all'; renderDapji()")
     p.wait_for_function("() => visible().length > 2 && visible().every(r => r.client === '가나상사')")
     boxes = p.locator("tbody tr input.pick")
@@ -869,7 +869,7 @@ def test_app_order_history_is_matched_and_written(screen):
     _settled(screen)
     p.locator("[data-ask='가나상사']").get_by_role("button", name="주문내역 넣기").click()
     dlg = p.locator(".veil").last
-    expect(dlg).to_contain_text("쿠팡 · 네이버페이 앱의 주문 · 결제 내역")
+    expect(dlg).to_contain_text("간편결제 앱(네이버페이 · 쿠팡 등)의 주문 · 결제 내역")
     lines = f"{row['date'].replace('-', '.')} 합성문구, 복사용지 {abs(row['amount']):,}원\n{row['date'].replace('-', '.')} 다른 카드 1,234원"
     # 앱을 모르는 글 — 맞춰도 미리 체크하지 않는다(검토 후속)
     dlg.get_by_label("복사한 주문내역 붙여넣기").fill(lines)
@@ -1069,8 +1069,8 @@ def test_wehago_import_dialog(screen, tmp_path):
     p.get_by_role("button", name="위하고에서 가져오기").click()
     expect(p.locator(".veil")).to_contain_text("콘솔에 붙여넣을 글 복사")
     p.locator(".veil input[type=file]").set_input_files(str(f))
-    expect(p.locator(".veil")).to_contain_text("kafa 에 있는 수임처 1곳")
-    expect(p.locator(".veil")).to_contain_text("kafa 에 없는 수임처 2곳")
+    expect(p.locator(".veil")).to_contain_text("kafa에 있는 수임처 1곳")
+    expect(p.locator(".veil")).to_contain_text("kafa에 없는 수임처 2곳")
     expect(p.locator(".veil")).to_contain_text("해지 1곳")
     p.locator(".veil").get_by_role("button", name="가져오기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("있던 수임처 1곳 기본 정보 채움 · 새 수임처 1곳 추가")
@@ -1093,7 +1093,7 @@ def test_clients_bulk_delete_and_import_undo(screen, tmp_path):
     _open(screen, "clients")
     p.get_by_role("button", name="위하고에서 가져오기").click()
     p.locator(".veil input[type=file]").set_input_files(str(f))
-    expect(p.locator(".veil")).to_contain_text("kafa 에 없는 수임처 3곳")
+    expect(p.locator(".veil")).to_contain_text("kafa에 없는 수임처 3곳")
     p.locator(".veil").get_by_role("button", name="가져오기").click()
     expect(p.locator("#view")).to_contain_text("새가게3")
     # 둘을 골라 한꺼번에 삭제
@@ -1328,7 +1328,7 @@ def test_client_detail_imports_wehago_basics(screen, tmp_path):
     p.locator(".cl-veil .cl-tabs [data-tab=general]").click()
     p.locator(".cl-veil [data-panel=general] input[type=file]").set_input_files(files)
     expect(p.locator("#banner-wrap")).to_contain_text("위하고 기초정보를 가져왔습니다")
-    expect(p.locator("#banner-wrap")).to_contain_text("거래처등록 › 카드")
+    expect(p.locator("#banner-wrap")).to_contain_text("카드 1장을 가져왔습니다(새로 1장)")   # 개발 기록 모양이 아니라 문장으로(네 번째 써 보기 낮음)
     _settled(screen)
     expect(p.locator(".cl-veil [data-panel=general] table.wgrid tbody tr")).to_have_count(1)
     p.locator(".cl-veil .cl-tabs [data-tab=cards]").click()
@@ -1413,6 +1413,8 @@ def test_client_detail_top_buttons_show_grids(screen, tmp_path):
     dlg.get_by_label("사원코드").fill("1001")
     dlg.get_by_label("급여 계정").fill("504")
     dlg.get_by_label("급여 계정").press("Enter")
+    ask = p.locator(".veil", has_text="직원 있음으로 정할까요?")                 # 첫 사원 — 처리 기준의 직원을 정하지 않았으면 묻는다(네 번째 써 보기 낮음)
+    ask.get_by_role("button", name="취소").click()
     expect(p.locator(".veil")).to_have_count(1)
     _settled(screen)
     expect(tabs.locator("[data-tab=people]")).to_have_attribute("aria-pressed", "true")   # 다시 그려도 사원 표 그대로
@@ -1610,6 +1612,15 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     p.locator(".veil").get_by_label("며칠").select_option("16")                  # 며칠은 오늘 날짜로 미리 골라 있다(다섯 번째 써 보기) — '16일' 고르기(전체 써 보기 낮음)
     p.locator(".veil").get_by_role("button", name="넣기", exact=True).click()
     expect(panel.locator(".asst-list")).to_contain_text("처리하기(모든 곳) · 매달 16일")
+    # 예약 줄을 누르면 [고치기] — 같은 창이 값을 채워 열리고 고친 대로 바뀐다(네 번째 써 보기 낮음: 지우고 다시 넣어야 했다)
+    panel.locator(".asst-list .asst-it", has_text="매달 16일").first.click()
+    p.locator(".veil").get_by_role("button", name="고치기").click()
+    expect(p.locator(".veil").get_by_label("며칠")).to_have_value("16")
+    p.locator(".veil").get_by_label("며칠").select_option("20")
+    p.locator(".veil").get_by_role("button", name="고치기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("예약을 고쳤습니다")
+    runs = schedule.load(screen.base / "_내부")["runs"]
+    assert len(runs) == 1 and runs[0]["when"]["day"] == 20
     # 달력에 사무실 일정도
     panel.get_by_role("button", name="달력으로 보기").click()
     expect(p.locator(".veil h2")).to_contain_text("신고 기한 · 일정")
@@ -2139,6 +2150,7 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     expect(dlg.locator(".warnbox")).to_contain_text("계정표에 없는")
     dlg.get_by_label("급여 계정").fill("504")
     dlg.get_by_label("급여 계정").press("Enter")
+    p.locator(".veil", has_text="직원 있음으로 정할까요?").get_by_role("button", name="직원 있음으로").click()   # 첫 사원 — 직원 유무를 같이 정한다(네 번째 써 보기 낮음)
     expect(p.locator(".veil")).to_have_count(1)
     sec = p.locator(".cl-veil [data-panel=people]")
     expect(sec.locator("tbody tr")).to_contain_text("504 (제)임금")
@@ -3114,7 +3126,7 @@ def test_assistant_file_card_puts_a_wehago_file_where_it_belongs(screen, tmp_pat
     panel.locator("input[type=file]").set_input_files(str(f))
     log = panel.locator(".asst-log")
     expect(log).to_contain_text("위하고 '신용카드' 다운로드본")
-    expect(log).to_contain_text("AI 에게 보내지 않았습니다")
+    expect(log).to_contain_text("AI에게 보내지 않았습니다")
     expect(panel.get_by_label("넣을 수임처")).to_have_value("가나상사")            # 파일 이름에서 찾음
     log.get_by_role("button", name="자료 넣기").click()
     expect(log).to_contain_text("가나상사에 파일 1개를 넣었습니다", timeout=8000)
@@ -3181,11 +3193,11 @@ def test_assistant_convert_unknown_table_with_ai_mapping_then_put_as_personal_ca
     log.get_by_role("button", name="양식 바꾸기").click()
     dlg = p.locator(".veil", has=p.locator("h2", has_text="양식 바꾸기")).last
     expect(dlg).to_contain_text("칸 5개 · 4줄")
-    dlg.locator("summary", has_text="AI 에게 칸 대응 묻기").click()
-    preview = dlg.get_by_label("AI 에게 보낼 표 요약")
+    dlg.locator("summary", has_text="AI에게 칸 대응 묻기").click()
+    preview = dlg.get_by_label("AI에게 보낼 표 요약")
     assert "가나상사" not in preview.input_value() and "김합성" not in preview.input_value()
     assert not seen                                                              # 누르기 전에는 아무것도 안 간다
-    dlg.get_by_role("button", name="AI 에게 칸 대응 묻기").click()
+    dlg.get_by_role("button", name="AI에게 칸 대응 묻기").click()
     expect(dlg.locator("p[role=status]")).to_contain_text("확신 80%")
     assert seen and "가나상사" not in seen[0] and "12,000" not in seen[0]
     expect(dlg.get_by_label("금액(꼭)")).to_have_value("2")
@@ -3209,7 +3221,7 @@ def test_assistant_asks_ai_what_an_unknown_table_is_with_the_masked_summary_firs
     _open(screen, "home")
     panel = p.locator("aside.asst")
     panel.locator("input[type=file]").set_input_files(str(f))
-    panel.locator(".asst-log").get_by_role("button", name="AI 에게 무엇인지 묻기").click()
+    panel.locator(".asst-log").get_by_role("button", name="AI에게 무엇인지 묻기").click()
     box = panel.get_by_label("함께 보낼 파일 요약")
     expect(box).to_be_visible()
     expect(panel.locator(".asst-att")).to_contain_text("파일 요약")
@@ -3231,7 +3243,7 @@ def test_automation_window_off_by_default(screen, monkeypatch):
     p.locator('.rail-b[data-rail="w"]').click()
     expect(p.locator(".rail-pop")).to_contain_text("평소 브라우저로 위하고를 엽니다")
     p.locator(".rail-pop").get_by_role("button", name="위하고 열기").click()
-    expect(p.locator("#banner-wrap")).to_contain_text("평소 Edge 로 위하고를 엽니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("평소 Edge로 위하고를 엽니다")
     assert screen.ctx.wehago is None                                          # 자동화 창은 만들지도 않음
     _go(screen, "work", "S.ov = null; S.cSel = '가나상사'")                    # 바로 #work 로 연 것처럼(S.ov 없음)
     expect(p.get_by_role("button", name="위하고에서 자동 받기")).to_have_count(0)
@@ -3240,7 +3252,7 @@ def test_automation_window_off_by_default(screen, monkeypatch):
     expect(p.locator("#view")).to_contain_text("위하고에서 받기")
     expect(p.locator("#view")).to_contain_text("기초정보")
     _go(screen, "pg")
-    expect(p.locator("#view")).to_contain_text("대행사 조회는 평소 Edge 에서 직접 찾습니다")
+    expect(p.locator("#view")).to_contain_text("대행사 조회는 평소 Edge에서 직접 찾습니다")
     assert "끝까지 조회합니다" not in p.locator("#view").inner_text()            # 프로그램이 조회한다는 옛 설명 없음
     p.get_by_role("button", name="한 건 조회").click()
     expect(p.locator("#vh").get_by_role("button", name="조회 화면 열기 ↗")).to_be_visible()
@@ -3308,7 +3320,7 @@ def test_read_grid_without_helper_shows_the_button_way(screen):
     expect(card).to_contain_text("① kafa 도우미(Edge 확장) — 권장")
     expect(card).to_contain_text("② 즐겨찾기 단추 'kafa 표 읽기' — 도우미를 쓸 수 없을 때")
     expect(card).to_contain_text("압축을 푼 항목 로드")
-    card.get_by_role("button", name="단추 만들기(Edge 에서 열기)").click()
+    card.get_by_role("button", name="단추 만들기(Edge에서 열기)").click()
     expect(p.locator("#banner-wrap")).to_contain_text("'단추 만들기' 쪽을 열었습니다")
     assert not screen.errors, screen.errors
 
@@ -3440,7 +3452,7 @@ def test_progress_month_can_be_marked_done_in_wehago(screen):
     who, per = hit
     p.get_by_role("button", name="수임처별로 보기").first.click()
     table = p.locator(".veil .prog-t")
-    expect(p.locator(".veil").first).to_contain_text("위하고에서 처리(kafa 를 쓰기 전 달")
+    expect(p.locator(".veil").first).to_contain_text("위하고에서 처리(kafa를 쓰기 전 달")
     row = table.locator("tr", has=p.locator("button.link", has_text=who))
     row.locator(f"button.mo[title^='{int(per[:4])}년 {int(per[5:])}월분']").click()
     dlg = p.locator(".veil").last

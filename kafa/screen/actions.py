@@ -613,14 +613,20 @@ def personal_card_add(ctx, client: str, filename: str, data_b64: str, *, preview
         except PersonalCardError as e:
             raise ActionError(str(e)) from e
         rows = got.rows
-        if preview:
-            total = sum(r.금액 for r in rows)
-            return {"ok": True, "rows": len(rows), "cancels": sum(1 for r in rows if r.금액 < 0), "total": str(total),
-                    "months": sorted({r.날짜[:7] for r in rows}), "ocr": got.ocr, "pages": got.pages,
-                    "sample": [{"date": r.날짜, "vendor": r.가맹점, "amount": str(r.금액)} for r in rows[:30 if got.ocr else 5]]}
         stem = Path(name).stem
         out = convert(rows, Path(d) / (f"{stem}.xlsx" if stem.startswith("개인카드_") else f"개인카드_{stem}.xlsx"),   # 앞말이 두 번 붙지 않게(전체 써 보기 낮음)
                       config_dir=ctx.config_dir, ocr=got.ocr)
+        if preview:
+            total = sum(r.금액 for r in rows)
+            # 겹침을 미리보기에 — 넣기를 누른 뒤에야 겹친다는 창이 떴다(네 번째 써 보기 낮음). 건수 · 파일 이름만
+            try:
+                dup = _overlaps(ctx, out.path.read_bytes(), ".xlsx")
+            except Exception:  # noqa: BLE001 — 못 보면 넣을 때 다시 본다
+                dup = None
+            return {"ok": True, "rows": len(rows), "cancels": sum(1 for r in rows if r.금액 < 0), "total": str(total),
+                    "months": sorted({r.날짜[:7] for r in rows}), "ocr": got.ocr, "pages": got.pages,
+                    "duplicate": dup if dup and dup.get("found") else None,
+                    "sample": [{"date": r.날짜, "vendor": r.가맹점, "amount": str(r.금액)} for r in rows[:30 if got.ocr else 5]]}
         data = base64.b64encode(out.path.read_bytes()).decode()
     res = save_upload(ctx, folder_name, out.path.name, data, force=force, how="개인카드")
     if res.get("ok"):
@@ -1399,11 +1405,18 @@ SURVEY_FILE = "수임처_조사표_양식.xlsx"
 
 def survey_template(ctx) -> dict:
     """빈 조사표 양식(작성방법 시트 포함)을 kafa 폴더에 만든다 — 조사표가 아니라고 거절한 뒤 받을 곳이 없었다(두 번째 써 보기).
-    수임처 이름은 넣지 않는다(빈 양식). 이미 있으면 그 파일은 그대로 두고 '(2)' 같은 새 이름으로 만든다 — 채워 둔 조사표를
+    지금 있는 수임처 이름을 첫 열에 미리 채운다 — 이름을 다시 치다 오타가 나면 새 수임처가 됐다(네 번째 써 보기 낮음). 구분 · 직원은
+    비워 둔다(사람이 적는다). 이미 있으면 그 파일은 그대로 두고 '(2)' 같은 새 이름으로 만든다 — 채워 둔 조사표를
     휴지통(화면에서 되살릴 수 없는 곳)으로 보내지 않게(검토 후속)."""
     from kafa.clients import write_template
     dest = _free(_paths(ctx).base / SURVEY_FILE)
-    write_template(dest)
+    try:
+        from kafa import client_info
+        _out, _defaults, profiles = _client_store()
+        names = sorted(str(n) for n in profiles if str(client_info.get(str(n)).get("engaged") or "") != "해지")
+    except Exception:  # noqa: BLE001 — 읽지 못하면 빈 양식
+        names = []
+    write_template(dest, names)
     (ctx.opener or default_opener)(dest)
     return {"ok": True, "file": dest.name}
 
@@ -1846,9 +1859,9 @@ def _survey_diff(old: dict, new: dict) -> str:
         if k == "has_employees":
             return "있음" if v else "없음"
         return str(v)
-    name = {"client_type": "", "has_employees": "직원 ", "note": "업종(비고) "}
+    name = {"client_type": "", "has_employees": "직원 ", "note": "비고 "}   # 처리 기준 화면의 칸 이름 그대로('업종(비고) 가족'으로 읽혔다 — 네 번째 써 보기 낮음)
     if "note" in new and old.get("note") != new.get("note"):
-        nv = str(new.get("note") or "")                    # 짧으면 그대로('업종(비고) 음식점'), 길면 '바뀜'만(세 번째 써 보기 낮음)
+        nv = str(new.get("note") or "")                    # 짧으면 그대로('비고 음식점'), 길면 '바뀜'만(세 번째 써 보기 낮음)
         new = {**new, "note": nv if len(nv) <= 12 else "바뀜"}
         old = {k: v for k, v in old.items() if k != "note"}
     parts = []
@@ -3949,7 +3962,12 @@ def payroll_employer(ctx, client: str, start, end="") -> dict:
     if results:
         a, b = results[0]["month"], results[-1]["month"]
         name = f"4대보험회사분_{a}{'' if a == b else '~' + b}.xlsx"
-        path = employer.write_xlsx(results, _paths(ctx).base / PAYROLL_FOLDER / _client_dir_name(client) / name)
+        dest = _paths(ctx).base / PAYROLL_FOLDER / _client_dir_name(client) / name
+        n = 2
+        while dest.exists():                               # 같은 이름이 있으면 '_2' — 말없이 덮어썼다(네 번째 써 보기 낮음)
+            dest = dest.with_name(f"{Path(name).stem}_{n}{Path(name).suffix}")
+            n += 1
+        path = employer.write_xlsx(results, dest)
     return {"ok": True, "client": client, "results": results, "missing": missing, "failed": failed,
             "file": str(path) if path else "", "file_name": path.name if path else "",
             "months": reconcile.months(client, ctx.config_dir)}
@@ -4671,17 +4689,23 @@ def pg_requests(ctx, include_chosen: bool = False) -> dict:
     st = sheet_state(ctx)
     clients = _asks_from_rows(ctx, st["rows"], include_chosen)
     has_sheet = st["sheet"] is not None
-    answered = sum(1 for a in _answers_linked(ctx, st["rows"]).values() if not a.get("self"))   # 직접 찾아 적은 대행사 건은 수임처 답이 아니다
+    linked = {k: a for k, a in _answers_linked(ctx, st["rows"]).items() if not a.get("self")}   # 직접 찾아 적은 대행사 건은 수임처 답이 아니다
+    answered = len(linked)
+    owner = {str(r.get("key")): str(r.get("client") or "") for r in st["rows"]}
+    answered_by: dict = {}
+    for k in linked:                                      # 수임처마다 — 다온인쇄만 보는데 가나상사 답이 섞여 셌다(네 번째 써 보기 낮음)
+        answered_by[owner.get(str(k), "")] = answered_by.get(owner.get(str(k), ""), 0) + 1
     out = []
     for c in clients:
         from kafa import client_info
         out.append({"client": c.수임처, "count": c.건수, "total": int(c.금액합), "period": c.기간,
                     "ceo": str(client_info.get(c.수임처).get("ceo") or "").strip(),   # 보낼 글 인사(이 PC 화면에만)
                     "items": [{"date": a.거래일자, "kind": a.구분, "amount": int(a.금액), "site": a.창구,
-                               "name": a.이름 or a.창구, "guide": a.안내} for a in c.항목]})
+                               "name": a.이름 or a.창구, "guide": a.안내}
+                              for a in sorted(c.항목, key=lambda a: str(a.거래일자 or ""))]})   # 결제일 순(네 번째 써 보기 낮음: 앱 이름 순이라 날짜가 뒤섞였다)
     from kafa.office import load_name
     uploaded = False if has_sheet else _sheet_uploaded(ctx)   # 업로드본으로 반영해 전표 검토가 비었다 — '처리하기부터'가 아니다(두 번째 써 보기 낮음)
-    return {"sheet": has_sheet, "uploaded": uploaded, "clients": out, "answered": answered, "office": load_name()}
+    return {"sheet": has_sheet, "uploaded": uploaded, "clients": out, "answered": answered, "answered_by": answered_by, "office": load_name()}
 
 
 def _sheet_uploaded(ctx) -> bool:
@@ -5473,6 +5497,14 @@ def trash_list(ctx) -> dict:
                 parts = [x for x in _GROUP_PARTS if (g / x).exists()] + (["전표 검토"] if (g / GROUP_SHEET).exists() else [])
                 if any(rec.get(k) for k in ("clients", "info", "accounts", "answers", "pg", "marks", "aliases")):
                     parts.append("기록")
+                # 무엇이 담겼는지 — 삭제 창이 말한 계정과목 · 사원 · 급여 · AI 지시가 '담긴 것'에 없었다(네 번째 써 보기 낮음)
+                full = lambda k: any(v for v in (rec.get(k) or {}).values()) if isinstance(rec.get(k), dict) else bool(rec.get(k))   # noqa: E731
+                if full("accounts"):
+                    parts.append("계정과목")
+                if full("payroll"):
+                    parts.append("사원 · 급여")
+                if any(isinstance(v, dict) and str(v.get("prompt") or "").strip() for v in (rec.get("clients") or {}).values()):
+                    parts.append("AI 지시")
                 if not parts:
                     continue
                 name = str(rec.get("name") or _split_stamp(g.name)[1])
@@ -6847,6 +6879,7 @@ def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, 
         from kafa.desk import _EXCLUDE_WORDS
         from kafa.dup_guard import SKIP_REASON
         before: list[Line] = []
+        personal: set[int] = set()                          # 대표자 개인카드 줄 — 위하고 원본에 없다(네 번째 써 보기 낮음: '미추천'으로 섞였다)
         for fname, rec in sorted(snap.items()):
             for ri, x in (rec.get("rows") or {}).items():
                 if norm_date(x.get("date"))[:7] != period:
@@ -6865,6 +6898,8 @@ def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, 
                                    acct=x.get("w_acct") or "", vtype=x.get("w_type") or "", bizno=x.get("bizno") or "", item=x.get("item") or "",
                                    supply=x.get("supply") or "", tax=x.get("tax") or "", status=x.get("w_status") or "",
                                    kafa_acct=k_acct, kafa_type=k_type, skip=skip))
+                if str(fname).startswith("개인카드_"):
+                    personal.add(id(before[-1]))
         before.sort(key=lambda b: (b.date, b.idx))
         for i, b in enumerate(before):
             b.idx = i
@@ -6901,7 +6936,8 @@ def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, 
         res = compare(before, after or [], norm_acct=code_of, norm_type=type_of) if after is not None else None
     row = lambda x: {"date": x.date, "vendor": x.vendor, "item": x.item, "total": x.total, "acct": x.acct, "type": x.vtype,   # noqa: E731
                      "pos": x.pos, "mpos": x.mpos, "seq": x.seq}
-    out_before = [{**row(b), "kafa": None if b.kafa_acct is None else [b.kafa_acct, b.kafa_type or ""], "skip": b.skip} for b in before]
+    out_before = [{**row(b), "kafa": None if b.kafa_acct is None else [b.kafa_acct, b.kafa_type or ""], "skip": b.skip,
+                   "personal": id(b) in personal} for b in before]
     out_after = None
     if res is not None:
         for b, info in zip(out_before, res.before):
@@ -6982,6 +7018,16 @@ def fix_list(ctx, client: str, period: str) -> dict:
         items.append({"pos": a.get("pos") or 0, "mpos": a.get("mpos") or 0, "seq": a.get("seq") or "", "date": a["date"], "vendor": a["vendor"],
                       "item": a.get("item", ""), "total": a["total"], "now": [a.get("acct") or "", a.get("type") or ""],
                       "kafa": a.get("kafa") or ["", ""], "what": a.get("diff") or [], "same": a.get("same", "")})
+    # kafa 계정에 코드를 붙인다 — '계정 (판)복리후생비'만 나오고 811이 없었다(네 번째 써 보기 낮음)
+    from kafa.config_loader import using_client
+    from kafa.rules.accounts import map_account_name_to_code
+    with using_client(folder):
+        for x in items:
+            nm = str((x["kafa"] or ["", ""])[0] or "")
+            c = getattr(map_account_name_to_code(nm, config_dir=ctx.config_dir), "value", None) if nm else None
+            x["kafa_code"] = str(c) if c is not None else ""
+    from kafa.wehago_compare import load_snapshot
+    uploaded = any(rec.get("stage") == "finish" for rec in load_snapshot(_paths(ctx).internal, folder).values())
     missing = []
     if src is not None:
         for b in st.get("before") or []:
@@ -6996,7 +7042,7 @@ def fix_list(ctx, client: str, period: str) -> dict:
             "counts": {"fix": len(items), "acct": sum("acct" in x["what"] for x in items), "type": sum("type" in x["what"] for x in items),
                        "same": count("same"), "skip": count("skip"), "no_kafa": count("no_kafa"), "only_after": count("only_after"),
                        "missing": len(missing)},
-            "has_snapshot": first.get("has_snapshot", False)}
+            "has_snapshot": first.get("has_snapshot", False), "uploaded": uploaded}
 
 
 def compare_after(ctx, client: str, period: str, filename: str, data_b64: str) -> dict:

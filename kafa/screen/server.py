@@ -790,6 +790,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/schedule-add-event": lambda: asst.add_event(ctx, body.get("fields") or {}),
              "/api/schedule-update-event": lambda: asst.update_event(ctx, body.get("id", ""), body.get("fields") or {}),
              "/api/schedule-add-run": lambda: asst.add_run(ctx, body.get("fields") or {}),
+             "/api/schedule-update-run": lambda: asst.update_run(ctx, body.get("id", ""), body.get("fields") or {}),
              "/api/schedule-remove": lambda: asst.remove(ctx, body.get("kind", ""), body.get("id", "")),
              "/api/schedule-toggle": lambda: asst.toggle_run(ctx, body.get("id", ""), bool(body.get("enabled"))),
              "/api/schedule-run-now": lambda: asst.run_now(ctx, body.get("id", ""))}

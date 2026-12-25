@@ -216,6 +216,30 @@ def update_run(internal, id_: str, **fields) -> dict:
     return run
 
 
+def edit_run(internal, id_: str, *, kind: str, when: dict, clients=None, parts=None, now: datetime | None = None) -> dict:
+    """예약 고치기 — 무엇을 · 언제 · 어느 수임처를 바꾼다(네 번째 써 보기 낮음: 지우고 다시 넣어야 했다).
+    만든 때를 지금으로 — 바꾼 때가 이미 지났어도 따라잡아 바로 돌지 않게(due_runs 는 만든 때 앞의 예정을 건너뛴다)."""
+    if kind not in KINDS:
+        raise ScheduleError("예약할 수 있는 일은 처리하기 · 위하고 자동 받기뿐입니다.")
+    if kind == "collect":
+        _need_automation()
+    w = _when(when)
+    now = now or datetime.now()
+    if w["repeat"] == "once" and _at(w["date"], w["time"]) <= now:
+        raise ScheduleError("이미 지난 때입니다 — 앞으로의 날짜 · 시간을 골라 주세요.")
+    ps = [p for p in (parts or PARTS) if p in PARTS] if kind == "collect" else []
+    if kind == "collect" and not ps:
+        raise ScheduleError("받을 것을 골라 주세요(신용카드 매입 · 기초정보).")
+    with _LOCK:
+        data = load(internal)
+        run = _find(data["runs"], str(id_), "예약")
+        run.update({"kind": kind, "when": w, "parts": ps,
+                    "clients": sorted({_text(c, 80) for c in (clients or []) if _text(c, 80)}),
+                    "created": now.strftime("%Y-%m-%d %H:%M"), "last_due": "", "pending": ""})
+        _save(internal, data)
+    return run
+
+
 def _at(d: str, t: str) -> datetime:
     return datetime.fromisoformat(f"{d}T{t or '00:00'}")
 

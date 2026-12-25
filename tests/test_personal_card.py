@@ -96,6 +96,9 @@ def test_screen_action_adds_the_converted_file_and_keeps_the_original(tmp_path):
     r = a.personal_card_add(ctx, "가상법인", "11월 이용내역.xlsx", b64)
     assert r["ok"] and r["file"] == "개인카드_11월 이용내역.xlsx"
     assert (base / "_내부" / "개인카드원본" / "가상법인" / "11월 이용내역.xlsx").exists()
+    assert not pv.get("duplicate")
+    pv2 = a.personal_card_add(ctx, "가상법인", "11월 이용내역.xlsx", b64, preview=True)   # 미리보기에서도 겹친다고(네 번째 써 보기 낮음)
+    assert pv2["duplicate"] and pv2["duplicate"]["found"][0]["file"] == "개인카드_11월 이용내역.xlsx"
     again = a.personal_card_add(ctx, "가상법인", "11월 이용내역.xlsx", b64)       # 같은 이용내역을 또 넣으면 겹친다고
     assert again.get("duplicate")
     prepare(base)

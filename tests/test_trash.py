@@ -257,6 +257,9 @@ def test_survey_template_makes_a_blank_form(tmp_path):
     r = a.survey_template(ctx)
     p = base / r["file"]
     assert p.exists() and opened == [p] and parse_template(p) == {}
+    a.client_save(ctx, "합성상사", {}, new=True)                         # 지금 수임처 이름은 미리 채운다(네 번째 써 보기 낮음) — 값은 비워 둔다
+    p2 = base / a.survey_template(ctx)["file"]
+    assert p2 != p and parse_template(p2) == {"합성상사": {}}
 
 
 def _sheet_with(ctx, base, client, file_rel, chosen="(판)소모품비", memo="합성 메모"):
