@@ -95,6 +95,9 @@ def file_months(paths, f: Path) -> dict[str, int]:
 
 
 PROCESSED_FILE = "processed_files.json"
+# 파일을 처음 처리한 때(같은 모양 그대로면 그대로) — '끝' 표시를 풀지 정할 때 표시 시각과 견준다(여섯 번째 써 보기 검토 뒤 고침).
+# processed_files.json 과 따로 둔다: 전표 검토를 지우면 그것은 비워지지만 이것은 남아, 다시 처리해도 '새 건'으로 보지 않는다
+PROCESSED_AT_FILE = "processed_at.json"
 
 
 FAILED_FILE = "failed_files.json"
@@ -162,24 +165,53 @@ def failed_files(paths) -> dict:
     return out
 
 
-def record_processed(paths, files) -> None:
+def record_processed(paths, files, since: str | None = None) -> None:
     """처리하기가 읽은 파일(받은자료 기준 상대 경로 → 고친 때 · 크기) — 전표 검토에 남을 건이 없던 파일(위하고가 다 정함 ·
-    전표확정만 · 겹쳐서 다 빠짐)도 '처리함'으로 보이게(2026-12-16 사용성 점검 5차 검토)."""
+    전표확정만 · 겹쳐서 다 빠짐)도 '처리함'으로 보이게(2026-12-16 사용성 점검 5차 검토).
+    처음 처리한 때도 processed_at.json 에 — 같은 모양 그대로면 그 때를 지키고, 바뀌었거나 처음이면 지금(since 를 주면 그것, ''는 '예전').
+    이미 '처리함'이던 파일인데 때 기록이 없으면(이 기록 전) '예전'('')으로 둔다."""
+    from datetime import datetime as _dt
     from kafa.jsonstore import load_json
     store = paths.internal / PROCESSED_FILE
     data = load_json(store, {}) or {}
+    at_store = paths.internal / PROCESSED_AT_FILE
+    at = load_json(at_store, {}) or {}
+    now = _dt.now().strftime("%Y-%m-%d %H:%M:%S")
     for f in files:
         f = Path(f)
         try:
             st = f.stat()
-            data[str(f.relative_to(paths.inbox)).replace("\\", "/")] = [st.st_mtime_ns, st.st_size]
+            rel = str(f.relative_to(paths.inbox)).replace("\\", "/")
         except (OSError, ValueError):
             continue
+        sig = [st.st_mtime_ns, st.st_size]
+        old = at.get(rel) if isinstance(at.get(rel), dict) else {}
+        if list(old.get("sig") or []) != sig:
+            stamp = since if since is not None else ("" if list(data.get(rel) or []) == sig else now)
+            at[rel] = {"sig": sig, "at": stamp}
+        data[rel] = sig
     live = {k: v for k, v in data.items() if (paths.inbox / k).exists()}   # 지운 · 보관한 파일은 정리
     try:
         store.write_text(json.dumps(live, ensure_ascii=False), encoding="utf-8")
+        at_store.write_text(json.dumps(at, ensure_ascii=False), encoding="utf-8")   # 때 기록은 지운 파일도 남긴다(되살리면 그대로 쓰게)
     except OSError:
         pass
+
+
+def processed_at(paths) -> dict:
+    """{'수임처/파일': 처음 처리한 때 'YYYY-MM-DD HH:MM:SS'('' = 이 기록 전 · 예전)} — 지금 파일 모양과 같은 것만."""
+    from kafa.jsonstore import load_json
+    out = {}
+    for k, v in (load_json(paths.internal / PROCESSED_AT_FILE, {}) or {}).items():
+        if not isinstance(v, dict):
+            continue
+        try:
+            st = (paths.inbox / k).stat()
+        except OSError:
+            continue
+        if [st.st_mtime_ns, st.st_size] == list(v.get("sig") or []):
+            out[k] = str(v.get("at") or "")
+    return out
 
 
 def processed_files(paths) -> set:
@@ -1165,14 +1197,19 @@ def split_waiting(ctx, client: str, filename: str, months=None, period: str = ""
     from kafa.lookup import approvals as _ap
     _ap.remap(_paths(ctx).internal, keys)                     # 승인번호도 나눈 파일의 새 열쇠로(반박 검토)
     from kafa.screen import reviewed_store
-    reviewed_store.move_keys(paths.internal, keys)            # '확정' 표시도 새 열쇠로(여섯 번째 써 보기 — 이제 이 PC 파일에 있다)
+    try:
+        reviewed_store.move_keys(paths.internal, keys)        # '확정' 표시도 새 열쇠로(여섯 번째 써 보기 — 이제 이 PC 파일에 있다)
+    except reviewed_store.StoreError:
+        pass                                                  # 표시 파일을 못 읽으면 건드리지 않는다(지우지 않게 — 검토 뒤 고침)
     try:
         from kafa.wehago_compare import move_rows
         move_rows(paths.internal, folder.name, target.name, {o: (nf.split("/", 1)[1], ni) for o, (nf, ni) in moved.items()})
     except Exception:  # noqa: BLE001 — 대조표 기록은 다음 처리하기가 다시 남긴다
         pass
     if was_processed and made:
-        record_processed(paths, made)
+        from kafa.jsonstore import load_json as _lj_at
+        first = (_lj_at(paths.internal / PROCESSED_AT_FILE, {}) or {}).get(rel)   # 원본은 이미 휴지통에 — 모양은 보지 않고 때만
+        record_processed(paths, made, since=str(first.get("at") or "") if isinstance(first, dict) else "")   # 나눈 파일은 원본을 처리한 때를 이어받는다('끝' 표시를 풀지 않게)
     # 수집 기록은 남기지 않는다 — 나눈 때가 그 달 '전표 수집' 시각을 덮지 않게(자료가 실제로 들어온 때는 넣을 때 남았다 — 검토 후속)
     from kafa import progress as pg
     return {"ok": True, "client": folder.name, "files": [f.name for f in made], "put": put, "keys": keys,
@@ -4001,7 +4038,10 @@ def rename_client(ctx, old: str, new: str) -> dict:
     _ap.move_client(_paths(ctx).internal, _client_dir_name(old), _client_dir_name(new))   # 승인번호(열쇠가 받은자료 폴더 이름으로 시작)
     _follow_upload_gaps(paths, old_dir, new_dir)               # 지운 업로드본에서 빠진 건 · 휴지통의 그 업로드본
     from kafa.screen import reviewed_store
-    reviewed_store.move_prefix(paths.internal, old_dir, new_dir)   # '확정' 표시도 새 파일 경로로(여섯 번째 써 보기 중간: 이름을 바꾸면 확정 0)
+    try:
+        reviewed_store.move_prefix(paths.internal, old_dir, new_dir)   # '확정' 표시도 새 파일 경로로(여섯 번째 써 보기 중간: 이름을 바꾸면 확정 0)
+    except reviewed_store.StoreError:
+        pass                                                    # 표시 파일을 못 읽으면 건드리지 않는다(지우지 않게 — 검토 뒤 고침)
     from kafa.progress import load_marks
     marks = load_marks(paths.internal)                          # 위하고 올림 표시도 새 이름으로(바꾼 뒤 빠진 건 알림이 다시 떴다 — 다섯 번째 써 보기 검토)
     if any(old in m for m in marks.values()):
@@ -4018,15 +4058,16 @@ def rename_client(ctx, old: str, new: str) -> dict:
             **({"type_note": note} if note else {})}
 
 
-def _merge_tree(src: Path, dst: Path) -> int:
-    """src 폴더의 것을 dst 로 옮긴다(같은 이름 파일이 있으면 ' (합침)' 을 붙여서, dup.json 은 합쳐서). 옮긴 파일 수."""
+def _merge_tree(src: Path, dst: Path, renamed: dict | None = None, _rel: str = "") -> int:
+    """src 폴더의 것을 dst 로 옮긴다(같은 이름 파일이 있으면 ' (합침)' 을 붙여서, dup.json 은 합쳐서). 옮긴 파일 수.
+    renamed: 주면 이름을 바꿔 옮긴 파일을 {src 안 상대 경로: dst 안 상대 경로}로 적는다 — '확정' 표시가 그 파일을 따라가게(검토 뒤 고침)."""
     import json as _json
     n = 0
     dst.mkdir(parents=True, exist_ok=True)
     for item in list(src.iterdir()):
         target = dst / item.name
         if item.is_dir():
-            n += _merge_tree(item, target)
+            n += _merge_tree(item, target, renamed, f"{_rel}{item.name}/")
             continue
         if target.exists():
             if item.name == "dup.json":                        # 이미 업로드본을 만든 거래 키 — 둘을 합친다
@@ -4043,6 +4084,8 @@ def _merge_tree(src: Path, dst: Path) -> int:
                 target = dst / f"{item.stem} (합침{'' if k == 2 else k}){item.suffix}"
                 k += 1
         item.rename(target)
+        if renamed is not None and target.name != item.name:
+            renamed[_rel + item.name] = _rel + target.name
         n += 1
     try:
         src.rmdir()
@@ -4227,11 +4270,12 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
     sheet_rows = 0
     # 2) 폴더(받은자료 · 내부 · 보관함 · 업로드본)
     files = 0
+    renamed: dict = {}                                        # 받은자료에서 같은 이름이 있어 ' (합침)'을 붙인 파일 — '확정' 표시가 따라가게(검토 뒤 고침)
     try:
         for root in (paths.inbox, paths.internal, paths.internal / "_archive", paths.uploads):
             src = root / ddir
             if src.is_dir() and ddir != kdir:                 # 폴더 이름이 같으면('가상/치킨' ↔ '가상_치킨') 이미 한 폴더
-                files += _merge_tree(src, root / kdir)
+                files += _merge_tree(src, root / kdir, renamed if root == paths.inbox else None)
     except OSError as e:
         raise ActionError("폴더가 다른 프로그램(탐색기 · 엑셀)에서 열려 있어 다 옮기지 못했습니다. 닫고 다시 '합치기'를 눌러 주세요.") from e
     # 3) 처리 이력
@@ -4280,7 +4324,7 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
         wl.setdefault(keep, wl[drop])
         wl.pop(drop)
         wehago_clients.write_links(wl)
-    _move_client_traces(ctx, drop, keep, ddir, kdir)
+    _move_client_traces(ctx, drop, keep, ddir, kdir, renamed)
     _set_removed(ctx, drop, True)                             # 이력만으로 drop 이름이 되살아나지 않게
     load_clients.cache_clear()
     _assistant_follow(ctx, drop, keep)
@@ -4289,13 +4333,16 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
             **({"type_note": note} if note else {})}
 
 
-def _move_client_traces(ctx, drop: str, keep: str, ddir: str, kdir: str) -> None:
+def _move_client_traces(ctx, drop: str, keep: str, ddir: str, kdir: str, renamed: dict | None = None) -> None:
     """합치기의 나머지 — 위하고 올림 표시(keep 표시가 이긴다) · 수임처가 보낸 답 · 대행사 조회 기록을 keep 이름으로."""
     from kafa.lookup import approvals as _ap
     _ap.move_client(_paths(ctx).internal, ddir, kdir)              # 승인번호도 합친 수임처로
     _follow_upload_gaps(_paths(ctx), ddir, kdir)                   # 지운 업로드본에서 빠진 건 · 휴지통의 그 업로드본
     from kafa.screen import reviewed_store
-    reviewed_store.move_prefix(_paths(ctx).internal, ddir, kdir, merge=True)   # 묶어 둔 '확정' 표시도 합친 이름으로(겹치면 남기는 쪽)
+    try:   # 묶어 둔 '확정' 표시도 합친 이름으로(겹치면 남기는 쪽). ' (합침)'을 붙여 옮긴 파일은 그 이름으로(검토 뒤 고침)
+        reviewed_store.move_prefix(_paths(ctx).internal, ddir, kdir, merge=True, renamed=renamed)
+    except reviewed_store.StoreError:
+        pass                                                       # 표시 파일을 못 읽으면 건드리지 않는다(지우지 않게)
     from kafa.lookup.pg_auto import store_path
     from kafa.progress import load_marks
     paths = _paths(ctx)
@@ -4959,13 +5006,18 @@ def progress_mark(ctx, client: str, period: str, on: bool) -> dict:
     return {"ok": True}
 
 
-def release_marks_for_new_rows(ctx, before_files: set) -> list[dict]:
+def release_marks_for_new_rows(ctx, before_files) -> list[dict]:
     """처리하기 뒤 — '끝'(위하고 올림 · 위하고에서 끝냄)으로 표시한 달에 새로 처리된 건이 생기면 그 표시를 푼다.
     표시가 남아 있으면 새 건이 보드 · 작업 화면 ④ · 진행표 · '지난 달 덜 끝난 곳' 어디서도 할 일로 잡히지 않고
-    카드 글이 '위하고에 올림'으로 바뀌었다(여섯 번째 써 보기 높음). before_files: 처리 전 전표 검토에 있던 파일('수임처/파일').
+    카드 글이 '위하고에 올림'으로 바뀌었다(여섯 번째 써 보기 높음). before_files: 처리 전 전표 검토에 있던 파일('수임처/파일') —
+    읽지 못했으면 None(그때는 아무 표시도 풀지 않는다).
+    '새 건' = 처리 전 전표 검토에 없던 파일이면서, 그 파일을 처음 처리한 때(processed_at.json)가 표시한 때 뒤인 것(검토 뒤 고침 —
+    전표 검토를 지우고 다시 처리하면 모든 건이 새 건으로 보여 표시가 잘못 풀렸다). 처리한 때가 '예전'('')인 파일은 새 건이 아니다.
     돌려주는 것: [{client, period, rows}] — 화면이 '끝 표시를 풀었습니다'로 알린다."""
     from kafa import progress as pg
     from kafa.screen.server import sheet_state
+    if before_files is None:
+        return []
     paths = _paths(ctx)
     marks = pg.load_marks(paths.internal)
     if not marks:
@@ -4974,6 +5026,7 @@ def release_marks_for_new_rows(ctx, before_files: set) -> list[dict]:
         rows = sheet_state(ctx)["rows"]
     except Exception:  # noqa: BLE001 — 전표 검토를 못 읽으면 표시는 그대로
         return []
+    first = processed_at(paths)
     new: dict[tuple, int] = {}
     for r in rows:
         f = str(r.get("file") or "").replace("\\", "/")
@@ -4985,8 +5038,12 @@ def release_marks_for_new_rows(ctx, before_files: set) -> list[dict]:
             continue
         folder = f.split("/")[0] if "/" in f else ""
         who = next((n for n in month if n == str(r.get("client") or "") or (folder and _client_dir_name(n) == folder)), None)
-        if who:
-            new[(who, p)] = new.get((who, p), 0) + 1
+        if not who:
+            continue
+        at = first.get(f)
+        if at is not None and (not at or at[:16] < str(month.get(who) or "")[:16]):
+            continue                                       # 표시하기 전에 처리한 파일 — 이미 본 건(다시 처리했을 뿐)
+        new[(who, p)] = new.get((who, p), 0) + 1
     out = []
     for (who, p), n in sorted(new.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         pg.set_mark(paths.internal, p, who, False)
@@ -5641,19 +5698,30 @@ def reviewed_done(marks: dict, r: dict) -> bool:
 
 
 def reviewed_state(ctx) -> dict:
+    """'확정' 표시와 판(version) — 화면은 자기가 본 판보다 옛 판을 버린다(검토 뒤 고침)."""
     from kafa.screen import reviewed_store
-    return {"marks": reviewed_store.load(_paths(ctx).internal)}
+    try:
+        marks, ver = reviewed_store.load_versioned(_paths(ctx).internal)
+    except reviewed_store.StoreError as e:
+        raise ActionError(str(e)) from None
+    return {"marks": marks, "version": ver}
 
 
 def reviewed_update(ctx, put=None, drop=None, migrate=None) -> dict:
-    """화면의 '확정' 표시 바뀐 것만(put · drop). migrate: 브라우저 저장소에 있던 옛 표시 — 처음 한 번, 이미 있는 열쇠는 그대로."""
+    """화면의 '확정' 표시 바뀐 것만(put · drop). migrate: 브라우저 저장소에 있던 옛 표시 — 처음 한 번, 이미 있는 열쇠는 그대로.
+    파일을 읽지 못하면 쓰지 않고 그 말을 화면에(검토 뒤 고침 — 예전에는 빈 표시 위에 써 모두 지워졌다)."""
     from kafa.screen import reviewed_store
     internal = _paths(ctx).internal
     clean = lambda m: {str(k): v for k, v in (m or {}).items() if isinstance(v, str) and v and len(str(k)) < 600} if isinstance(m, dict) else {}
-    if migrate:
-        reviewed_store.update(internal, clean(migrate), only_new=True)
-    marks = reviewed_store.update(internal, clean(put), [str(k) for k in (drop or []) if isinstance(k, str)])
-    return {"ok": True, "count": len(marks), **({"marks": marks} if migrate else {})}
+    try:
+        if migrate:
+            reviewed_store.update(internal, clean(migrate), only_new=True)
+        marks, ver = reviewed_store.update_versioned(internal, clean(put), [str(k) for k in (drop or []) if isinstance(k, str)])
+    except reviewed_store.StoreError as e:
+        raise ActionError(str(e)) from None
+    except OSError as e:
+        raise ActionError("'확정' 표시를 저장하지 못했습니다(_내부 폴더를 쓸 수 없습니다) — 다시 해 주세요.") from e
+    return {"ok": True, "count": len(marks), "version": ver, **({"marks": marks} if migrate else {})}
 
 
 def _client_sheet_stats(ctx, name: str) -> dict:
@@ -5670,7 +5738,10 @@ def _client_sheet_stats(ctx, name: str) -> dict:
     except Exception:  # noqa: BLE001 — 전표 검토가 깨져도 상세 화면은 그린다
         return out
     out["months"] = {}                                   # 달마다 건수 — 작업 화면 '10월분 전표 검토 N건'(다섯 번째 써 보기)
-    marks = reviewed_store.load(_paths(ctx).internal)
+    try:
+        marks = reviewed_store.load(_paths(ctx).internal)
+    except reviewed_store.StoreError:
+        marks = {}                                       # 표시 파일을 못 읽으면 확정 전으로 센다(상세 화면은 그린다)
     for r in rows:
         out["rows"] += 1
         m = str(r.get("date") or "")[:7]

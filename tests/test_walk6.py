@@ -182,3 +182,123 @@ def test_board_label_names_a_later_month_file(tmp_path, nov):
     me = next(c for c in a.progress(ctx, "2026-11")["clients"] if c["client"] == "가상상사")
     assert me["waiting"] == 3 and me["label"] == "자료 3개 받음(12월분 1개 포함)"
 
+
+
+# ── 검토 뒤 고침 ──
+
+def test_history_keeps_the_open_market_reason():
+    """이력(AGENT-HIST)은 오픈마켓 '실제 판매자'를 풀지 않는다 — 찾은 가게 · 수임처 답만 푼다."""
+    from types import SimpleNamespace
+
+    from kafa.cli import _settle_agent_review
+    rules = []
+    om = "쿠팡 — 오픈마켓·배달 플랫폼이라 실제 판매자를 알 수 없습니다 — 주문내역 확인 필요"
+    c = SimpleNamespace(is_agent=True, needs_review=True, review_reasons=[om], add_rule=rules.append)
+    _settle_agent_review(c, 0.95, None)
+    assert c.review_reasons == [om] and c.needs_review and rules == []
+    pg_ = "가상페이 — 결제대행사라 실제 가맹점을 알 수 없습니다 — 영수증·명세로 확인 필요"
+    c = SimpleNamespace(is_agent=True, needs_review=True, review_reasons=[pg_], add_rule=rules.append)
+    _settle_agent_review(c, 0.95, None)
+    assert c.review_reasons == [] and not c.needs_review and rules == ["AGENT-HIST"]
+
+
+def test_finish_blocks_a_later_majority_file_with_rows_of_the_month(tmp_path, nov, monkeypatch):
+    """12월이 많고 11월도 든 처리한 파일 — 11월 업로드본을 그 11월 건 없이 만들지 않는다(먼저 달별로)."""
+    from kafa.screen import server
+    ctx, base = _ctx(tmp_path)
+    inbox = base / "1_받은자료" / "가상상사"
+    _xlsx(inbox / "11월.xlsx", [_todo("가상인쇄", "222-22-22227", "11-05", 22000)])
+    _xlsx(inbox / "혼합.xlsx", [_todo("가상약국", "333-33-33336", "12-03", 5500), _todo("가상약국", "333-33-33336", "12-04", 6600),
+                               _todo("가상철물", "222-22-22227", "11-28", 11000)])
+    monkeypatch.setattr(a, "auto_split_waiting", lambda ctx, only=None: {"split": [], "processed": [], "failed": []})
+    run_prepare(ctx)
+    rows = sheet_state(ctx)["rows"]
+    assert {r["file"] for r in rows} == {"가상상사/11월.xlsx", "가상상사/혼합.xlsx"}
+    mine, other = a.period_files(ctx, None, "2026-11")
+    assert other == ["가상상사/혼합.xlsx"]                      # 뒤 달 파일은 11월 쪽에 넣지 않는다(15d992d 그대로)
+    server.save_changes(ctx, [{"file": r["file"], "row": r["row"], "chosen": "소모품비"} for r in rows])
+    with pytest.raises(a.ActionError, match="달별로 나눠"):
+        run_finish(ctx, client="가상상사", reviewed=[r["key"] for r in rows], period="2026-11")
+    assert (inbox / "11월.xlsx").exists() and (inbox / "혼합.xlsx").exists()
+
+
+def test_reprocessing_after_sheet_delete_keeps_the_done_mark(tmp_path, nov):
+    """전표 검토를 지우고 다시 처리해도 — 표시하기 전에 처리한 파일의 건은 새 건이 아니다."""
+    import json
+
+    from kafa.progress import load_marks
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    _xlsx(base / "1_받은자료" / "가상상사" / "10월.xlsx", [_todo("가상인쇄", "222-22-22227", "10-05", 22000)])
+    run_prepare(ctx)
+    internal = a._paths(ctx).internal
+    at_p = internal / a.PROCESSED_AT_FILE
+    at = json.loads(at_p.read_text(encoding="utf-8"))
+    assert at["가상상사/10월.xlsx"]["at"]                        # 처음 처리한 때를 적었다
+    at["가상상사/10월.xlsx"]["at"] = "2026-10-31 09:00:00"     # 표시보다 앞(같은 분이 되지 않게)
+    at_p.write_text(json.dumps(at), encoding="utf-8")
+    a.progress_mark(ctx, "가상상사", "2026-10", True)
+    a.discard_sheet(ctx)
+    r = run_prepare(ctx)
+    assert r["unmarked"] == [] and load_marks(internal)["2026-10"].get("가상상사")
+    # 표시 뒤에 처음 처리한 파일의 건만 새 건 — 지운 뒤 다시 처리해도 옛 파일 건은 세지 않는다
+    _xlsx(base / "1_받은자료" / "가상상사" / "10월_2차.xlsx", [_todo("가상약국", "333-33-33336", "10-20", 5500)])
+    a.discard_sheet(ctx)
+    assert run_prepare(ctx)["unmarked"] == [{"client": "가상상사", "period": "2026-10", "rows": 1}]
+    # 전표 검토를 못 읽었으면(None) 아무 표시도 풀지 않는다
+    a.progress_mark(ctx, "가상상사", "2026-10", True)
+    assert a.release_marks_for_new_rows(ctx, None) == []
+    assert load_marks(internal)["2026-10"].get("가상상사")
+
+
+def test_merge_moves_marks_to_the_renamed_clash_file(tmp_path):
+    """합치기에서 같은 이름 파일이 '(합침)'으로 옮겨지면 표시도 그 파일로."""
+    from kafa.screen import reviewed_store
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상A", {}, new=True)
+    a.client_save(ctx, "가상B", {}, new=True)
+    _xlsx(base / "1_받은자료" / "가상A" / "11월.xlsx", [_todo("가상인쇄", "222-22-22227", "11-05", 22000)])
+    _xlsx(base / "1_받은자료" / "가상B" / "11월.xlsx", [_todo("가상약국", "333-33-33336", "11-06", 5500)])
+    internal = a._paths(ctx).internal
+    reviewed_store.update(internal, {"가상B/11월.xlsx#2": "?2026-11-06|5500|소모품비|0|", "가상A/11월.xlsx#2": "2026-11-05|22000"})
+    a.merge_clients(ctx, "가상B", "가상A")
+    assert (base / "1_받은자료" / "가상A" / "11월 (합침).xlsx").exists()
+    assert reviewed_store.load(internal) == {"가상A/11월.xlsx#2": "2026-11-05|22000",
+                                             "가상A/11월 (합침).xlsx#2": "?2026-11-06|5500|소모품비|0|"}
+
+
+def test_reviewed_store_refuses_to_write_over_an_unreadable_file(tmp_path):
+    """깨진 표시 파일 — 앞 사본으로 되살리고, 사본도 못 읽으면 쓰지 않고 말한다(모든 확정이 지워지지 않게)."""
+    from kafa.screen import reviewed_store
+    ctx, base = _ctx(tmp_path)
+    internal = a._paths(ctx).internal
+    reviewed_store.update(internal, {"가/1.xlsx#2": "2026-11-02|1000"})
+    reviewed_store.update(internal, {"가/1.xlsx#3": "2026-11-03|2000"})
+    main = internal / reviewed_store.FILE
+    assert (internal / reviewed_store.BAK).exists()
+    main.write_text("{깨짐", encoding="utf-8")
+    assert reviewed_store.load(internal) == {"가/1.xlsx#2": "2026-11-02|1000"}   # 앞 사본으로
+    assert reviewed_store.load(internal) == {"가/1.xlsx#2": "2026-11-02|1000"}   # 본 파일도 되살렸다
+    main.write_text("{깨짐", encoding="utf-8")
+    (internal / reviewed_store.BAK).write_text("[깨짐", encoding="utf-8")
+    with pytest.raises(a.ActionError, match="읽지 못했습니다"):
+        a.reviewed_update(ctx, put={"가/1.xlsx#4": "2026-11-04|1"})
+    assert main.read_text(encoding="utf-8") == "{깨짐"                         # 덮어쓰지 않았다
+    st = sheet_state(ctx)
+    assert "reviewed" not in st and "읽지 못했습니다" in st["reviewed_error"]
+
+
+def test_reviewed_versions_only_grow(tmp_path):
+    """판은 쓸 때마다 커진다 — 화면이 늦게 온 옛 읽기를 버릴 수 있게(GET · POST · 이름 바꾸기 모두)."""
+    from kafa.screen import reviewed_store
+    ctx, base = _ctx(tmp_path)
+    internal = a._paths(ctx).internal
+    v0 = a.reviewed_state(ctx)["version"]
+    v1 = a.reviewed_update(ctx, put={"가/1.xlsx#2": "2026-11-02|1000"})["version"]
+    v2 = a.reviewed_update(ctx, drop=["가/1.xlsx#2"])["version"]
+    assert v0 < v1 < v2 and a.reviewed_state(ctx)["version"] == v2
+    reviewed_store.update(internal, {"가/1.xlsx#3": "x"})
+    v3 = a.reviewed_state(ctx)["version"]
+    assert reviewed_store.move_prefix(internal, "가", "나") == 1
+    assert a.reviewed_state(ctx)["version"] > v3 > v2
+    assert sheet_state(ctx)["reviewed_version"] == a.reviewed_state(ctx)["version"]

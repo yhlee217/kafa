@@ -64,17 +64,21 @@ def _settle_agent_review(c, confidence, config_dir) -> None:
     floor = float(cfg.get("auto_accept_confidence", 0.85))
     if confidence is None or float(confidence) < floor:
         return
-    keep = _agent_reasons_kept(c, config_dir)
+    keep = _agent_reasons_kept(c, config_dir, by_history=True)   # 오픈마켓 '실제 판매자'는 이력으로 풀지 않는다(검토 뒤 고침)
     if len(keep) != len(c.review_reasons):
         c.review_reasons = keep
         c.add_rule("AGENT-HIST")
     c.needs_review = bool(keep)
 
 
-def _agent_reasons_kept(c, config_dir: str | None = None) -> list[str]:
-    """대행사 검토 사유 가운데 찾은 가게 · 이력으로 풀리지 않는 것만 — 풀리는 말은 config rules.yaml payment_agents.found_clears."""
+def _agent_reasons_kept(c, config_dir: str | None = None, *, by_history: bool = False) -> list[str]:
+    """대행사 검토 사유 가운데 풀리지 않는 것만. 찾은 가게 · 수임처 답으로 풀리는 말은 config rules.yaml payment_agents.found_clears,
+    이력(같은 수임처가 그 대행사를 늘 같게 처리)으로 풀리는 말은 history_clears — 오픈마켓 · 배달('실제 판매자')은 이력으로 풀지 않는다
+    (판매자마다 계정이 달라 주문내역을 봐야 한다 — 여섯 번째 써 보기 검토 뒤 고침)."""
     from kafa.config_loader import load_rules
-    words = (load_rules(config_dir).get("payment_agents") or {}).get("found_clears") or ["실제 가맹점", "정산사업자", "카드사가 직접"]
+    cfg = load_rules(config_dir).get("payment_agents") or {}
+    old = ["실제 가맹점", "정산사업자", "카드사가 직접"]
+    words = (cfg.get("history_clears") or old) if by_history else (cfg.get("found_clears") or old)
     return [r for r in c.review_reasons if not any(str(w) in r for w in words)]
 
 

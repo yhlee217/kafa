@@ -149,7 +149,10 @@ def sheet_state(ctx: Ctx) -> dict:
            "exempt_hint": {"keywords": [str(x) for x in (exempt_hint.get("keywords") or [])], "note": str(exempt_hint.get("note") or "")},
            "clients": [], "has_type": False, "has_amounts": False, "legacy": False, "reference": _reference_rows(paths)}
     from kafa.screen import reviewed_store
-    out["reviewed"] = reviewed_store.load(paths.internal)  # '확정' 표시 — 이 PC 파일에(여섯 번째 써 보기 중간: 브라우저 저장소에만 있었다)
+    try:   # '확정' 표시 — 이 PC 파일에(여섯 번째 써 보기 중간: 브라우저 저장소에만 있었다). 판은 화면이 늦게 온 옛 표시를 버리게(검토 뒤 고침)
+        out["reviewed"], out["reviewed_version"] = reviewed_store.load_versioned(paths.internal)
+    except reviewed_store.StoreError as e:
+        out["reviewed_error"] = str(e)                     # 못 읽으면 표시를 보내지 않는다 — 화면이 가진 표시를 비우지 않게
     if sheet is None:
         return out
     cells = _cells(sheet)
@@ -409,8 +412,9 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     # 처리하기 전 — 넣은 파일 중 아직 전표 검토에 들어가지 않은 것(새 자료). 없으면 화면이 '처리할 새 자료가 없습니다'(사용성 점검 4차)
     try:
         before = {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}
+        known = set(before)                                   # '끝' 표시 풀기에 — 못 읽었으면 None(아무것도 풀지 않는다, 검토 뒤 고침)
     except Exception:  # noqa: BLE001
-        before = set()
+        before, known = set(), None
     paths = a._paths(ctx)
     # 여러 달이 든 파일은 먼저 달별로 나눈다 — 처리하기는 파일 하나를 가장 많은 한 달로 기록한다(2026-12-19 사용자: 한 해 치가 8월분으로).
     # 나누지 못한 파일이 있는 수임처는 이번에 처리하지 않는다(한 달로 잘못 잡히지 않게)
@@ -457,7 +461,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             first = rep
             rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)   # 답을 반영해 전표 검토를 다시 만든다
             rep.kept = max(rep.kept, first.kept)
-    unmarked = a.release_marks_for_new_rows(ctx, before)     # '끝'으로 표시한 달에 새 건이 들어왔다 — 표시를 푼다(여섯 번째 써 보기 높음)
+    unmarked = a.release_marks_for_new_rows(ctx, known)     # '끝'으로 표시한 달에 새 건이 들어왔다 — 표시를 푼다(여섯 번째 써 보기 높음)
     return {"ok": not rep.failures, "unmarked": unmarked, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference, "settled": rep.settled, "settled_by": rep.settled_by, "settled_months": rep.settled_months,
@@ -561,7 +565,9 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
         files, other = a.period_files(ctx, only, period)
     multi = a.multi_month_waiting(ctx, only)
     if files is not None:                           # 고른 달 파일만 본다 — 다른 달의 여러 달 파일이 이 달을 막지 않게(검토 후속)
-        multi = [x for x in multi if x["file"] in set(files)]
+        # 단, 고른 달 거래가 든 여러 달 파일은 다른 달 쪽으로 빠졌어도 막는다 — 그 파일의 고른 달 건이 업로드본에서 빠진 채
+        # 만들어졌다(여섯 번째 써 보기 검토 뒤 고침: 12월이 많고 11월도 든 파일)
+        multi = [x for x in multi if x["file"] in set(files) or period in x["months"]]
     if multi:                                       # 여러 달 파일은 한 달 업로드본으로 묶인다(2026-12-19 8월분) — 먼저 달별로
         raise a.ActionError("여러 달 거래가 든 처리 전 파일이 있어 업로드본을 만들지 않았습니다 — 한 달 업로드본으로 묶이지 않게 먼저 달별로 나눠 주세요"
                             "(수임처 상세 › 넣은 파일 › '달별로 나누기'): "

@@ -813,34 +813,61 @@ function el(tag, attrs, ...kids) {
 // '확정' 표시는 이 PC 파일(_내부/reviewed.json)에 둔다 — 브라우저를 새로 띄우거나 수임처 이름을 바꾸면 확정한 건이 말없이 '확정 전'으로
 // 돌아갔다(여섯 번째 써 보기 중간). 화면은 같은 모양({파일#행: 날짜|합계})을 RV.map 에 들고, 바뀐 것만 서버에 보낸다(이름 바꾸기 ·
 // 나누기처럼 서버가 고친 다른 열쇠를 덮어쓰지 않게). 보내는 중인 것은 서버에서 다시 읽을 때 위에 다시 입힌다
-const RV = { key: "kafa-reviewed-rows", map: {}, ready: false, inflight: [], chain: Promise.resolve() };
+// 검토 뒤 고침: 서버는 표시에 판(version — 쓸 때마다 커지는 수)을 붙여 준다. 늦게 온 읽기(본 · 쓴 판보다 옛 판)는 버린다 — 막 취소한 확정이
+// 되살아나지 않게. 보내지 못한 바뀜은 되돌리고 알린다(예전에는 말없이 버려 다음에 켜면 확정이 사라졌다)
+const RV = { key: "kafa-reviewed-rows", map: {}, ready: false, inflight: [], chain: Promise.resolve(), ver: 0 };
 function rvApply(base, diff) { const m = Object.assign({}, base); for (const k of diff.drop) delete m[k]; Object.assign(m, diff.put); return m; }
-function rvTake(server) {
-  // 서버에서 읽은 표시로 — 아직 보내는 중인 바뀜은 위에 다시
+function rvTake(server, ver) {
+  // 서버에서 읽은 표시로 — 아직 보내는 중인 바뀜은 위에 다시. 본 판보다 옛 판이면 버린다(false)
+  const v = Number(ver) || 0;
+  if (RV.ready && v < RV.ver) return false;
+  RV.ver = Math.max(RV.ver, v);
   let m = Object.assign({}, server || {});
   for (const d of RV.inflight) m = rvApply(m, d);
   RV.map = m; RV.ready = true;
+  return true;
 }
 function rvPut(v) {
-  const next = Object.assign({}, v || {}), put = {}, drop = [];
-  for (const [k, x] of Object.entries(next)) if (RV.map[k] !== x) put[k] = x;
-  for (const k of Object.keys(RV.map)) if (!(k in next)) drop.push(k);
+  const next = Object.assign({}, v || {}), put = {}, drop = [], prev = {};
+  for (const [k, x] of Object.entries(next)) if (RV.map[k] !== x) { put[k] = x; prev[k] = RV.map[k]; }
+  for (const k of Object.keys(RV.map)) if (!(k in next)) { drop.push(k); prev[k] = RV.map[k]; }
   RV.map = next;
   if (!drop.length && !Object.keys(put).length) return;
   const diff = { put, drop };
   RV.inflight.push(diff);
-  RV.chain = RV.chain.then(() => api("/api/reviewed", diff, { bg: true }).catch(() => { /* 다음 바뀜 때 다시 맞춘다 */ }))
-    .finally(() => setTimeout(() => { RV.inflight = RV.inflight.filter((x) => x !== diff); }, 3000));   // 막 보낸 것과 엇갈려 읽은 옛 표시에도 다시 입히게 잠시 더 둔다
+  const done = () => { RV.inflight = RV.inflight.filter((x) => x !== diff); };
+  RV.chain = RV.chain.then(() => api("/api/reviewed", diff, { bg: true })
+    .then((r) => { if (r && r.version) RV.ver = Math.max(RV.ver, Number(r.version) || 0); done(); })
+    .catch((e) => { done(); rvRevert(diff, prev, e); }));
 }
+function rvRevert(diff, prev, e) {
+  // 저장하지 못한 바뀜을 화면에서도 되돌린다 — 그 뒤에 또 바꾼 열쇠는 그대로 둔다
+  const keys = [...Object.keys(diff.put), ...diff.drop];
+  for (const k of keys) {
+    const mine = k in diff.put ? RV.map[k] === diff.put[k] : !(k in RV.map);
+    if (!mine) continue;
+    if (prev[k] === undefined) delete RV.map[k]; else RV.map[k] = prev[k];
+    if (S.reviewed) { if (typeof RV.map[k] === "string" && RV.map[k].charAt(0) !== "?") S.reviewed.add(k); else S.reviewed.delete(k); }
+  }
+  banner("bad", "확정 표시를 저장하지 못했습니다 — 방금 바꾼 확정 · 확정 취소를 되돌렸습니다. 다시 눌러 주세요.", e && e.message ? [e.message] : []);
+  if (S.route === "dapji" && typeof renderDapji === "function") { try { renderDapji(); } catch (x) { /* 다시 그리지 못해도 표시는 되돌렸다 */ } }
+}
+async function rvReload() {
+  // 서버가 표시 열쇠를 옮긴 뒤(이름 바꾸기 · 합치기 · 나누기 · 처리하기의 달별 나누기 · 되살리기) — 이 화면의 표시를 서버 것으로(검토 뒤 고침)
+  if (!RV.ready) return;
+  try { await RV.chain; const d = await api("/api/reviewed", undefined, { bg: true }); rvTake(d.marks, d.version); }
+  catch (e) { /* 못 읽으면 다음에 전표 검토를 열 때 다시 읽는다 */ }
+}
+const RV_MOVES = new Set(["/api/client-rename", "/api/client-merge", "/api/split-file", "/api/prepare", "/api/claude-auto", "/api/trash-restore"]);
 async function rvLoad() {
   // 켤 때 한 번 — 서버 표시를 읽고, 브라우저 저장소에 남은 옛 표시는 한 번만 옮긴다(이미 있는 열쇠는 서버 것)
   try {
     const d = await api("/api/reviewed", undefined, { bg: true });
-    rvTake(d.marks);
+    rvTake(d.marks, d.version);
     let old = null; try { old = JSON.parse(localStorage.getItem(RV.key) || "null"); } catch (e) { old = null; }
     if (old && typeof old === "object" && Object.keys(old).length) {
       const r = await api("/api/reviewed", { migrate: old }, { bg: true });
-      rvTake(r.marks || RV.map);
+      if (r.marks) rvTake(r.marks, r.version);
     }
     try { localStorage.removeItem(RV.key); } catch (e) { /* 지우지 못해도 서버 표시를 쓴다 */ }
   } catch (e) { /* 서버가 아직이면 예전처럼 브라우저 저장소 — 다음에 켤 때 옮긴다 */ }
@@ -1003,6 +1030,7 @@ async function api(path, body, opts) {
   if (!res.ok && data.stale) staleRestart(true);      // 코드만 새것 — ImportError 같은 오류 대신 다시 시작
   if (seq && seq !== S.navSeq) return new Promise(() => {});   // 그 사이 다른 화면으로 갔다 — 옛 화면의 일은 여기서 멈춘다
   if (!res.ok && !data.errors) throw new Error(plain(data.error || "문제가 생겼습니다."));
+  if (res.ok && body !== undefined && RV_MOVES.has(path)) await rvReload();   // 서버가 '확정' 표시 열쇠를 옮겼을 수 있다 — 홈 보드 셈이 옛 열쇠로 세지 않게
   if (Array.isArray(data.changed_keys) && data.changed_keys.length) unreview(data.changed_keys);   // 계정표가 바뀌어 추천이 달라진 건 — '확정' 표시를 거둔다
   if (data.reviewed_back && typeof data.reviewed_back === "object") takeReviewed(data.reviewed_back);   // 휴지통에서 되살린 전표 검토 건의 '확정' 표시(이 PC에만 있던 것)
   return data;
@@ -7584,7 +7612,8 @@ async function viewDapji() {
   await pgRefresh(true);
   Object.assign(S, { rows: d.rows, accounts: d.accounts, types: d.types, nondeduct: d.nondeduct_accounts || [], usedCodes: new Set(d.used_codes || []), clients: d.clients, sheet: d.sheet, hasType: d.has_type, hasAmounts: !!d.has_amounts, legacy: d.legacy,
     codes: d.codes || {}, clientCodes: d.client_codes || {}, typeCodes: d.type_codes || {}, reference: d.reference || [], acctAliases: d.account_aliases || {}, exemptHint: d.exempt_hint || {} });
-  if (d.reviewed && typeof d.reviewed === "object") rvTake(d.reviewed);   // 서버가 옮긴 표시(이름 바꾸기 · 나누기 · 되살리기)까지
+  if (d.reviewed && typeof d.reviewed === "object") rvTake(d.reviewed, d.reviewed_version);   // 서버가 옮긴 표시(이름 바꾸기 · 나누기 · 되살리기)까지 — 옛 판은 버린다
+  if (d.reviewed_error) banner("bad", d.reviewed_error);
   S.reviewed = loadReviewed();
   // 아직 저장하지 못한 고침(보내는 중 · 틀려서 남은 것)은 새로 읽은 줄에도 입힌다 — 화면이 옛 값으로 돌아가 보이지 않게
   const FIELD = { chosen: "chosen", type_chosen: "type_chosen", exclude: "exclude", memo: "memo" };
