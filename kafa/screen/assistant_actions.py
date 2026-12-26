@@ -537,6 +537,10 @@ def month_events(ctx, year: int, month: int) -> list[dict]:
                 continue
         except (TypeError, ValueError):
             continue
+        if w.get("repeat") == "monthly":                 # 시작하는 날 앞의 차례는 돌지 않는다(next_due · last_due 와 같게 — 다섯 번째 써 보기 검토)
+            start = schedule._from(w)                    # 그날 0시 — 그날의 차례는 돈다
+            if start and d < start.date():
+                continue
         if first <= d <= last:
             text = schedule.describe_run(r)
             what = text.split(" — ", 1)[1] if " — " in text else text

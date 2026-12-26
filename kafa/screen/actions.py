@@ -369,7 +369,9 @@ def overview(ctx) -> dict:
         folder = _client_dir_name(c["name"])
         for f in _waiting(paths.inbox / folder):
             rel = f"{folder}/{f.name}"
-            if rel in bad or rel in done or rel in in_sheet:
+            # 처리하기가 읽는 파일만(list_inbox 와 같게 .xlsx) — 옛 .xls 는 처리하지 못해 '새 파일 — 처리할까요?'가 누를 때마다 다시 나왔다
+            # (다섯 번째 써 보기 검토). 그런 파일은 수임처 화면의 '읽지 못하는 파일' 알림이 따로 알린다
+            if f.suffix.lower() != ".xlsx" or rel in bad or rel in done or rel in in_sheet:
                 continue
             k = (c["name"], file_month(paths, f) or now_period)
             fresh[k] = fresh.get(k, 0) + 1
@@ -1717,15 +1719,19 @@ def upload_gaps(ctx) -> list[dict]:
     같은 달 업로드본 하나를 지우면 그 건들이 말없이 빠진 채 '끝'으로 넘어갔다). 같은 이름 업로드본이 다시 생기면 빠진 것이 아니다.
     수임처 폴더 · 달마다 묶어 {client, display, period, files, rows, total, names}."""
     from kafa.jsonstore import load_json
+    from kafa.progress import load_marks
     paths = _paths(ctx)
     data = load_json(_gap_path(paths), {}) or {}
     names = {_client_dir_name(c["name"]): c["name"] for c in clients_overview(ctx)} if data else {}
+    marks = load_marks(paths.internal) if data else {}
     out: dict[tuple, dict] = {}
     for key, v in data.items():
         if not isinstance(v, dict):
             continue
         folder, period, name = (str(v.get("client") or ""), str(v.get("period") or ""), str(v.get("name") or ""))
         if not folder or not name or (paths.uploads / folder / period / name).exists():
+            continue
+        if (marks.get(period) or {}).get(names.get(folder, folder)) or (marks.get(period) or {}).get(folder):   # 그 달을 '위하고 올림'으로 표시했다(빠진 건을 보고 확인) — 어느 화면에도 더 띄우지 않는다
             continue
         g = out.setdefault((folder, period), {"client": folder, "display": names.get(folder, folder), "period": period,
                                               "files": 0, "rows": 0, "total": 0, "names": []})
@@ -1743,6 +1749,32 @@ def _note_upload_gap(paths, folder: str, period: str, name: str, stats: dict, st
     data[f"{folder}/{period}/{name}"] = {"client": folder, "period": period, "name": name, "stamp": stamp,
                                          "rows": int(stats.get("rows") or 0), "total": int(stats.get("total") or 0)}
     save_json(gp, data)
+
+
+def _follow_upload_gaps(paths, old_dir: str, new_dir: str = "") -> dict:
+    """수임처 폴더 이름이 바뀌면(이름 바꾸기 · 합치기) '빠진 건' 기록과 휴지통의 그 업로드본 폴더도 따라간다 — 바꾼 뒤 'N건 빠짐'이
+    말없이 사라졌다(다섯 번째 써 보기 검토). new_dir 가 없으면(수임처 삭제) 기록만 빼고 돌려준다(휴지통 묶음에 두었다 되살린다)."""
+    from kafa.jsonstore import load_json, save_json
+    gp = _gap_path(paths)
+    data = load_json(gp, {}) or {}
+    gone = {k: v for k, v in data.items() if isinstance(v, dict) and v.get("client") == old_dir}
+    if gone:
+        keep = {k: v for k, v in data.items() if k not in gone}
+        if new_dir:
+            for v in gone.values():
+                keep.setdefault(f"{new_dir}/{v.get('period') or ''}/{v.get('name') or ''}", {**v, "client": new_dir})
+        save_json(gp, keep)
+    if new_dir and old_dir != new_dir:                     # 휴지통의 지운 업로드본 — 되살리면 새 폴더로 가고 '빠진 건'이 걷히게
+        src, dst = paths.internal / TRASH / "업로드본" / old_dir, paths.internal / TRASH / "업로드본" / new_dir
+        try:
+            if src.is_dir():
+                if dst.exists():
+                    _merge_tree(src, dst)
+                else:
+                    src.rename(dst)
+        except OSError:
+            pass
+    return gone
 
 
 def _drop_upload_gap(paths, folder: str = "", period: str = "", stamp: str = "", name: str = "") -> None:
@@ -3080,13 +3112,28 @@ def discard_sheet(ctx, client: str = "") -> dict:
         with tempfile.TemporaryDirectory(dir=str(paths.internal)) as tmp:
             copy = Path(tmp) / f"{sheet.stem}_{dirname}삭제전{sheet.suffix}"
             shutil.copy2(sheet, copy)
+            try:                                        # 건이 나온 파일의 모양 — 되살릴 때 그 사이 바뀐 파일을 '처리함'으로 적지 않게(다섯 번째 써 보기 검토)
+                _put_sigs(copy, _rows_sigs(paths, copy, dirname + "/"))
+            except Exception:  # noqa: BLE001 — 지문이 없으면 되살릴 때 지운 시각으로 가린다
+                pass
             rows = _drop_sheet_rows(ctx, lambda cl, f: cl in (client, dirname) or f.startswith(dirname + "/"))
             dest = _to_trash(ctx, copy, "전표검토")
         from kafa.jsonstore import load_json
         done = load_json(paths.internal / PROCESSED_FILE, {}) or {}
         _forget_processed(paths, {k for k in done if k.startswith(dirname + "/")})
         return {"ok": True, "trash": dest.name, "client": client, "sheet_rows": rows}
+    sigs = None
+    if sheet.suffix.lower() == ".xlsx":
+        try:
+            sigs = _rows_sigs(paths, sheet)
+        except Exception:  # noqa: BLE001
+            sigs = None
     dest = _to_trash(ctx, sheet, "전표검토")
+    if sigs is not None:                                # 되살릴 때 그 사이 바뀐 파일을 '처리함'으로 적지 않게(다섯 번째 써 보기 검토)
+        try:
+            _put_sigs(dest, sigs)
+        except Exception:  # noqa: BLE001
+            pass
     # 엑셀에서 다른 형식으로 저장한 것 · 옛 이름(3_답지)도 — 남아 있으면 그것이 '지금 전표 검토'로 되살아난다
     legacy = paths.base / OLD_SHEETS / OLD_SHEET_FILE
     for p in (paths.sheet, paths.sheet.with_suffix(".xls"), legacy, legacy.with_suffix(".xls")):
@@ -3183,6 +3230,28 @@ def _append_sheet_rows(ctx, copy: Path, keep) -> int:
     return n
 
 
+def _keep_refused_rows(copy: Path, refused, sigs: dict) -> int:
+    """한 벌 둔 전표 검토 사본에서 refused(파일)이 참인 줄만 남기고 지운다 — 휴지통에 남길 몫만(붙인 건이 다시 붙지 않게).
+    남긴 줄이 있으면 그 파일들의 건이 나온 때 모양(sigs)을 숨긴 시트로 함께. 남긴 줄 수."""
+    import openpyxl
+
+    from kafa.desk import SHEET, _txt
+    wb = openpyxl.load_workbook(copy)
+    ws = wb[SHEET] if SHEET in wb.sheetnames else wb.worksheets[0]
+    col = next((c.column for c in ws[1] if _txt(c.value) == "파일"), None)
+    left = 0
+    for r in range(ws.max_row, 1, -1):
+        f = _txt(ws.cell(r, col).value) if col else ""
+        if f and refused(f):
+            left += 1
+        else:
+            ws.delete_rows(r)
+    wb.save(copy)
+    if left:
+        _put_sigs(copy, sigs)
+    return left
+
+
 def _sheet_rels(path: Path) -> set[str]:
     """전표 검토 엑셀(사본) 줄들의 '파일' 칸(받은자료 기준 '수임처/파일')."""
     import openpyxl
@@ -3213,6 +3282,92 @@ def _sigs_now(paths, rels) -> dict:
     return out
 
 
+SIG_SHEET = "_파일지문"                 # 휴지통 전표 검토 사본 안(숨긴 시트) — 그 건이 나온 받은자료 파일의 그때 모양(고친 때 · 크기)
+
+
+def _rows_sigs(paths, copy: Path, prefix: str = "") -> dict:
+    """사본 건이 가리키는 파일의 '건이 나온 때' 모양 — 처리 기록(processed.json)이 이긴다(처리한 뒤 파일이 바뀌었으면 건은 옛 파일
+    것이므로 옛 모양을 남겨야 되살릴 때 '바뀜'을 알아챈다). 처리 기록이 없는 파일만 지금 모양으로."""
+    from kafa.jsonstore import load_json
+    rels = {r for r in _sheet_rels(copy) if r.startswith(prefix)}
+    done = load_json(paths.internal / PROCESSED_FILE, {}) or {}
+    return {**_sigs_now(paths, rels), **{k: v for k, v in done.items() if k in rels}}
+
+
+def _put_sigs(copy: Path, sigs: dict) -> None:
+    """휴지통 전표 검토 사본에 파일 지문을 숨긴 시트로 — 사본과 함께 옮겨지고 함께 지워진다(옆 파일이 휴지통 목록에 따로 보이지 않게)."""
+    import openpyxl
+    wb = openpyxl.load_workbook(copy)
+    if SIG_SHEET in wb.sheetnames:
+        del wb[SIG_SHEET]
+    ws = wb.create_sheet(SIG_SHEET)
+    ws.sheet_state = "hidden"
+    ws.append(["파일", "고친때", "크기"])
+    for rel, sig in sorted(sigs.items()):
+        if isinstance(sig, (list, tuple)) and len(sig) == 2:
+            ws.append([rel, str(sig[0]), int(sig[1])])
+    wb.save(copy)
+
+
+def _read_sigs(copy: Path, strip: bool = False) -> dict | None:
+    """_put_sigs 로 둔 지문 — 없으면(예전 사본) None. strip 이면 읽은 뒤 시트를 뺀다(전표 검토로 통째로 되살릴 때)."""
+    import openpyxl
+    try:
+        wb = openpyxl.load_workbook(copy)
+    except Exception:  # noqa: BLE001
+        return None
+    if SIG_SHEET not in wb.sheetnames:
+        return None
+    out = {}
+    for row in wb[SIG_SHEET].iter_rows(min_row=2, values_only=True):
+        try:
+            out[str(row[0])] = [int(row[1]), int(row[2])]
+        except (TypeError, ValueError, IndexError):
+            continue
+    if strip:
+        del wb[SIG_SHEET]
+        wb.save(copy)
+    return out
+
+
+def _mark_restored(paths, rels, saved: dict | None, stamp: str = "") -> list[str]:
+    """휴지통에서 붙인 건의 파일을 처리 기록에 — 지금 파일이 건이 나온 때와 같으면 '처리함', 다르면 옛 모양을 적어 '처리한 뒤 바뀐 파일'로
+    둔다(업로드본 만들기가 막히고 처리하기가 다시 읽는다 — 다섯 번째 써 보기 검토: 바뀐 파일의 새 건이 검토 없이 올라갔다).
+    지문이 없는 예전 사본은 지운 때(stamp, 'YYYYmmdd-HHMMSS') 뒤에 고친 파일을 바뀐 것으로 본다. 바뀐 것으로 둔 파일 목록."""
+    from kafa.jsonstore import load_json
+    store = paths.internal / PROCESSED_FILE
+    data = load_json(store, {}) or {}
+    cut = None
+    if saved is None and stamp:
+        try:
+            cut = datetime.strptime(stamp[:15], "%Y%m%d-%H%M%S").timestamp()
+        except ValueError:
+            cut = None
+    left = []
+    for rel in sorted(rels):
+        try:
+            st = (paths.inbox / rel).stat()
+        except OSError:
+            continue
+        now = [st.st_mtime_ns, st.st_size]
+        if saved is not None:
+            old = saved.get(rel)
+            ok = old is not None and list(old) == now
+        else:
+            ok = cut is None or st.st_mtime <= cut + 1
+            old = [0, 0]                                   # 옛 모양을 모른다 — 지금과 다른 값이면 '바뀜'으로 잡힌다
+        if ok:
+            data[rel] = now
+        else:
+            data[rel] = list(old or [0, 0])
+            left.append(rel)
+    try:
+        store.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return left
+
+
 def remove_client(ctx, name: str, reviewed=None) -> dict:
     """수임처를 삭제한다 — 그 수임처의 것은 모두 휴지통의 한 묶음으로(_내부/휴지통/수임처묶음/<시각>_<폴더>/ — 받은자료 폴더 ·
     업로드본 · 처리 중간 파일 · 자료요청서 · 받은 답, 기록.yaml 에 조사표 속성 · 기본 정보 · 계정과목 · 받은 답 기록 ·
@@ -3239,7 +3394,8 @@ def remove_client(ctx, name: str, reviewed=None) -> dict:
     kept = _copy_sheet_rows(ctx, mine, lambda: group._ensure() / GROUP_SHEET)
     if kept:
         from kafa.jsonstore import load_json as _lj0
-        # 전표 검토 건이 가리키는 파일의 지금 모양도 — 처리 기록이 없을 때(전표 검토를 지웠다 되살린 곳) 되살리며 붙이지 못했다(다섯 번째 써 보기 높음)
+        # 전표 검토 건이 가리키는 파일의 지금 모양도 — 처리 기록이 없을 때(전표 검토를 지웠다 되살린 곳) 되살리며 붙이지 못했다(다섯 번째 써 보기 높음).
+        # 처리 기록이 이긴다: 처리한 뒤 파일이 바뀌었으면 건은 옛 파일 것이라, 옛 모양을 두어야 되살릴 때 바뀐 파일에 붙이지 않는다(검토에서 확인)
         sigs = {**_sigs_now(paths, {r for r in _sheet_rels(group._ensure() / GROUP_SHEET) if r.startswith(dirname + "/")}),
                 **{k: v for k, v in (_lj0(paths.internal / PROCESSED_FILE, {}) or {}).items() if k.startswith(dirname + "/")}}
         group.record["sheet"] = {"rows": kept,
@@ -3372,6 +3528,10 @@ def _remove_client_traces(ctx, name: str, dirname: str, group: "_ClientTrash") -
         group.move(snap, "대조")
         done.append("대조표 · 위하고 표 읽기")
     _CARD_CACHE.pop(dirname, None)
+    gaps = _follow_upload_gaps(paths, dirname)                  # 지운 업로드본에서 빠진 건 — 묶음에 두고(되살리면 다시 알린다) 목록에서는 뺀다
+    if gaps:
+        group.record["gaps"] = gaps
+        group.save()
     marks = load_marks(paths.internal)
     if any(name in m for m in marks.values()):
         group.record["marks"] = {k: m[name] for k, m in marks.items() if name in m}
@@ -3675,6 +3835,15 @@ def rename_client(ctx, old: str, new: str) -> dict:
         wehago_clients.write_links(wl)
     from kafa.lookup import approvals as _ap
     _ap.move_client(_paths(ctx).internal, _client_dir_name(old), _client_dir_name(new))   # 승인번호(열쇠가 받은자료 폴더 이름으로 시작)
+    _follow_upload_gaps(paths, old_dir, new_dir)               # 지운 업로드본에서 빠진 건 · 휴지통의 그 업로드본
+    from kafa.progress import load_marks
+    marks = load_marks(paths.internal)                          # 위하고 올림 표시도 새 이름으로(바꾼 뒤 빠진 건 알림이 다시 떴다 — 다섯 번째 써 보기 검토)
+    if any(old in m for m in marks.values()):
+        for m in marks.values():
+            if old in m:
+                m.setdefault(new, m.pop(old))
+        (paths.internal / "progress.json").write_text(json.dumps({k: v for k, v in marks.items() if v}, ensure_ascii=False, indent=1),
+                                                    encoding="utf-8")
     load_clients.cache_clear()
     _assistant_follow(ctx, old, new, rename=True)
     type_after = client_profile(new, ctx.config_dir)
@@ -3929,6 +4098,7 @@ def _move_client_traces(ctx, drop: str, keep: str, ddir: str, kdir: str) -> None
     """합치기의 나머지 — 위하고 올림 표시(keep 표시가 이긴다) · 수임처가 보낸 답 · 대행사 조회 기록을 keep 이름으로."""
     from kafa.lookup import approvals as _ap
     _ap.move_client(_paths(ctx).internal, ddir, kdir)              # 승인번호도 합친 수임처로
+    _follow_upload_gaps(_paths(ctx), ddir, kdir)                   # 지운 업로드본에서 빠진 건 · 휴지통의 그 업로드본
     from kafa.lookup.pg_auto import store_path
     from kafa.progress import load_marks
     paths = _paths(ctx)
@@ -5893,18 +6063,30 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False)
             if not n:                                      # 다시 처리해서 같은 건이 이미 있다 — 휴지통 줄은 남기고 알린다(세 번째 써 보기 중간: '0건'에 줄만 사라졌다)
                 raise ActionError(f"{m.group(1)}의 전표 검토는 그 사이 다시 처리해서 되살릴 건이 없습니다 — 지금 전표 검토에 같은 건이 있습니다"
                                   "(지금 것을 그대로 둡니다). 휴지통 줄은 그대로 남겨 둡니다.")
-            dn = m.group(1)                                # 되살린 건의 파일은 다시 '처리함'으로 — 지울 때 처리 기록을 지웠다(다섯 번째 써 보기 높음:
-            record_processed(paths, [paths.inbox / r for r in _sheet_rels(src) if r.startswith(dn + "/")])   # 그 뒤 수임처 삭제 · 되살리기가 '파일 바뀜'으로 붙이지 않았다)
+            dn = m.group(1)
+            # 되살린 건의 파일은 다시 '처리함'으로 — 지울 때 처리 기록을 지웠다(다섯 번째 써 보기 높음). 단 건이 나온 때와 같은 파일만:
+            # 그 사이 바뀐 파일은 '처리한 뒤 바뀜'으로 둔다(검토: 바뀐 파일의 새 건이 검토 없이 업로드본으로 갔다)
+            left = _mark_restored(paths, {r for r in _sheet_rels(src) if r.startswith(dn + "/")}, _read_sigs(src), src.name[:15])
             src.unlink(missing_ok=True)
-            return {"ok": True, "what": f"{m.group(1)} 전표 검토 {n}건", "where": "3_전표검토"}
+            res = {"ok": True, "what": f"{m.group(1)} 전표 검토 {n}건", "where": "3_전표검토"}
+            if left:
+                res["note"] = (f"지운 뒤 바뀐 파일({', '.join(Path(r).name for r in left[:3])})이 있습니다 — 처리하기를 다시 눌러 "
+                               "새로 들어온 건까지 확인해 주세요(그 전에는 업로드본을 만들지 않습니다).")
+            return res
         if find_sheet(paths) is not None:
             raise ActionError("지금 전표 검토가 있어 옛 전표 검토를 되살리지 않았습니다. 지금 것을 먼저 업로드본으로 만들거나 삭제해 주세요.")
         dest = paths.sheet.with_suffix(src.suffix or ".xlsx")
         dest.parent.mkdir(parents=True, exist_ok=True)
+        saved = _read_sigs(src, strip=True) if src.suffix.lower() == ".xlsx" else None
         _move(src, dest)
-        if dest.suffix.lower() == ".xlsx":                 # 전표 검토 건의 파일은 다시 '처리함'으로(지울 때 처리 기록을 비웠다)
-            record_processed(paths, [paths.inbox / r for r in _sheet_rels(dest)])
-        return {"ok": True, "what": "전표 검토", "where": "3_전표검토"}
+        left = []
+        if dest.suffix.lower() == ".xlsx":                 # 전표 검토 건의 파일은 다시 '처리함'으로(지울 때 처리 기록을 비웠다) — 그 사이 바뀐 파일은 빼고
+            left = _mark_restored(paths, _sheet_rels(dest), saved, src.name[:15])
+        res = {"ok": True, "what": "전표 검토", "where": "3_전표검토"}
+        if left:
+            res["note"] = (f"지운 뒤 바뀐 파일({', '.join(Path(r).name for r in left[:3])})이 있습니다 — 처리하기를 다시 눌러 "
+                           "새로 들어온 건까지 확인해 주세요(그 전에는 업로드본을 만들지 않습니다).")
+        return res
     if sub == "계정과목":
         from kafa import client_accounts
         data = yaml.safe_load(src.read_text(encoding="utf-8")) or {}
@@ -6051,13 +6233,19 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
         profiles.update(add)
         _save(out, profiles, defaults)
         done.append("조사표 속성" + (f"(비어 있던 {' · '.join(filled)} 채움)" if filled and not add else ""))
+    from kafa.client_info import LABEL as INFO_LABEL
+    from kafa.client_info import LIFECYCLE
     have = info_all()
+    life_skipped: list[str] = []
     for n, info in (rec.get("info") or {}).items():
         if info and not have.get(n):
             save_info(n, info)
             done.append("기본 정보")
         elif info and isinstance(have.get(n), dict):            # 지금 기본 정보의 빈 칸만(사업자번호 · 대표자 …)
-            more = {k: v for k, v in info.items() if v not in (None, "") and have[n].get(k) in (None, "")}
+            # 수임 여부 · 해지 일자 · 폐업 같은 상태는 옮기지 않는다 — 다시 등록한 수임처가 옛 '해지'를 물려받았다(다섯 번째 써 보기 검토)
+            more = {k: v for k, v in info.items() if v not in (None, "") and have[n].get(k) in (None, "") and k not in LIFECYCLE}
+            life_skipped += [INFO_LABEL.get(k, k) for k in LIFECYCLE
+                             if info.get(k) not in (None, "") and str(info.get(k)) != str(have[n].get(k) or "")]
             if more:
                 save_info(n, {**have[n], **more})
                 done.append("기본 정보 빈 칸")
@@ -6104,6 +6292,14 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
         sp.parent.mkdir(parents=True, exist_ok=True)
         sp.write_text(json.dumps({**rec["pg"], **data}, ensure_ascii=False, indent=1), encoding="utf-8")
         done.append("대행사 조회 기록")
+    if rec.get("gaps"):                                        # 지운 업로드본에서 빠진 건 알림
+        from kafa.jsonstore import load_json as _lj1
+        from kafa.jsonstore import save_json as _sj1
+        gdata = _lj1(_gap_path(paths), {}) or {}
+        for k, v in rec["gaps"].items():
+            if isinstance(v, dict):
+                gdata.setdefault(f"{dirname}/{v.get('period') or ''}/{v.get('name') or ''}", {**v, "client": dirname})
+        _sj1(_gap_path(paths), gdata)
     if rec.get("marks"):
         marks = load_marks(paths.internal)
         for period, t in rec["marks"].items():
@@ -6111,6 +6307,8 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
         (paths.internal / "progress.json").write_text(json.dumps(marks, ensure_ascii=False, indent=1), encoding="utf-8")
         done.append("위하고 올림 표시")
     notes, reviewed = [], {}
+    if life_skipped:
+        notes.append(f"휴지통 기록의 {' · '.join(dict.fromkeys(life_skipped))}은 지금 값과 달라도 옮기지 않았습니다 — 필요하면 상세 › 기본 정보에서 고쳐 주세요.")
     side = rec.get("sheet") or {}
     if (g / GROUP_SHEET).exists():                             # 지울 때 한 벌 둔 전표 검토 건 — 같은 파일이 그대로 돌아온 건만 붙인다
         from kafa.desk import find_sheet
@@ -6135,14 +6333,21 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
                 store.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
                 reviewed = {k: v for k, v in (side.get("reviewed") or {}).items() if same_file(str(k).split("#", 1)[0])}
             if n < int(side.get("rows") or 0):
-                # 붙이지 못한 건 — 묶음과 함께 지우지 않고 휴지통 '전표 검토'에 남긴다(다섯 번째 써 보기 높음: 확정한 계정이 휴지통째 사라졌다)
-                left = int(side.get("rows") or 0) - n
+                # 파일이 바뀌어(없어져) 붙이지 못한 건만 휴지통 '전표 검토'에 남긴다(다섯 번째 써 보기 높음: 확정한 계정이 휴지통째 사라졌다).
+                # 붙인 건 · 이미 같은 건이 있어 건너뛴 건은 넣지 않는다 — 되살리면 올린 건이 다시 붙는다(검토 낮음). 건이 나온 때의 파일 모양을 함께
+                left = 0
                 try:
-                    _move(g / GROUP_SHEET, _stamped(_trash(ctx, "전표검토"), f"전표검토_{dirname}삭제전.xlsx"))
-                    notes.append(f"전표 검토 {left}건은 붙이지 못했습니다(이미 같은 건이 있거나 파일이 바뀜) — 휴지통 '전표 검토'에 남겨 두었습니다. "
-                                 "그 파일을 다시 넣거나 처리한 뒤 휴지통에서 [되살리기]로 다시 붙일 수 있습니다.")
-                except OSError:
-                    notes.append(f"전표 검토 {left}건은 붙이지 않았습니다(이미 같은 건이 있거나 파일이 바뀜) — 처리하기를 누르면 그 파일에서 다시 만들어집니다.")
+                    left = _keep_refused_rows(g / GROUP_SHEET, lambda f: not same_file(f),
+                                              {k: v for k, v in sigs.items() if not same_file(k)})
+                    if left:
+                        _move(g / GROUP_SHEET, _stamped(_trash(ctx, "전표검토"), f"전표검토_{dirname}삭제전.xlsx"))
+                        notes.append(f"전표 검토 {left}건은 지운 뒤 파일이 바뀌어(없어져) 붙이지 않았습니다 — 휴지통 '전표 검토'에 남겨 두었습니다. "
+                                     "처리하기로 그 파일을 다시 읽은 뒤, 고친 계정이 필요하면 휴지통에서 [되살리기]로 붙일 수 있습니다.")
+                except Exception:  # noqa: BLE001
+                    notes.append("지운 뒤 파일이 바뀐 전표 검토 건은 붙이지 않았습니다 — 처리하기를 누르면 그 파일에서 다시 만들어집니다.")
+                dup = int(side.get("rows") or 0) - n - left
+                if dup > 0:
+                    notes.append(f"전표 검토 {dup}건은 지금 전표 검토에 같은 건이 있어 다시 붙이지 않았습니다.")
     shutil.rmtree(g, ignore_errors=True)
     load_clients.cache_clear()
     notes.append("카드번호 · 대표자 주민등록번호 · 적어 둔 승인번호 · 위하고 기초정보는 지울 때 남기지 않아 되살아나지 않습니다 — 다시 넣어 주세요.")

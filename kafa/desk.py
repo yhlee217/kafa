@@ -700,6 +700,7 @@ class PrepareReport:
     reference: int = 0         # 이미 위하고에서 전표확정한 행 — 참고로만 읽고 전표 검토 · 업로드본에서 뺐다
     settled: int = 0           # 위하고가 이미 계정을 정해 검토할 것이 없는 행 — 전표 검토에는 없고 업로드본에는 그대로 들어간다(다섯 번째 써 보기 중간)
     settled_by: dict = field(default_factory=dict)   # 수임처마다 그 수
+    settled_months: dict = field(default_factory=dict)   # 수임처 → 거래 달(YYYY-MM) → 그 수 — 작업 화면이 그 달 것만 말하게(다섯 번째 써 보기 검토)
     held_rows: int = 0         # 받은 파일을 읽지 못한 수임처의 앞 전표 검토 건(지우지 않고 그대로 둔 것)
     held_clients: list = field(default_factory=list)   # 받은 파일을 하나라도 읽지 못한 수임처(그 파일 몫만 붙잡고 다른 파일은 처리했다)
     dup_of_held: int = 0       # 다른 파일에 새로 들어온 같은 거래(읽지 못한 파일의 옛 건이 있어 뺀 것)
@@ -831,6 +832,10 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
             elif not c.skipped and c.source is not None:
                 rep.settled += 1
                 rep.settled_by[ctx.client] = rep.settled_by.get(ctx.client, 0) + 1
+                ym_ = f"{getattr(src, '연도', '')}-{getattr(src, '일자', '')}"[:7]
+                if re.fullmatch(r"\d{4}-\d{2}", ym_):
+                    per = rep.settled_months.setdefault(ctx.client, {})
+                    per[ym_] = per.get(ym_, 0) + 1
 
     only = set(clients) if clients else None
     res = prepare_questions(paths.inbox, paths.internal, config_dir=config_dir, on_file=on_file,

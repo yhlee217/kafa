@@ -44,6 +44,8 @@ KEYS = {k for k, *_ in FIELDS}
 PHONES = ("tel", "mobile", "fax", "tax_officer_tel")   # 숫자 · '-' · 띄어쓰기 · 괄호 · '+' 만(두 번째 써 보기 낮음 — 'abc'가 그대로 저장됐다)
 LABEL = {k: label for k, label, *_ in FIELDS}
 ENGAGED = ("수임", "해지")
+# 수임 · 폐업 상태 — 다른 때(지운 수임처 · 합친 이름)의 값을 빈 칸 채우기로 옮기지 않는다(다시 수임한 곳이 '해지'가 되지 않게)
+LIFECYCLE = ("engaged", "engaged_on", "terminated_on", "closed")
 
 
 def info_path() -> Path:

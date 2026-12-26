@@ -2066,7 +2066,8 @@ async function doPrepare(btn, client, say) {
       if (r.reference) items.push(`위하고에서 이미 전표확정한 ${r.reference}건은 참고로만 읽었습니다(전표 검토 · 업로드본에서 빼고, 계정 · 유형 추천에는 씁니다)`);
       // 위하고가 이미 계정을 정한 건 — 받은 거래보다 전표 검토가 적은 까닭(다섯 번째 써 보기 중간: 10건 받았는데 9건이고 설명이 없었다)
       if (r.settled) items.push(`위하고가 이미 계정을 정한 ${r.settled}건은 검토할 것이 없어 전표 검토에서 뺐습니다(업로드본에는 그대로 들어갑니다)`);
-      S.settled = { ...(S.settled || {}), ...(r.settled_by || {}) };
+      // 작업 화면 ② 의 '위하고가 이미 정한 N건'은 그 수임처 · 그 달 것만 — 이번 처리의 수로 바꾼다(쌓아 두면 다른 달에도 옛 수가 보였다 — 다섯 번째 써 보기 검토)
+      S.settled = client ? { ...(S.settled || {}), [client]: (r.settled_months || {})[client] || {} } : { ...(r.settled_months || {}) };
       if (r.auto && r.auto.error) items.push("AI 자동 묻기를 못 했습니다: " + r.auto.error);
       else if (r.auto) items.push(r.auto.line);
       for (const n of r.claude_notes || []) items.push("AI 답 반영: " + n);
@@ -2139,7 +2140,7 @@ async function doPrepare(btn, client, say) {
         const again = Math.max(0, r.files - nf - freshRead);
         banner(nf ? "warn" : "info", (freshRead ? `새 자료 ${freshRead}개를 처리했습니다` + (again ? `(이미 처리한 ${again}개는 다시 맞췄습니다 — 고른 칸은 그대로).` : ".") : `받은 자료 ${r.files - nf}개를 다시 맞췄습니다(고른 칸은 그대로).`)
           + (nf ? ` 읽지 못한 파일 ${nf}개는 못 했습니다(그 파일의 전표 검토 건은 그대로).` : ""), items, aiAct);   // 일부만 실패는 노랑(세 번째 확인 — 전부 실패처럼 보였다)
-        if (banner === window.banner) foldBanner(0);   // 첫 줄 요약만 — 나머지는 항목 수와 상관없이 '자세히'로(세 번째 써 보기 중간: 3줄이면 접히지 않고 화면을 가렸다)
+        if (banner === window.banner) { foldBanner(0); S.prepBannerEl = S.bannerNow; }   // 첫 줄 요약만 — 나머지는 항목 수와 상관없이 '자세히'로(세 번째 써 보기 중간: 3줄이면 접히지 않고 화면을 가렸다)
         return;
       }
       S.client = client; S.chip = ""; S.one = reviewOne(); S.find = ""; S.src = "";
@@ -2169,7 +2170,9 @@ async function doPrepare(btn, client, say) {
       if (S.revMonthNow && (pgTodo || asks)) items.push(`대행사 · 간편결제 건수는 ${ym(S.revMonthNow)} 것입니다(다른 달은 전표 검토 위 '볼 달'에서)`);
       // 첫 줄의 '계정 고를 것'도 홈 · 작업 화면 · 수임처별 줄과 같은 셈 — '계정 비워 두고 확정'한 건은 따로(다섯 번째 써 보기 중간: 9 ↔ 5 + 3)
       const firstIdx = items.findIndex((t) => /^전표 검토 \d+건 중 계정 고를 것 \d+건/.test(t));
-      const bdAll = ((S.prog || {}).clients || []).filter((p) => !client || p.client === client).reduce((n, p) => n + blankDone(p), 0);
+      // 방금 읽은 전표 검토에서 센다(홈의 S.prog 는 다른 달일 수 있다 — 다섯 번째 써 보기 검토). r.unresolved 와 같은 건: 그 수임처의 계정 빈 건(모든 달)
+      const savedMarks = store.get(REVIEWED_KEY, {}) || {};
+      const bdAll = (S.rows || []).filter((x) => x.client === client && !x.chosen && !x.exclude && markDone(savedMarks[x.key], rowFp(x), heldFp(x))).length;
       if (firstIdx >= 0 && bdAll && !((r.by_month || []).length > 1)) {
         const pick0 = Math.max(0, r.unresolved - bdAll);
         items[firstIdx] = `전표 검토 ${r.rows}건 중 계정 고를 것 ${pick0}건 · 계정 비운 확정 ${bdAll}건` + (pick0 + bdAll < r.rows ? "(나머지는 위하고 · 추천 · 이미 고른 계정이 있음)" : "");
@@ -3954,13 +3957,14 @@ async function viewWork() {
         title: "대표자 개인카드 이용내역 — 위하고 자료 모양으로 바꿔 넣습니다", onclick: () => pcard.click() }), pcard));   // 위하고 창은 왼쪽 막대 W(같은 일)
   if (badFiles.length) { const sw = st1.querySelector(".sw"); if (sw) sw.style.color = "var(--bad)"; }   // 읽지 못함은 성공 색이 아니다(다섯 번째 써 보기)
   // ② 처리하기
+  const settledHere = ((S.settled || {})[d.name] || {})[period || ""] || 0;   // 그 달 것만(처리할 때 달마다 센 수)
   const fresh = has.files && !has.rows && S.noReview !== d.name;        // 넣고 아직 처리하지 않았다
   const st2 = step(1, "② 처리하기", fresh ? "넣은 자료를 아직 처리하지 않았습니다" : newAfter && has.rows ? `할 일 — 새 파일 ${pfiles.length}개` : S.noReview === d.name && !has.rows ? "다 했어요 — 검토할 건 없음" : s2 ? "다 했어요" : "자료를 넣은 뒤에",
     fresh ? el("div", { class: "acts" }, prepBtn("처리하기", d.name),
       el("span", { class: "note", text: `${d.name}의 넣은 자료만 처리합니다 — 다른 수임처는 그대로 둡니다.` })) :
       has.rows ? el("div", { class: "acts" },
         el("span", { class: "note", text: `${rows}건을 전표 검토에 올렸습니다 — 위하고가 채운 계정은 그대로입니다.` + (pick ? ` 계정이 빈 ${pick}건은 3번 칸(전표 검토)에서 고르세요(추천이 있으면 함께 보입니다).` : "")
-          + ((S.settled || {})[d.name] ? ` 위하고가 이미 계정을 정한 ${S.settled[d.name]}건은 검토할 것이 없어 전표 검토에서 뺐습니다(업로드본에는 그대로 들어갑니다).` : "") }),
+          + (settledHere ? ` 위하고가 이미 계정을 정한 ${settledHere}건은 검토할 것이 없어 전표 검토에서 뺐습니다(업로드본에는 그대로 들어갑니다).` : "") }),
         has.files ? el("span", { class: "note", style: "color:var(--warn);font-weight:600", text: `새로 넣은 파일 ${pfiles.length}개를 아직 처리하지 않았습니다 — 다시 처리하면 전표 검토에 더해집니다(고른 계정은 그대로). 처리하기 전에는 업로드본을 만들 수 없습니다.` }) : null,
         has.files ? prepBtn("다시 처리하기", d.name) : null) : null);
   // ③ 전표 검토

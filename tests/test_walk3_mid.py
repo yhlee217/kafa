@@ -90,7 +90,8 @@ def test_type_only_change_is_in_the_fix_list():
 def test_merge_preview_names_the_changed_company_type(ctx):
     a.client_save(ctx, "가상B", {"client_type": "corporate"})
     ch = a.merge_preview(ctx, "가상B", "가상A")["changes"]
-    assert any(x.startswith("구분: 개인") and x.endswith("→ 법인") for x in ch)
+    # 다섯 번째 써 보기 뒤: 사람이 정한 값(가상B 법인)이 남는 이름의 짐작을 이기고, 바뀐 구분은 확인 안내와 함께 한 줄로
+    assert any(x.startswith("구분: 개인 → 법인") and "기본 정보" in x for x in ch), ch
     a.client_save(ctx, "가상A", {"client_type": "corporate"})
     assert a.merge_preview(ctx, "가상B", "가상A")["changes"] == []
 

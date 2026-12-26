@@ -233,3 +233,159 @@ def test_found_shop_replaces_the_unknown_merchant_reason():
     c2 = SimpleNamespace(is_agent=True, 차변계정코드=None, needs_review=True, review_reasons=["실제 가맹점을 알 수 없습니다"], add_rule=rules.append)
     _settle_found_agent(c2, row)                               # 계정이 없으면 그대로
     assert c2.review_reasons == ["실제 가맹점을 알 수 없습니다"]
+
+
+# ── 검토 뒤 고침(2026-12-26) ──
+
+def _changed(base, rel):
+    """받은자료 파일이 그 사이 바뀌었다(같은 이름으로 다시 받음) — 고친 때만 바꾼다."""
+    import os
+    os.utime(base / "1_받은자료" / rel, ns=(1, 1))
+
+
+def test_sheet_restore_leaves_a_changed_file_to_be_processed_again(tmp_path):
+    """전표 검토(그 수임처만)를 지운 뒤 파일이 바뀌었으면 되살려도 '처리함'으로 적지 않는다 — 업로드본 만들기가 막힌다."""
+    from tests.test_trash import _put, _sheet_rows, _sheet_with
+    ctx, base = _ctx(tmp_path)
+    _put(ctx, "다온상사")
+    sheet = _sheet_with(ctx, base, "다온상사", "다온상사/11월.xlsx")
+    a.discard_sheet(ctx, "다온상사")
+    _changed(base, "다온상사/11월.xlsx")
+    it = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "전표검토")
+    r = a.trash_restore(ctx, it["id"])
+    assert "바뀐 파일" in r["note"]
+    assert any(x["client"] == "다온상사" for x in _sheet_rows(sheet))         # 고친 계정은 돌아온다
+    paths = a._paths(ctx)
+    assert "다온상사/11월.xlsx" in a.changed_files(paths)
+    assert "다온상사/11월.xlsx" not in a.processed_files(paths)
+    assert any("다온상사" in b for b in a.finish_blockers(ctx))
+
+
+def test_leftover_rows_restore_keeps_the_changed_file_blocked(tmp_path):
+    """수임처 되살리기에서 붙이지 못한(파일 바뀜) 건 → 휴지통 '전표 검토' — 그것을 되살려도 바뀐 파일은 다시 처리할 것으로 남는다."""
+    from tests.test_trash import _put, _sheet_with
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "다온상사", {"client_type": "individual"}, new=True)
+    _put(ctx, "다온상사")
+    _put(ctx, "나상사")
+    _sheet_with(ctx, base, "다온상사", "다온상사/11월.xlsx")
+    _sheet_with(ctx, base, "나상사", "나상사/11월.xlsx")
+    a.remove_client(ctx, "다온상사")
+    import os
+    moved = next(p for p in (base / "_내부" / "휴지통").rglob("11월.xlsx"))
+    os.utime(moved, ns=(1, 1))
+    gid = next(x["id"] for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
+    a.trash_restore(ctx, gid)
+    paths = a._paths(ctx)
+    assert "다온상사/11월.xlsx" not in a.processed_files(paths)
+    left = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "전표검토")
+    r = a.trash_restore(ctx, left["id"])
+    assert "바뀐 파일" in r["note"]
+    assert "다온상사/11월.xlsx" in a.changed_files(paths)
+    assert any("다온상사" in b for b in a.finish_blockers(ctx))
+
+
+def test_leftover_copy_holds_only_the_refused_rows(tmp_path):
+    """휴지통에 남기는 사본에는 붙이지 못한 건만 — 붙인 건까지 두면 올린 뒤 되살릴 때 다시 붙는다."""
+    from tests.test_trash import _put, _sheet_rows, _sheet_with
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "다온상사", {"client_type": "individual"}, new=True)
+    _put(ctx, "다온상사", "11월.xlsx")
+    _put(ctx, "다온상사", "12월.xlsx")
+    _put(ctx, "나상사")
+    sheet = _sheet_with(ctx, base, "다온상사", "다온상사/11월.xlsx")
+    _sheet_with(ctx, base, "다온상사", "다온상사/12월.xlsx")
+    _sheet_with(ctx, base, "나상사", "나상사/11월.xlsx")
+    a.remove_client(ctx, "다온상사")
+    import os
+    moved = next(p for p in (base / "_내부" / "휴지통").rglob("11월.xlsx") if "다온상사" in str(p))
+    os.utime(moved, ns=(1, 1))
+    gid = next(x["id"] for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
+    r = a.trash_restore(ctx, gid)
+    assert "전표 검토 1건" in r["what"]
+    assert [x["file"] for x in _sheet_rows(sheet) if x["client"] == "다온상사"] == ["다온상사/12월.xlsx"]
+    left = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "전표검토")
+    assert left["rows"] == 1
+    import openpyxl
+
+    from kafa.desk import SHEET
+    wb = openpyxl.load_workbook(base / "_내부" / "휴지통" / left["id"])
+    ws = wb[SHEET]
+    assert [ws.cell(r_, 2).value for r_ in range(2, ws.max_row + 1)] == ["다온상사/11월.xlsx"]
+    assert wb[a.SIG_SHEET].sheet_state == "hidden"
+
+
+def test_merge_restore_does_not_copy_termination(tmp_path):
+    """합쳐 되살리기는 수임 여부 · 해지 일자 · 폐업을 휴지통 기록에서 옮기지 않는다 — 다시 수임한 곳이 '해지'가 되지 않게."""
+    from kafa import client_info
+    ctx, _ = _ctx(tmp_path)
+    a.client_save(ctx, "다온인쇄", {"client_type": "individual"}, new=True)
+    client_info.save("다온인쇄", {"engaged": "해지", "terminated_on": "2026-06-30", "closed": "2026-06-30", "tel": "02-000-0000"})
+    a.remove_client(ctx, "다온인쇄")
+    a.client_save(ctx, "다온인쇄", {"client_type": "individual"}, new=True)
+    client_info.save("다온인쇄", {"engaged": "수임"})
+    gid = next(x["id"] for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
+    r = a.trash_restore(ctx, gid, merge=True)
+    info = client_info.get("다온인쇄")
+    assert info.get("engaged") == "수임" and not info.get("terminated_on") and not info.get("closed")
+    assert info.get("tel") == "02-000-0000"                                 # 다른 빈 칸은 채운다
+    assert "해지 일자" in r["note"] and "옮기지 않았습니다" in r["note"]
+
+
+def test_upload_gap_follows_rename_merge_and_delete(tmp_path):
+    """지운 업로드본에서 빠진 건 알림이 이름 바꾸기 · 합치기를 따라가고, 수임처를 지우면 빠지고 되살리면 돌아온다."""
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상상사", {"client_type": "individual"}, new=True)
+    _upload(base, "가상상사", "2026-11", "가상상사_11월_upload.xls", [("20261102", 11000, "830")])
+    _upload(base, "가상상사", "2026-11", "가상상사_11월_추가_upload.xls", [("20261105", 50000, "811")])
+    a.remove_upload(ctx, "가상상사", "2026-11", "가상상사_11월_추가_upload.xls")
+    a.rename_client(ctx, "가상상사", "가상상사2")
+    assert [(g["client"], g["rows"]) for g in a.upload_gaps(ctx)] == [("가상상사2", 1)]
+    it = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "업로드본")
+    assert it["client"] == "가상상사2"                                      # 휴지통의 지운 업로드본도 새 이름으로 — 되살리면 알림이 걷힌다
+    a.client_save(ctx, "가상본점", {"client_type": "individual"}, new=True)
+    a.merge_clients(ctx, "가상상사2", "가상본점")
+    assert [(g["client"], g["rows"]) for g in a.upload_gaps(ctx)] == [("가상본점", 1)]
+    a.remove_client(ctx, "가상본점")
+    assert a.upload_gaps(ctx) == []
+    gid = next(x["id"] for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
+    a.trash_restore(ctx, gid)
+    assert [(g["client"], g["rows"]) for g in a.upload_gaps(ctx)] == [("가상본점", 1)]
+
+
+def test_marked_month_hides_the_gap_everywhere(tmp_path):
+    """'위하고 올림'으로 표시한 달은 업로드본 화면 · 작업 화면(수임처 상세)에도 빠진 건을 더 띄우지 않는다."""
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    _upload(base, "가상상사", "2026-11", "가상상사_11월_upload.xls", [("20261102", 11000, "830")])
+    _upload(base, "가상상사", "2026-11", "가상상사_11월_추가_upload.xls", [("20261105", 50000, "811")])
+    a.remove_upload(ctx, "가상상사", "2026-11", "가상상사_11월_추가_upload.xls")
+    assert a.upload_gaps(ctx)
+    a.progress_mark(ctx, "가상상사", "2026-11", True)
+    assert a.upload_gaps(ctx) == [] and a.client_detail(ctx, "가상상사")["upload_gaps"] == []
+    a.progress_mark(ctx, "가상상사", "2026-11", False)                    # 표시를 풀면 다시 알린다
+    assert a.upload_gaps(ctx)
+
+
+def test_old_xls_in_the_inbox_is_not_fresh(tmp_path):
+    """처리하기가 읽지 못하는 옛 .xls 는 '새 파일'로 세지 않는다 — 모두 처리하기가 누를 때마다 처리할까요?를 묻지 않게."""
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    (base / "1_받은자료" / "가상상사" / "11월.xls").write_bytes(b"old")
+    assert a.overview(ctx)["fresh"] == []
+
+
+def test_calendar_skips_monthly_runs_before_the_start_day(tmp_path):
+    """매달 예약은 시작하는 날 앞의 달에는 달력에 보이지 않는다(next_due · last_due 와 같게)."""
+    from datetime import datetime
+
+    from kafa import schedule
+    from kafa.screen import assistant_actions as aa
+    ctx, _ = _ctx(tmp_path)
+    internal = a._paths(ctx).internal
+    schedule.add_run(internal, kind="prepare", when={"repeat": "monthly", "day": 5, "time": "09:00", "from": "2027-01-27"},
+                     now=datetime(2026, 12, 1, 10, 0))
+    def runs(y, m):
+        return [e for e in aa.month_events(ctx, y, m) if e.get("run")]
+    assert runs(2027, 1) == []                                             # 1월 5일은 시작(1월 27일) 앞
+    assert [e["date"] for e in runs(2027, 2)] == ["2027-02-05"]
