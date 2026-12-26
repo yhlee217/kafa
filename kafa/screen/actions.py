@@ -1772,22 +1772,25 @@ def _upload_stats(p: Path) -> dict:
 
 
 def list_uploads(ctx) -> list[dict]:
-    from kafa.progress import file_mark, load_file_marks, load_marks
+    from kafa.progress import file_mark, load_file_builds, load_file_marks, load_marks
     paths = _paths(ctx)
     marks = load_marks(paths.internal)
     names = {_client_dir_name(c["name"]): c["name"] for c in clients_overview(ctx)} if paths.uploads.is_dir() else {}
     fmarks: dict[str, dict] = {}
+    builds: dict[str, dict] = {}
     out = []
     for p in sorted(paths.uploads.rglob("*.xls")):
         rel = p.relative_to(paths.uploads).parts
         client, period = (rel[0], rel[1]) if len(rel) > 2 else ("", "")
         if client not in fmarks:
             fmarks[client] = load_file_marks(paths.internal, client) if client else {}
+            builds[client] = load_file_builds(paths.internal, client) if client else {}
         month = marks.get(period) or {}
         # '올렸음'은 파일마다 — 달 표시가 풀려도 이미 올린 파일은 남고, 달 표시 뒤에 만든 새 파일은 '올렸음'이 아니다(일곱 번째 써 보기 높음 · 중간)
         out.append({"client": client, "period": period, "name": p.name, "display": names.get(client, client),
                     "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M"),
-                    "marked": file_mark(p, period, fmarks[client], str(month.get(names.get(client, client)) or month.get(client) or "")) if period else "",
+                    "marked": file_mark(p, period, fmarks[client], str(month.get(names.get(client, client)) or month.get(client) or ""),
+                                        builds[client]) if period else "",
                     "month_marked": str(month.get(names.get(client, client)) or month.get(client) or ""),
                     **_upload_stats(p)})
     out.sort(key=lambda u: u["mtime"], reverse=True)    # 최근 것부터(비서 '업로드본' 묻기가 최근 60묶음을 쓴다) — 화면은 수임처 › 달로 다시 묶는다
@@ -1806,11 +1809,12 @@ def upload_gaps(ctx) -> list[dict]:
     같은 달 업로드본 하나를 지우면 그 건들이 말없이 빠진 채 '끝'으로 넘어갔다). 같은 이름 업로드본이 다시 생기면 빠진 것이 아니다.
     수임처 폴더 · 달마다 묶어 {client, display, period, files, rows, total, names}."""
     from kafa.jsonstore import load_json
-    from kafa.progress import load_marks
+    from kafa.progress import kept_mark, load_file_builds, load_file_marks, load_marks
     paths = _paths(ctx)
     data = load_json(_gap_path(paths), {}) or {}
     names = {_client_dir_name(c["name"]): c["name"] for c in clients_overview(ctx)} if data else {}
     marks = load_marks(paths.internal) if data else {}
+    fmarks: dict[str, tuple] = {}
     out: dict[tuple, dict] = {}
     for key, v in data.items():
         if not isinstance(v, dict):
@@ -1819,6 +1823,10 @@ def upload_gaps(ctx) -> list[dict]:
         if not folder or not name or (paths.uploads / folder / period / name).exists():
             continue
         if (marks.get(period) or {}).get(names.get(folder, folder)) or (marks.get(period) or {}).get(folder):   # 그 달을 '위하고 올림'으로 표시했다(빠진 건을 보고 확인) — 어느 화면에도 더 띄우지 않는다
+            continue
+        if folder not in fmarks:
+            fmarks[folder] = (load_file_marks(paths.internal, folder), load_file_builds(paths.internal, folder))
+        if kept_mark(f"{period}/{name}", *fmarks[folder]):   # 그 파일을 '올렸음'으로 표시했었다 — 위하고에 이미 있다(빠진 건이 아니다 · 검토 뒤 고침)
             continue
         g = out.setdefault((folder, period), {"client": folder, "display": names.get(folder, folder), "period": period,
                                               "files": 0, "rows": 0, "total": 0, "names": []})
@@ -1949,7 +1957,7 @@ def undo_upload(ctx, client: str, period: str, name: str) -> dict:
     전표 검토에서 고쳤던 계정 · 유형은 처리 이력에 남아 있어 다시 처리할 때 추천으로 되살아난다."""
     from kafa.io_wehago.reader import read_download_xlsx
     from kafa.jsonstore import load_json, save_json
-    from kafa.progress import file_mark, load_file_marks, load_marks
+    from kafa.progress import file_mark, load_file_builds, load_file_marks, load_marks
     paths = _paths(ctx)
     folder_name = Path(str(client or "")).name
     period = Path(str(period or "")).name
@@ -1959,7 +1967,7 @@ def undo_upload(ctx, client: str, period: str, name: str) -> dict:
     target = paths.uploads / folder_name / period / name
     # 그 파일의 '올렸음' 표시로 — 같은 달의 다른(이미 올린) 파일 표시에 막히지 않게(일곱 번째 써 보기 높음)
     if target.is_file() and file_mark(target, period, load_file_marks(paths.internal, folder_name),
-                                      str(mark.get(display) or mark.get(folder_name) or "")):
+                                      str(mark.get(display) or mark.get(folder_name) or ""), load_file_builds(paths.internal, folder_name)):
         raise ActionError(f"{display} {ym_text(period)}분 '{name}'은 '위하고에 올렸음' 표시가 있어 되돌리지 않습니다"
                           " — 이미 올렸다면 위하고에서 그 전표를 먼저 정리해야 합니다. 올리지 않았다면 표시를 끈 뒤 되돌려 주세요.")
     if not name.lower().endswith(".xls") or not target.is_file():
@@ -4215,7 +4223,7 @@ def _merge_tree(src: Path, dst: Path, renamed: dict | None = None, _rel: str = "
             n += _merge_tree(item, target, renamed, f"{_rel}{item.name}/")
             continue
         if target.exists():
-            if item.name == "upload_marks.json":               # 업로드본마다의 '올렸음' 표시 — 둘을 합친다(일곱 번째 써 보기 높음)
+            if item.name in ("upload_marks.json", "upload_builds.json"):   # 업로드본마다의 '올렸음' 표시 · 만든 때 — 둘을 합친다(일곱 번째 써 보기 높음)
                 try:
                     a = _json.loads(target.read_text(encoding="utf-8")) or {}
                     b = _json.loads(item.read_text(encoding="utf-8")) or {}
@@ -4426,8 +4434,16 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
     files = 0
     renamed: dict = {}                                        # 받은자료에서 같은 이름이 있어 ' (합침)'을 붙인 파일 — '확정' 표시가 따라가게(검토 뒤 고침)
     from kafa import progress as _pg
+    # 예전(달로만 표시) 기록의 '올렸음'을 먼저 파일 표시로 — 합친 뒤에는 한쪽 달 표시만 남아 다른 쪽의 이미 올린 파일이
+    # '올리세요'로 돌아갔다(검토 뒤 고침)
+    for per, month in _pg.load_marks(paths.internal).items():
+        for who, folder in ((drop, ddir), (keep, kdir)):
+            if (month or {}).get(who):
+                _pg.freeze_file_marks(paths.internal, paths.uploads, folder, per, str(month[who]))
     drop_fm = _pg.load_file_marks(paths.internal, ddir) if ddir != kdir else {}   # 업로드본마다의 '올렸음' — 이름이 바뀐 파일도 따라가게
     keep_fm = _pg.load_file_marks(paths.internal, kdir)
+    drop_built = _pg.load_file_builds(paths.internal, ddir) if ddir != kdir else {}   # kafa 가 만든 때 — 표시와 함께 따라간다
+    keep_built = _pg.load_file_builds(paths.internal, kdir)
     up_renamed: dict = {}
     try:
         for root in (paths.inbox, paths.internal, paths.internal / "_archive", paths.uploads):
@@ -4438,6 +4454,8 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
         raise ActionError("폴더가 다른 프로그램(탐색기 · 엑셀)에서 열려 있어 다 옮기지 못했습니다. 닫고 다시 '합치기'를 눌러 주세요.") from e
     if drop_fm:
         _pg.save_file_marks(paths.internal, kdir, {**keep_fm, **{up_renamed.get(k, k): v for k, v in drop_fm.items()}})
+    if drop_built:
+        _pg.save_file_builds(paths.internal, kdir, {**keep_built, **{up_renamed.get(k, k): v for k, v in drop_built.items()}})
     # 3) 처리 이력
     history = 0
     dbp = paths.internal / "kafa.db"
@@ -5161,20 +5179,26 @@ def calendar(ctx, month: str = "") -> dict:
             "events": month_events(ctx, y, m)}             # 사무실 일정(업무 비서 · 직접 넣은 것)
 
 
-def progress_mark(ctx, client: str, period: str, on: bool, names=None) -> dict:
+def progress_mark(ctx, client: str, period: str, on: bool, names=None, all_files: bool = False) -> dict:
     """'위하고에 올림' 표시 — kafa 는 위하고에 올렸는지 알 수 없어 담당자가 표시한다.
     표시하면 그 달 업로드본도 파일마다 '올렸음'(아직 표시 없는 파일만 — 돌려주는 files 로 [되돌리기]가 그 파일만 푼다).
-    풀 때 names 가 있으면 그 파일만(달 표시도 푼다 — 남은 파일이 생겼다), None 이면 그 달 파일 모두(일곱 번째 써 보기 높음)."""
+    풀 때: names 가 있으면 그 파일만(달 표시도 푼다 — 남은 파일이 생겼다), all_files 면 그 달 파일 모두(진행표 · 작업 화면의 '이 달
+    전체 풀기' — 화면이 먼저 묻는다), 둘 다 없으면 달 표시만(앞서 올린 파일의 표시는 그대로 — 검토 뒤 고침: 대조표 [되돌리기]가
+    그 달 파일 표시를 모두 풀어 이미 올린 파일이 '올리세요'로 돌아갔다).
+    표시를 바꾸기 전에 예전(달로만 표시) 기록의 '올렸음' 파일을 파일 표시로 남긴다 — 이미 올린 파일이 '새로 표시한 파일'로 돌아오지 않게."""
     from kafa import progress as pg
     client, period = str(client or "").strip(), str(period or "").strip()
     if not client or len(period) != 7:
         raise ActionError("수임처와 달을 골라 주세요.")
     paths = _paths(ctx)
     folder = _client_dir_name(client)
-    if not on:                                             # 예전(달로만 표시) 기록의 '올렸음' 파일을 먼저 파일 표시로 — 고른 파일만 풀리게
-        pg.freeze_file_marks(paths.internal, paths.uploads, folder, period, str((pg.load_marks(paths.internal).get(period) or {}).get(client) or ""))
-    files = pg.mark_files(paths.internal, paths.uploads, folder, period, bool(on),
-                          None if on or names is None else [Path(str(n)).name for n in names])
+    stamp = str((pg.load_marks(paths.internal).get(period) or {}).get(client) or "")
+    if on or names is not None or all_files:
+        files = pg.mark_files(paths.internal, paths.uploads, folder, period, bool(on),
+                              None if on or names is None else [Path(str(n)).name for n in names], month_stamp=stamp)
+    else:
+        pg.freeze_file_marks(paths.internal, paths.uploads, folder, period, stamp)
+        files = []
     pg.set_mark(paths.internal, period, client, bool(on))
     return {"ok": True, "files": files}
 
@@ -5818,9 +5842,9 @@ def client_accounts_preview(ctx, name: str, filename: str, data_b64: str) -> dic
     gone = len(set(by_code) - set(accounts) - {m["base"] for m in moved})   # 가져온 뒤 칩과 같은 셈 — 코드가 바뀐 줄은 빼고
     had = len(((client_accounts.load(name) or {}).get("accounts")) or {})
     old = client_accounts.load(name) or {}
-    after = client_accounts.overlay_codes(base, {"accounts": accounts, "credit": chart.get("credit") or [], "kind": chart.get("kind") or "",
-                                                 "custom": old.get("custom") or {}})
-    return {"chart": True, "count": len(accounts), "affected": _chart_impact(ctx, name, after), "renamed": renamed[:5], "renamed_n": len(renamed),
+    new_chart = {"accounts": accounts, "credit": chart.get("credit") or [], "kind": chart.get("kind") or "", "custom": old.get("custom") or {}}
+    after = client_accounts.overlay_codes(base, new_chart)
+    return {"chart": True, "count": len(accounts), "affected": _chart_impact(ctx, name, after, new_chart), "renamed": renamed[:5], "renamed_n": len(renamed),
             "moved": moved[:5], "moved_n": len(moved),
             "new_n": len(new), "gone_n": gone, "had": had, "kind_word": "CSV 파일" if suffix == ".csv" else "",
             "same_name": [{"name": n, "codes": cs, "labels": [labels[c] for c in cs]} for n, cs in same.items()][:5]}
@@ -5835,14 +5859,23 @@ def _sheet_client_rows(ctx, name: str) -> list[dict]:
     return [r for r in rows if r.get("client") in (name, _client_dir_name(name)) and r.get("chosen") and not r.get("exclude")]
 
 
-def _chart_impact(ctx, name: str, after: dict) -> dict:
-    """계정표를 바꾸면 다시 확인할 건이 되는 전표 검토 — 지금은 고를 수 있는 계정인데 바뀐 표(after {이름: 코드})에는 그 이름이 없는 건.
+def _chart_impact(ctx, name: str, after: dict, chart: dict | None = None) -> dict:
+    """계정표를 바꾸면 다시 확인할 건이 되는 전표 검토 — 지금은 고를 수 있는 계정인데 바뀐 표(after {이름: 코드})로는 고를 수 없는 건.
     confirmed: 그중 '확정' 표시가 있는 건 — 추가 · 가져오기 확인 창이 '확정한 N건이 다시 확인할 건으로 바뀝니다'로(일곱 번째 써 보기 중간:
-    계정을 추가하자 확정한 2건이 말없이 풀렸다)."""
+    계정을 추가하자 확정한 2건이 말없이 풀렸다).
+    셈은 전표 검토가 고칠 곳을 가리는 것(resolve_account_text — 코드 · 이름 일부 · 대변 쪽)과 같게 — 바꾼 뒤 실제로 풀리는 수(_unconfirm_broken)와
+    맞게(검토 뒤 고침: 이름 글자로만 견줘 '813' · '접대비'처럼 고른 건을 잘못 셌다). chart: 바꿀 계정표 — 대변 쪽 코드도 그 표로."""
     from kafa import client_accounts
+    from kafa.clients import resolve_account_text
+    from kafa.config_loader import _base_credit_side_codes, load_debit_allowed_codes, unusable_debit_codes, using_client
     from kafa.screen import reviewed_store
-    names = {client_accounts._norm(n) for n in after}
-    hit = [r for r in _sheet_client_rows(ctx, name) if not r.get("problem") and client_accounts._norm(r["chosen"]) not in names]
+    if chart is not None:
+        credit = client_accounts.overlay_credit(_base_credit_side_codes(ctx.config_dir), chart) - load_debit_allowed_codes(ctx.config_dir)
+    else:
+        with using_client(name):
+            credit = unusable_debit_codes(ctx.config_dir)
+    hit = [r for r in _sheet_client_rows(ctx, name)
+           if not r.get("problem") and resolve_account_text(r["chosen"], ctx.config_dir, codes=after, credit=credit)[0] is None]
     try:
         marks = reviewed_store.load(_paths(ctx).internal)
     except reviewed_store.StoreError:
@@ -5906,9 +5939,9 @@ def client_accounts_add(ctx, name: str, account: str, code, force: bool = False)
             chart = client_accounts.load(client) or {"accounts": {}, "credit": [], "custom": {}, "kind": ""}
             nm = client_accounts._norm(account)
             nm = nm if nm.startswith("(") else band_marker(probe) + nm
-            after = client_accounts.overlay_codes(_base_account_codes(ctx.config_dir),
-                                                  {**chart, "custom": {**{k: v for k, v in chart["custom"].items() if v != probe}, nm: probe}})
-            return {"ok": False, "exists": {"code": probe, "name": same[0]}, "affected": _chart_impact(ctx, client, after)}
+            new_chart = {**chart, "custom": {**{k: v for k, v in chart["custom"].items() if v != probe}, nm: probe}}
+            after = client_accounts.overlay_codes(_base_account_codes(ctx.config_dir), new_chart)
+            return {"ok": False, "exists": {"code": probe, "name": same[0]}, "affected": _chart_impact(ctx, client, after, new_chart)}
     before_ok = _ok_keys(ctx, client)
     try:
         num = int(str(code).strip())
@@ -6659,8 +6692,9 @@ def _within(root: Path, p: Path) -> bool:
         return False
 
 
-def _merge_back(src: Path, dest: Path) -> None:
-    """휴지통의 폴더를 원래 자리로 — 그 자리에 이미 폴더가 있으면 파일마다 옮기고(같은 이름은 '(되살림)'), 없으면 통째로."""
+def _merge_back(src: Path, dest: Path, renamed: dict | None = None) -> None:
+    """휴지통의 폴더를 원래 자리로 — 그 자리에 이미 폴더가 있으면 파일마다 옮기고(같은 이름은 '(되살림)'), 없으면 통째로.
+    renamed: 주면 이름을 바꿔 옮긴 파일을 {src 안 상대 경로: dest 안 상대 경로}로 적는다('/'로 — 업로드본 표시 열쇠 '기간/파일'과 같게)."""
     if not dest.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)
         _move(src, dest)
@@ -6670,7 +6704,40 @@ def _merge_back(src: Path, dest: Path) -> None:
             t = _free(dest / f.relative_to(src))
             t.parent.mkdir(parents=True, exist_ok=True)
             _move(f, t)
+            if renamed is not None and t.name != f.name:
+                renamed[f.relative_to(src).as_posix()] = t.relative_to(dest).as_posix()
     shutil.rmtree(src, ignore_errors=True)
+
+
+def _restore_uploads_and_state(paths, up_src: Path | None, mid_src: Path | None, dirname: str) -> list[str]:
+    """수임처 되살리기 — 업로드본 · 처리 중간 파일을 원래 자리로. 지금 같은 수임처 폴더가 있어도 업로드본마다의 '올렸음' 표시 ·
+    만든 때(upload_marks · upload_builds)는 지금 것과 합치고, 같은 이름이 있어 '(되살림)'이 붙은 업로드본은 그 이름으로 표시를 옮긴다
+    (검토 뒤 고침: 'upload_marks (되살림).json'으로 남아 읽히지 않아 이미 올린 파일이 '올리세요'로 돌아갔다). 되살린 것 이름들."""
+    from kafa import progress as pg
+    done: list[str] = []
+    up_renamed: dict = {}
+    if up_src is not None and up_src.exists():
+        _merge_back(up_src, paths.uploads / dirname, up_renamed)
+        done.append("업로드본")
+    if mid_src is not None and mid_src.exists():
+        kept: dict[str, dict] = {}
+        for fname in (pg.FILE_MARKS, pg.FILE_BUILDS):      # 휴지통 쪽 기록을 먼저 꺼내 두고(같은 이름 파일로 따로 남지 않게) 뒤에 합친다
+            f = mid_src / "_state" / fname
+            try:
+                got = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+            except (OSError, ValueError):
+                got = None
+            if isinstance(got, dict):
+                kept[fname] = {str(k): str(v) for k, v in got.items() if isinstance(v, str) and v}
+                f.unlink()
+        _merge_back(mid_src, paths.internal / dirname)
+        done.append("처리 중간 파일")
+        for fname, (load, save) in ((pg.FILE_MARKS, (pg.load_file_marks, pg.save_file_marks)),
+                                    (pg.FILE_BUILDS, (pg.load_file_builds, pg.save_file_builds))):
+            if kept.get(fname):
+                old = {up_renamed.get(k, k): v for k, v in kept[fname].items()}
+                save(paths.internal, dirname, {**old, **load(paths.internal, dirname)})
+    return done
 
 
 def _listed(rel: tuple) -> bool:
@@ -6964,11 +7031,14 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
         except Exception:  # noqa: BLE001 — 별칭은 다시 기억시킬 수 있다
             pass
     ask_dir = paths.base / FOLDER / PG_ASK_FOLDER
-    for part, dest, label in (("폴더", paths.inbox / dirname, "받은자료 폴더"), ("업로드본", paths.uploads / dirname, "업로드본"),
-                              ("처리중간", paths.internal / dirname, "처리 중간 파일"), ("자료요청", ask_dir, "자료요청서 · 받은 답"),
+    for part, dest, label in (("폴더", paths.inbox / dirname, "받은자료 폴더"), ("업로드본", None, ""), ("처리중간", None, ""),
+                              ("자료요청", ask_dir, "자료요청서 · 받은 답"),
                               ("대조", paths.internal / "대조" / dirname, "대조표 · 위하고 표 읽기"),
                               ("급여전표", paths.base / PAYROLL_FOLDER / dirname, "급여 전표 폴더")):
-        if (g / part).exists():
+        if part == "업로드본":                                 # 업로드본 · 처리 중간 파일은 함께 — '올렸음' 표시가 되살린 파일을 따라가게
+            done += _restore_uploads_and_state(paths, g / "업로드본", g / "처리중간", dirname)
+            continue
+        if dest is not None and (g / part).exists():
             _merge_back(g / part, dest)
             done.append(label)
     if (g / "대조기록").is_dir():                              # 대조표 기록(_내부/대조/<수임처>.json)
@@ -7113,12 +7183,11 @@ def _restore_client(ctx, src: Path, when: str) -> dict:
     if folder is not None:
         _merge_back(folder, paths.inbox / dirname)
         done.append("받은자료 폴더")
-    for part, base, label in (("업로드본", paths.uploads, "업로드본"), ("처리중간", paths.internal, "처리 중간 파일")):
+    found = {}
+    for part in ("업로드본", "처리중간"):
         d = root / part
-        p = next((x for x in d.iterdir() if same(x, dirname)), None) if d.is_dir() else None
-        if p is not None:
-            _merge_back(p, base / dirname)
-            done.append(label)
+        found[part] = next((x for x in d.iterdir() if same(x, dirname)), None) if d.is_dir() else None
+    done += _restore_uploads_and_state(paths, found["업로드본"], found["처리중간"], dirname)   # '올렸음' 표시가 되살린 파일을 따라가게
     if rec is not None:
         rec.unlink()
     load_clients.cache_clear()

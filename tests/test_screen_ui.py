@@ -3688,6 +3688,71 @@ def test_walk7_table_keys_only_reach_the_row_with_the_cursor(screen):
     assert not screen.errors, screen.errors
 
 
+def test_walk7_table_row_click_keeps_keys_on_that_row(screen):
+    """표로 보기 — 줄의 칸을 누르면(커서가 바탕으로 가도) Enter · Alt+숫자가 그 건에 듣는다. 줄 고르기 체크 상자에서는 여전히
+    듣지 않는다(검토 뒤 고침 7)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    keys = p.evaluate("visible().filter((r) => !r.exclude).map((r) => r.key)")
+    k0, k1 = keys[0], keys[1]
+    p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    p.wait_for_function("(k) => S.sel === k", arg=k0)
+    assert p.evaluate("document.activeElement === document.body || !document.activeElement.closest('tr[data-key], .detail')")
+    want = p.evaluate("(k) => { const r = S.rows.find((x) => x.key === k); return S.types.find((t) => t !== r.type_chosen); }", k0)
+    idx = p.evaluate("(t) => S.types.indexOf(t) + 1", want)
+    p.keyboard.press(f"Alt+{idx}")
+    p.wait_for_function("([k, t]) => S.rows.find((r) => r.key === k).type_chosen === t", arg=[k0, want])
+    if not p.evaluate("(k) => !!S.rows.find((r) => r.key === k).chosen", k0):
+        p.evaluate("(k) => { const r = S.rows.find((x) => x.key === k); setField(r, 'chosen', '(판)소모품비'); renderDapji(); }", k0)
+        p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    p.keyboard.press("Enter")
+    p.wait_for_function("(k) => S.reviewed.has(k)", arg=k0)
+    # 다른 줄 체크 상자에 커서가 있으면 숫자 · Enter 는 듣지 않는다
+    sel = p.evaluate("S.sel")
+    before = p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", sel)
+    p.locator(f'tr[data-key="{k1}"] input.pick').click()
+    expect(p.locator(f'tr[data-key="{k1}"] input.pick')).to_be_focused()
+    p.keyboard.press("Alt+1")
+    p.keyboard.press("Enter")
+    p.wait_for_timeout(300)
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", sel) == before
+    expect(p.locator(".veil")).to_have_count(0)
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_one_by_one_enter_on_detail_checkbox_confirms(screen):
+    """한 건씩 보기 — '업로드 제외' 체크 상자를 누른 뒤 Enter 는 예전처럼 확정(다음 건)으로(검토 뒤 고침 8)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='all'")
+    p = screen.page
+    k = p.evaluate("S.sel")
+    assert k
+    p.locator("#d-ex").click()
+    expect(p.locator("#d-ex")).to_be_focused()
+    p.keyboard.press("Enter")
+    p.wait_for_function("(k) => S.reviewed.has(k) && S.rows.find((r) => r.key === k).exclude", arg=k)
+    assert p.evaluate("S.sel") != k
+    assert p.evaluate("keyAtSel(document.querySelector('#d-ex') || document.body)") is True
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_bulk_confirm_remembers_the_type(screen):
+    """일괄 확정한 건도 확정한 때의 유형을 적어 둔다 — 유형을 바꿔 다시 확정하면 묻는다(검토 뒤 고침 9)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    keys = p.evaluate("""() => { S.typeAtConfirm = new Map(); const reco = S.rows.filter((r) => r.client === '가나상사' && rowState(r) === 'reco');
+      bulkConfirm(reco); return reco.map((r) => r.key); }""")
+    assert keys
+    p.locator(".veil").last.locator(".btn-pri").click()
+    p.wait_for_function("(ks) => ks.every((k) => S.reviewed.has(k) && S.typeAtConfirm.has(k))", arg=keys)
+    assert not screen.errors, screen.errors
+
+
 def test_walk7_upload_marks_stay_per_file(screen):
     """이미 '올렸음'으로 표시한 업로드본은 새 업로드본이 생겨도 그대로 — 목록 배지는 '중 1개 남음 — 새 파일만',
     올렸음 표시 창은 이미 올린 파일을 그대로 둔다고 말한다(일곱 번째 써 보기 높음)."""

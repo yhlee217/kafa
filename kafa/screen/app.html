@@ -875,7 +875,12 @@ function rvRevert(diff, prev, e) {
     const mine = k in diff.put ? RV.map[k] === diff.put[k] : !(k in RV.map);
     if (!mine) continue;
     if (prev[k] === undefined) delete RV.map[k]; else RV.map[k] = prev[k];
-    if (S.reviewed) { if (typeof RV.map[k] === "string" && RV.map[k].charAt(0) !== "?") S.reviewed.add(k); else S.reviewed.delete(k); }
+    if (S.reviewed) {
+      if (typeof RV.map[k] === "string" && RV.map[k].charAt(0) !== "?") {
+        S.reviewed.add(k);
+        if (S.typeAtConfirm && !S.typeAtConfirm.has(k) && S.typeLoaded && S.typeLoaded.has(k)) S.typeAtConfirm.set(k, S.typeLoaded.get(k));
+      } else S.reviewed.delete(k);
+    }
   }
   banner("bad", "확정 표시를 저장하지 못했습니다 — 방금 바꾼 확정 · 확정 취소를 되돌렸습니다. 다시 눌러 주세요.", e && e.message ? [e.message] : []);
   if (S.route === "dapji" && typeof renderDapji === "function") { try { renderDapji(); } catch (x) { /* 다시 그리지 못해도 표시는 되돌렸다 */ } }
@@ -1395,6 +1400,7 @@ function moveReviewed(keys) {
   for (const [a, b] of Object.entries(keys)) {
     if (a in saved) { saved[b] = saved[a]; delete saved[a]; }
     if (S.reviewed && S.reviewed.has(a)) { S.reviewed.delete(a); S.reviewed.add(b); }
+    if (S.typeAtConfirm && S.typeAtConfirm.has(a)) { S.typeAtConfirm.set(b, S.typeAtConfirm.get(a)); S.typeAtConfirm.delete(a); }
   }
   store.set(REVIEWED_KEY, saved);
 }
@@ -1478,7 +1484,10 @@ function takeReviewed(map) {
   const ks = Object.keys(map || {});
   if (!ks.length) return;
   const saved = store.get(REVIEWED_KEY, {}) || {};
-  for (const k of ks) { saved[k] = map[k]; if (S.reviewed && !String(map[k]).startsWith("?")) S.reviewed.add(k); }   // 묶어 둔 표시('?…')는 값을 맞춰 본 뒤에만(loadReviewed)
+  for (const k of ks) {
+    saved[k] = map[k];
+    if (S.reviewed && !String(map[k]).startsWith("?")) { S.reviewed.add(k); const r = (S.rows || []).find((x) => x.key === k); if (r) typeConfirmed(r); }   // 묶어 둔 표시('?…')는 값을 맞춰 본 뒤에만(loadReviewed)
+  }
   store.set(REVIEWED_KEY, saved);
 }
 const TRASH_ACT = [{ label: "휴지통 열기", run: () => openTrash() }];   // 삭제 뒤 알림의 단추(두 번째 써 보기) — 되살리지는 않으니 이름대로(여섯 번째 써 보기 낮음)
@@ -3963,6 +3972,11 @@ function clearMarkBanner(client, period) {
   S.markBanner = null;
   if (S.bannerNow === m.el && m.el && m.el.isConnected) banner();
 }
+function unmarkAllText(client, period, done) {
+  // '이 달 전체 풀기' 확인 글 — 이미 올린 업로드본도 '올리세요'로 돌아간다(검토 뒤 고침: 말없이 돌아가 같은 전표를 또 올릴 뻔했다)
+  return `${client} ${ym(period)}의 마감 표시를 풉니다 — 다시 할 일로 돌아갑니다.`
+    + (done ? ` 이미 올렸다고 표시한 업로드본 ${done}개도 모두 '올리세요'로 돌아갑니다 — 위하고에 이미 올린 파일이면 다시 올리지 마세요(파일 하나만 풀려면 업로드본 목록의 '풀기').` : "");
+}
 function markDialog(period, clients, after) {
   // 위하고에 올리고 전송한 수임처를 표시 — kafa는 알 수 없어 직접. 한 곳이면 확인만, 여럿이면 고르기(사용성 점검 6차)
   const done = () => (after || viewHome)();
@@ -4077,13 +4091,14 @@ async function progressDialog(period) {
     const on = state !== "done";
     const w = veil(el("h2", { text: `${c.client} ${ym(per)}` }),
       el("p", { text: on ? (state === "skip" ? "kafa를 쓰기 전 달이라 확인하지 않는 달입니다." : "kafa에 이 달 기록(넣은 파일 · 전표 검토 · 업로드본)이 없습니다.")
-        + " 위하고에서 이미 끝냈으면 '끝'으로 표시하세요 — 덜 끝난 수에서 빠집니다." : "이 달은 '끝'으로 표시돼 있습니다. 잘못 표시했으면 풀 수 있습니다." }),
+        + " 위하고에서 이미 끝냈으면 '끝'으로 표시하세요 — 덜 끝난 수에서 빠집니다." : "이 달은 '끝'으로 표시돼 있습니다. 잘못 표시했으면 풀 수 있습니다."
+          + " 풀면 이 달 업로드본의 '올렸음' 표시도 모두 풀립니다." }),
       el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => w.remove() }),
         el("button", { class: "btn btn-sec", type: "button", text: "그 달 보드 보기", onclick: () => { w.remove(); toBoard(per); } }),
         el("button", { class: "btn btn-pri", type: "button", text: on ? "위하고에서 끝냄 표시" : "끝 표시 풀기", onclick: async () => {
           w.remove();
           try {
-            await api("/api/progress-mark", { client: c.client, period: per, on });
+            await api("/api/progress-mark", { client: c.client, period: per, on, all: !on });   // '끝 표시 풀기' — 이 달 전체(아래 창에서 먼저 물었다)
             changed = true;
             touched.add(c.client);
             const nd = await api("/api/progress?period=" + encodeURIComponent(d.period));
@@ -4101,8 +4116,10 @@ async function progressDialog(period) {
       title: c.marked ? `표시한 때: ${krWhen(c.marked)}` : c.uploads ? "위하고에 올렸으면 표시하세요" : "업로드본을 만든 뒤 표시할 수 있습니다",
       onchange: async (e) => {                     // 그 줄만 — 찾기 글 · 자리는 그대로(전에는 표를 다시 열어 찾기가 지워졌다)
         const on = e.target.checked;
+        // 풀기는 이 달 전체(업로드본마다의 '올렸음'까지) — 먼저 묻는다(검토 뒤 고침: 묻지 않고 이미 올린 파일까지 '올리세요'로 돌렸다)
+        if (!on && !await choose("'위하고에 올림' 표시 풀기", unmarkAllText(c.client, d.period, c.uploads_done || 0), "이 달 전체 풀기")) { e.target.checked = true; return; }
         const setMark = async (val) => {
-          await api("/api/progress-mark", { client: c.client, period: d.period, on: val });
+          await api("/api/progress-mark", { client: c.client, period: d.period, on: val, all: !val });
           changed = true; touched.add(c.client);
           if (!v.isConnected) { viewHome(); return; }   // 창을 닫은 뒤면 보드를 다시 그린다
           const nd = await api("/api/progress?period=" + encodeURIComponent(d.period));   // 단계 · 단추 · 부가세 칸도 새로(찾기 글은 그대로)
@@ -4289,9 +4306,9 @@ async function viewWork() {
         markDialog(period, [{ client: d.name, uploads: ups.length, uploads_done: ups.filter((u) => u.marked).length }], refresh);
         return;
       }
-      if (!await choose("'위하고에 올림' 표시 풀기", `${d.name} ${ym(period)}의 마감 표시를 풉니다 — 다시 할 일로 돌아갑니다.`, "표시 풀기")) { e.target.checked = true; return; }
+      if (!await choose("'위하고에 올림' 표시 풀기", unmarkAllText(d.name, period, upDone), "이 달 전체 풀기")) { e.target.checked = true; return; }
       try {
-        await api("/api/progress-mark", { client: d.name, period, on });
+        await api("/api/progress-mark", { client: d.name, period, on, all: true });   // 이 달 전체 — 업로드본마다의 '올렸음'까지(먼저 물었다)
         await refresh();
         if (!on) clearMarkBanner(d.name, period);
         banner("info", on ? `${d.name} ${ym(period)}을 '위하고에 올림'으로 표시했습니다 — 이 달 일을 마쳤습니다.` : `${d.name} ${ym(period)}의 표시를 풀었습니다.`);
@@ -6078,16 +6095,18 @@ async function compareSent(client, period, d) {
   const left = (d.after || []).filter((x) => x.state === "diff" || x.state === "only_after").length;   // 둘 다 계정이 빈 줄은 다른 줄이 아니다(다섯 번째 써 보기 중간)
   if (left && !await choose("전송했어요", `대조표에 kafa와 다른 줄이 ${left}줄 남아 있습니다. 그 줄도 위하고에서 확인하고 전송하셨으면 '그래도 끝으로'를 누르세요.`, "그래도 끝으로")) return;
   try {
-    await api("/api/progress-mark", { client, period, on: true });
+    const r = await api("/api/progress-mark", { client, period, on: true });
+    const files = (r && r.files) || [];                 // 이번에 '올렸음'으로 표시한 업로드본만 — [되돌리기]는 그 파일만 푼다(앞서 올린 파일은 그대로 — 검토 뒤 고침)
     await viewCompare();
-    banner("info", `${client} ${ym(period)} — 위하고 올림으로 표시했습니다.`, [], [{ label: "되돌리기", run: () => compareUnsent(client, period) }]);
+    banner("info", `${client} ${ym(period)} — 위하고 올림으로 표시했습니다.`, [], [{ label: "되돌리기", run: () => compareUnsent(client, period, files) }]);
   } catch (x) { banner("bad", x.message); }
 }
-async function compareUnsent(client, period) {
+async function compareUnsent(client, period, names) {
+  // names: 되돌리기 — 방금 표시한 파일만. 없으면('풀기') 달 표시만 풀고 업로드본마다의 '올렸음'은 그대로(이미 올린 파일이 '올리세요'로 돌아가지 않게)
   try {
-    await api("/api/progress-mark", { client, period, on: false });
+    await api("/api/progress-mark", Object.assign({ client, period, on: false }, names ? { names } : {}));
     await viewCompare();
-    banner("info", `${client} ${ym(period)} — 위하고 올림 표시를 풀었습니다.`);
+    banner("info", `${client} ${ym(period)} — 위하고 올림 표시를 풀었습니다.` + (names ? "" : " 이미 올린 업로드본의 '올렸음' 표시는 그대로 둡니다(파일마다 풀려면 업로드본 목록에서)."));
   } catch (x) { banner("bad", x.message); }
 }
 // ── 업로드본 ──
@@ -7869,6 +7888,7 @@ async function viewDapji() {
   S.reviewed = loadReviewed();
   // 확정한 유형 — 다시 확정할 때 바뀌었으면 묻는다(일곱 번째 써 보기 높음). 저장된 값으로(아직 못 보낸 고침을 입히기 전에)
   S.typeAtConfirm = S.typeAtConfirm || new Map();
+  S.typeLoaded = new Map(S.rows.map((r) => [r.key, r.type_chosen || ""]));   // 저장된 유형 — 확정 표시가 다른 길로 붙은 건(되살리기 · 저장 실패 되돌림)의 '확정한 때 유형'으로
   for (const r of S.rows) { if (!S.reviewed.has(r.key)) S.typeAtConfirm.delete(r.key); else if (!S.typeAtConfirm.has(r.key)) S.typeAtConfirm.set(r.key, r.type_chosen || ""); }
   // 아직 저장하지 못한 고침(보내는 중 · 틀려서 남은 것)은 새로 읽은 줄에도 입힌다 — 화면이 옛 값으로 돌아가 보이지 않게
   const FIELD = { chosen: "chosen", type_chosen: "type_chosen", exclude: "exclude", memo: "memo" };
@@ -9514,7 +9534,9 @@ async function confirmRow(r, v) {
   }
   // 확정한 건의 유형이 바뀌었으면 다시 확정하기 전에 묻는다 — 표로 보기의 체크 상자에서 친 숫자 · Enter 가 오른쪽 건의 유형을 바꿔
   // 말없이 다시 확정했다(일곱 번째 써 보기 높음). 계정 코드 + Enter 바로 확정(2026-12-16)은 그대로 — 유형이 바뀐 확정 건만
-  const tWas = S.typeAtConfirm ? S.typeAtConfirm.get(r.key) : undefined, tNow = v.type || "";
+  let tWas = S.typeAtConfirm ? S.typeAtConfirm.get(r.key) : undefined;
+  if (tWas === undefined && S.reviewed.has(r.key) && S.typeLoaded) tWas = S.typeLoaded.get(r.key);   // 확정한 때 유형을 적지 못한 길로 확정된 건 — 저장된 유형으로
+  const tNow = v.type || "";
   if (S.hasType && !v.exclude && S.reviewed.has(r.key) && tWas !== undefined && tWas !== tNow) {
     const ok = await choose("확정한 건의 유형이 바뀝니다", `${r.vendor} — 유형 ${tWas || "(빈칸)"} → ${tNow || "(빈칸)"}\n바뀐 유형으로 다시 확정할까요?`,
       `${tNow || "빈칸"}${josa(tNow || "빈칸", "으로/로")} 다시 확정`, false, "유형 되돌리기");
@@ -9802,7 +9824,7 @@ async function bulkConfirm(rows, after) {
       el("button", { class: "btn btn-pri", type: "button", text: `${reco.length}건 확정`, onclick: async () => {
         v.remove();
         await redrawDapji(`${reco.length}건 확정하는 중…`, () => {
-          for (const r of reco) S.reviewed.add(r.key);
+          for (const r of reco) { S.reviewed.add(r.key); typeConfirmed(r); }   // 확정한 때의 유형 — 다시 확정할 때 바뀌었으면 묻는다(검토 뒤 고침)
           saveReviewed();
           if (after) after();
         });
@@ -9816,11 +9838,13 @@ function typeConfirmed(r) {
   S.typeAtConfirm.set(r.key, r.type_chosen || "");
 }
 function keyAtSel(t) {
-  // 단축키(숫자 · Enter 확정)가 들을 곳 — 체크 상자는 아니다. 표로 보기에서는 고른 건(오른쪽 상세 · 그 줄)에 커서가 있을 때만
+  // 단축키(숫자 · Enter 확정)가 들을 곳 — 표로 보기의 줄 고르기 체크 상자는 아니다. 표로 보기에서는 고른 건(오른쪽 상세 · 그 줄)에 커서가 있을 때만
   // (일곱 번째 써 보기 높음: 다른 줄 체크 상자를 누른 뒤 친 '811'+Enter 가 오른쪽에 열린 건의 유형을 바꾸고 다시 확정했다)
   if (!t || !t.closest) return false;
-  if (t.matches && t.matches("input[type=checkbox], input[type=radio]")) return false;
+  if (t.matches && t.matches("input.pick")) return false;   // 줄 고르기 체크 상자 — 상세의 '업로드 제외' · '같은 거래처 모두 적용'은 그대로 Enter 확정(검토 뒤 고침)
   if (S.one && S.client) return true;                   // 한 건씩 보기 — 보이는 건이 하나(코드 + Enter 바로 확정, 2026-12-16)
+  // 줄의 칸을 누르면 표를 다시 그려 커서가 바탕으로 간다 — 그때는 방금 고른 건(검토 뒤 고침: 줄을 눌러도 Enter · Alt+1 이 듣지 않았다)
+  if (t === document.body || t === document.documentElement) return !!S.sel;
   if (t.closest(".detail")) return true;
   const tr = t.closest("tr[data-key]");
   return !!tr && tr.dataset.key === S.sel;

@@ -116,9 +116,12 @@ def test_mark_undo_and_single_unmark_touch_only_those_files(tmp_path, nov):
     a.progress_mark(ctx, "가상상사", "2026-11", True)
     a.progress_mark(ctx, "가상상사", "2026-11", False, [first])
     assert not _ups(ctx)[first] and _ups(ctx)[second]
-    # 이름 없이 풀면(진행표 · 대조표) 그 달 모두
+    # 이름 없이 풀면 달 표시만 — 파일 표시는 그대로(검토 뒤 고침), '이 달 전체 풀기'(all)만 그 달 모두
     a.progress_mark(ctx, "가상상사", "2026-11", True)
     a.progress_mark(ctx, "가상상사", "2026-11", False)
+    assert all(_ups(ctx).values())
+    assert not (pg.load_marks(a._paths(ctx).internal).get("2026-11") or {}).get("가상상사")
+    a.progress_mark(ctx, "가상상사", "2026-11", False, all_files=True)
     assert not any(_ups(ctx).values())
 
 
@@ -138,12 +141,15 @@ def test_upload_made_after_month_mark_is_not_marked(tmp_path, nov):
     res = run_finish(ctx, client="가상상사", reviewed=[r["key"] for r in got], period="2026-11")
     assert res["month_done"] == [{"client": "가상상사", "period": "2026-11"}]
     assert not any(_ups(ctx).values())
-    # 예전(달로만 표시한) 기록 — 표시 전에 만든 파일은 '올렸음', 달 표시를 풀 때 파일 표시로 남는다
+    # 만든 때는 kafa 의 만든 기록으로 — 파일 시각을 앞으로 돌려도(엑셀 저장 · 복사) '올렸음'이 되지 않는다
     f = next((a._paths(ctx).uploads / "가상상사" / "2026-11").glob("*.xls"))
     old = time.mktime(time.strptime("2026-11-29 10:00", "%Y-%m-%d %H:%M"))
     os.utime(f, (old, old))
-    assert _ups(ctx)[f.name] == "2026-11-30 09:00"
+    assert _ups(ctx)[f.name] == ""
+    # 예전(달로만 표시한) 기록 · 만든 기록이 없는 파일 — 표시 전에 만든 파일은 '올렸음', 달 표시를 풀 때 파일 표시로 남는다
     from kafa import progress as pg
+    pg.file_builds_path(internal, "가상상사").unlink()
+    assert _ups(ctx)[f.name] == "2026-11-30 09:00"
     pg.freeze_file_marks(internal, a._paths(ctx).uploads, "가상상사", "2026-11", "2026-11-30 09:00")
     pg.set_mark(internal, "2026-11", "가상상사", False)
     assert _ups(ctx)[f.name]
@@ -268,3 +274,161 @@ def test_adding_an_account_on_a_used_code_says_what_unconfirms(tmp_path, nov):
     assert len(reviewed_store.load(internal)) == 1                    # 미리보기는 아무것도 바꾸지 않는다
     imp = a.client_accounts_import(ctx, "다온인쇄", "추출.xlsx", _chart_b64([[811, "직원복지비", "일반", "사용", "차변", 811]]))
     assert imp["recheck"] == 1 and imp["unconfirmed"] == 1 and not reviewed_store.load(internal)
+
+
+# ── 검토 뒤 고침(2026-12-26): 올렸음 표시가 말없이 '올리세요'로 돌아가지 않게 ──
+
+def _set_json(path, data):
+    import json
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def _three(ctx, base, client="가상상사"):
+    for i, (v, b, d) in enumerate([("가상인쇄", "222-22-22227", "11-05"), ("가상약국", "333-33-33336", "11-08"),
+                                   ("가상철물", "222-22-22227", "11-11")]):
+        _build(ctx, base, client, f"11월_{i}.xlsx", [_todo(v, b, d, 22000 + i * 1100)])
+    return sorted(f.name for f in (a._paths(ctx).uploads / client / "2026-11").glob("*.xls"))
+
+
+def test_legacy_month_mark_is_frozen_before_marking_again(tmp_path, nov):
+    """예전(달로만 표시) 기록의 달을 다시 표시하면 이미 올린 파일은 '새로 표시한 파일'이 아니다 — [되돌리기]가 그 파일을 풀지 않는다(1).
+    이름 없이 풀면 달 표시만 — 이미 올린 파일 표시는 남는다(2)."""
+    from kafa import progress as pg
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    n0, n1, n2 = _three(ctx, base)
+    internal = a._paths(ctx).internal
+    _set_json(pg.file_builds_path(internal, "가상상사"), {f"2026-11/{n0}": "2026-11-20 10:00:00", f"2026-11/{n1}": "2026-11-21 10:00:00",
+                                                         f"2026-11/{n2}": "2026-11-28 10:00:00"})
+    _set_json(internal / "progress.json", {"2026-11": {"가상상사": "2026-11-25 09:00"}})   # 앞 둘을 올린 뒤 달로만 표시한 예전 기록
+    assert [bool(_ups(ctx)[n]) for n in (n0, n1, n2)] == [True, True, False]
+    got = a.progress_mark(ctx, "가상상사", "2026-11", True)
+    assert got["files"] == [n2]                                    # 새로 표시한 것은 셋째 파일뿐
+    a.progress_mark(ctx, "가상상사", "2026-11", False, got["files"])   # 알림의 [되돌리기]
+    assert [bool(_ups(ctx)[n]) for n in (n0, n1, n2)] == [True, True, False]
+    # 예전 기록의 달을 이름 없이 풀어도(대조표 되돌리기 · 다른 길) 앞 둘은 '올렸음' 그대로
+    _set_json(pg.file_marks_path(internal, "가상상사"), {})
+    _set_json(internal / "progress.json", {"2026-11": {"가상상사": "2026-11-25 09:00"}})
+    assert a.progress_mark(ctx, "가상상사", "2026-11", False)["files"] == []
+    assert [bool(_ups(ctx)[n]) for n in (n0, n1, n2)] == [True, True, False]
+    # '이 달 전체 풀기'(화면이 먼저 묻는다)만 모두 푼다
+    a.progress_mark(ctx, "가상상사", "2026-11", False, all_files=True)
+    assert not any(_ups(ctx).values())
+
+
+def test_merge_keeps_both_sides_legacy_month_marks(tmp_path, nov):
+    """합치기 — 두 수임처 모두 예전(달로만 표시) 기록이면 둘 다 파일 표시로 남긴 뒤 합친다(3)."""
+    from kafa import progress as pg
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상A", {}, new=True)
+    a.client_save(ctx, "가상B", {}, new=True)
+    _build(ctx, base, "가상A", "A11월.xlsx", [_todo("가상인쇄", "222-22-22227", "11-05", 22000)])
+    _build(ctx, base, "가상B", "B11월.xlsx", [_todo("가상약국", "333-33-33336", "11-08", 5500)])
+    internal = a._paths(ctx).internal
+    na = next((a._paths(ctx).uploads / "가상A" / "2026-11").glob("*.xls")).name
+    nb = next((a._paths(ctx).uploads / "가상B" / "2026-11").glob("*.xls")).name
+    _set_json(pg.file_builds_path(internal, "가상A"), {f"2026-11/{na}": "2026-11-20 10:00:00"})
+    _set_json(pg.file_builds_path(internal, "가상B"), {f"2026-11/{nb}": "2026-11-27 10:00:00"})
+    # 남길 쪽(A)은 11-21, 없앨 쪽(B)은 11-28 에 달로만 표시 — 합친 뒤 A 의 표시만 남으면 B 파일(11-27 만듦)이 '올리세요'로 돌아갔다
+    _set_json(internal / "progress.json", {"2026-11": {"가상A": "2026-11-21 09:00", "가상B": "2026-11-28 09:00"}})
+    assert _ups(ctx, "가상A")[na] and _ups(ctx, "가상B")[nb]
+    a.merge_clients(ctx, "가상B", "가상A")
+    marks = _ups(ctx, "가상A")
+    assert set(marks) == {na, nb} and all(marks.values())
+
+
+def test_restore_merges_file_marks_and_follows_renamed_uploads(tmp_path, nov):
+    """수임처를 지웠다가 같은 이름으로 다시 만든 뒤 되살리기 — 업로드본 표시는 지금 것과 합치고, '(되살림)'이 붙은 업로드본도 표시를
+    가져간다. 'upload_marks (되살림).json'이 따로 남지 않는다(4)."""
+    from kafa import progress as pg
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상A", {}, new=True)
+    _build(ctx, base, "가상A", "11월.xlsx", [_todo("가상인쇄", "222-22-22227", "11-05", 22000)])
+    old = next((a._paths(ctx).uploads / "가상A" / "2026-11").glob("*.xls")).name
+    a.progress_mark(ctx, "가상A", "2026-11", True)
+    a.remove_client(ctx, "가상A")
+    a.client_save(ctx, "가상A", {}, new=True)                       # 같은 이름으로 다시 — 같은 이름 업로드본(올리지 않음) · 다른 파일(올렸음)
+    _build(ctx, base, "가상A", "11월.xlsx", [_todo("가상인쇄", "222-22-22227", "11-05", 22000)])
+    _build(ctx, base, "가상A", "11월_b.xlsx", [_todo("가상약국", "333-33-33336", "11-08", 5500)])
+    other = next(n for n in _ups(ctx, "가상A") if n != old)
+    internal = a._paths(ctx).internal
+    pg.save_file_marks(internal, "가상A", {f"2026-11/{other}": "2099-01-01 00:00:00"})
+    assert not _ups(ctx, "가상A")[old] and _ups(ctx, "가상A")[other]
+    gid = next(x["id"] for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
+    res = a.trash_restore(ctx, gid)
+    if res.get("ask_merge"):
+        res = a.trash_restore(ctx, gid, merge=True)
+    assert res["ok"]
+    marks = _ups(ctx, "가상A")
+    back = next(n for n in marks if "(되살림)" in n)
+    assert marks[back] and marks[other] and not marks[old]          # 되살린 옛 파일은 '올렸음', 지금 같은 이름 파일은 그대로 '올리세요'
+    state = internal / "가상A" / "_state"
+    assert not [f.name for f in state.iterdir() if f.name.startswith(("upload_marks", "upload_builds")) and "되살림" in f.name]
+
+
+def test_excel_resave_keeps_the_mark_but_a_kafa_rebuild_does_not(tmp_path, nov):
+    """엑셀에서 열어 다시 저장(파일 시각만 바뀜)해도 '올렸음' 그대로 — kafa 가 다시 만든 파일만 풀린다(5)."""
+    from kafa import progress as pg
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    _build(ctx, base, "가상상사", "11월.xlsx", [_todo("가상인쇄", "222-22-22227", "11-05", 22000)])
+    f = next((a._paths(ctx).uploads / "가상상사" / "2026-11").glob("*.xls"))
+    a.progress_mark(ctx, "가상상사", "2026-11", True)
+    later = time.time() + 3600
+    os.utime(f, (later, later))                                      # 엑셀이 다시 저장한 것처럼
+    with open(f, "ab") as fh:
+        fh.write(b"")
+    assert _ups(ctx)[f.name]
+    a.progress_mark(ctx, "가상상사", "2026-11", False)                 # 새 자료로 달 표시만 풀린 것처럼
+    assert _ups(ctx)[f.name]
+    internal = a._paths(ctx).internal
+    pg.save_file_marks(internal, "가상상사", {f"2026-11/{f.name}": "2026-11-30 10:00:00"})
+    pg.note_file_builds(internal, "가상상사", "2026-11", [f.name])     # 표시한 뒤 kafa 가 같은 이름으로 다시 만들었다
+    assert _ups(ctx)[f.name] == ""
+    assert a.progress_mark(ctx, "가상상사", "2026-11", True)["files"] == [f.name]
+
+
+def test_marked_then_deleted_upload_is_not_a_gap(tmp_path, nov):
+    """올렸음으로 표시했던 업로드본을 지우면 빠진 건이 아니다(위하고에 이미 있다) — 달 표시가 없어도(6)."""
+    from kafa import progress as pg
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    n0, n1, n2 = _three(ctx, base)
+    internal = a._paths(ctx).internal
+    pg.save_file_marks(internal, "가상상사", {f"2026-11/{n0}": "2099-01-01 00:00:00", f"2026-11/{n1}": "2099-01-01 00:00:00"})
+    a.remove_upload(ctx, "가상상사", "2026-11", n0)
+    assert a.upload_gaps(ctx) == []
+    a.remove_upload(ctx, "가상상사", "2026-11", n2)
+    gaps = a.upload_gaps(ctx)
+    assert len(gaps) == 1 and gaps[0]["names"] == [n2]
+
+
+def test_chart_impact_counts_like_what_gets_unconfirmed(tmp_path, nov):
+    """계정 추가 확인 창의 건수 — 전표 검토가 고칠 곳을 가리는 셈과 같게. 코드('830')로 고른 건은 추가 뒤에도 고를 수 있어 세지 않고,
+    이름 일부('소모품비')는 실제로 풀리는 대로 센다(10)."""
+    from kafa.screen import reviewed_store
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "다온인쇄")
+    _xlsx(base / "1_받은자료" / "다온인쇄" / "11월.xlsx",
+          [_todo("가상문구", "222-22-22227", "11-05", 22000), _todo("가상종이", "333-33-33336", "11-08", 5500),
+           _todo("가상약국", "333-33-33336", "11-09", 3300)])
+    run_prepare(ctx)
+    rows = sheet_state(ctx)["rows"]
+    # 엑셀에서 전표 검토의 확정 계정 칸에 코드 · 이름 일부를 직접 적은 것처럼
+    from kafa.desk import find_sheet
+    sheet = find_sheet(a._paths(ctx))
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.worksheets[0]
+    col = next(c.column for c in ws[1] if c.value == "확정 계정")
+    for r, c in zip(rows, ["830", "소모품비", "(판)복리후생비"]):
+        ws.cell(row=r["sheet_row"], column=col, value=c)
+    wb.save(sheet)
+    rows = sheet_state(ctx)["rows"]
+    assert sorted(r["chosen"] for r in rows) == sorted(["830", "소모품비", "(판)복리후생비"]) and not any(r.get("problem") for r in rows)
+    internal = a._paths(ctx).internal
+    reviewed_store.update(internal, put={r["key"]: f"{r['date']}|{r['total']}" for r in rows})
+    got = a.client_accounts_add(ctx, "다온인쇄", "인쇄재료비", "830")
+    assert got["affected"]["rows"] == 1 and got["affected"]["confirmed"] == 1 and got["affected"]["names"] == ["소모품비"]
+    done = a.client_accounts_add(ctx, "다온인쇄", "인쇄재료비", "830", force=True)
+    assert done["recheck"] == got["affected"]["rows"] and done["unconfirmed"] == got["affected"]["confirmed"]

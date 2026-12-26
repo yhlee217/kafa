@@ -769,7 +769,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/pg-request-export": lambda: a.pg_request_export(ctx, body.get("client", ""), bool(body.get("all"))),
              "/api/reviewed": lambda: a.reviewed_update(ctx, body.get("put"), body.get("drop"), body.get("migrate")),
              "/api/progress-mark": lambda: a.progress_mark(ctx, body.get("client", ""), body.get("period", ""),
-                                                          bool(body.get("on")), body.get("names")),
+                                                          bool(body.get("on")), body.get("names"), bool(body.get("all"))),
              "/api/client-prompt": lambda: a.client_prompt_save(ctx, body.get("client", ""), body.get("prompt", "")),
              "/api/client-info-save": lambda: a.client_info_save(ctx, body.get("client", ""), body.get("client_type"),
                                                                 body.get("fields") or {}),

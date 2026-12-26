@@ -1275,6 +1275,7 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
         # 이미 수임처 이름으로 시작하면 다시 붙이지 않고, 다른 원본의 업로드본과 이름이 겹치면 '_2'(덮어쓰지 않는다 — _upload_prefix)
         prefix = _upload_prefix(paths, o, taken)
         dest.mkdir(parents=True, exist_ok=True)
+        built = []
         for f in outs:
             name = prefix + f.name[len(own):]
             if not f.name.startswith(o.client + "_") and (dest / f.name).is_file() and f.name != name:
@@ -1282,7 +1283,12 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                                               # 수임처 이름으로 시작하는 파일은 새 이름일 수 있어 건드리지 않는다
             shutil.copy2(f, dest / name)
             rep.copied.append(dest / name)
+            if name.lower().endswith(".xls"):
+                built.append(name)
         _note_upload_source(paths, o, prefix)
+        # kafa 가 만든 때 — '올렸음' 표시 뒤에 다시 만든 파일인지를 파일 시각이 아니라 이 기록으로 본다(엑셀이 다시 저장해도 그대로)
+        from kafa.progress import note_file_builds
+        note_file_builds(paths.internal, o.client, o.period, built)
     if rep.result.ok:
         done = paths.sheets / DONE
         done.mkdir(exist_ok=True)

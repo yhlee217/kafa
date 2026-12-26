@@ -3,6 +3,7 @@
 '위하고에 올림'은 kafa 가 알 수 없어 담당자가 표시한다 — `_내부/progress.json` {기간: {수임처: 표시한 때}}.
 업로드본마다의 표시는 `_내부/<수임처 폴더>/_state/upload_marks.json` {"기간/파일": 표시한 때} — 달 표시가 풀려도(새 자료)
 이미 올린 파일은 '올렸음'으로 남는다(일곱 번째 써 보기 높음). 수임처 폴더 안에 두어 이름 바꾸기 · 삭제 · 되살리기를 따라간다.
+kafa 가 업로드본을 만든 때는 같은 곳 upload_builds.json — 표시한 뒤 다시 만든 파일만 '올렸음'이 풀린다(파일 시각으로 보지 않는다).
 신고 기한은 config/calendar.yaml(일반 기한 — 담당자가 고쳐 쓴다, 근거는 docs/domain_notes.md).
 """
 from __future__ import annotations
@@ -213,19 +214,68 @@ def _file_time(p: Path) -> str:
     return datetime.fromtimestamp(Path(p).stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def file_mark(p: Path, period: str, fmarks: dict, month_stamp: str = "") -> str:
-    """그 업로드본을 '위하고에 올림'으로 표시한 때 — 아니면 ''.
-    - 파일 표시가 있으면 그것(표시한 뒤 같은 이름으로 다시 만든 파일은 아니다 — 파일 시각이 표시보다 뒤)
-    - 그 달에 파일 표시가 하나도 없는 예전 기록이면 달 표시로 — 표시하기 전에 만든 파일만(표시 뒤에 만든 새 파일은 '올렸음'이 아니다:
-      일곱 번째 써 보기 중간 — 대조표로 끝낸 달에 만든 업로드본이 '올렸음'으로 보였다)"""
+# kafa 가 업로드본을 만든 때 — {"기간/파일": 만든 때(초까지)}. '표시한 뒤 kafa 가 같은 이름으로 다시 만들었나'를 파일 시각(mtime)이 아니라
+# 이 기록으로 본다(일곱 번째 써 보기 검토 뒤: 엑셀에서 열어 다시 저장만 해도 '올렸음'이 풀려 같은 전표를 또 올릴 뻔했다)
+FILE_BUILDS = "upload_builds.json"
+
+
+def file_builds_path(internal: Path, folder: str) -> Path:
+    return Path(internal) / str(folder) / "_state" / FILE_BUILDS
+
+
+def load_file_builds(internal: Path, folder: str) -> dict:
+    p = file_builds_path(internal, folder)
     try:
-        made = _file_time(p)
-    except OSError:
+        data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in data.items() if isinstance(v, str) and v} if isinstance(data, dict) else {}
+
+
+def save_file_builds(internal: Path, folder: str, builds: dict) -> None:
+    p = file_builds_path(internal, folder)
+    if not builds and not p.exists():
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(dict(sorted(builds.items())), ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def note_file_builds(internal: Path, folder: str, period: str, names) -> None:
+    """업로드본을 만들었다(desk.finish) — 그 파일들을 지금 만든 것으로 적는다."""
+    names = [Path(str(n)).name for n in names or []]
+    if not names:
+        return
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    builds = load_file_builds(internal, folder)
+    builds.update({f"{period}/{n}": now for n in names})
+    save_file_builds(internal, folder, builds)
+
+
+def kept_mark(key: str, fmarks: dict, builds: dict | None = None) -> str:
+    """파일 표시가 아직 그 파일 것인가 — 표시한 뒤 kafa 가 같은 이름으로 다시 만들었으면 아니다(만든 기록이 표시보다 뒤).
+    만든 기록이 없는(예전) 파일은 표시를 그대로 믿는다 — 파일 시각은 엑셀이 다시 저장해도 바뀐다."""
+    stamp = fmarks.get(key) or ""
+    if not stamp:
         return ""
-    stamp = fmarks.get(f"{period}/{Path(p).name}")
-    if stamp:
-        return stamp if made <= stamp else ""
+    built = (builds or {}).get(key, "")
+    return stamp if not built or built <= stamp else ""
+
+
+def file_mark(p: Path, period: str, fmarks: dict, month_stamp: str = "", builds: dict | None = None) -> str:
+    """그 업로드본을 '위하고에 올림'으로 표시한 때 — 아니면 ''.
+    - 파일 표시가 있으면 그것(표시한 뒤 kafa 가 같은 이름으로 다시 만든 파일은 아니다 — builds: 만든 기록, kept_mark)
+    - 그 달에 파일 표시가 하나도 없는 예전 기록이면 달 표시로 — 표시하기 전에 만든 파일만(표시 뒤에 만든 새 파일은 '올렸음'이 아니다:
+      일곱 번째 써 보기 중간 — 대조표로 끝낸 달에 만든 업로드본이 '올렸음'으로 보였다). 만든 때는 만든 기록, 없으면(예전 파일) 파일 시각"""
+    key = f"{period}/{Path(p).name}"
+    if not Path(p).is_file():
+        return ""
+    if fmarks.get(key):
+        return kept_mark(key, fmarks, builds)
     if month_stamp and not any(k.startswith(f"{period}/") for k in fmarks):
+        try:
+            made = (builds or {}).get(key) or _file_time(p)
+        except OSError:
+            return ""
         return month_stamp if made[:16] <= str(month_stamp)[:16] else ""
     return ""
 
@@ -236,31 +286,38 @@ def month_files(uploads: Path, folder: str, period: str) -> list[Path]:
 
 
 def freeze_file_marks(internal: Path, uploads: Path, folder: str, period: str, month_stamp: str) -> None:
-    """달 표시를 풀기 전에 — 예전(달로만 표시) 기록의 '올렸음' 파일을 파일 표시로 남긴다."""
+    """표시를 바꾸기 전에(달 표시를 풀거나 · 다시 표시하거나 · 수임처를 합치기 전에) — 예전(달로만 표시) 기록의 '올렸음' 파일을
+    파일 표시로 남긴다."""
     fm = load_file_marks(internal, folder)
     if any(k.startswith(f"{period}/") for k in fm) or not month_stamp:
         return
+    builds = load_file_builds(internal, folder)
     got = {f"{period}/{f.name}": (month_stamp if len(month_stamp) > 16 else f"{month_stamp[:16]}:59")
-           for f in month_files(uploads, folder, period) if file_mark(f, period, fm, month_stamp)}
+           for f in month_files(uploads, folder, period) if file_mark(f, period, fm, month_stamp, builds)}
     if got:
         save_file_marks(internal, folder, {**fm, **got})
 
 
-def mark_files(internal: Path, uploads: Path, folder: str, period: str, on: bool, names=None) -> list[str]:
-    """그 달 업로드본을 '올렸음'으로(on — 아직 표시 없는 파일만 지금 시각으로, 표시한 파일 이름들을 돌려준다) 또는 풀기
-    (names 가 있으면 그 파일만, None 이면 그 달 모두)."""
+def mark_files(internal: Path, uploads: Path, folder: str, period: str, on: bool, names=None, month_stamp: str = "") -> list[str]:
+    """그 달 업로드본을 '올렸음'으로(on — 아직 표시 없는 파일만 지금 시각으로, 새로 표시한 파일 이름들만 돌려준다) 또는 풀기
+    (names 가 있으면 그 파일만, None 이면 그 달 모두). month_stamp: 그 달 표시 — 예전(달로만 표시) 기록이면 먼저 파일 표시로 남긴다
+    (검토 뒤 고침: 이미 올린 파일까지 새로 표시한 것으로 돌려줘 [되돌리기]가 그 파일들을 풀었다)."""
+    if month_stamp:
+        freeze_file_marks(internal, uploads, folder, period, month_stamp)
     fm = load_file_marks(internal, folder)
+    builds = load_file_builds(internal, folder)
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     done = []
     if on:
         for f in month_files(uploads, folder, period):
             k = f"{period}/{f.name}"
-            if not file_mark(f, period, fm):
+            if not file_mark(f, period, fm, "", builds):
                 fm[k] = now
                 done.append(f.name)
     else:
+        pick = None if names is None else {Path(str(n)).name for n in names}
         for k in list(fm):
-            if k.startswith(f"{period}/") and (names is None or k[len(period) + 1:] in set(names)):
+            if k.startswith(f"{period}/") and (pick is None or k[len(period) + 1:] in pick):
                 fm.pop(k)
                 done.append(k[len(period) + 1:])
     save_file_marks(internal, folder, fm)
