@@ -3972,3 +3972,106 @@ def test_walk7_mid_merge_with_different_types_asks_first(screen):
     text = p.evaluate("document.querySelector('#banner-wrap').textContent")
     assert "사업자등록번호" in text and "휴지통" in text, text
     assert not screen.errors, screen.errors
+
+
+# ── 일곱 번째 써 보기 중간 — 검토 뒤 고침 ──
+
+def test_walk7_fix_select_all_then_keys_do_not_reach_the_open_row(screen):
+    """머리 체크 상자(모두 고르기) · '고르기 풀기' 뒤에는 커서가 바탕이어도 친 숫자 · Enter 가 오른쪽에 열린 건에 가지 않는다."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    keys = p.evaluate("visible().filter((r) => !r.exclude).map((r) => r.key)")
+    k0 = keys[0]
+    p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    other = p.evaluate("S.types[1]")
+    p.locator(f'.detail .seg button[data-t="{other}"]').click()
+    p.locator("#d-acct").fill("830")
+    p.keyboard.press("Enter")
+    p.wait_for_function("(k) => S.reviewed.has(k)", arg=k0)
+    p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    p.wait_for_function("(k) => S.sel === k", arg=k0)
+    t0 = p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k0)
+    assert t0 and t0 != p.evaluate("S.types[0]")
+    p.locator("thead input.pick").click()                            # 모두 고르기
+    p.wait_for_function("() => S.checked && S.checked.size > 0")
+    p.keyboard.type("811")
+    p.keyboard.press("Enter")
+    p.wait_for_timeout(300)
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k0) == t0
+    expect(p.locator(".veil")).to_have_count(0)
+    p.get_by_role("button", name="고르기 풀기").click()               # 다시 그린 뒤에도
+    p.wait_for_function("() => !S.checked.size")
+    p.keyboard.type("1")
+    p.keyboard.press("Enter")
+    p.wait_for_timeout(300)
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k0) == t0
+    expect(p.locator(".veil")).to_have_count(0)
+    assert p.evaluate("S.sel") == k0
+    # 그 줄 칸을 다시 누르면 다시 듣는다
+    p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    assert p.evaluate("keyAtSel(document.body)") is True
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_fix_nondeductible_account_on_a_confirmed_row_does_not_ask_type(screen):
+    """확정한 건의 계정을 접대비로 바꿔 유형이 '일반'이 되면 다시 확정할 때 '유형 되돌리기'를 묻지 않는다(되돌릴 수 없는 유형)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='all'")
+    p = screen.page
+    name = p.evaluate("S.accounts.map((a) => a.name || a).find((n) => String(n).includes('접대비') && String(n).startsWith('(판)'))")
+    k = p.evaluate("visible().find((r) => !r.exclude).key")
+    p.evaluate(f"""(() => {{ S.sel = {k!r}; const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'chosen', '(판)소모품비');
+      setField(r, 'type_chosen', '카과'); S.reviewed.add(r.key); typeConfirmed(r); renderDapji();
+      setField(r, 'chosen', {name!r}); renderDapji(); }})()""")
+    p.wait_for_function("(k) => S.rows.find((r) => r.key === k).type_chosen === '일반'", arg=k)
+    p.locator("#d-ok").click()
+    p.wait_for_function("(k) => S.typeAtConfirm.get(k) === '일반'", arg=k)
+    expect(p.locator(".veil")).to_have_count(0)
+    assert p.evaluate("(k) => S.reviewed.has(k)", k)
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_fix_unexcluding_restores_the_queue_label(screen):
+    """한 건씩 보기 — '업로드 제외'를 풀면 목록 표시도 처음 그릴 때와 같게('업로드 제외'가 남지 않는다)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='pick'")
+    p = screen.page
+    k = p.evaluate("visible().find((r) => !r.exclude).key")
+    p.evaluate(f"S.sel = {k!r}; renderDapji()")
+    p.locator("#d-ex").click()
+    expect(p.locator(f'.queue .q[data-key="{k}"] .fl')).to_have_text("업로드 제외")
+    p.locator("#d-ex").click()
+    p.wait_for_function("(k) => !S.rows.find((r) => r.key === k).exclude", arg=k)
+    label = lambda: p.evaluate(f"(document.querySelector('.queue .q[data-key=\"{k}\"] .fl') || {{}}).textContent || ''")   # noqa: E731
+    now = label()
+    assert now != "업로드 제외"
+    p.evaluate("renderDapji()")
+    assert label() == now                                               # 처음 그릴 때와 같은 표시
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_fix_bulk_type_reports_nondeductible_rows_once(screen):
+    """여러 건 유형을 카과로 — 접대비 건은 '일반'으로 두고 띠 하나에 따로 센다."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    name = p.evaluate("S.accounts.map((a) => a.name || a).find((n) => String(n).includes('접대비') && String(n).startsWith('(판)'))")
+    k1, k2 = p.evaluate("visible().filter((r) => !r.exclude).slice(0, 2).map((r) => r.key)")
+    p.evaluate(f"""(() => {{ S.bulkApplying = true; const a = S.rows.find((x) => x.key === {k1!r}), b = S.rows.find((x) => x.key === {k2!r});
+      setField(a, 'chosen', {name!r}); setField(a, 'type_chosen', '일반'); setField(b, 'chosen', '(판)소모품비'); setField(b, 'type_chosen', '일반');
+      S.bulkApplying = false; banner(); S.checked = new Set([a.key, b.key]); renderDapji(); }})()""")
+    p.evaluate("bulkSet(checkedRows(), 'type_chosen')")
+    veil = p.locator(".veil").last
+    veil.locator('.seg button[data-t="카과"]').click()
+    veil.get_by_role("button", name="2건 바꾸기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text(re.compile(r"1건은 접대비[^ ]*라 유형을 '일반'으로 두었습니다"))
+    text = p.evaluate("document.querySelector('#banner-wrap').textContent")
+    assert "1건" in text and "고를 수 없어" not in text, text                 # 건마다 띠는 띄우지 않는다
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k1) == "일반"
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k2) == "카과"
+    assert not screen.errors, screen.errors

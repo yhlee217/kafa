@@ -119,13 +119,13 @@ def test_found_answer_shows_for_a_blank_account():
     c = SimpleNamespace(is_agent=True, 차변계정코드=None, needs_review=True,
                         review_reasons=["쿠팡 — 오픈마켓·배달 플랫폼이라 실제 판매자를 알 수 없습니다 — 주문내역 확인 필요"],
                         add_rule=rules.append)
-    _settle_found_agent(c, SimpleNamespace(실제가맹점="가상문구몰", 실제품목="토너 카트리지 2개"))
+    _settle_found_agent(c, SimpleNamespace(실제가맹점="가상문구몰", 실제품목="토너 카트리지 2개"), for_upload=True)
     line = c.review_reasons[0]
     assert line.startswith("찾은 가게: ") and "토너 카트리지 2개" in line and "위하고에서 계정 채우기" in line
     assert "가상문구몰" not in line                                             # 가게 이름은 그대로 가린다
     c2 = SimpleNamespace(is_agent=True, 차변계정코드=None, needs_review=True,
                          review_reasons=["실제 판매자를 알 수 없습니다"], add_rule=rules.append)
-    _settle_found_agent(c2, SimpleNamespace(실제가맹점="", 실제품목="복사용지"))   # 산 것만 있어도
+    _settle_found_agent(c2, SimpleNamespace(실제가맹점="", 실제품목="복사용지"), for_upload=True)   # 산 것만 있어도
     assert "복사용지" in c2.review_reasons[0]
 
 
@@ -209,3 +209,149 @@ def test_open_market_row_after_history_is_filled_only_as_a_reference(tmp_path, n
     r = next(x for x in sheet_state(ctx)["rows"] if x["date"].endswith("11-20"))
     assert r["suggested"] and r["basis"].startswith("참고(") and r["conf"] == "50%"
     assert "실제 판매자" in r["basis"]
+
+
+# ── 검토 뒤 고침 ──
+
+def test_capped_ai_pick_stays_an_ai_guess_and_never_becomes_history(tmp_path):
+    """오픈마켓 건의 AI 추정에 참고 앞말을 붙여도 'AI 추정: '이 맨 앞 — AI 로 보이고 처리 이력 재료(seed_records)에서 빠진다."""
+    from decimal import Decimal
+
+    from kafa.cli import _cap_reference_pick
+    from kafa.recommend.host_picks import BASIS_PREFIX, is_ai_basis
+    from kafa.rules.models import ClassifiedRow, Deduct, InputRow, Verdict
+    from kafa.store.db import VoucherStore
+    src = InputRow(연도="2026", 일자="11-10", 거래처="쿠팡(주)", 품명="", 공급가액=Decimal("41728"), 세액=Decimal("4172"),
+                   합계=Decimal("45900"), 사업자등록번호="333-33-33335")
+    c = ClassifiedRow(차변계정코드=830, 공제여부=Deduct.DEDUCTIBLE, 판정유형=Verdict.RECOMMENDED, source=src,
+                      신뢰도=0.7, 추천근거=BASIS_PREFIX + "사무용품으로 보임", is_agent=True, agent_group="오픈마켓·배달")
+    _cap_reference_pick(c, SimpleNamespace(실제가맹점="", 실제품목=""))
+    _cap_reference_pick(c, SimpleNamespace(실제가맹점="", 실제품목=""))           # 두 번 불러도 앞말은 한 번
+    assert c.추천근거.startswith(BASIS_PREFIX + "참고(") and c.추천근거.count("참고(") == 1
+    assert is_ai_basis(c.추천근거) and c.신뢰도 == 0.5
+    from kafa.screen.server import _source_of
+    assert _source_of(c.추천근거, "소모품비", "50%") == "클로드"                # 화면에 '이력'으로 나오지 않는다
+    with VoucherStore(tmp_path / "k.db") as db:
+        db.upsert_vouchers("c1", "2026-11", [c])
+        assert db.seed_records("c1") == []                                     # AI 추정은 이력이 되지 않는다
+
+
+def test_product_only_answer_keeps_the_pick():
+    """주문내역 · 수임처 답으로 산 것만 찾은 건(판매자 칸 빈 쿠팡 주문)도 추천을 참고로 낮추지 않는다."""
+    from kafa.cli import _cap_reference_pick
+    c = _reco("오픈마켓·배달")
+    _cap_reference_pick(c, SimpleNamespace(실제가맹점="", 실제품목="토너 카트리지"))
+    assert c.신뢰도 == 1.0 and not c.rules and not c.추천근거.startswith("참고(")
+
+
+def test_blank_account_words_only_for_upload():
+    """'계정이 비어 있습니다'는 업로드본을 만드는 길에서만 — 처리하기(전표 검토)에서는 찾은 가게만 적는다."""
+    from kafa.cli import _settle_found_agent
+    reason = "쿠팡 — 오픈마켓·배달 플랫폼이라 실제 판매자를 알 수 없습니다 — 주문내역 확인 필요"
+    rules = []
+    c = SimpleNamespace(is_agent=True, 차변계정코드=None, needs_review=True, review_reasons=[reason], add_rule=rules.append)
+    _settle_found_agent(c, SimpleNamespace(실제가맹점="", 실제품목="복사용지"))
+    assert c.review_reasons == ["찾은 가게: 복사용지"]
+    up = SimpleNamespace(is_agent=True, 차변계정코드=None, needs_review=True, review_reasons=[reason], add_rule=rules.append)
+    _settle_found_agent(up, SimpleNamespace(실제가맹점="", 실제품목="복사용지"), for_upload=True)
+    assert "위하고에서 계정 채우기" in up.review_reasons[0]
+
+
+def test_prepare_sheet_does_not_say_blank_account(tmp_path, nov, monkeypatch):
+    """처리하기의 전표 검토 근거에 '계정이 비어 있습니다'가 나오지 않는다(담당자가 아직 고르기 전)."""
+    from kafa import cli
+    seen = {}
+    real = cli._settle_found_agent
+
+    def spy(c, row, config_dir=None, *, for_upload=False):
+        seen.setdefault("for_upload", []).append(for_upload)
+        return real(c, row, config_dir, for_upload=for_upload)
+    monkeypatch.setattr(cli, "_settle_found_agent", spy)
+    ctx, base = _ctx(tmp_path)
+    _xlsx(base / "1_받은자료" / "가상상사" / "11월.xlsx", [_todo("가상인쇄", "111-11-11111", "11-02", 11000)])
+    run_prepare(ctx)
+    assert seen["for_upload"] and not any(seen["for_upload"])                  # 처리하기는 업로드 길이 아니다
+    assert not any("계정이 비어 있습니다" in (r.get("basis") or "") for r in sheet_state(ctx)["rows"])
+    rows = sheet_state(ctx)["rows"]
+    seen.clear()
+    assert run_finish(ctx, client="가상상사", reviewed=[r["key"] for r in rows], period="2026-11")["ok"]
+    assert seen["for_upload"] and all(seen["for_upload"])                     # 업로드본 만들기는 업로드 길
+
+
+def test_merge_undo_clears_the_copied_rrn(tmp_path):
+    """합칠 때 없어진 쪽 주민등록번호가 남긴 쪽 빈 칸으로 왔으면, 되돌릴 때 남긴 쪽에서 지우고 '다시 넣어 주세요'로 알린다."""
+    from kafa import client_info as ci
+    from kafa.config_loader import load_clients
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상푸른", {"client_type": "individual"}, new=True)
+    a.client_save(ctx, "가상한빛", {"client_type": "individual"}, new=True)
+    ci.save("가상푸른", {"ceo": "가상대표"})
+    ci.save("가상한빛", {"ceo_rrn": "000101-3000000"})                          # 합성 값
+    r = a.merge_clients(ctx, "가상한빛", "가상푸른")
+    assert ci.get("가상푸른").get("ceo_rrn") and "대표자 주민등록번호" in r["filled"]
+    group = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
+    rec_text = "".join(p.read_text(encoding="utf-8") for p in (base).rglob("*.yaml") if "휴지통" in str(p))
+    assert "merged_into" in rec_text and "3000000" not in rec_text             # 번호는 휴지통 기록에 남기지 않는다
+    back = a.trash_restore(ctx, group["id"])
+    load_clients.cache_clear()
+    assert not ci.get("가상푸른").get("ceo_rrn") and not ci.get("가상한빛").get("ceo_rrn")   # 다른 곳 번호가 남지 않는다
+    assert "대표자 주민등록번호" in back["what"] and "대표자 주민등록번호" in back["note"] and "합칠 때" in back["note"]
+
+
+def test_merge_undo_keeps_keeps_own_rrn(tmp_path):
+    """남긴 쪽에 원래 주민등록번호가 있었으면 되돌려도 그대로."""
+    from kafa import client_info as ci
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상푸른", {"client_type": "individual"}, new=True)
+    a.client_save(ctx, "가상한빛", {"client_type": "individual"}, new=True)
+    ci.save("가상푸른", {"ceo_rrn": "000101-4000000"})
+    ci.save("가상한빛", {"ceo_rrn": "000101-3000000"})
+    a.merge_clients(ctx, "가상한빛", "가상푸른")
+    group = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
+    a.trash_restore(ctx, group["id"])
+    assert ci.get("가상푸른").get("ceo_rrn", "").endswith("4000000")
+
+
+def test_merge_folder_failure_leaves_no_undo_group(tmp_path, monkeypatch):
+    """폴더를 옮기다 멈추면 되돌릴 묶음을 남기지 않는다 — 다시 눌러도 묶음이 늘지 않는다."""
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상푸른", {"client_type": "individual"}, new=True)
+    a.client_save(ctx, "가상한빛", {"client_type": "individual"}, new=True)
+    _xlsx(base / "1_받은자료" / "가상한빛" / "11월.xlsx", [_todo("가상인쇄", "111-11-11111", "11-02", 11000)])
+
+    def boom(*args, **kw):
+        raise OSError("열려 있음")
+    real = a._merge_tree
+    monkeypatch.setattr(a, "_merge_tree", boom)
+    for _ in range(2):
+        with pytest.raises(a.ActionError, match="열려 있어"):
+            a.merge_clients(ctx, "가상한빛", "가상푸른")
+    assert not [x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음"]
+    monkeypatch.setattr(a, "_merge_tree", real)
+    assert a.merge_clients(ctx, "가상한빛", "가상푸른")["undo"] is True
+    assert len([x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음"]) == 1
+
+
+def test_restore_keeps_upload_marks_when_moving_fails(tmp_path, monkeypatch):
+    """되살리기에서 처리 중간 폴더를 옮기다 멈춰도 '올렸음' 표시는 원래 자리에 먼저 적혀 있다 — 다시 눌러도 같다."""
+    import json
+
+    from kafa import progress as pg
+    from kafa.desk import Paths as _P
+    paths = _P(tmp_path / "base").ensure()
+    mid = tmp_path / "trash" / "처리중간"
+    (mid / "_state").mkdir(parents=True)
+    (mid / "_state" / pg.FILE_MARKS).write_text(json.dumps({"2026-11/가상_upload.xls": "2026-12-01 10:00:00"}), encoding="utf-8")
+    (mid / "dup.json").write_text("{}", encoding="utf-8")
+
+    def boom(*args, **kw):
+        raise OSError("열려 있음")
+    real = a._merge_back
+    monkeypatch.setattr(a, "_merge_back", boom)
+    with pytest.raises(OSError):
+        a._restore_uploads_and_state(paths, None, mid, "가상한빛")
+    assert pg.load_file_marks(paths.internal, "가상한빛") == {"2026-11/가상_upload.xls": "2026-12-01 10:00:00"}
+    monkeypatch.setattr(a, "_merge_back", real)
+    assert a._restore_uploads_and_state(paths, None, mid, "가상한빛") == ["처리 중간 파일"]
+    assert pg.load_file_marks(paths.internal, "가상한빛") == {"2026-11/가상_upload.xls": "2026-12-01 10:00:00"}
+    assert not list((paths.internal / "가상한빛").rglob("*되살림*"))

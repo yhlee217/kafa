@@ -4489,6 +4489,8 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False) -> dict:
                 files += _merge_tree(src, root / kdir, renamed if root == paths.inbox else up_renamed if root == paths.uploads else None)
     except OSError as e:
         raise ActionError("폴더가 다른 프로그램(탐색기 · 엑셀)에서 열려 있어 다 옮기지 못했습니다. 닫고 다시 '합치기'를 눌러 주세요.") from e
+    # 되돌릴 기록은 폴더를 다 옮긴 뒤에 휴지통에 적는다 — 옮기다 멈추면 묶음이 남고 다시 누를 때마다 늘었다(일곱 번째 써 보기 검토 뒤 고침)
+    undo = _merge_undo_save(undo)
     if drop_fm:
         _pg.save_file_marks(paths.internal, kdir, {**keep_fm, **{up_renamed.get(k, k): v for k, v in drop_fm.items()}})
     if drop_built:
@@ -4550,7 +4552,9 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False) -> dict:
 
 
 def _merge_undo_record(ctx, drop: str, keep: str, ddir: str):
-    """합치기 되돌릴 기록을 휴지통 묶음(_ClientTrash)에 먼저 적는다 — 못 적어도 합치기는 한다(None)."""
+    """합치기 되돌릴 기록(_ClientTrash)을 합치기 전 값으로 만든다 — 휴지통에 적는 것은 폴더를 다 옮긴 뒤(_merge_undo_save).
+    못 만들어도 합치기는 한다(None). 주민등록번호 값은 남기지 않는다(삭제와 같게) — 없어지는 쪽에 있었으면 lost 에 적고,
+    남기는 쪽 빈 칸에 옮겨 왔으면 rrn_copied 만 적어 되돌릴 때 남기는 쪽에서 지운다(한 곳 번호가 다른 곳에 남지 않게)."""
     try:
         from kafa import client_accounts
         from kafa import client_info as ci
@@ -4559,15 +4563,27 @@ def _merge_undo_record(ctx, drop: str, keep: str, ddir: str):
         strip = lambda d: {k: v for k, v in (d or {}).items() if k != "ceo_rrn"}   # noqa: E731
         group = _ClientTrash(ctx, drop, ddir)
         pay = payroll_store.load(drop) if payroll_store.path_for(drop).exists() and payroll_store.path_for(drop) != payroll_store.path_for(keep) else {}
+        has_rrn = lambda n: bool(str((ci.get(n) or {}).get("ceo_rrn") or "").strip())   # noqa: E731
+        drop_rrn, keep_rrn = has_rrn(drop), has_rrn(keep)
         group.record.update({
             "clients": {drop: dict(profiles.get(drop) or {})}, "info": {drop: strip(ci.get(drop))},
             "accounts": {drop: client_accounts.load(drop) or {} if client_accounts.path_for(drop) != client_accounts.path_for(keep) else {}},
-            "payroll": {drop: pay or {}}, "lost": [],
-            "merged_into": keep,
+            "payroll": {drop: pay or {}}, "lost": ["대표자 주민등록번호"] if drop_rrn else [],
+            "merged_into": keep, "rrn_copied": drop_rrn and not keep_rrn,
             "keep_before": {"clients": dict(profiles.get(keep) or {}), "info": strip(ci.get(keep))}})
-        group.save()
         return group
     except Exception:  # noqa: BLE001 — 되돌릴 기록은 덤이다
+        return None
+
+
+def _merge_undo_save(group):
+    """만든 되돌릴 기록을 휴지통에 적는다 — 못 적으면 None(합치기는 그대로)."""
+    if group is None:
+        return None
+    try:
+        group.save()
+        return group
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -4593,6 +4609,8 @@ def _merge_undo_finish(group, keep: str) -> list[str]:
         w = INFO_LABEL.get(k, k)
         if w not in out:
             out.append(w)
+    if group is not None and group.record.get("rrn_copied"):
+        out.append(INFO_LABEL.get("ceo_rrn", "대표자 주민등록번호"))
     if group is not None:
         try:
             group.record["keep_after"] = {"clients": pa, "info": ia}
@@ -6811,23 +6829,24 @@ def _restore_uploads_and_state(paths, up_src: Path | None, mid_src: Path | None,
         _merge_back(up_src, paths.uploads / dirname, up_renamed)
         done.append("업로드본")
     if mid_src is not None and mid_src.exists():
-        kept: dict[str, dict] = {}
-        for fname in (pg.FILE_MARKS, pg.FILE_BUILDS):      # 휴지통 쪽 기록을 먼저 꺼내 두고(같은 이름 파일로 따로 남지 않게) 뒤에 합친다
+        # 휴지통 쪽 기록(올렸음 · 만든 때)을 먼저 원래 자리 기록과 합쳐 적고, 적은 뒤에만 휴지통 쪽 파일을 지운다(같은 이름 파일로 따로 남지 않게).
+        # 지운 뒤 합치면 폴더를 옮기다 멈췄을 때 표시가 사라졌다 — 이 순서면 다시 눌러도 같은 값이 된다(일곱 번째 써 보기 검토 뒤 고침)
+        for fname, (load, save) in ((pg.FILE_MARKS, (pg.load_file_marks, pg.save_file_marks)),
+                                    (pg.FILE_BUILDS, (pg.load_file_builds, pg.save_file_builds))):
             f = mid_src / "_state" / fname
             try:
                 got = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
             except (OSError, ValueError):
                 got = None
-            if isinstance(got, dict):
-                kept[fname] = {str(k): str(v) for k, v in got.items() if isinstance(v, str) and v}
-                f.unlink()
+            if not isinstance(got, dict):
+                continue
+            kept = {str(k): str(v) for k, v in got.items() if isinstance(v, str) and v}
+            if kept:
+                old = {up_renamed.get(k, k): v for k, v in kept.items()}
+                save(paths.internal, dirname, {**old, **load(paths.internal, dirname)})
+            f.unlink()
         _merge_back(mid_src, paths.internal / dirname)
         done.append("처리 중간 파일")
-        for fname, (load, save) in ((pg.FILE_MARKS, (pg.load_file_marks, pg.save_file_marks)),
-                                    (pg.FILE_BUILDS, (pg.load_file_builds, pg.save_file_builds))):
-            if kept.get(fname):
-                old = {up_renamed.get(k, k): v for k, v in kept[fname].items()}
-                save(paths.internal, dirname, {**old, **load(paths.internal, dirname)})
     return done
 
 
@@ -7229,7 +7248,8 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
     load_clients.cache_clear()
     lost = [str(x) for x in rec.get("lost") or []] if "lost" in rec else ["카드번호", "대표자 주민등록번호", "적어 둔 승인번호", "위하고 기초정보"]
     if lost:                                                   # 실제로 있던 것만(예전 묶음은 기록이 없어 넷 다) — 다섯 번째 써 보기 낮음
-        notes.append(f"{' · '.join(lost)}{'은' if _has_jong(lost[-1]) else '는'} 지울 때 남기지 않아 되살아나지 않습니다 — 다시 넣어 주세요.")
+        when = "합칠 때" if rec.get("merged_into") else "지울 때"
+        notes.append(f"{' · '.join(lost)}{'은' if _has_jong(lost[-1]) else '는'} {when} 남기지 않아 되살아나지 않습니다 — 다시 넣어 주세요.")
     # 합쳐 되살렸으면 '지금 ○○에 합쳤습니다'(다섯 번째 써 보기 낮음: 합쳤는데 '수임처 목록에 되살렸습니다'라 했다)
     return {"ok": True, "what": f"수임처 {name} ({' · '.join(dict.fromkeys(done)) or '목록'})", "where": "수임처 목록",
             "merged": bool(merge), "client": name, "sheet_back": any(str(x).startswith("전표 검토") for x in done),
@@ -7243,9 +7263,18 @@ def _merge_undo_keep(rec: dict) -> list[str]:
     from kafa.clients_cli import _save
     keep = str(rec.get("merged_into") or "")
     before, after = rec.get("keep_before") or {}, rec.get("keep_after") or {}
-    if not keep or not after:
+    if not keep:
         return []
     out: list[str] = []
+    if rec.get("rrn_copied"):
+        # 합칠 때 없어진 쪽 주민등록번호를 남긴 쪽 빈 칸에 옮겼다 — 값은 기록에 없으니 남긴 쪽 칸을 비운다(다른 곳 번호가 남지 않게).
+        # 없어진 쪽 번호는 기록에 남기지 않아 lost('대표자 주민등록번호')로 다시 넣으라고 알린다(일곱 번째 써 보기 검토 뒤 고침)
+        info_now = ci.get(keep) or {}
+        if str(info_now.get("ceo_rrn") or "").strip():
+            ci.save(keep, {k: v for k, v in info_now.items() if k != "ceo_rrn"})
+            out.append(INFO_LABEL.get("ceo_rrn", "대표자 주민등록번호"))
+    if not after:
+        return out
     store, defaults, profiles = _client_store()
     if keep in profiles:
         now = dict(profiles.get(keep) or {})

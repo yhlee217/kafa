@@ -82,7 +82,7 @@ def _agent_reasons_kept(c, config_dir: str | None = None, *, by_history: bool = 
     return [r for r in c.review_reasons if not any(str(w) in r for w in words)]
 
 
-def _settle_found_agent(c, row, config_dir: str | None = None) -> None:
+def _settle_found_agent(c, row, config_dir: str | None = None, *, for_upload: bool = False) -> None:
     """대행사 건에 실제 가게를 찾아 두었고(대행사 조회 · 찾은 가게 적기 · 수임처 답) 계정도 정해졌으면 '실제 가맹점을 알 수 없습니다'
     검토 사유를 '찾은 가게: …'로 바꾼다 — 업로드본의 검토 리포트가 찾은 건을 '확인 필요'로 남겨 담당자가 다시 찾았다
     (2026-12-26 다섯 번째 써 보기 중간). 가게 이름은 리포트의 거래처처럼 가린다."""
@@ -97,7 +97,10 @@ def _settle_found_agent(c, row, config_dir: str | None = None) -> None:
     what = " · ".join(x for x in (mask_name(shop) if shop else "", product) if x)
     # 계정이 빈 채 올라가는 건(주문내역 · 수임처 답은 받았지만 계정을 비워 둠)도 받은 답을 적는다 — '주문내역 확인 필요'로만 남았다
     # (2026-12-26 일곱 번째 써 보기 중간). 가게 이름은 그대로 가리고, 산 것만 적는다(주문 원문 줄은 쓰지 않는다)
-    line = f"찾은 가게: {what}" if c.차변계정코드 is not None else f"찾은 가게: {what} — 계정이 비어 있습니다(위하고에서 계정 채우기)"
+    # '계정이 비어 있습니다'는 실제로 계정 없이 올라가는 건(업로드본 만들기 · 리포트 — for_upload)에만 — 처리하기(전표 검토)에서는
+    # 담당자가 아직 고르기 전이라 맞지 않는 말이다(일곱 번째 써 보기 검토 뒤 고침)
+    blank = c.차변계정코드 is None and for_upload
+    line = f"찾은 가게: {what} — 계정이 비어 있습니다(위하고에서 계정 채우기)" if blank else f"찾은 가게: {what}"
     c.review_reasons = keep + [line]                     # 검토 표시는 그대로 — 전표 검토에서 빠지지 않게(사유 글만 바꾼다)
     c.add_rule("AGENT-FOUND")
 
@@ -106,12 +109,14 @@ def _cap_reference_pick(c, row, config_dir: str | None = None) -> None:
     """오픈마켓 · 배달(config payment_agents.groups 의 history_reference) 건의 추천은 참고로만 — 확신을 history_reference_cap 으로
     낮추고 근거 앞에 history_reference_note 를 붙인다. 판매자마다 계정이 달라 같은 플랫폼 이력이 일관돼도 이번 건이 같다는 근거가 없다
     (2026-12-26 일곱 번째 써 보기 중간: '이력 추천 · 확신 100%'가 '실제 판매자를 알 수 없습니다'와 함께 나왔다).
-    찾은 가게 · 수임처 답(실제가맹점)이 있는 건은 그대로 둔다."""
+    찾은 가게 · 수임처 답(실제가맹점) · 주문내역 · 수임처 답으로 산 것(실제품목)이 있는 건은 그대로 둔다.
+    AI 추정은 근거 맨 앞 'AI 추정: '을 그대로 두고 그 뒤에 앞말을 넣는다 — 앞에 붙이면 AI 추정을 이력으로 알아 처리 이력 재료가 됐다
+    (is_ai_basis · VoucherStore.seed_records, 일곱 번째 써 보기 검토 뒤 고침)."""
     from kafa.config_loader import load_rules
     from kafa.rules.models import Verdict
     if not getattr(c, "is_agent", False) or c.판정유형 != Verdict.RECOMMENDED or c.차변계정코드 is None:
         return
-    if str(getattr(row, "실제가맹점", "") or "").strip():
+    if str(getattr(row, "실제가맹점", "") or "").strip() or str(getattr(row, "실제품목", "") or "").strip():
         return
     cfg = load_rules(config_dir).get("payment_agents") or {}
     spec = (cfg.get("groups") or {}).get(getattr(c, "agent_group", "")) or {}
@@ -120,9 +125,19 @@ def _cap_reference_pick(c, row, config_dir: str | None = None) -> None:
     cap = float(cfg.get("history_reference_cap", 0.5))
     note = str(cfg.get("history_reference_note") or "참고")
     c.신뢰도 = min(float(c.신뢰도), cap) if c.신뢰도 is not None else cap
-    if not str(c.추천근거 or "").startswith(note):
-        c.추천근거 = f"{note} — {c.추천근거}" if c.추천근거 else note
+    c.추천근거 = with_reference_note(c.추천근거, note)
     c.add_rule("AGENT-REF")
+
+
+def with_reference_note(basis, note: str) -> str:
+    """근거 앞에 참고 앞말 — AI 추정 표기('AI 추정: ' · 예전 표기)는 맨 앞에 그대로 두고 그 뒤에 넣는다. 두 번 불러도 한 번."""
+    from kafa.recommend.host_picks import BASIS_PREFIX, LEGACY_BASIS
+    s = str(basis or "")
+    head = next((p for p in (BASIS_PREFIX, *LEGACY_BASIS) if s.startswith(p)), "")
+    rest = s[len(head):]
+    if rest.startswith(note):
+        return s
+    return f"{head}{note} — {rest}" if rest else f"{head}{note}"
 
 
 def _personal_card(row: InputRow, client_type: str | None, config_dir: str | None) -> list[str]:
@@ -152,8 +167,11 @@ def classify_rows(rows: list[InputRow], *,
                   dup: DupGuard | None = None,
                   profile: dict | None = None,
                   type_index=None,
-                  config_dir: str | None = None) -> tuple[list, int]:
+                  config_dir: str | None = None,
+                  for_upload: bool = False) -> tuple[list, int]:
     """행 목록 → (ClassifiedRow 목록, 스킵 수). 파일은 쓰지 않는다.
+
+    for_upload: 업로드본 · 리포트를 만드는 길(process_rows)이면 True — 계정 없이 올라가는 건의 검토 사유에 '계정이 비어 있습니다'를 적는다.
 
     미추천 행은 recommender 로 해소(없으면 시드 기반). 스킵 행도 집계용으로 포함.
     profile: 수임처 속성(config_loader.client_profile) — 해당 시 검토 플래그만 남긴다.
@@ -253,7 +271,7 @@ def classify_rows(rows: list[InputRow], *,
                 _settle_agent_review(c, rec.confidence, config_dir)
             elif is_hint(rec.basis):
                 c.추천근거 = rec.basis          # Claude 가 판단 불가 · 낮은 확신 — 담당자 참고용
-        _settle_found_agent(c, row, config_dir)
+        _settle_found_agent(c, row, config_dir, for_upload=for_upload)
         _cap_reference_pick(c, row, config_dir)
         # 유형 기준표(담당자 기준, 켜져 있을 때만) — 위하고 기본 유형 대신 계정·수임처·세액으로.
         apply_type_policy(c, profile, config_dir=config_dir)
@@ -311,7 +329,7 @@ def process_rows(rows: list[InputRow], out_path: Path, *,
 
     classified, skipped = classify_rows(
         rows, client_type=client_type, seed=seed, recommender=recommender,
-        dup=dup, profile=profile, type_index=type_index, config_dir=config_dir)
+        dup=dup, profile=profile, type_index=type_index, config_dir=config_dir, for_upload=True)
 
     rep = build_review(classified, config_dir=config_dir)
     out_rows = [to_output_row(c, config_dir=config_dir)

@@ -8469,7 +8469,8 @@ function referenceDialog(refs) {
 }
 function redrawDapji(label, before) {
   // 전표 검토 다시 그리기 — 건이 많으면 표 위에 '○○ 중…' 막을 먼저 그린 뒤(화면 안 로딩, 사용자 2026-12-17) 다시 그린다.
-  // before: 막이 보인 뒤에 할 무거운 일(여러 건 바꾸기 등). 적으면 막 없이 바로
+  // before: 막이 보인 뒤에 할 무거운 일(여러 건 바꾸기 등). 적으면 막 없이 바로. 다시 그린 뒤 바탕의 커서는 고른 건의 것이 아니다(keyAtSel)
+  S.keyRow = "";
   const host = document.querySelector("#view .grid") || document.querySelector("#view .main") || $("view");
   if ((S.rows || []).length < 200) { if (before) before(); renderDapji(); return Promise.resolve(); }
   return withArea(host, label || "다시 그리는 중…", async () => { if (before) before(); renderDapji(); });
@@ -8627,10 +8628,16 @@ function queuePane(list) {
         el("span", { class: "dt", text: krDay(r.date, true).replace(/\(.\)$/, "") }),   // '11-02' 대신 상세와 같은 '11월 2일'(네 번째 써 보기 낮음)
         el("span", { class: "vn", text: r.vendor }),
         el("span", { class: "am", text: won(r.total) }),
-        kept && st !== "done" ? el("span", { class: "fl", style: "color:var(--fg3)", text: keptWord(r, st) })
-          : flagged(r) || S.errs.get(r.key) ? el("span", { class: "fl", text: badAcct(r) && !r.exclude ? "계정표에 없음" : S.errs.get(r.key) ? "고칠 곳" : "주의" }) : null);
+        queueFl(r, st, kept));
     }),
     list.length ? null : el("p", { class: "note", style: "margin:0" }, emptyHelp()));
+}
+function queueFl(r, st, kept) {
+  // 건 목록 한 줄의 끝 표시 — 잠시 남겨 둔 건('업로드 제외' · '고름 · 확정 전'), 주의 · 고칠 곳 · 계정표에 없음, 없으면 null
+  st = st || rowState(r);
+  if (kept === undefined) kept = !!(S.chip && S.chip !== "all" && keptHere(r) && !(CHIPS.find((c) => c[0] === S.chip) || CHIPS[0])[2](r));
+  return kept && st !== "done" ? el("span", { class: "fl", style: "color:var(--fg3)", text: keptWord(r, st) })
+    : flagged(r) || S.errs.get(r.key) ? el("span", { class: "fl", text: badAcct(r) && !r.exclude ? "계정표에 없음" : S.errs.get(r.key) ? "고칠 곳" : "주의" }) : null;
 }
 function keptWord(r, st) {
   // 칩 목록에 잠시 남겨 둔 건의 표시 — 뺀 건을 '고름'이라 불렀다(일곱 번째 써 보기 중간)
@@ -8962,7 +8969,7 @@ function detailTag(r) {
 }
 // 오픈마켓 · 배달 건의 추천 — 판매자마다 계정이 달라 참고로만(근거 앞말 · 확신 상한은 config payment_agents.history_reference_*, 일곱 번째 써 보기 중간)
 const REF_PICK_HELP = "오픈마켓 · 배달 건은 판매자마다 계정이 달라, 같은 플랫폼 이력은 참고로만 채웠습니다 — 주문내역으로 산 것을 확인하고 고르세요";
-function refPick(r) { return !!(r && r.suggested && /^참고\(/.test(String(r.basis || ""))); }
+function refPick(r) { return !!(r && r.suggested && /^(?:AI 추정: |AI\(Claude\) 추정: |LLM 추정: )?참고\(/.test(String(r.basis || ""))); }   // AI 추정은 'AI 추정: 참고(…)'(검토 뒤 고침)
 function exemptNote(r) {
   // 세액 없어 '일반'이 된 건(DED-008)인데 업종이 면세 물품 가게로 보이면 한 줄 — 안내만, 유형은 바꾸지 않는다(config/rules.yaml exempt_store_hint, 세 번째 써 보기 낮음)
   const h = S.exemptHint || {};
@@ -9587,6 +9594,9 @@ function refreshBits(r) {
   if (qb && r.exclude && !S.reviewed.has(r.key)) {
     const fl = qb.querySelector(".fl") || qb.appendChild(el("span", { class: "fl" }));
     fl.textContent = keptWord(r); fl.style.color = "var(--fg3)";
+  } else if (qb) {                                          // 업로드 제외를 풀면 처음 그릴 때의 표시로 — '업로드 제외'가 남았다(검토 뒤 고침)
+    const old = qb.querySelector(".fl"), nf = queueFl(r);
+    if (old && nf) old.replaceWith(nf); else if (old) old.remove(); else if (nf) qb.appendChild(nf);
   }
   const qh = document.querySelector(".queue .qh");          // 목록 머리 남은 수도 같이(전체 써 보기: 위 7건 · 머리 8건)
   if (qh) {
@@ -9628,7 +9638,10 @@ async function confirmRow(r, v) {
   let tWas = S.typeAtConfirm ? S.typeAtConfirm.get(r.key) : undefined;
   if (tWas === undefined && S.reviewed.has(r.key) && S.typeLoaded) tWas = S.typeLoaded.get(r.key);   // 확정한 때 유형을 적지 못한 길로 확정된 건 — 저장된 유형으로
   const tNow = v.type || "";
-  if (S.hasType && !v.exclude && S.reviewed.has(r.key) && tWas !== undefined && tWas !== tNow) {
+  // 불공제 계정(접대비 …)이 유형을 '일반'으로 바꾼 것은 담당자가 바꾼 유형이 아니다 — 묻지 않는다. '유형 되돌리기'를 고르면 계정이 다시
+  // '일반'으로 돌려 확정할 수 없었다(검토 뒤 고침). 확정하면 확정한 유형도 '일반'으로 적힌다(typeConfirmed)
+  const forced = tNow === "일반" && nondedAcct(v.exclude ? "" : (v.chosen || r.chosen)) && (S.types || []).includes("일반");
+  if (S.hasType && !v.exclude && !forced && S.reviewed.has(r.key) && tWas !== undefined && tWas !== tNow) {
     const ok = await choose("확정한 건의 유형이 바뀝니다", `${r.vendor} — 유형 ${tWas || "(빈칸)"} → ${tNow || "(빈칸)"}\n바뀐 유형으로 다시 확정할까요?`,
       `${tNow || "빈칸"}${josa(tNow || "빈칸", "으로/로")} 다시 확정`, false, "유형 되돌리기");
     if (!ok) {
@@ -9839,18 +9852,35 @@ function bulkSet(rows, field, after) {
     }
     v.remove();
     let changed = 0;
+    const forced = [];                               // 불공제 계정(접대비 …)이라 고른 유형 대신 '일반'으로 둔 건 — 건마다 띠 대신 아래 한 줄로(검토 뒤 고침)
+    let retyped = 0;                                 // 계정을 불공제 계정으로 바꿔 유형이 '일반'이 된 건
     await redrawDapji(`${targets.length}건 바꾸는 중…`, () => {
-      for (const r of targets) {
-        if (r[field] !== value) { setField(r, field, value); changed++; }
-        // 계정이 있는 건만 확정 표시 — 유형만 바꾼 '계정 없음' 건은 계정을 고를 때까지 그대로
-        if (mark.checked && (acctMode || (r.chosen && !badAcct(r)))) S.reviewed.add(r.key);
-        if (S.reviewed.has(r.key)) typeConfirmed(r);   // 한꺼번에 바꾼 유형도 확정한 유형으로
-      }
+      S.bulkApplying = true;
+      try {
+        for (const r of targets) {
+          if (r[field] !== value) {
+            const typeWas = r.type_chosen;
+            setField(r, field, value);
+            if (r[field] === value) changed++; else forced.push(r);
+            if (acctMode && r.type_chosen !== typeWas) retyped++;
+          }
+          // 계정이 있는 건만 확정 표시 — 유형만 바꾼 '계정 없음' 건은 계정을 고를 때까지 그대로
+          if (mark.checked && (acctMode || (r.chosen && !badAcct(r)))) S.reviewed.add(r.key);
+          if (S.reviewed.has(r.key)) typeConfirmed(r);   // 한꺼번에 바꾼 유형도 확정한 유형으로
+        }
+      } finally { S.bulkApplying = false; }
       saveReviewed();
       if (after) after();                            // 바꾼 뒤 고르기를 푼다(같은 건에 두 번 적용되지 않게)
     });
-    banner("info", `${what} → ${value} : ${targets.length}건${changed < targets.length ? ` (이미 같던 ${targets.length - changed}건 포함)` : ""}`,
-      mark.checked ? ["확정으로 표시했습니다 — 한 건씩 '확정 취소'로 되돌릴 수 있습니다."] : []);
+    const same = targets.length - changed - forced.length;
+    const notes = [];
+    if (forced.length) {
+      const accts = [...new Set(forced.map((r) => String(r.chosen || "").replace(/^\(.\)/, "")))].join(" · ");
+      notes.push(`${forced.length}건은 ${accts}${josa(accts, "이라/라")} 유형을 '일반'으로 두었습니다(매입세액 불공제 계정 — 업로드본에도 '일반'으로 나갑니다).`);
+    }
+    if (retyped) notes.push(`${retyped}건은 ${String(value).replace(/^\(.\)/, "")}${josa(String(value), "이/가")} 매입세액 불공제라 유형을 '일반'으로 바꿨습니다.`);
+    if (mark.checked) notes.push("확정으로 표시했습니다 — 한 건씩 '확정 취소'로 되돌릴 수 있습니다.");
+    banner(forced.length ? "warn" : "info", `${what} → ${value} : ${targets.length - forced.length}건${same > 0 ? ` (이미 같던 ${same}건 포함)` : ""}`, notes);
   };
   // Enter 는 계정만 고른다 — 바꾸기는 [N건 바꾸기]를 눌러야(다섯 번째 써 보기 낮음: '831'+Enter 에 2건이 바로 확정됐다). 고른 뒤 Enter 한 번 더면 단추가 눌린다
   if (input) input.addEventListener("keydown", (e) => {
@@ -9935,12 +9965,23 @@ function keyAtSel(t) {
   if (!t || !t.closest) return false;
   if (t.matches && t.matches("input.pick")) return false;   // 줄 고르기 체크 상자 — 상세의 '업로드 제외' · '같은 거래처 모두 적용'은 그대로 Enter 확정(검토 뒤 고침)
   if (S.one && S.client) return true;                   // 한 건씩 보기 — 보이는 건이 하나(코드 + Enter 바로 확정, 2026-12-16)
-  // 줄의 칸을 누르면 표를 다시 그려 커서가 바탕으로 간다 — 그때는 방금 고른 건(검토 뒤 고침: 줄을 눌러도 Enter · Alt+1 이 듣지 않았다)
-  if (t === document.body || t === document.documentElement) return !!S.sel;
+  // 줄의 칸을 누르면 표를 다시 그려 커서가 바탕으로 간다 — 그때는 방금 고른 건(검토 뒤 고침: 줄을 눌러도 Enter · Alt+1 이 듣지 않았다).
+  // 다만 마지막으로 누른 곳이 그 줄의 칸(또는 오른쪽 상세)일 때만 — 머리 체크 상자 · 한꺼번에 바꾸기 · '고르기 풀기' 뒤에도 커서가 바탕이라
+  // 친 숫자 · Enter 가 오른쪽 건에 갔다(일곱 번째 써 보기 검토 뒤 고침). S.keyRow 는 아래 pointerdown 이 적는다
+  if (t === document.body || t === document.documentElement) return !!S.sel && (S.keyRow === S.sel || S.keyRow === DETAIL_PTR);
   if (t.closest(".detail")) return true;
   const tr = t.closest("tr[data-key]");
   return !!tr && tr.dataset.key === S.sel;
 }
+// 마지막으로 누른 곳 — 표 줄의 칸이면 그 줄, 오른쪽 상세면 그때 고른 건(확정 → 다음 건으로 넘어가도), 그 밖(체크 상자 · 단추 · 머리 칸 · 창)이면 비운다(keyAtSel)
+const DETAIL_PTR = "@detail";
+document.addEventListener("pointerdown", (e) => {
+  const t = e.target;
+  if (!t || !t.closest) { S.keyRow = ""; return; }
+  if (t.closest(".detail")) { S.keyRow = DETAIL_PTR; return; }
+  const tr = t.closest("tbody tr[data-key]");
+  S.keyRow = tr && !t.closest("input,select,button,a,label") ? tr.dataset.key : "";
+}, true);
 function unconfirmRow(r) {
   // 확정 표시만 뗀다 — 고른 계정 · 유형은 그대로 두고, 다시 확인할 건(추천 검토 · 계정 없음)으로 돌린다
   S.reviewed.delete(r.key);
@@ -10221,7 +10262,7 @@ document.addEventListener("keydown", (e) => {
     if (typing && ["SELECT", "TEXTAREA"].includes(e.target.tagName)) return;   // 메모 · 보낼 글 안에서는 줄 이동
     e.preventDefault();
     const j = Math.max(0, Math.min(list.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
-    if (list[j]) select(list[j].key);
+    if (list[j]) { S.keyRow = list[j].key; select(list[j].key); }   // 화살표로 고른 건도 그 건이 단축키를 듣는다
     return;
   }
   // 단추(머리글 정렬 · 보기 · 상세의 단추)에 포커스가 있으면 Enter 는 그 단추를 누른다 — 확정으로 가로채지 않는다
