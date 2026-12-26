@@ -154,6 +154,18 @@ def save(name: str, fields: dict) -> list[str]:
     return warn
 
 
+def fill_blank(key: str, values: dict[str, str]) -> list[str]:
+    """{수임처: 값} 중 기본 정보의 그 칸이 빈 곳만 채운다 → 채운 수임처. 적어 둔 값은 덮지 않는다(화면의 조사표 넣기 — 업종(종목))."""
+    done = []
+    for name, val in values.items():
+        info = get(name) or {}
+        if str(info.get(key) or "").strip() or not str(val or "").strip():
+            continue
+        save(name, {**info, key: val})
+        done.append(name)
+    return done
+
+
 def masked(info: dict) -> dict:
     """상세 보기용 — 주민등록번호는 앞 6자리와 뒤 첫 자리만."""
     out = dict(info)

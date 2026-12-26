@@ -397,17 +397,13 @@ def pop_industry(profiles: dict[str, dict]) -> dict[str, str]:
     return {n: str(p.pop("industry")) for n, p in profiles.items() if p.get("industry")}
 
 
-def fill_industry(industries: dict[str, str]) -> list[str]:
-    """기본 정보의 업종(종목)이 빈 곳만 조사표 업종으로 채운다 → 채운 수임처. 적어 둔 값은 덮지 않는다."""
-    from kafa.client_info import get, save
-    done = []
-    for name, ind in industries.items():
-        info = get(name) or {}
-        if str(info.get("biz_item") or "").strip():
-            continue
-        save(name, {**info, "biz_item": ind})
-        done.append(name)
-    return done
+def industry_as_note(profiles: dict[str, dict]) -> None:
+    """명령 줄(kafa-clients · kafa-run) 조사표 넣기 — 업종을 예전처럼 비고 앞에 둔다. 기본 정보(이 PC 의 민감 정보 파일)는
+    화면만 쓰므로(처리 · 수집 명령은 읽지도 쓰지도 않는다 — 기본 정보 시험) 업종(종목) 칸 채우기는 화면의 조사표 넣기만 한다."""
+    for p in profiles.values():
+        ind = str(p.pop("industry", "") or "").strip()
+        if ind:
+            p["note"] = " / ".join(x for x in (ind, str(p.get("note") or "")) if x)
 
 
 def profiles_from_master(path) -> dict[str, dict]:

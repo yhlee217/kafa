@@ -48,15 +48,58 @@ def test_type_entry_accepts_words():
 
 # ── 업로드본: 원본 이름에 수임처가 있으면 다시 붙이지 않는다 ──
 
-def test_upload_name_single_prefix_unless_counterpart(tmp_path):
-    from kafa.desk import _upload_name
+def test_upload_prefix_single_prefix_and_never_overwrites(tmp_path):
+    from kafa.desk import _upload_prefix
     paths = Paths(tmp_path / "kafa").ensure()
-    o = SimpleNamespace(client="가나상사", file="가나상사_11월_추가.xlsx", period="2026-11")
-    assert _upload_name(paths, o, "가나상사_11월_추가_upload.xls", [o]) == "가나상사_11월_추가_upload.xls"
-    # '11월_추가'(수임처 없는 짝)가 함께 있으면 덮어쓰지 않게 예전처럼 한 번 더
-    twin = SimpleNamespace(client="가나상사", file="11월_추가.xlsx", period="2026-11")
-    assert _upload_name(paths, o, "가나상사_11월_추가_upload.xls", [o, twin]) == "가나상사_가나상사_11월_추가_upload.xls"
-    assert _upload_name(paths, twin, "11월_추가_upload.xls", [o, twin]) == "가나상사_11월_추가_upload.xls"
+    o = SimpleNamespace(client="가나상사", file="가나상사_11월_추가.xlsx", period="2026-11", archived="가나상사_11월_추가.xlsx")
+    assert _upload_prefix(paths, o, set()) == "가나상사_11월_추가"
+    # 이번에 짝('11월_추가')이 먼저 그 이름을 가졌으면 '_2'
+    twin = SimpleNamespace(client="가나상사", file="11월_추가.xlsx", period="2026-11", archived="11월_추가.xlsx")
+    taken: set = set()
+    assert _upload_prefix(paths, twin, taken) == "가나상사_11월_추가"
+    assert _upload_prefix(paths, o, taken) == "가나상사_11월_추가_2"
+    # 그 달 폴더에 기록 없는(다른 원본이 만든) 같은 이름 업로드본이 있으면 덮어쓰지 않는다 — 짝이 받은자료에 남아 있어도
+    dest = paths.uploads / "가나상사" / "2026-11"
+    dest.mkdir(parents=True)
+    (dest / "가나상사_11월_추가_upload.xls").write_bytes(b"old")
+    assert _upload_prefix(paths, o, set()) == "가나상사_11월_추가_2"
+    # 다른 달은 상관없다
+    assert _upload_prefix(paths, SimpleNamespace(**{**vars(o), "period": "2026-12"}), set()) == "가나상사_11월_추가"
+
+
+def _two_sources(tmp_path):
+    from kafa.desk import finish, prepare
+    from tests.test_desk import _done, _xlsx
+    ctx, b = _ctx(tmp_path)
+    folder = b / "1_받은자료" / "가나상사"
+    _xlsx(folder / "11월.xlsx", [_done(vendor="가상문구", bizno="111-11-11119", 일자="11-03")])
+    _xlsx(folder / "가나상사_11월.xlsx", [_done(vendor="가상약국", bizno="333-33-33336", 일자="11-05")])
+    prepare(b)
+    rep = finish(b)
+    assert rep.result.ok
+    return ctx, b, rep
+
+
+def test_counterpart_uploads_keep_both_and_each_undoes_its_own_source(tmp_path):
+    """'11월'과 '가나상사_11월'을 함께 넣어도 업로드본 둘이 다 남고, 둘 다 되돌리기가 제 원본을 찾는다(다섯 번째 써 보기 검토)."""
+    from kafa.desk import upload_sources_path
+    from kafa.jsonstore import load_json
+    ctx, b, rep = _two_sources(tmp_path)
+    period = rep.result.outcomes[0].period
+    out = b / "4_업로드본" / "가나상사" / period
+    names = sorted(p.name for p in out.glob("*.xls"))
+    assert names == ["가나상사_11월_2_upload.xls", "가나상사_11월_upload.xls"]
+    rec = load_json(upload_sources_path(Paths(b), "가나상사"), {})
+    assert {v["file"] for v in rec.values()} == {"11월.xlsx", "가나상사_11월.xlsx"}
+    inbox = b / "1_받은자료" / "가나상사"
+    by_name = {f"{period}/{Path(n).stem}": rec[f"{period}/{Path(n).stem}"]["file"] for n in names}
+    first, second = names
+    r = a.undo_upload(ctx, "가나상사", period, first)
+    assert r["ok"] and r["file"] == by_name[f"{period}/{Path(first).stem}"] and (inbox / r["file"]).exists()
+    r2 = a.undo_upload(ctx, "가나상사", period, second)
+    assert r2["ok"] and r2["file"] != r["file"] and (inbox / r2["file"]).exists()
+    assert not (out.is_dir() and list(out.glob("*.xls")))
+    assert load_json(upload_sources_path(Paths(b), "가나상사"), {}) == {}
 
 
 # ── 검토 리포트: 영어 판정 · 코드 · 체크섬 말 ──
@@ -89,6 +132,27 @@ def test_file_rows_take_approval_written_in_review():
     assert fill_approvals(rows, sheet, {"가상상사/11월.xlsx#3": "30012345", "가상상사/11월.xlsx#4": "30099999"}) == 1
     assert rows[0].approval == "30012345" and rows[1].approval == ""      # 같은 날 · 같은 금액이 둘이면 잇지 않는다
     assert match_sheet([("k", "2026-11-24", 55000, "엔에이치엔한국사이버결제")], sheet, client="다른곳") == {}
+
+
+def test_file_approvals_only_within_the_files_client(tmp_path, monkeypatch):
+    """파일을 막 넣어 수임처를 모르면 전표 검토의 승인번호 · 찾은 가게를 잇지 않는다 — 다른 수임처의 같은 날 · 같은 금액 건이
+    붙지 않게. 수임처가 정해지면 그 수임처 건만(다섯 번째 써 보기 검토)."""
+    from kafa.lookup import approvals
+    from kafa.lookup.pg_file import FileRow
+    from kafa.screen import server
+    ctx, _ = _ctx(tmp_path)
+    sheet = [{"key": "다른곳/11월.xlsx#3", "date": "2026-11-24", "total": 55000, "vendor": "엔에이치엔한국사이버결제", "client": "다른곳"}]
+    monkeypatch.setattr(server, "sheet_state", lambda _ctx: {"rows": sheet})
+    monkeypatch.setattr(approvals, "for_rows", lambda _i, _r: {"다른곳/11월.xlsx#3": "30012345"})
+
+    def rows():
+        return [FileRow(row=1, date="2026-11-24", amount=55000, vendor="엔에이치엔한국사이버결제")]
+    for client, want in (("", ""), ("가상상사", ""), ("다른곳", "30012345")):
+        got = rows()
+        a._file_approvals(ctx, got, client)
+        assert got[0].approval == want, client
+    items = [{"key": "k1", "date": "2026-11-24", "amount": 55000, "site": "KCP", "status": ""}]
+    assert a._file_found_in_sheet(ctx, {"client": "", "targets": []}, items) == {}
 
 
 # ── 수임처: 직접 추가로 기본 코드를 가린 줄 ──

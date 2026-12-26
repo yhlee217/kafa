@@ -1898,16 +1898,23 @@ def undo_upload(ctx, client: str, period: str, name: str) -> dict:
     i = name.find("_upload")
     stem = name[:i] if i >= 0 else Path(name).stem
     adir = paths.internal / "_archive" / folder_name
-    stems = {stem} | ({stem[len(folder_name) + 1:]} if stem.startswith(folder_name + "_") else set())   # 업로드본 이름 앞에 수임처(desk.finish)
-    cands = [f for f in (sorted(adir.glob("*.xlsx")) if adir.is_dir() else [])
-             if f.stem in stems or any(re.fullmatch(re.escape(x) + r"_\d+", f.stem) for x in stems)]   # 같은 이름은 _2, _3 …(runner._uniq)
+    # 업로드본을 만들 때 남긴 원본 기록(desk.finish) — 이름에 '_2'가 붙었거나 짝이 있는 업로드본도 그 원본 하나로(다섯 번째 써 보기 검토)
+    from kafa.desk import upload_sources_path
+    rec = (load_json(upload_sources_path(paths, folder_name), {}) or {}).get(f"{period}/{stem}_upload") or {}
+    recorded = adir / Path(str(rec.get("archived") or "")).name if rec.get("archived") else None
+    if recorded is not None and recorded.is_file():
+        pairs = [(recorded, Path(str(rec.get("file") or recorded.name)).name)]
+    else:                                               # 기록이 없는(예전) 업로드본 — 이름으로 찾는다
+        stems = {stem} | ({stem[len(folder_name) + 1:]} if stem.startswith(folder_name + "_") else set())   # 업로드본 이름 앞에 수임처(desk.finish)
+        pairs = [(f, f.name if f.stem in stems else f"{next(x for x in stems if f.stem.startswith(x))}.xlsx")   # 처리할 때의 이름
+                 for f in (sorted(adir.glob("*.xlsx")) if adir.is_dir() else [])
+                 if f.stem in stems or any(re.fullmatch(re.escape(x) + r"_\d+", f.stem) for x in stems)]   # 같은 이름은 _2, _3 …(runner._uniq)
     db_path = paths.internal / "kafa.db"
     found = []
-    if cands and db_path.exists():
+    if pairs and db_path.exists():
         from kafa.store.db import VoucherStore
         with VoucherStore(db_path) as store:
-            for f in cands:
-                orig = f.name if f.stem in stems else f"{next(x for x in stems if f.stem.startswith(x))}.xlsx"   # 처리할 때의 이름
+            for f, orig in pairs:
                 try:
                     keys = _row_keys(folder_name, read_download_xlsx(f))
                 except Exception:  # noqa: BLE001
@@ -1960,6 +1967,13 @@ def undo_upload(ctx, client: str, period: str, name: str) -> dict:
     from kafa.store.db import VoucherStore
     with VoucherStore(db_path) as store:                # 4) 처리 이력은 거래한 달로
         relabeled = store.relabel_periods(folder_name, keys=sorted(written), period=period)
+    try:                                                # 되돌린 업로드본의 원본 기록도 지운다(다시 만들면 새로 적힌다)
+        spath = upload_sources_path(paths, folder_name)
+        sdata = load_json(spath, {}) or {}
+        if sdata.pop(f"{period}/{stem}_upload", None) is not None:
+            save_json(spath, sdata)
+    except OSError:
+        pass
     return {"ok": True, "client": folder_name, "file": dest.name, "freed": len(freed), "relabeled": relabeled,
             "kept_out": len(keep_out), "months": file_months(paths, dest)}
 
@@ -2029,7 +2043,7 @@ def _survey_diff(old: dict, new: dict) -> str:
 def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, restaurant=None) -> dict:
     """아버님이 채운 수임처 조사표(엑셀) → 수임처 속성(~/.kafa/clients.yaml). 받은자료 폴더도 만든다.
     restaurant: 미리보기가 물은 '음식점 표시도 켤까요?'에 [켜기]를 누른 수임처 — 그곳만 음식점 표시를 켠다."""
-    from kafa.clients import fill_industry, merge_profiles, parse_template, pop_industry
+    from kafa.clients import merge_profiles, parse_template, pop_industry
     from kafa.clients_cli import _existing, _out_path, _save
     suffix = Path(str(filename or "")).suffix.lower()
     if suffix not in DATA_EXT:
@@ -2096,7 +2110,8 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
             profiles[n] = {**profiles[n], "restaurant": True}
     undo = _undo_start("조사표")                            # '가져오기 되돌리기'로 돌릴 수 있게
     _save(dest, merge_profiles(existing, profiles), defaults)
-    filled = fill_industry(fill)
+    from kafa.client_info import fill_blank
+    filled = fill_blank("biz_item", fill)
     for name in profiles:
         (paths.inbox / name).mkdir(parents=True, exist_ok=True)
     _undo_added(undo, new)
@@ -2780,7 +2795,7 @@ def _one_card(number: str) -> list[dict]:
 
 def pg_file_load(ctx, filename: str, data_b64: str, client: str = "") -> dict:
     """위하고 신용카드 파일 · 카드사 이용내역을 받아 그 안의 대행사 건을 고른다(아직 조회하지 않는다)."""
-    from kafa.lookup.pg_file import PgFileError, no_approval, read_rows, targets_from_rows
+    from kafa.lookup.pg_file import PgFileError, read_rows
     name = Path(str(filename or "").replace("\\", "/")).name
     if not name or Path(name).suffix.lower() not in PG_FILE_EXT:
         raise ActionError("엑셀(.xlsx · .xls) 이나 .csv 파일을 넣어 주세요.")
@@ -2803,18 +2818,28 @@ def pg_file_load(ctx, filename: str, data_b64: str, client: str = "") -> dict:
     except PgFileError as e:
         dest.unlink(missing_ok=True)              # 양식이 아니라고 거절한 파일은 남기지 않는다
         raise ActionError(str(e)) from e
-    _file_approvals(ctx, rows, str(client or ""))
-    ctx.pg_file = {"name": name, "kind": kind, "rows": len(rows), "client": str(client or ""),
-                   "targets": targets_from_rows(rows, name, client=str(client or ""), config_dir=ctx.config_dir),
-                   "no_approval": no_approval(rows, config_dir=ctx.config_dir)}
+    ctx.pg_file = _pg_file_entry(ctx, name, kind, rows, str(client or ""))
     _pg_file_meta(ctx, {"name": name, "client": str(client or "")})
     return pg_file_state(ctx)
 
 
+def _pg_file_entry(ctx, name: str, kind: str, rows, client: str) -> dict:
+    """넣은 파일의 조회 목록 — 수임처를 알 때만 전표 검토의 승인번호를 잇는다(_file_approvals)."""
+    from kafa.lookup.pg_file import no_approval, targets_from_rows
+    _file_approvals(ctx, rows, client)
+    return {"name": name, "kind": kind, "rows": len(rows), "client": client,
+            "targets": targets_from_rows(rows, name, client=client, config_dir=ctx.config_dir),
+            "no_approval": no_approval(rows, config_dir=ctx.config_dir)}
+
+
 def _file_approvals(ctx, rows, client: str) -> None:
-    """파일 줄의 빈 승인번호를 전표 검토의 같은 건에 적어 둔 것으로(다섯 번째 써 보기 낮음 — 적어 두었는데 '승인번호가 없어 뺀 건'이었다)."""
+    """파일 줄의 빈 승인번호를 전표 검토의 같은 건에 적어 둔 것으로(다섯 번째 써 보기 낮음 — 적어 두었는데 '승인번호가 없어 뺀 건'이었다).
+    그 파일의 수임처를 알 때만 — 모르면(파일을 막 넣음) 다른 수임처의 같은 날 · 같은 금액 건 번호가 붙을 수 있어 잇지 않는다
+    ([조회 시작]이 수임처를 정하면 다시 읽어 잇는다 · 다섯 번째 써 보기 검토). 승인번호는 이 PC 안에서만 쓴다."""
     from kafa.lookup import approvals
     from kafa.lookup.pg_file import fill_approvals
+    if not str(client or "").strip():
+        return
     try:
         from kafa.screen.server import sheet_state
         sheet_rows = sheet_state(ctx)["rows"]
@@ -2834,6 +2859,8 @@ def _file_found_in_sheet(ctx, f, rows: list[dict]) -> dict[str, dict]:
         from kafa.screen.server import sheet_state
         sheet_rows = sheet_state(ctx)["rows"]
     except Exception:  # noqa: BLE001
+        return {}
+    if not str(f.get("client") or "").strip():           # 수임처를 모르면 다른 수임처의 같은 건과 잇지 않는다(다섯 번째 써 보기 검토)
         return {}
     mine = {t.key for t in f["targets"]}
     hit = match_sheet([(d["key"], d["date"], d["amount"], d["site"]) for d in rows if d.get("status") != FOUND],
@@ -2881,7 +2908,7 @@ def _pg_file(ctx):
     """넣은 파일 — 프로그램을 다시 켰으면(메모리에 없으면) 마지막에 넣은 파일을 받은파일 폴더에서 다시 읽는다."""
     if ctx.pg_file:
         return ctx.pg_file
-    from kafa.lookup.pg_file import PgFileError, no_approval, read_rows, targets_from_rows
+    from kafa.lookup.pg_file import PgFileError, read_rows
     p = _paths(ctx).internal / PG_FILE_META
     try:
         meta = json.loads(p.read_text(encoding="utf-8"))
@@ -2896,10 +2923,7 @@ def _pg_file(ctx):
         rows, kind = read_rows(src, config_dir=ctx.config_dir)
     except (PgFileError, OSError, ValueError):
         return None
-    _file_approvals(ctx, rows, client)
-    ctx.pg_file = {"name": src.name, "kind": kind, "rows": len(rows), "client": client,
-                   "targets": targets_from_rows(rows, src.name, client=client, config_dir=ctx.config_dir),
-                   "no_approval": no_approval(rows, config_dir=ctx.config_dir)}
+    ctx.pg_file = _pg_file_entry(ctx, src.name, kind, rows, client)
     return ctx.pg_file
 
 
@@ -2980,6 +3004,13 @@ def pg_file_start(ctx, client: str = "", number: str = "") -> dict:
         raise ActionError("카드가 등록된 수임처를 고르거나 카드번호를 입력해 주세요.")
     base = _paths(ctx).base
     done = load_results(base)
+    if client and client != f.get("client"):           # 수임처가 정해졌다 — 그 수임처의 전표 검토에서 승인번호를 이어 다시 읽는다
+        from kafa.lookup.pg_file import PgFileError, read_rows
+        try:
+            rows, kind = read_rows(_pg_dir(ctx) / "받은파일" / f["name"], config_dir=ctx.config_dir)
+            f = ctx.pg_file = _pg_file_entry(ctx, f["name"], kind, rows, client)
+        except (PgFileError, OSError, ValueError):
+            pass
     for t in f["targets"]:
         t.client = client
     f["client"] = client

@@ -813,6 +813,7 @@ function el(tag, attrs, ...kids) {
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장 못 해도 화면은 그대로 */ } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { /* 지우지 못해도 화면은 그대로 */ } },
 };
 const sess = {   // 이 창에만 기억(새로 고침해도 남고, 프로그램을 새로 켜면 비어 있다)
   get(k, d) { try { const v = sessionStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -848,8 +849,20 @@ function fontLevel() {
 function setFontLevel(n) {
   // '아주 크게'로 바꾸면 업무 비서를 바로 접는다 — 다른 단추를 누를 때까지 제목이 '업무 / 비서'로 꺾였다(세 번째 써 보기 낮음)
   // 저절로 접은 것은 따로 기억해 '아주 크게'를 풀면 다시 편다 — 사람이 직접 접은 것은 그대로(다섯 번째 써 보기 낮음: 보통으로 와도 접힌 채였다)
-  if (n >= 2 && fontLevel() < 2) { if (store.get("kafa-asst-shut", false) !== true) store.set("kafa-asst-autoshut", true); store.set("kafa-asst-shut", true); S.asstOpenNarrow = false; if (S.route === "home" && typeof viewHome === "function") setTimeout(() => viewHome(), 0); }
-  if (n < 2 && fontLevel() >= 2 && store.get("kafa-asst-autoshut", false)) { store.set("kafa-asst-autoshut", false); store.set("kafa-asst-shut", false); if (S.route === "home" && typeof viewHome === "function") setTimeout(() => viewHome(), 0); }
+  // 실제로 펼쳐져 있던 칸만 접고, 풀 때는 접기 전 값으로 되돌린다 — 좁은 창이라 처음부터 접혀 있던 것은 건드리지 않는다(다섯 번째 써 보기 검토:
+  // 풀면 '펼침'을 저장해 좁은 창에서도 칸이 열렸다). 기억은 { had: 전에 저장한 값이 있었나, v: 그 값 }
+  if (n >= 2 && fontLevel() < 2 && !asstShut()) {
+    const raw = (() => { try { return localStorage.getItem("kafa-asst-shut"); } catch (e) { return null; } })();
+    store.set("kafa-asst-autoshut", { had: raw !== null, v: raw !== null ? store.get("kafa-asst-shut", false) : null });
+    store.set("kafa-asst-shut", true); S.asstOpenNarrow = false;
+    if (S.route === "home" && typeof viewHome === "function") setTimeout(() => viewHome(), 0);
+  }
+  const auto = store.get("kafa-asst-autoshut", false);
+  if (n < 2 && fontLevel() >= 2 && auto) {
+    store.del("kafa-asst-autoshut");
+    if (auto && typeof auto === "object" && auto.had) store.set("kafa-asst-shut", auto.v); else store.del("kafa-asst-shut");
+    if (S.route === "home" && typeof viewHome === "function") setTimeout(() => viewHome(), 0);
+  }
   document.documentElement.classList.toggle("big", n >= 1);
   document.documentElement.classList.toggle("huge", n >= 2);
   store.set("kafa-big", n >= 1); store.set("kafa-huge", n >= 2);
@@ -1156,13 +1169,15 @@ function putBanner(who, got, bad, client) {
   else if (got.ok) {
     banner("info", `${who ? `${who}에 ` : ""}파일 ${got.ok}개를 넣었습니다.` + (cl ? ` 다 넣었으면 [${cl} 처리하기]를 누르세요.` : " 다 넣었으면 '처리하기'를 누르세요."), notes, acts);   // 단추는 알림 안 위쪽 — '아래'를 뺐다(다섯 번째 써 보기 낮음)
     S.putBannerEl = S.bannerNow;
+    if (S.bannerNow) S.bannerNow._putClient = cl || "";
   }
   else if (got.grid) banner("info", `${pre}위하고 표 읽기 ${got.grid}개 — 결제 카드 코드를 넣었습니다.`, notes);
   else if (notes.length) {
     // 넣지 않은 것만 있으면 앞의 '[○○ 처리하기]' 알림은 두고 한 줄을 덧붙인다 — 단추가 사라졌다 · 넣지 않은 알림은 노랑(다섯 번째 써 보기 낮음)
+    // 같은 수임처의 알림일 때만 — 다른 수임처면 새 알림에 수임처 이름을 붙인다(다섯 번째 써 보기 검토: 앞 수임처 알림에 붙었다)
     const prev = S.putBannerEl;
-    if (prev && prev.isConnected && S.bannerNow === prev) { notes.forEach((t) => bannerAdd(t)); prev._keep = true; }
-    else banner("warn", notes[0], notes.slice(1));
+    if (prev && prev.isConnected && S.bannerNow === prev && (prev._putClient || "") === (cl || "")) { notes.forEach((t) => bannerAdd(t)); prev._keep = true; }
+    else banner("warn", (cl ? `${cl}: ` : "") + notes[0], notes.slice(1));
   }
 }
 const SPLIT_STATE = {
@@ -1876,6 +1891,8 @@ function runDirective(d, say) {
   return f(d.args || {}, say || banner);
 }
 async function go(route) {
+  // 관리 메뉴에서 연 표시는 이번 한 번만 — 저장 못 한 칸 물음에서 돌아가도 다음 이동에 남지 않게(다섯 번째 써 보기 검토)
+  const viaManage = !!S.viaManageNext; S.viaManageNext = false;
   if (route === "manage") route = "clients";                      // '관리' = 수임처 탭부터
   if (route === "claude") { route = "settings"; S.toAI = true; }   // 예전 'AI' 탭 — 이제 설정 안의 AI 칸
   if (route === "accounts") { route = "settings"; S.toAcct = true; }   // 예전 '계정과목' 탭 — 이제 설정 안의 기본 계정과목 칸
@@ -1907,7 +1924,7 @@ async function go(route) {
   S.loadingSeq = seq;
   if (S.navWake) S.navWake();                        // 앞 화면을 기다리던 쪽(처리하기 · 업로드본 만들기의 busy 등)을 풀어 준다
   const moved = new Promise((ok) => { S.navWake = ok; });
-  S.viaManage = !!S.viaManageNext && ["pg", "uploads"].includes(route); S.viaManageNext = false;   // 관리 메뉴에서 연 대행사 조회 · 업로드본
+  S.viaManage = viaManage && ["pg", "uploads"].includes(route);   // 관리 메뉴에서 연 대행사 조회 · 업로드본
   if (route !== "clients" && route !== "client" && S.route !== route) S.ckind = "";   // 수임처 목록 칩은 다른 화면에 다녀오면 '전체'로(다섯 번째 써 보기 낮음: 켜진 채라 4곳 중 1곳만 보였다)
   S.route = route;
   banner();
@@ -3281,7 +3298,7 @@ function scheduleDialog(done, opt) {
   opt = opt || {};
   const ev = opt.ev || null;
   const run = opt.run || null, rw = (run && run.when) || {};
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayStr();
   const names = scheduleNames();
   const f = (label, input) => el("label", { class: "sch-f" }, el("span", { class: "note", text: label }), input);   // 이름 위 · 칸 아래(모든 칸 같게)
   const seg = el("div", { class: "seg", role: "group", "aria-label": "무엇을" });
@@ -6791,7 +6808,9 @@ function reconTable(r) {
 }
 function yearMonthPick(label, value) {
   // 달 고르기 — 해 · 달 두 칸(브라우저 언어를 따르는 달 칸은 'November 2026'으로 보였다 — 다섯 번째 써 보기 낮음).
-  // .value 는 'YYYY-MM'(둘 다 골랐을 때만), 바꾸면 묶음에 change 를 한 번 보낸다
+  // .value 는 'YYYY-MM'(둘 다 골랐을 때만), 달을 고르면 묶음에 change 를 한 번 보낸다.
+  // 해만 바꾸면 아직 바꾸지 않는다 — 달 칸을 비워 달을 고르게 한다(다섯 번째 써 보기 검토: 해를 바꾸자마자 다른 달로 넘어가 '저장하지 않은 숫자' 물음이 떴다).
+  // 달을 고르지 않고 나가면 고르던 해를 버리고 지금 값으로 되돌린다
   const thisY = new Date().getFullYear();
   const yOpt = (n) => el("option", { value: String(n), text: `${n}년` });
   const y = el("select", { class: "big-in", "aria-label": `${label} 해`, style: "width:auto;min-width:7.5em" }, el("option", { value: "", text: "해" }),
@@ -6799,14 +6818,26 @@ function yearMonthPick(label, value) {
   const m = el("select", { class: "big-in", "aria-label": `${label} 달`, style: "width:auto;min-width:6em" }, el("option", { value: "", text: "달" }),
     ...Array.from({ length: 12 }, (_, i) => el("option", { value: String(i + 1).padStart(2, "0"), text: `${i + 1}월` })));
   const box = el("span", { class: "month-pick", role: "group", "aria-label": label, style: "display:inline-flex;gap:6px;align-items:center" }, y, m);
+  let cur = "";
   Object.defineProperty(box, "value", {
-    get: () => (y.value && m.value ? `${y.value}-${m.value}` : ""),
+    get: () => cur,
     set: (v) => {
       const [a, b] = String(v || "").split("-");
       if (a && ![...y.options].some((o) => o.value === a)) y.append(yOpt(Number(a)));
       y.value = a || ""; m.value = b || "";
+      cur = y.value && m.value ? `${y.value}-${m.value}` : "";
     } });
-  for (const x of [y, m]) x.addEventListener("change", (e) => { e.stopPropagation(); if (box.value) box.dispatchEvent(new Event("change")); });
+  const shown = () => (y.value && m.value ? `${y.value}-${m.value}` : "");
+  const commit = () => { const v = shown(); if (!v || v === cur) return; cur = v; box.dispatchEvent(new Event("change")); };
+  y.addEventListener("change", (e) => {
+    e.stopPropagation();
+    if (cur && shown() && shown() !== cur) { m.value = ""; m.focus(); return; }
+    commit();
+  });
+  m.addEventListener("change", (e) => { e.stopPropagation(); commit(); });
+  box.addEventListener("focusout", () => setTimeout(() => {
+    if (!box.contains(document.activeElement) && cur && shown() !== cur) box.value = cur;
+  }, 0));
   box.value = value;
   return box;
 }
@@ -8415,6 +8446,21 @@ function detailPane() {
   const typeFirst = !!segField && (!!exemptNote(r) || /유형(\([^)]*\))?을/.test(r.basis || ""));
   // blank('계정 비워 두고 확정') — 칸에 남은 고르지 않은 글자는 보내지 않는다(검토 후속: '소모'가 저장 · 확정됐다)
   const values = (blank) => ({ chosen: blank ? "" : acct.value.trim(), unpicked: !ex.checked && !blank && pickedAcct(acct, r.client) === null, type: r.type_chosen, memo: memo.value, exclude: ex.checked, all: all && all.checked, blank });
+  // 같은 거래처에 고른 계정 — '참고 있음' 표시와 같은 때에만 [이 계정으로]를 보인다
+  const refShown = r.source === "없음" && !r.chosen && !r.exclude && !S.reviewed.has(r.key) && !!(sameDone || samePick);
+  const refLine = !refShown ? null
+    : sameDone ? el("p", { class: "why" }, `${monthOf(sameDone) ? ym(monthOf(sameDone)).replace(/^\d{4}년 /, "") : "다른 건"}에 같은 거래처를 '${sameDone.chosen}'${josa(sameDone.chosen, "으로/로")} 확정했습니다 — 참고 `,   // 이력은 업로드본을 만든 뒤 쌓인다(네 번째 써 보기 중간: 몇 분 전 확정한 가게인데 '이력이 없다')
+      smallBtn("이 계정으로", () => { acct._picked = sameDone.chosen; acct.value = sameDone.chosen; acct.dispatchEvent(new Event("change", { bubbles: true })); acct.focus(); }))
+    : el("p", { class: "why" }, `${krDay(samePick.date)} 건에 '${withCode(r.client, samePick.chosen)}'${josa(samePick.chosen, "을/를")} 고르셨습니다(확정 전) — `,
+      smallBtn("이 계정으로", () => { acct._picked = samePick.chosen; acct.value = samePick.chosen; acct.dispatchEvent(new Event("change", { bubbles: true })); acct.focus(); }));
+  // 수임처 답 · 직접 찾은 가게가 붙은 건은 '알 수 없습니다 — 확인 필요' 대신 그 답으로 확인했다고(전체 써 보기)
+  const why = (
+    ((S.pgInfo || {}).answers || {})[r.key] && /알 수 없습니다/.test(r.basis || "") && pgShowsAnswer(r) ? null   // 답 상자(pgBox)가 이미 말한다 — 조회로 찾은 것을 보일 때는 답 줄을 남긴다(다섯 번째 써 보기 검토)
+    : ((S.pgInfo || {}).answers || {})[r.key] && /알 수 없습니다/.test(r.basis || "") ? el("p", { class: "why", text: `${((S.pgInfo.answers[r.key] || {}).self ? "직접 찾은 가게로" : "수임처 답으로")} 확인함 — ${[(S.pgInfo.answers[r.key] || {}).merchant, (S.pgInfo.answers[r.key] || {}).product].filter(Boolean).join(" · ")}` })
+    : r.exclude && !S.reviewed.has(r.key) ? el("p", { class: "why", text: "업로드에서 뺀 건입니다 — 계정을 고르지 않아도 됩니다. 올리려면 아래 '업로드 제외'를 푸세요." })
+    : r.basis && r.basis !== "추천 없음" ? el("p", { class: "why" + (r.basis.includes("확인:") ? " warn" : ""), text: basisText(r.basis), title: r.basis })
+      : r.source === "없음" ? (r.chosen || r.exclude || S.reviewed.has(r.key) ? (r.chosen ? el("p", { class: "why", text: `직접 고름 — ${withCode(r.client, r.chosen)}` }) : null)   // 계정이 들어 있거나 확정한 건에는 '직접 골라 주세요'를 두지 않는다(세 번째 써 보기 낮음 — 확정 취소 뒤에도 남았다)
+        : refLine || el("p", { class: "why warn", text: "이력도 AI 답도 없는 건입니다 — 직접 골라 주세요(업로드본을 만들면 다음부터 추천합니다)." })) : null);
   box.append(...[
     el("div", { style: "display:flex;flex-direction:column;gap:4px" }, el("span", { style: "align-self:flex-start" }, tag),
       el("span", { class: "v", text: r.vendor }), el("span", { class: "meta", text: `${krDay(r.date)} · ${won(r.total)}원`, title: r.date }),   // '11월 2일(월)'(두 번째 써 보기 낮음)
@@ -8423,17 +8469,8 @@ function detailPane() {
       el("span", { class: "meta", text: "업종: " + ([r["업태"], r["종목"]].filter(Boolean).join(" · ") || "없음") + (r["품명"] ? ` / 품명: ${r["품명"]}` : "") }),
       S.client ? null : el("span", { class: "meta", text: "수임처: " + r.client })),
     pgBox(r),
-    // 수임처 답 · 직접 찾은 가게가 붙은 건은 '알 수 없습니다 — 확인 필요' 대신 그 답으로 확인했다고(전체 써 보기)
-    ((S.pgInfo || {}).answers || {})[r.key] && /알 수 없습니다/.test(r.basis || "") && !(((S.pgInfo || {}).rows || {})[r.key] || ((S.pgInfo || {}).manual || {})[r.key]) ? null   // 답 상자(pgBox)가 이미 말한다
-    : ((S.pgInfo || {}).answers || {})[r.key] && /알 수 없습니다/.test(r.basis || "") ? el("p", { class: "why", text: `${((S.pgInfo.answers[r.key] || {}).self ? "직접 찾은 가게로" : "수임처 답으로")} 확인함 — ${[(S.pgInfo.answers[r.key] || {}).merchant, (S.pgInfo.answers[r.key] || {}).product].filter(Boolean).join(" · ")}` })
-    : r.exclude && !S.reviewed.has(r.key) ? el("p", { class: "why", text: "업로드에서 뺀 건입니다 — 계정을 고르지 않아도 됩니다. 올리려면 아래 '업로드 제외'를 푸세요." })
-    : r.basis && r.basis !== "추천 없음" ? el("p", { class: "why" + (r.basis.includes("확인:") ? " warn" : ""), text: basisText(r.basis), title: r.basis })
-      : r.source === "없음" ? (r.chosen || r.exclude || S.reviewed.has(r.key) ? (r.chosen ? el("p", { class: "why", text: `직접 고름 — ${withCode(r.client, r.chosen)}` }) : null)   // 계정이 들어 있거나 확정한 건에는 '직접 골라 주세요'를 두지 않는다(세 번째 써 보기 낮음 — 확정 취소 뒤에도 남았다)
-        : sameDone ? el("p", { class: "why" }, `${monthOf(sameDone) ? ym(monthOf(sameDone)).replace(/^\d{4}년 /, "") : "다른 건"}에 같은 거래처를 '${sameDone.chosen}'${josa(sameDone.chosen, "으로/로")} 확정했습니다 — 참고 `,   // 이력은 업로드본을 만든 뒤 쌓인다(네 번째 써 보기 중간: 몇 분 전 확정한 가게인데 '이력이 없다')
-          smallBtn("이 계정으로", () => { acct._picked = sameDone.chosen; acct.value = sameDone.chosen; acct.dispatchEvent(new Event("change", { bubbles: true })); acct.focus(); }))
-        : samePick ? el("p", { class: "why" }, `${krDay(samePick.date)} 건에 '${withCode(r.client, samePick.chosen)}'${josa(samePick.chosen, "을/를")} 고르셨습니다(확정 전) — `,
-          smallBtn("이 계정으로", () => { acct._picked = samePick.chosen; acct.value = samePick.chosen; acct.dispatchEvent(new Event("change", { bubbles: true })); acct.focus(); }))
-        : el("p", { class: "why warn", text: "이력도 AI 답도 없는 건입니다 — 직접 골라 주세요(업로드본을 만들면 다음부터 추천합니다)." })) : null,
+    why,
+    refLine && why !== refLine ? refLine : null,     // '참고 있음' 표시가 있으면 [이 계정으로]도 늘 — 앞 안내(근거 · 답)가 이겨도(다섯 번째 써 보기 검토)
     exemptNote(r),
     typeFirst ? segField : null,                     // 유형을 바꾸라는 안내가 붙은 건은 '확정 유형'을 계정 칸 위에(네 번째 써 보기 중간: [확정] 줄에 가려 굴려야 보였다)
     S.errs.get(r.key) && S.errs.get(r.key).register && !r.exclude ? registerBox(r, S.errs.get(r.key))
@@ -8686,13 +8723,22 @@ function askInline(r) {
 // ── 전표 검토 ↔ 대행사 조회 ──
 // 결제대행사 이름만 찍힌 건은 상세에서 바로 조회(카드가 없으면 등록하고 이어서), 위쪽 '대행사 조회 N건'으로 한꺼번에.
 // 네이버페이 같은 간편결제 건은 '수임처에 확인 요청'으로. 찾은 가게 · 상품은 서버가 그 건 메모(비어 있을 때)에 붙인다.
+function pgHit(r) {
+  // 찾은 것 — 이번 달 전표 조회, 또는 파일로 한꺼번에(카드사 이용내역)로 찾아 같은 건에 이은 것
+  const g = ((S.pgInfo || {}).rows || {})[r.key], fr = (S.pg || {})[r.key];
+  return g && g.status === "찾음" && !g.answered ? g : fr && fr.status === "찾음" && fr.date === (r.date || "").slice(0, 10) ? fr : null;
+}
+function pgShowsAnswer(r) {
+  // pgBox 가 수임처 답 · 직접 찾은 가게를 보이나 — 조회로 찾은 것이 앞서면 답은 보이지 않는다(다섯 번째 써 보기 검토)
+  const p = S.pgInfo || {};
+  const own = (p.answers || {})[r.key], m = (p.manual || {})[r.key], g = (p.rows || {})[r.key];
+  return !pgHit(r) && !!own && (!!m || !g);
+}
 function pgBox(r) {
   const p = S.pgInfo || {};
   const g = (p.rows || {})[r.key];
   const box = (style, ...kids) => el("div", { id: "pg-box", class: "why", style: "display:flex;flex-direction:column;gap:6px;" + style }, ...kids);
-  // 찾은 것 — 이번 달 전표 조회, 또는 파일로 한꺼번에(카드사 이용내역)로 찾아 같은 건에 이은 것
-  const fr = (S.pg || {})[r.key];
-  const hit = g && g.status === "찾음" && !g.answered ? g : fr && fr.status === "찾음" && fr.date === (r.date || "").slice(0, 10) ? fr : null;
+  const hit = pgHit(r);
   if (hit) {
     return box("border-color:var(--ok-line);background:var(--ok-bg)",
       el("span", {}, el("strong", { text: `대행사 조회(${pgName(hit.site)}${(g && g.linked) || hit.from ? " · 파일로 찾음" : ""}): ` }),

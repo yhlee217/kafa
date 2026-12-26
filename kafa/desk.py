@@ -1090,29 +1090,51 @@ def _same_amount(a: str, b) -> bool:
         return False
 
 
-def _upload_name(paths, o, fname: str, outcomes) -> str:
-    """업로드본(과 리포트) 이름 — 앞에 수임처 이름을 붙이되, 원본 이름이 이미 수임처로 시작하면 다시 붙이지 않는다
+UPLOAD_SOURCES = "upload_sources.json"   # _내부/<수임처>/_state/ — 업로드본 묶음('<이름>_upload') → 만든 원본(보관함 이름 · 처리 때 이름)
+
+
+def upload_sources_path(paths, folder: str) -> Path:
+    return paths.internal / folder / "_state" / UPLOAD_SOURCES
+
+
+def _upload_prefix(paths, o, taken: set) -> str:
+    """업로드본(과 리포트) 이름의 앞부분 — 원본 이름 앞에 수임처 이름을 붙이되, 이미 수임처로 시작하면 다시 붙이지 않는다
     ('가나상사_가나상사_11월_추가_upload.xls' — 다섯 번째 써 보기 낮음).
-    '가나상사_11월'과 '11월'처럼 붙이면 같은 이름이 되는 원본이 함께 있으면(이번에 처리 · 받은자료 · 보관함) 덮어쓰지 않게 예전처럼 한 번 더 붙이고,
-    수임처로 시작하지 않는 원본은 그런 짝이 있으면 ' (2)'를 붙인다."""
+    그 이름의 업로드본이 그 달 폴더에 이미 있거나(다른 원본이 만든 것 — 기록이 없으면 다른 원본으로 본다) 이번에 만든 이름과 겹치면
+    덮어쓰지 않고 '_2' · '_3' …을 붙인다('가나상사_11월'과 '11월'을 함께 넣음 · 다섯 번째 써 보기 검토).
+    어느 원본이 만들었는지는 upload_sources.json 에 남겨 '되돌리기'가 그 원본을 찾는다."""
+    from kafa.jsonstore import load_json
     client, src = o.client, Path(o.file).stem
     pre = client + "_"
     dest = paths.uploads / client / o.period
+    base = src if src.startswith(pre) else pre + src
+    mine = getattr(o, "archived", "") or o.file
+    known = load_json(upload_sources_path(paths, client), {}) or {}
 
-    def in_dir(d: Path, stem: str) -> bool:
-        return d.is_dir() and any(f.stem == stem or re.fullmatch(re.escape(stem) + r"_\d+", f.stem) for f in d.glob("*.xlsx"))
+    def free(p: str) -> bool:
+        if (client, o.period, p) in taken:
+            return False
+        group = p + "_upload"
+        here = [f for f in (dest.iterdir() if dest.is_dir() else []) if f.is_file() and f.name.startswith(group)]
+        if not here:
+            return True
+        rec = known.get(f"{o.period}/{group}") or {}
+        return rec.get("archived") == mine      # 같은 원본을 다시 만든 것만 새것으로 바꾼다
 
-    def seen_now(stem: str) -> bool:                   # 이번에 처리하거나 받은자료에 있는 원본
-        return any(x.client == client and Path(x.file).stem == stem for x in outcomes) or in_dir(paths.inbox / client, stem)
+    cand, n = base, 2
+    while not free(cand):
+        cand = f"{base}_{n}"
+        n += 1
+    taken.add((client, o.period, cand))
+    return cand
 
-    if src.startswith(pre):
-        bare = src[len(pre):]
-        return f"{pre}{fname}" if seen_now(bare) or in_dir(paths.internal / "_archive" / client, bare) else fname
-    # 짝('가나상사_11월')을 앞서 따로 처리해 그쪽이 수임처를 한 번만 붙인 이름을 가졌다 — 덮어쓰지 않게 ' (2)'
-    if (not seen_now(pre + src) and in_dir(paths.internal / "_archive" / client, pre + src) and fname.startswith(src)
-            and not any(f.name.startswith(pre + pre + src) for f in (dest.iterdir() if dest.is_dir() else []))):
-        return pre + src + " (2)" + fname[len(src):]
-    return pre + fname
+
+def _note_upload_source(paths, o, prefix: str) -> None:
+    from kafa.jsonstore import load_json, save_json
+    p = upload_sources_path(paths, o.client)
+    data = load_json(p, {}) or {}
+    data[f"{o.period}/{prefix}_upload"] = {"archived": getattr(o, "archived", "") or o.file, "file": o.file}
+    save_json(p, data)
 
 
 def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=None, files=None) -> FinishReport:
@@ -1239,23 +1261,28 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                 rep.decided += 1
 
     rep.result = run_pipeline(paths.inbox, paths.internal, row_hook=hook, config_dir=config_dir, clients=only, files=keep)
+    taken: set = set()                             # 이번에 만든 업로드본 이름(달마다) — 서로 덮어쓰지 않게
     for o in rep.result.outcomes:
         src = paths.internal / o.client / o.period
         dest = paths.uploads / o.client / o.period
-        stem = Path(o.file).stem + "_upload"
-        for f in sorted(src.glob(stem + "*")):
-            if f.suffix.lower() == ".xls" or f.name.endswith(("_review.txt", "_review.csv",
-                                                              "_대사.txt")):
-                dest.mkdir(parents=True, exist_ok=True)
-                # 업로드본 이름 앞에 수임처 — 위하고 올리기 창에서 파일 이름만 보여도 어느 수임처 것인지(2026-12-16 사용성 점검 6차)
-                # 이미 수임처 이름으로 시작하면 다시 붙이지 않는다('가나상사_가나상사_11월_추가' — 다섯 번째 써 보기 낮음).
-                # 다만 이번에 만든 다른 업로드본과 이름이 겹치면('가나상사_11월'과 '11월'을 함께 넣음) 예전처럼 한 번 더 붙여 덮어쓰지 않게
-                name = _upload_name(paths, o, f.name, rep.result.outcomes)
-                if not f.name.startswith(o.client + "_") and (dest / f.name).is_file():
-                    (dest / f.name).unlink()      # 이름을 바꾸기 전에 만든 같은 업로드본 — 예전처럼 새것으로 바뀐다(둘이 남지 않게).
-                                                  # 수임처 이름으로 시작하는 파일은 새 이름일 수 있어 건드리지 않는다
-                shutil.copy2(f, dest / name)
-                rep.copied.append(dest / name)
+        own = Path(o.file).stem
+        stem = own + "_upload"
+        outs = [f for f in sorted(src.glob(stem + "*"))
+                if f.suffix.lower() == ".xls" or f.name.endswith(("_review.txt", "_review.csv", "_대사.txt"))]
+        if not outs:
+            continue
+        # 업로드본 이름 앞에 수임처 — 위하고 올리기 창에서 파일 이름만 보여도 어느 수임처 것인지(2026-12-16 사용성 점검 6차).
+        # 이미 수임처 이름으로 시작하면 다시 붙이지 않고, 다른 원본의 업로드본과 이름이 겹치면 '_2'(덮어쓰지 않는다 — _upload_prefix)
+        prefix = _upload_prefix(paths, o, taken)
+        dest.mkdir(parents=True, exist_ok=True)
+        for f in outs:
+            name = prefix + f.name[len(own):]
+            if not f.name.startswith(o.client + "_") and (dest / f.name).is_file() and f.name != name:
+                (dest / f.name).unlink()      # 이름을 바꾸기 전(수임처를 붙이기 전)에 만든 같은 업로드본 — 예전처럼 새것으로 바뀐다(둘이 남지 않게).
+                                              # 수임처 이름으로 시작하는 파일은 새 이름일 수 있어 건드리지 않는다
+            shutil.copy2(f, dest / name)
+            rep.copied.append(dest / name)
+        _note_upload_source(paths, o, prefix)
     if rep.result.ok:
         done = paths.sheets / DONE
         done.mkdir(exist_ok=True)

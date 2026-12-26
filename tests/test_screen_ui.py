@@ -3584,3 +3584,31 @@ def test_walk5_picked_row_stays_in_the_chip_list_and_trash_name_is_asked(screen)
     p.locator(".veil").last.get_by_role("button", name="취소").click()
     assert "가상삭제상사" not in {c["name"] for c in a.clients_overview(Ctx(base=screen.base))}
     assert not screen.errors, screen.errors
+
+
+def test_walk5_review_fixes_month_pick_font_fold_and_manage_flag(screen):
+    """다섯 번째 써 보기 검토 — 해만 바꾸면 달이 넘어가지 않는다 · '아주 크게'는 펼쳐 있던 비서 칸만 접고 풀면 전 값으로 ·
+    관리 메뉴 표시는 이동이 취소돼도 남지 않는다."""
+    p = screen.page
+    _open(screen, "home")
+    got = p.evaluate("""() => {
+      const box = yearMonthPick('시험', '2026-11'); document.body.append(box);
+      let n = 0; box.addEventListener('change', () => { n += 1; });
+      const [y, m] = box.querySelectorAll('select');
+      y.value = '2025'; y.dispatchEvent(new Event('change'));
+      const afterYear = [n, box.value, m.value];
+      m.value = '11'; m.dispatchEvent(new Event('change'));
+      const out = { afterYear, afterMonth: [n, box.value] }; box.remove(); return out; }""")
+    assert got["afterYear"] == [0, "2026-11", ""] and got["afterMonth"] == [1, "2025-11"]
+    shut = p.evaluate("""() => {
+      localStorage.removeItem('kafa-asst-shut'); localStorage.removeItem('kafa-asst-autoshut');
+      setFontLevel(0); const open0 = !asstShut();
+      setFontLevel(2); const folded = asstShut();
+      setFontLevel(0); return [open0, folded, localStorage.getItem('kafa-asst-shut'), localStorage.getItem('kafa-asst-autoshut')]; }""")
+    if shut[0]:
+        assert shut[1] is True and shut[2] is None and shut[3] is None   # 저장하지 않았던 값은 저장하지 않은 채로
+    p.evaluate("S.viaManageNext = true; S.route = 'dapji'; S.sheet = null")
+    p.evaluate("go('home')")
+    _settled(screen)
+    assert p.evaluate("S.viaManageNext") is False
+    assert not screen.errors, screen.errors
