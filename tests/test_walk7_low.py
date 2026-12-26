@@ -256,3 +256,111 @@ def test_waiting_files_show_personal_card_origin(tmp_path):
     (keep / "_names.json").write_text(json.dumps({"개인카드_11월.xlsx": "이용내역.pdf"}, ensure_ascii=False), encoding="utf-8")
     files = a.waiting_files(ctx, "가상상사")
     assert any(f["name"] == "개인카드_11월.xlsx" and f["from"] == "이용내역.pdf" for f in files)
+
+
+# ── 검토 뒤 고침(2026-12-26) ──
+
+def test_people_names_are_masked_only_as_whole_words():
+    """사무실 어딘가의 두 글자 이름('전기' · '도서')이 다른 낱말 속('전기요금' · '도서인쇄비')을 망가뜨리지 않는다 — 따로 쓴 이름은 가린다."""
+    from kafa.recommend.host_picks import clean_note_report
+    people = {"전기": "(직원)", "도서": "(직원)", "김민수": "(대표)"}
+    t, _ = clean_note_report("전기요금은 수도광열비로, 도서인쇄비는 그대로", "가상상사", people=people)
+    assert "전기요금" in t and "도서인쇄비" in t and "(직원)" not in t
+    t, _ = clean_note_report("도서 식대는 복리후생비, 도서한테 준 것도, 전기님 교통비", "가상상사", people=people)
+    assert "도서" not in t and "전기" not in t and t.count("(직원)") == 3
+    t, _ = clean_note_report("김민수 대표 식대, 김민수대표님 주유", "가상상사", people=people)
+    assert "김민수" not in t and "(대표)" in t
+
+
+def test_people_of_other_clients_two_letter_name_does_not_mangle_words():
+    """다른 수임처 대표 이름이 두 글자여도 이 수임처 지시의 낱말 속은 그대로."""
+    from kafa import client_info as ci
+    from kafa.recommend.host_picks import clean_note_report, people_of
+    ci.save("가상다른", {"ceo": "전기"})
+    people = people_of("가상상사")
+    assert people.get("전기") == "(대표)"
+    t, _ = clean_note_report("전기요금은 수도광열비로", "가상상사", people=people)
+    assert "전기요금" in t
+    t, _ = clean_note_report("전기 대표 식대", "가상상사", people=people)
+    assert "전기" not in t
+
+
+def test_merge_undo_keeps_rrn_typed_after_merge(tmp_path):
+    """합칠 때 옮겨 온 번호는 되돌릴 때 지우지만, 합친 뒤 새로 적은 번호는 남기고 알린다. 기록에는 번호 대신 해시만."""
+    from kafa import client_info as ci
+    from kafa.config_loader import load_clients
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상푸른", {"client_type": "individual"}, new=True)
+    a.client_save(ctx, "가상한빛", {"client_type": "individual"}, new=True)
+    ci.save("가상한빛", {"ceo_rrn": "000101-3000000"})                          # 합성 값
+    a.merge_clients(ctx, "가상한빛", "가상푸른")
+    rec_text = "".join(p.read_text(encoding="utf-8") for p in base.rglob("*.yaml") if "휴지통" in str(p))
+    assert "rrn_copied_hash" in rec_text and "3000000" not in rec_text and "0001013000000" not in rec_text
+    ci.save("가상푸른", {**ci.get("가상푸른"), "ceo_rrn": "000202-4000000"})     # 합친 뒤 새로 적음
+    group = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
+    back = a.trash_restore(ctx, group["id"])
+    load_clients.cache_clear()
+    assert ci.get("가상푸른").get("ceo_rrn") == "000202-4000000"
+    assert "새로 적은 번호라 그대로" in back["note"]
+
+
+def test_merge_undo_still_clears_the_same_copied_rrn(tmp_path):
+    """옮겨 온 번호를 그대로 두었으면(가운데 '-'만 달라도) 되돌릴 때 지운다."""
+    from kafa import client_info as ci
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상푸른", {"client_type": "individual"}, new=True)
+    a.client_save(ctx, "가상한빛", {"client_type": "individual"}, new=True)
+    ci.save("가상한빛", {"ceo_rrn": "000101-3000000"})
+    a.merge_clients(ctx, "가상한빛", "가상푸른")
+    ci.save("가상푸른", {**ci.get("가상푸른"), "ceo_rrn": "0001013000000"})
+    group = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
+    a.trash_restore(ctx, group["id"])
+    assert not ci.get("가상푸른").get("ceo_rrn")
+
+
+def test_delete_moves_personal_card_raw_and_rename_over_leftovers(tmp_path):
+    """지우면 개인카드 원본도 휴지통 묶음에(되살리면 제자리), 빈 급여 전표 폴더는 지운다. 이름 바꾸기는 빈 옛 폴더는 치우고,
+    파일이 든 옛 폴더는 어디인지 말하고 멈춘다('열려 있다'가 아니라)."""
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상상사", {"client_type": "corporate"}, new=True)
+    raw = base / "_내부" / "개인카드원본" / "가상상사"
+    raw.mkdir(parents=True)
+    (raw / "11월.csv").write_text("x", encoding="utf-8")
+    (base / "7_급여전표" / "가상상사" / "빈").mkdir(parents=True)
+    a.remove_client(ctx, "가상상사")
+    assert not raw.exists() and not (base / "7_급여전표" / "가상상사").exists()
+    group = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
+    a.trash_restore(ctx, group["id"])
+    assert (raw / "11월.csv").is_file()
+    # 이름 바꾸기 — 새 이름 자리에 빈 옛 폴더 · 파일 든 옛 폴더(예전에 지운 수임처가 남긴 것)
+    (base / "7_급여전표" / "가상상사" / "전표.xlsx").parent.mkdir(parents=True, exist_ok=True)
+    (base / "7_급여전표" / "가상상사" / "전표.xlsx").write_text("x", encoding="utf-8")
+    (base / "7_급여전표" / "가상새곳" / "빈").mkdir(parents=True)
+    (base / "_내부" / "개인카드원본" / "가상새곳").mkdir(parents=True)
+    (base / "_내부" / "개인카드원본" / "가상새곳" / "남은.csv").write_text("x", encoding="utf-8")
+    with pytest.raises(a.ActionError, match="_내부/개인카드원본/가상새곳"):
+        a.rename_client(ctx, "가상상사", "가상새곳")
+    assert raw.is_dir()                                                         # 멈추면 아무것도 옮기지 않았다
+
+
+def test_rename_removes_empty_leftover_target(tmp_path):
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상상사", {"client_type": "corporate"}, new=True)
+    (base / "7_급여전표" / "가상상사").mkdir(parents=True)
+    (base / "7_급여전표" / "가상상사" / "전표.xlsx").write_text("x", encoding="utf-8")
+    (base / "7_급여전표" / "가상새이름" / "빈").mkdir(parents=True)
+    assert a.rename_client(ctx, "가상상사", "가상새이름")["ok"]
+    assert (base / "7_급여전표" / "가상새이름" / "전표.xlsx").is_file()
+
+
+def test_merge_moves_mark_notes(tmp_path, nov):
+    """합치면 끝 표시에 붙인 한 마디도 표시처럼 남기는 쪽으로."""
+    from kafa import progress as pg
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상푸른", {"client_type": "individual"}, new=True)
+    a.client_save(ctx, "가상한빛", {"client_type": "individual"}, new=True)
+    a.progress_mark(ctx, "가상한빛", "2026-11", True, left=2)
+    a.merge_clients(ctx, "가상한빛", "가상푸른")
+    notes = pg.load_mark_notes(base / "_내부")
+    assert "가상한빛" not in (notes.get("2026-11") or {})
+    assert "대조표 다름 2줄" in pg.mark_note(notes, pg.load_marks(base / "_내부"), "2026-11", "가상푸른")

@@ -4018,6 +4018,30 @@ def test_walk7_fix_select_all_then_keys_do_not_reach_the_open_row(screen):
     assert not screen.errors, screen.errors
 
 
+def test_walk7_low_fix_scrolling_the_grid_keeps_the_selected_row_listening(screen):
+    """줄 칸을 누른 뒤 표를 내려 보거나(스크롤 칸 · 빈 곳을 눌러도) Enter 는 고른 줄을 확정한다. 체크 상자는 여전히 막는다."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    k = p.evaluate("visible().find((r) => !r.exclude && r.chosen && !S.reviewed.has(r.key)).key")
+    p.locator(f'tr[data-key="{k}"] td.vend').click()
+    p.wait_for_function("(k) => S.sel === k && S.keyRow === k", arg=k)
+    p.evaluate("document.querySelector('.grid .scroll').scrollTop = 120")
+    p.locator(".grid .scroll").dispatch_event("pointerdown")         # 스크롤 막대 · 줄 아래 빈 곳
+    assert p.evaluate("S.keyRow") == k
+    assert p.evaluate("keyAtSel(document.querySelector('.grid .scroll'))") is True   # 커서가 스크롤 칸으로 가도
+    p.locator("thead input.pick").dispatch_event("pointerdown")      # 머리 체크 상자는 여전히 막는다
+    assert p.evaluate("S.keyRow") == ""
+    p.locator(f'tr[data-key="{k}"] td.vend').click()
+    p.wait_for_function("(k) => S.keyRow === k", arg=k)
+    p.locator(".grid .scroll").dispatch_event("pointerdown")
+    p.evaluate("document.activeElement && document.activeElement.blur && document.activeElement.blur()")
+    p.keyboard.press("Enter")
+    p.wait_for_function("(k) => S.reviewed.has(k)", arg=k)
+    assert not screen.errors, screen.errors
+
+
 def test_walk7_fix_nondeductible_account_on_a_confirmed_row_does_not_ask_type(screen):
     """확정한 건의 계정을 접대비로 바꿔 유형이 '일반'이 되면 다시 확정할 때 '유형 되돌리기'를 묻지 않는다(되돌릴 수 없는 유형)."""
     _prepare(screen)

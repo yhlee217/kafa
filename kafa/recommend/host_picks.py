@@ -182,6 +182,22 @@ def _replace_word(t: str, word: str, role: str, g: dict) -> str:
     return re.sub(rf"(?<![가-힣A-Za-z0-9]){re.escape(word)}(?={_josa_re(g)}?(?![가-힣A-Za-z0-9]))", lambda m: role, t)
 
 
+def _replace_person(t: str, name: str, role: str, g: dict) -> str:
+    """사람 이름(기본 정보 · 급여 사원 — people_of)을 낱말 통째로만 자리 말로. 사무실 어딘가에 '전기' · '도서' 같은 두 글자 이름이
+    있으면 모든 수임처 지시의 '전기요금' · '도서인쇄비'가 '(직원)요금'이 됐다(일곱 번째 써 보기 낮음 검토 뒤: 중간).
+    앞은 글 처음 · 띄어쓰기 · 문장 부호 · 자리 말('대표홍길동'), 뒤는 끝 · 띄어쓰기 · 문장 부호 · 조사(님 포함) · 자리 말('홍길동대표님').
+    person_stopwords · surname_title_stopwords 에 든 낱말은 이름으로 보지 않는다."""
+    stop = {str(x) for x in (g.get("person_stopwords") or ())} | {str(x) for x in (g.get("surname_title_stopwords") or ())}
+    if not name or name in stop:
+        return t
+    strong = sorted({str(x) for x in g.get("person_titles") or () if str(x)}, key=len, reverse=True)
+    lead = {str(x) for x in g.get("person_lead_titles") or () if str(x)}
+    before = "(?<![가-힣A-Za-z0-9])" + "".join(f"|(?<={re.escape(x)})" for x in sorted(set(strong) | lead, key=len, reverse=True))
+    after = ("(?:" + "|".join(map(re.escape, strong)) + ")?") if strong else ""
+    pat = rf"(?:{before}){re.escape(name)}(?={after}{_josa_re(g)}?(?![가-힣A-Za-z0-9]))"
+    return re.sub(pat, lambda m: role, t)
+
+
 def _guard(config_dir: str | None) -> dict:
     try:
         from kafa.config_loader import load_rules
@@ -257,11 +273,11 @@ def clean_note_report(text: str, client: str = "", *, names=(), people=None, con
     longer = [n for n in others if any(p in n and p != n for p in pnames)]   # 대표 이름이 든 상호('홍길동정밀')는 상호째 먼저 가린다(검토 후속)
     if longer:
         t = mask_names(t, longer)
+    g = _guard(config_dir)
     for n, role in sorted(((str(k).strip(), str(v)) for k, v in (people or {}).items() if len(str(k).strip()) >= 2), key=lambda x: len(x[0]), reverse=True):
-        t = t.replace(n, role)
+        t = _replace_person(t, n, role, g)
     t = mask_short_names(mask_names(t, others), others)
     found = note_suspects(t, config_dir)
-    g = _guard(config_dir)
     short = set(_surname_title_hits(t, g))
     for w, role in sorted(found, key=lambda x: len(x[0]), reverse=True):
         if (w, role) in short:                              # '김대표' 꼴은 낱말 통째로만 — 다른 낱말 속('공사장비')은 그대로(검토 뒤)

@@ -3870,8 +3870,10 @@ def remove_preview(ctx, names) -> dict:
         if payroll_store.path_for(name).exists():
             add(keep, "사원 · 급여 맞추기")
         pay_dir = paths.base / PAYROLL_FOLDER / dirname
-        if pay_dir.is_dir() and any(pay_dir.iterdir()):
+        if pay_dir.is_dir() and not _only_empty_dirs(pay_dir):
             add(keep, "급여 전표")
+        if (paths.internal / PERSONAL_CARD_RAW / dirname).is_dir():
+            add(keep, "개인카드 원본")
         cur["cards"] = len(cards_all.get(name) or [])
         cards += cur["cards"]
         if any(k.startswith(dirname + "/") for k in appr_keys):
@@ -3882,6 +3884,14 @@ def remove_preview(ctx, names) -> dict:
     if cards:
         lost.insert(0, f"카드번호 {cards}장")
     return {"keep": head + keep, "lost": lost, "sheet": keys, "per": per}
+
+
+PERSONAL_CARD_RAW = "개인카드원본"       # _내부/개인카드원본/<수임처>/ — 개인카드 넣기의 원본
+
+
+def _only_empty_dirs(p: Path) -> bool:
+    """폴더 안이 빈 폴더뿐인가(파일이 하나도 없다)."""
+    return p.is_dir() and not any(x.is_file() for x in p.rglob("*"))
 
 
 class _ClientTrash:
@@ -3948,9 +3958,15 @@ def _remove_client_traces(ctx, name: str, dirname: str, group: "_ClientTrash") -
         if "대조표 · 위하고 표 읽기" not in done:
             done.append("대조표 기록")
     pay_dir = paths.base / PAYROLL_FOLDER / dirname          # 4대보험 회사분 전표 등 — 같은 이름을 다시 만들면 섞였다(다섯 번째 써 보기 낮음)
-    if pay_dir.is_dir() and any(pay_dir.iterdir()):
+    if pay_dir.is_dir() and not _only_empty_dirs(pay_dir):
         group.move(pay_dir, "급여전표")
         done.append("급여 전표 폴더")
+    elif pay_dir.is_dir():                                   # 빈 폴더만 남았으면 지운다 — 같은 이름으로 바꿀 때 걸렸다(일곱 번째 써 보기 낮음 검토 뒤)
+        shutil.rmtree(pay_dir, ignore_errors=True)
+    raw = paths.internal / PERSONAL_CARD_RAW / dirname        # 개인카드 원본(카드사 이용내역)도 묶음에 — 지워도 남아 같은 이름으로 바꾸기를 막았다(검토 뒤)
+    if raw.is_dir():
+        group.move(raw, "개인카드원본")
+        done.append("개인카드 원본")
     _CARD_CACHE.pop(dirname, None)
     gaps = _follow_upload_gaps(paths, dirname)                  # 지운 업로드본에서 빠진 건 — 묶음에 두고(되살리면 다시 알린다) 목록에서는 뺀다
     if gaps:
@@ -4186,11 +4202,24 @@ def rename_client(ctx, old: str, new: str) -> dict:
         raise ActionError("이미 있는 수임처 이름입니다.")
 
     # 1) 폴더 — 열려 있으면 되돌리고 멈춘다
+    roots = (paths.inbox, paths.internal, paths.internal / "_archive", paths.uploads,
+             paths.base / PAYROLL_FOLDER, paths.internal / PERSONAL_CARD_RAW)
+    # 새 이름 폴더가 이미 있으면(예전에 지운 수임처가 남긴 것) — 빈 폴더면 지우고, 파일이 있으면 어디인지 말하고 멈춘다.
+    # '열려 있다'는 엉뚱한 말로 멈췄다(일곱 번째 써 보기 낮음 검토 뒤)
+    for root in roots:
+        src, dst = root / old_dir, root / new_dir
+        if not (src.is_dir() and dst.exists()):
+            continue
+        if _only_empty_dirs(dst):
+            shutil.rmtree(dst, ignore_errors=True)
+            continue
+        where = dst.relative_to(paths.base).as_posix() if dst.is_relative_to(paths.base) else str(dst)
+        raise ActionError(f"'{where}' 폴더가 이미 있어 이름을 바꾸지 못했습니다 — 예전 수임처가 남긴 파일이 들어 있습니다. "
+                          "그 폴더를 다른 곳으로 옮기거나 지운 뒤 다시 해 주세요.")
     moved = []
     try:
         # 급여 전표 · 개인카드 원본 폴더도 — 옛 이름에 남아 삭제 창 셈에서도 빠졌다(일곱 번째 써 보기 낮음)
-        for root in (paths.inbox, paths.internal, paths.internal / "_archive", paths.uploads,
-                     paths.base / PAYROLL_FOLDER, paths.internal / "개인카드원본"):
+        for root in roots:
             src, dst = root / old_dir, root / new_dir
             if src.is_dir():
                 src.rename(dst)
@@ -4552,7 +4581,7 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False) -> dict:
     up_renamed: dict = {}
     try:
         for root in (paths.inbox, paths.internal, paths.internal / "_archive", paths.uploads,
-                     paths.base / PAYROLL_FOLDER, paths.internal / "개인카드원본"):   # 급여 전표 · 개인카드 원본도(일곱 번째 써 보기 낮음)
+                     paths.base / PAYROLL_FOLDER, paths.internal / PERSONAL_CARD_RAW):   # 급여 전표 · 개인카드 원본도(일곱 번째 써 보기 낮음)
             src = root / ddir
             if src.is_dir() and ddir != kdir:                 # 폴더 이름이 같으면('가상/치킨' ↔ '가상_치킨') 이미 한 폴더
                 files += _merge_tree(src, root / kdir, renamed if root == paths.inbox else up_renamed if root == paths.uploads else None)
@@ -4680,6 +4709,8 @@ def _merge_undo_finish(group, keep: str) -> list[str]:
             out.append(w)
     if group is not None and group.record.get("rrn_copied"):
         out.append(INFO_LABEL.get("ceo_rrn", "대표자 주민등록번호"))
+        # 옮겨 온 번호는 값 대신 소금 친 해시만 — 되돌릴 때 그 번호가 그대로일 때만 지운다(합친 뒤 새로 적은 번호는 남긴다, 일곱 번째 써 보기 낮음 검토 뒤)
+        group.record["rrn_copied_hash"] = _rrn_hash(str((ci.get(keep) or {}).get("ceo_rrn") or ""))
     if group is not None:
         try:
             group.record["keep_after"] = {"clients": pa, "info": ia}
@@ -4710,6 +4741,13 @@ def _move_client_traces(ctx, drop: str, keep: str, ddir: str, kdir: str, renamed
                 m.setdefault(keep, t)
         (paths.internal / "progress.json").write_text(json.dumps({k: v for k, v in marks.items() if v}, ensure_ascii=False, indent=1),
                                                     encoding="utf-8")
+    from kafa.progress import load_mark_notes
+    mnotes = load_mark_notes(paths.internal)                       # 끝 표시에 붙인 한 마디도 표시처럼(남기는 쪽 것이 이긴다 — 일곱 번째 써 보기 낮음 검토 뒤)
+    if any(drop in m for m in mnotes.values() if isinstance(m, dict)):
+        for m in mnotes.values():
+            if isinstance(m, dict) and drop in m:
+                m.setdefault(keep, m.pop(drop))
+        (paths.internal / "progress_notes.json").write_text(json.dumps(mnotes, ensure_ascii=False, indent=1), encoding="utf-8")
     answers = _load_answers(ctx)
     if any(a.get("client") == drop for a in answers):
         for a in answers:
@@ -6648,7 +6686,7 @@ def client_info_save(ctx, name: str, client_type: str | None, fields: dict) -> d
 _STAMP = re.compile(r"^(\d{8}-\d{6})(?:-\d+)?_(.+)$")      # 겹침 번호는 시각 쪽(-2)에 — 원래 이름의 '_숫자' 는 그대로 둔다
 TRASH_KIND = {"받은자료": "넣은 파일", "업로드본": "업로드본", "전표검토": "전표 검토", "수임처": "수임처", CLIENT_GROUP: "수임처",
               "계정과목": "수임처 계정과목", "대행사조회": "대행사 조회 파일", "가져오기_되돌리기": "가져오기 되돌리기"}
-_GROUP_PARTS = ("폴더", "업로드본", "처리중간", "자료요청", "대조", "대조기록", "급여전표")
+_GROUP_PARTS = ("폴더", "업로드본", "처리중간", "자료요청", "대조", "대조기록", "급여전표", "개인카드원본")
 
 
 def _group_labels(g: Path, rec: dict) -> list[str]:
@@ -6682,6 +6720,8 @@ def _group_labels(g: Path, rec: dict) -> list[str]:
     if (g / "급여전표").exists():
         n = files("급여전표")
         out.append(f"급여 전표 {n}개" if n else "급여 전표")
+    if (g / "개인카드원본").exists():
+        out.append("개인카드 원본")
     if (g / "자료요청").exists() or rec.get("answers"):
         out.append("자료요청서 · 받은 답")
     if (g / "처리중간").exists():
@@ -7228,7 +7268,8 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
     for part, dest, label in (("폴더", paths.inbox / dirname, "받은자료 폴더"), ("업로드본", None, ""), ("처리중간", None, ""),
                               ("자료요청", ask_dir, "자료요청서 · 받은 답"),
                               ("대조", paths.internal / "대조" / dirname, "대조표 · 위하고 표 읽기"),
-                              ("급여전표", paths.base / PAYROLL_FOLDER / dirname, "급여 전표 폴더")):
+                              ("급여전표", paths.base / PAYROLL_FOLDER / dirname, "급여 전표 폴더"),
+                              ("개인카드원본", paths.internal / PERSONAL_CARD_RAW / dirname, "개인카드 원본")):
         if part == "업로드본":                                 # 업로드본 · 처리 중간 파일은 함께 — '올렸음' 표시가 되살린 파일을 따라가게
             done += _restore_uploads_and_state(paths, g / "업로드본", g / "처리중간", dirname)
             continue
@@ -7324,7 +7365,7 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
                 if dup > 0:
                     notes.append(f"전표 검토 {dup}건은 지금 전표 검토에 같은 건이 있어 다시 붙이지 않았습니다.")
     if rec.get("merged_into"):                                 # 합치기 되돌리기 — 남긴 쪽에서 이 곳 값으로 채운 칸만(그 뒤 고친 칸은 그대로) 되돌린다
-        back = _merge_undo_keep(rec)
+        back = _merge_undo_keep(rec, notes)
         if back:
             done.append(f"{rec['merged_into']}에서 합칠 때 채운 {' · '.join(back)} 되돌림")
         notes.append(f"합칠 때 {rec['merged_into']}(으)로 옮긴 넣은 파일 · 업로드본 · 처리 이력 · 카드는 {rec['merged_into']}에 그대로 있습니다"
@@ -7342,8 +7383,25 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
             "note": " ".join(notes), "reviewed_back": reviewed}
 
 
-def _merge_undo_keep(rec: dict) -> list[str]:
-    """합치기 기록(keep_before · keep_after)으로 남긴 쪽 칸을 되돌린다 — 지금 값이 합친 뒤 값 그대로인 칸만. 되돌린 칸 이름."""
+def _rrn_hash(value: str, salt: str = "") -> str:
+    """주민등록번호 비교용 해시('소금:해시') — 값은 남기지 않는다. 숫자만 본다(가운데 '-' 유무가 달라도 같은 번호)."""
+    import secrets
+    from kafa.security import hash_id
+    digits = re.sub(r"\D", "", str(value or ""))
+    if not digits:
+        return ""
+    salt = salt or secrets.token_hex(8)
+    return f"{salt}:{hash_id(digits, salt=salt, length=24)}"
+
+
+def _rrn_same(value: str, stored: str) -> bool:
+    salt, _, _h = str(stored or "").partition(":")
+    return bool(salt and _h) and _rrn_hash(value, salt) == stored
+
+
+def _merge_undo_keep(rec: dict, notes: list[str] | None = None) -> list[str]:
+    """합치기 기록(keep_before · keep_after)으로 남긴 쪽 칸을 되돌린다 — 지금 값이 합친 뒤 값 그대로인 칸만. 되돌린 칸 이름.
+    notes 를 주면 되돌리지 않고 둔 칸의 알림을 더한다(합친 뒤 새로 적은 주민등록번호)."""
     from kafa import client_info as ci
     from kafa.client_info import LABEL as INFO_LABEL
     from kafa.clients_cli import _save
@@ -7355,8 +7413,15 @@ def _merge_undo_keep(rec: dict) -> list[str]:
     if rec.get("rrn_copied"):
         # 합칠 때 없어진 쪽 주민등록번호를 남긴 쪽 빈 칸에 옮겼다 — 값은 기록에 없으니 남긴 쪽 칸을 비운다(다른 곳 번호가 남지 않게).
         # 없어진 쪽 번호는 기록에 남기지 않아 lost('대표자 주민등록번호')로 다시 넣으라고 알린다(일곱 번째 써 보기 검토 뒤 고침)
+        # 합칠 때 번호의 해시가 기록에 있으면 지금 번호가 그 번호일 때만 지운다 — 합친 뒤 새로 적은 번호는 남긴다(일곱 번째 써 보기 낮음 검토 뒤).
+        # 해시가 없는 예전 기록은 예전처럼 지운다
         info_now = ci.get(keep) or {}
-        if str(info_now.get("ceo_rrn") or "").strip():
+        now_rrn = str(info_now.get("ceo_rrn") or "").strip()
+        stored = str(rec.get("rrn_copied_hash") or "")
+        if now_rrn and stored and not _rrn_same(now_rrn, stored):
+            if notes is not None:
+                notes.append(f"{keep}의 대표자 주민등록번호는 합친 뒤 새로 적은 번호라 그대로 두었습니다.")
+        elif now_rrn:
             ci.save(keep, {k: v for k, v in info_now.items() if k != "ceo_rrn"})
             out.append(INFO_LABEL.get("ceo_rrn", "대표자 주민등록번호"))
     if not after:

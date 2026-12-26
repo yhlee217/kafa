@@ -10158,19 +10158,25 @@ function keyAtSel(t) {
   // 줄의 칸을 누르면 표를 다시 그려 커서가 바탕으로 간다 — 그때는 방금 고른 건(검토 뒤 고침: 줄을 눌러도 Enter · Alt+1 이 듣지 않았다).
   // 다만 마지막으로 누른 곳이 그 줄의 칸(또는 오른쪽 상세)일 때만 — 머리 체크 상자 · 한꺼번에 바꾸기 · '고르기 풀기' 뒤에도 커서가 바탕이라
   // 친 숫자 · Enter 가 오른쪽 건에 갔다(일곱 번째 써 보기 검토 뒤 고침). S.keyRow 는 아래 pointerdown 이 적는다
-  if (t === document.body || t === document.documentElement) return !!S.sel && (S.keyRow === S.sel || S.keyRow === DETAIL_PTR);
+  // 표의 스크롤 칸(누르면 커서가 그리로 갈 수 있다)도 바탕처럼 — 표를 내려 본 뒤에도 고른 줄이 듣게(일곱 번째 써 보기 낮음 검토 뒤)
+  const blank = t === document.body || t === document.documentElement || (t.matches && t.matches(".grid .scroll"));
+  if (blank) return !!S.sel && (S.keyRow === S.sel || S.keyRow === DETAIL_PTR);
   if (t.closest(".detail")) return true;
   const tr = t.closest("tr[data-key]");
   return !!tr && tr.dataset.key === S.sel;
 }
-// 마지막으로 누른 곳 — 표 줄의 칸이면 그 줄, 오른쪽 상세면 그때 고른 건(확정 → 다음 건으로 넘어가도), 그 밖(체크 상자 · 단추 · 머리 칸 · 창)이면 비운다(keyAtSel)
+// 마지막으로 누른 곳 — 표 줄의 칸이면 그 줄, 오른쪽 상세면 그때 고른 건(확정 → 다음 건으로 넘어가도), 그 밖(체크 상자 · 단추 · 머리 칸 · 창)이면 비운다(keyAtSel).
+// 표의 스크롤 막대 · 줄 아래 빈 곳은 그대로 둔다 — 표를 내려 본 뒤 고른 줄이 Enter · 숫자를 듣지 않았다(일곱 번째 써 보기 낮음 검토 뒤)
 const DETAIL_PTR = "@detail";
 document.addEventListener("pointerdown", (e) => {
   const t = e.target;
   if (!t || !t.closest) { S.keyRow = ""; return; }
   if (t.closest(".detail")) { S.keyRow = DETAIL_PTR; return; }
+  const ctl = t.closest("input,select,textarea,button,a,label,[contenteditable],[role=button],thead");
   const tr = t.closest("tbody tr[data-key]");
-  S.keyRow = tr && !t.closest("input,select,button,a,label") ? tr.dataset.key : "";
+  if (tr && !ctl) { S.keyRow = tr.dataset.key; return; }
+  if (!ctl && t.closest(".grid .scroll")) return;
+  S.keyRow = "";
 }, true);
 function unconfirmRow(r) {
   // 확정 표시만 뗀다 — 고른 계정 · 유형은 그대로 두고, 다시 확인할 건(추천 검토 · 계정 없음)으로 돌린다
