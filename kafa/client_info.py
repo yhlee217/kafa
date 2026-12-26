@@ -44,6 +44,8 @@ KEYS = {k for k, *_ in FIELDS}
 PHONES = ("tel", "mobile", "fax", "tax_officer_tel")   # 숫자 · '-' · 띄어쓰기 · 괄호 · '+' 만(두 번째 써 보기 낮음 — 'abc'가 그대로 저장됐다)
 LABEL = {k: label for k, label, *_ in FIELDS}
 ENGAGED = ("수임", "해지")
+# 수임 · 폐업 상태 — 다른 때(지운 수임처 · 합친 이름)의 값을 빈 칸 채우기로 옮기지 않는다(다시 수임한 곳이 '해지'가 되지 않게)
+LIFECYCLE = ("engaged", "engaged_on", "terminated_on", "closed")
 
 
 def info_path() -> Path:
@@ -150,6 +152,18 @@ def save(name: str, fields: dict) -> list[str]:
         data.pop(name, None)
     _save_all(data)
     return warn
+
+
+def fill_blank(key: str, values: dict[str, str]) -> list[str]:
+    """{수임처: 값} 중 기본 정보의 그 칸이 빈 곳만 채운다 → 채운 수임처. 적어 둔 값은 덮지 않는다(화면의 조사표 넣기 — 업종(종목))."""
+    done = []
+    for name, val in values.items():
+        info = get(name) or {}
+        if str(info.get(key) or "").strip() or not str(val or "").strip():
+            continue
+        save(name, {**info, key: val})
+        done.append(name)
+    return done
 
 
 def masked(info: dict) -> dict:

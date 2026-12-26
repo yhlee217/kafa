@@ -65,7 +65,7 @@ def test_undecided_employees_show_as_unknown_until_picked(tmp_path):
     a.client_save(ctx, "새가게", {"client_type": "individual"}, new=True)
     d = a.client_detail(ctx, "새가게")
     assert d["has_employees"] is True and d["employees_known"] is False
-    assert {c["name"]: c for c in a.clients_overview(ctx)}["새가게"]["employees"] == "모름(기본 있음)"
+    assert {c["name"]: c for c in a.clients_overview(ctx)}["새가게"]["employees"] == "모름 — 있는 것으로 처리"
     assert client_profile("새가게")["has_employees"] is True                 # 처리는 기본값 그대로
     a.client_save(ctx, "새가게", {"note": "비고만 고침"})                       # 다른 칸만 저장해도 정해지지 않는다
     assert a.client_detail(ctx, "새가게")["employees_known"] is False
@@ -103,6 +103,7 @@ def test_new_client_type_guessed_from_name_stays_a_guess(tmp_path):
     assert row["kind_guessed"]
     a.client_save(ctx, "가나상사", {"has_employees": True}, new=True)
     ch = a.merge_preview(ctx, "주식회사 가나 상사", "가나상사")["changes"]
-    assert any("법인 (이름으로 짐작한 값)" in x for x in ch), ch
+    # 옛 이름으로 짐작한 '법인'은 따라가지 않는다 — 남길 이름으로 다시 짐작하고 정해 달라고 한다(2026-12-26 다섯 번째 써 보기 높음)
+    assert not any("법인" in x for x in ch) and any("이름으로 짐작: 개인" in x for x in ch), ch
     a.client_save(ctx, "주식회사 가나 상사", {"client_type": "corporate"})       # 사람이 고르면 짐작 표시를 뗀다
     assert "client_type_by" not in a._client_store()[2]["주식회사 가나 상사"]

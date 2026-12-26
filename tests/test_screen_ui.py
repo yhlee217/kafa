@@ -504,7 +504,7 @@ def test_home_todo_list_and_progress_board(screen):
     expect(review.locator(".bcard[data-client='가나상사']")).to_contain_text("계정 없음")
     p.get_by_role("button", name="수임처별로 보기").first.click()
     table = p.locator(".veil .prog-t")
-    expect(table).to_contain_text("전표 검토 — 계정 없음")
+    expect(table).to_contain_text("전표 검토 — 6건 남음(계정 없음 5 · 추천 검토 1)")   # 카드 · 할 일과 같은 꼴(다섯 번째 써 보기 낮음)
     assert table.locator(".mo").count() >= 3                                   # 신고에 들어가는 달 칸
     assert table.locator("input[type=checkbox]").first.is_disabled()        # 업로드본 전에는 표시할 수 없다
     p.get_by_role("button", name="닫기").click()
@@ -521,6 +521,7 @@ def test_home_todo_list_and_progress_board(screen):
     box = p.locator(".detail.one .ask-in textarea")
     expect(box).to_contain_text("39,000원")
     key = p.evaluate("S.sel")
+    p.locator(".detail.one .ask-in summary").click()                         # 보낼 글은 접혀 있다(다섯 번째 써 보기 중간)
     box.click()
     box.press("ArrowUp")
     assert p.evaluate("S.sel") == key
@@ -810,12 +811,12 @@ def test_client_answers_are_put_back_into_the_review(screen, tmp_path):
     p.get_by_role("button", name="수임처에 확인 요청").first.click()
     _settled(screen)
     p.locator("#vh input[type=file]").set_input_files(str(answered))
-    expect(p.locator("#banner-wrap")).to_contain_text("수임처 답 1건을 받았습니다 — 전표 검토의 같은 건에 1건을 붙였습니다(메모 1건)")
+    expect(p.locator("#banner-wrap")).to_contain_text("수임처 답을 그 건 메모에 적었습니다.")
     _settled(screen)
     expect(p.locator("#view")).to_contain_text("답을 받은 1건은 목록에서 뺐습니다")
     _go(screen, "dapji")
     p.locator("tbody tr", has_text="네이버파이낸셜").click()
-    expect(p.locator("#pg-box")).to_contain_text("수임처 답(네이버페이): 합성문구 · 복사용지")
+    expect(p.locator("#pg-box")).to_contain_text("수임처 답(네이버페이)으로 확인함: 합성문구 · 복사용지")
     assert "[수임처 답 네이버페이] 합성문구 · 복사용지" in _sheet_cells(screen, "메모")
     # 수임처가 문자로 고쳐 보냄 — '답 고치기'로 적으면 프로그램이 쓴 메모도 새 답으로, 무엇이 바뀌었는지 알린다
     p.locator("#pg-box").get_by_role("button", name="답 고치기").click()
@@ -824,7 +825,7 @@ def test_client_answers_are_put_back_into_the_review(screen, tmp_path):
     dlg.get_by_role("button", name="저장").click()
     expect(p.locator("#banner-wrap")).to_contain_text("답이 바뀌었습니다")
     expect(p.locator("#banner-wrap")).to_contain_text("합성문구 · 복사용지 → 합성마트 · 복사용지")
-    expect(p.locator("#pg-box")).to_contain_text("수임처 답(네이버페이): 합성마트 · 복사용지")
+    expect(p.locator("#pg-box")).to_contain_text("수임처 답(네이버페이)으로 확인함: 합성마트 · 복사용지")
     assert "[수임처 답 네이버페이] 합성마트 · 복사용지" in _sheet_cells(screen, "메모")
     assert not screen.errors, screen.errors
 
@@ -846,7 +847,7 @@ def test_reply_by_text_message_fills_the_answer(screen):
     expect(dlg).to_contain_text("1건을 채웠습니다")
     expect(dlg).to_contain_text("찾지 못한 줄 1개: 대표입니다")
     dlg.get_by_role("button", name="저장").click()
-    expect(p.locator("#banner-wrap")).to_contain_text("수임처 답 1건을 적었습니다 — 전표 검토의 같은 건에 1건을 붙였습니다(메모 1건)")
+    expect(p.locator("#banner-wrap")).to_contain_text("수임처 답을 그 건 메모에 적었습니다.")
     assert any(str(v or "").startswith("[수임처 답 ") and "합성문구 · 복사용지" in str(v) for v in _sheet_cells(screen, "메모"))
     assert not screen.errors, screen.errors
 
@@ -2159,8 +2160,7 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     p.locator(".cl-veil [data-panel=recon]").get_by_role("button", name="맞추기 열기").click()
     dlg = p.locator(".veil").last
     expect(dlg.locator("h2")).to_have_text("가나상사 — 급여 맞추기")
-    dlg.get_by_label("귀속월").fill("2026-11")
-    dlg.get_by_label("귀속월").dispatch_event("change")
+    _pick_month(dlg, "귀속월", "2026-11")                                     # 해 · 달 두 칸(다섯 번째 써 보기 낮음)
     expect(dlg.locator(".recon-f[data-month='2026-11']")).to_have_count(1)
     p.wait_for_function("() => document.querySelector('.recon-f').dataset.month === '2026-11' && !window.__reconLoading")
     vals = {"급여자료(그달 합계) 지급총액": "3000000", "급여자료(그달 합계) 국민연금": "135000", "급여자료(그달 합계) 차인지급액": "2865000",
@@ -2198,6 +2198,13 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     expect(row).to_contain_text("2026년 11월분")
     expect(row).to_contain_text("차이 있음")
     assert not screen.errors, screen.errors
+
+
+def _pick_month(dlg, label, ym):
+    """달 고르기(해 · 달 두 칸 — yearMonthPick)."""
+    y, m = ym.split("-")
+    dlg.get_by_label(f"{label} 해", exact=True).select_option(y)
+    dlg.get_by_label(f"{label} 달", exact=True).select_option(m)
 
 
 def _saved(s):
@@ -3433,8 +3440,7 @@ def test_payroll_journal_paste_fills_the_journal_box(screen):
     p.locator(".cl-veil .cl-tabs [data-tab=recon]").click()
     p.locator(".cl-veil [data-panel=recon]").get_by_role("button", name="맞추기 열기").click()
     dlg = p.locator(".veil").last
-    dlg.get_by_label("귀속월").fill("2026-11")
-    dlg.get_by_label("귀속월").dispatch_event("change")
+    _pick_month(dlg, "귀속월", "2026-11")                                     # 해 · 달 두 칸(다섯 번째 써 보기 낮음)
     p.wait_for_function("() => document.querySelector('.recon-f').dataset.month === '2026-11' && !window.__reconLoading")
     dlg.get_by_label("급여자료(그달 합계) 지급총액", exact=True).fill("5500000")
     result = {"kafa": "payroll-journal", "v": 1, "months": ["2026-11"], "days": ["30"], "vouchers": 1, "rows": 9, "unbalanced": 0,
@@ -3467,8 +3473,7 @@ def test_payroll_employer_vouchers_from_recon_dialog(screen):
     p.locator(".cl-veil .cl-tabs [data-tab=recon]").click()
     p.locator(".cl-veil [data-panel=recon]").get_by_role("button", name="맞추기 열기").click()
     dlg = p.locator(".veil").last
-    dlg.get_by_label("귀속월").fill("2026-11")
-    dlg.get_by_label("귀속월").dispatch_event("change")
+    _pick_month(dlg, "귀속월", "2026-11")                                     # 해 · 달 두 칸(다섯 번째 써 보기 낮음)
     p.wait_for_function("() => document.querySelector('.recon-f').dataset.month === '2026-11' && !window.__reconLoading")
     bill = "4대보험 고지(전체 — 근로자분 + 회사분)"
     for label, v in [("국민연금", "1200000"), ("건강보험", "1000000"), ("장기요양보험", "130000"), ("고용보험", "250000"), ("산재보험", "90000")]:
@@ -3482,11 +3487,11 @@ def test_payroll_employer_vouchers_from_recon_dialog(screen):
     expect(out).to_contain_text("4대보험회사분_2026-11.xlsx")
     expect(out.locator("tr.emp-first")).to_have_count(4)                    # 보험마다 전표 하나
     expect(out).to_contain_text("621")
-    dlg.get_by_label("귀속월").fill("2026-12")                              # 달을 바꾸면 회사분 전표 달도 따라간다
-    dlg.get_by_label("귀속월").dispatch_event("change")
+    _pick_month(dlg, "귀속월", "2026-12")                                   # 달을 바꾸면 회사분 전표 달도 따라간다
     p.wait_for_function("() => document.querySelector('.recon-f').dataset.month === '2026-12' && !window.__reconLoading")
-    expect(dlg.get_by_label("회사분 전표 시작 달")).to_have_value("2026-12")
-    expect(dlg.get_by_label("회사분 전표 끝 달")).to_have_value("2026-12")
+    for what in ("회사분 전표 시작 달", "회사분 전표 끝 달"):
+        expect(dlg.get_by_label(f"{what} 해")).to_have_value("2026")
+        expect(dlg.get_by_label(f"{what} 달")).to_have_value("12")
     assert not screen.errors, screen.errors
 
 
@@ -3508,7 +3513,7 @@ def test_progress_month_can_be_marked_done_in_wehago(screen):
     dlg = p.locator(".veil").last
     expect(dlg).to_contain_text("위하고에서 이미 끝냈으면")
     dlg.get_by_role("button", name="위하고에서 끝냄 표시").click()
-    expect(p.locator("#banner-wrap")).to_contain_text("위하고에서 처리")
+    expect(p.locator(".veil .prog-t").locator("xpath=ancestor::*[contains(@class,'box')]")).to_contain_text("위하고에서 처리)'으로 표시했습니다")   # 진행표 창 안에만(다섯 번째 써 보기 중간)
     got = p.evaluate(f"(async () => (await api('/api/progress?period={per}')).clients.find(c => c.client === {who!r}).marked)()")
     assert got
     p.evaluate(f"api('/api/progress-mark', {{ client: {who!r}, period: {per!r}, on: false }})")   # 되돌려 둔다
@@ -3548,3 +3553,62 @@ def test_guessed_company_type_opens_unpressed(screen):
     expect(dlg.locator(".seg button[aria-pressed='true']")).to_have_count(0)
     assert not screen.errors, screen.errors
 
+
+
+def test_walk5_picked_row_stays_in_the_chip_list_and_trash_name_is_asked(screen):
+    """다섯 번째 써 보기 중간 — '계정 없음' 칩에서 고른 건은 다른 건으로 옮겨도 흐리게 남아 ↑로 돌아간다.
+    휴지통에 같은 이름의 수임처가 있으면 새로 만들기 전에 묻는다."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    p.evaluate("() => { S.one = true; S.chip = 'pick'; renderDapji(); }")
+    _settled(screen)
+    key = p.evaluate("() => { const v = visible(); select(v[0].key); return v[0].key; }")
+    p.evaluate("() => { const r = S.rows.find((x) => x.key === S.sel); setField(r, 'chosen', '(판)소모품비'); }")
+    p.evaluate("() => { const v = visible(); select(v[1].key); renderDapji(); }")
+    _settled(screen)
+    assert p.evaluate(f"visible().some((r) => r.key === {key!r})")
+    expect(p.locator(f".queue .q[data-key='{key}']")).to_contain_text("고름 · 확정 전")
+    p.keyboard.press("ArrowUp")
+    assert p.evaluate("S.sel") == key
+    # 휴지통에 같은 이름 — 새로 만들기 전에 묻는다
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    a.client_save(Ctx(base=screen.base), "가상삭제상사", {}, new=True)
+    a.remove_client(Ctx(base=screen.base), "가상삭제상사")
+    _open(screen, "clients")
+    p.evaluate("newClientDialog()")
+    p.locator(".veil input[type=text]").first.fill("가상삭제상사")
+    p.locator(".veil").last.get_by_role("button", name="추가").click()
+    expect(p.locator(".veil").last).to_contain_text("휴지통에 같은 이름이 있습니다")
+    p.locator(".veil").last.get_by_role("button", name="취소").click()
+    assert "가상삭제상사" not in {c["name"] for c in a.clients_overview(Ctx(base=screen.base))}
+    assert not screen.errors, screen.errors
+
+
+def test_walk5_review_fixes_month_pick_font_fold_and_manage_flag(screen):
+    """다섯 번째 써 보기 검토 — 해만 바꾸면 달이 넘어가지 않는다 · '아주 크게'는 펼쳐 있던 비서 칸만 접고 풀면 전 값으로 ·
+    관리 메뉴 표시는 이동이 취소돼도 남지 않는다."""
+    p = screen.page
+    _open(screen, "home")
+    got = p.evaluate("""() => {
+      const box = yearMonthPick('시험', '2026-11'); document.body.append(box);
+      let n = 0; box.addEventListener('change', () => { n += 1; });
+      const [y, m] = box.querySelectorAll('select');
+      y.value = '2025'; y.dispatchEvent(new Event('change'));
+      const afterYear = [n, box.value, m.value];
+      m.value = '11'; m.dispatchEvent(new Event('change'));
+      const out = { afterYear, afterMonth: [n, box.value] }; box.remove(); return out; }""")
+    assert got["afterYear"] == [0, "2026-11", ""] and got["afterMonth"] == [1, "2025-11"]
+    shut = p.evaluate("""() => {
+      localStorage.removeItem('kafa-asst-shut'); localStorage.removeItem('kafa-asst-autoshut');
+      setFontLevel(0); const open0 = !asstShut();
+      setFontLevel(2); const folded = asstShut();
+      setFontLevel(0); return [open0, folded, localStorage.getItem('kafa-asst-shut'), localStorage.getItem('kafa-asst-autoshut')]; }""")
+    if shut[0]:
+        assert shut[1] is True and shut[2] is None and shut[3] is None   # 저장하지 않았던 값은 저장하지 않은 채로
+    p.evaluate("S.viaManageNext = true; S.route = 'dapji'; S.sheet = null")
+    p.evaluate("go('home')")
+    _settled(screen)
+    assert p.evaluate("S.viaManageNext") is False
+    assert not screen.errors, screen.errors

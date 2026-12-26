@@ -427,7 +427,7 @@ def update_event(ctx, id_: str, fields: dict) -> dict:
 def add_run(ctx, fields: dict) -> dict:
     from kafa import schedule
     from kafa.screen.actions import ActionError
-    when = ({"repeat": "monthly", "day": fields.get("day"), "time": fields.get("time")}
+    when = ({"repeat": "monthly", "day": fields.get("day"), "time": fields.get("time"), "from": fields.get("from") or ""}
             if fields.get("repeat") == "monthly" else {"repeat": "once", "date": fields.get("date"), "time": fields.get("time")})
     try:
         run = schedule.add_run(_internal(ctx), kind=fields.get("kind"), when=when, clients=fields.get("clients") or [],
@@ -446,7 +446,7 @@ def update_run(ctx, id_: str, fields: dict) -> dict:
     """예약 고치기 — 넣기와 같은 칸(네 번째 써 보기 낮음)."""
     from kafa import schedule
     from kafa.screen.actions import ActionError
-    when = ({"repeat": "monthly", "day": fields.get("day"), "time": fields.get("time")}
+    when = ({"repeat": "monthly", "day": fields.get("day"), "time": fields.get("time"), "from": fields.get("from") or ""}
             if fields.get("repeat") == "monthly" else {"repeat": "once", "date": fields.get("date"), "time": fields.get("time")})
     try:
         run = schedule.edit_run(_internal(ctx), id_, kind=fields.get("kind"), when=when, clients=fields.get("clients") or [],
@@ -537,6 +537,10 @@ def month_events(ctx, year: int, month: int) -> list[dict]:
                 continue
         except (TypeError, ValueError):
             continue
+        if w.get("repeat") == "monthly":                 # 시작하는 날 앞의 차례는 돌지 않는다(next_due · last_due 와 같게 — 다섯 번째 써 보기 검토)
+            start = schedule._from(w)                    # 그날 0시 — 그날의 차례는 돈다
+            if start and d < start.date():
+                continue
         if first <= d <= last:
             text = schedule.describe_run(r)
             what = text.split(" — ", 1)[1] if " — " in text else text

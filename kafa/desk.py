@@ -698,6 +698,9 @@ class PrepareReport:
     sheet: Path | None = None
     dup_skipped: int = 0       # 이미 업로드본을 만들었거나 다른 파일과 겹쳐서 전표 검토에서 뺀 행
     reference: int = 0         # 이미 위하고에서 전표확정한 행 — 참고로만 읽고 전표 검토 · 업로드본에서 뺐다
+    settled: int = 0           # 위하고가 이미 계정을 정해 검토할 것이 없는 행 — 전표 검토에는 없고 업로드본에는 그대로 들어간다(다섯 번째 써 보기 중간)
+    settled_by: dict = field(default_factory=dict)   # 수임처마다 그 수
+    settled_months: dict = field(default_factory=dict)   # 수임처 → 거래 달(YYYY-MM) → 그 수 — 작업 화면이 그 달 것만 말하게(다섯 번째 써 보기 검토)
     held_rows: int = 0         # 받은 파일을 읽지 못한 수임처의 앞 전표 검토 건(지우지 않고 그대로 둔 것)
     held_clients: list = field(default_factory=list)   # 받은 파일을 하나라도 읽지 못한 수임처(그 파일 몫만 붙잡고 다른 파일은 처리했다)
     dup_of_held: int = 0       # 다른 파일에 새로 들어온 같은 거래(읽지 못한 파일의 옛 건이 있어 뺀 것)
@@ -826,6 +829,13 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
             if r is not None:
                 r.tx = occ.get(r.row, r.tx)
                 rows.append(r)
+            elif not c.skipped and c.source is not None:
+                rep.settled += 1
+                rep.settled_by[ctx.client] = rep.settled_by.get(ctx.client, 0) + 1
+                ym_ = f"{getattr(src, '연도', '')}-{getattr(src, '일자', '')}"[:7]
+                if re.fullmatch(r"\d{4}-\d{2}", ym_):
+                    per = rep.settled_months.setdefault(ctx.client, {})
+                    per[ym_] = per.get(ym_, 0) + 1
 
     only = set(clients) if clients else None
     res = prepare_questions(paths.inbox, paths.internal, config_dir=config_dir, on_file=on_file,
@@ -1080,6 +1090,53 @@ def _same_amount(a: str, b) -> bool:
         return False
 
 
+UPLOAD_SOURCES = "upload_sources.json"   # _내부/<수임처>/_state/ — 업로드본 묶음('<이름>_upload') → 만든 원본(보관함 이름 · 처리 때 이름)
+
+
+def upload_sources_path(paths, folder: str) -> Path:
+    return paths.internal / folder / "_state" / UPLOAD_SOURCES
+
+
+def _upload_prefix(paths, o, taken: set) -> str:
+    """업로드본(과 리포트) 이름의 앞부분 — 원본 이름 앞에 수임처 이름을 붙이되, 이미 수임처로 시작하면 다시 붙이지 않는다
+    ('가나상사_가나상사_11월_추가_upload.xls' — 다섯 번째 써 보기 낮음).
+    그 이름의 업로드본이 그 달 폴더에 이미 있거나(다른 원본이 만든 것 — 기록이 없으면 다른 원본으로 본다) 이번에 만든 이름과 겹치면
+    덮어쓰지 않고 '_2' · '_3' …을 붙인다('가나상사_11월'과 '11월'을 함께 넣음 · 다섯 번째 써 보기 검토).
+    어느 원본이 만들었는지는 upload_sources.json 에 남겨 '되돌리기'가 그 원본을 찾는다."""
+    from kafa.jsonstore import load_json
+    client, src = o.client, Path(o.file).stem
+    pre = client + "_"
+    dest = paths.uploads / client / o.period
+    base = src if src.startswith(pre) else pre + src
+    mine = getattr(o, "archived", "") or o.file
+    known = load_json(upload_sources_path(paths, client), {}) or {}
+
+    def free(p: str) -> bool:
+        if (client, o.period, p) in taken:
+            return False
+        group = p + "_upload"
+        here = [f for f in (dest.iterdir() if dest.is_dir() else []) if f.is_file() and f.name.startswith(group)]
+        if not here:
+            return True
+        rec = known.get(f"{o.period}/{group}") or {}
+        return rec.get("archived") == mine      # 같은 원본을 다시 만든 것만 새것으로 바꾼다
+
+    cand, n = base, 2
+    while not free(cand):
+        cand = f"{base}_{n}"
+        n += 1
+    taken.add((client, o.period, cand))
+    return cand
+
+
+def _note_upload_source(paths, o, prefix: str) -> None:
+    from kafa.jsonstore import load_json, save_json
+    p = upload_sources_path(paths, o.client)
+    data = load_json(p, {}) or {}
+    data[f"{o.period}/{prefix}_upload"] = {"archived": getattr(o, "archived", "") or o.file, "file": o.file}
+    save_json(p, data)
+
+
 def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=None, files=None) -> FinishReport:
     """업로드본 만들기. clients 가 있으면 그 수임처만 — 그 수임처의 전표 검토 행만 보고(다른 수임처의 고칠 곳에 막히지 않는다),
     그 수임처의 받은 자료만 처리 · 보관하고, 전표 검토에서 그 수임처 행만 꺼내 _반영됨 에 따로 남긴다(2026-12-14).
@@ -1145,8 +1202,11 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
         if a.get("tx") and str(f).replace("\\", "/") not in live:
             by_tx.setdefault((folder_of(f), a["tx"]), []).append(a)
     used_ans: set = set()
+    found_hook = _found_hook(paths, config_dir)     # 찾은 실제 가게 — 리포트가 '실제 가맹점을 알 수 없습니다'로 남기지 않게(다섯 번째 써 보기 중간)
 
     def hook(file_rel, rows):
+        if found_hook is not None:
+            found_hook(file_rel, rows)
         keys_now = tx_keys(rows)
         for i, row in enumerate(rows):
             tk = keys_now[i]
@@ -1201,22 +1261,28 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                 rep.decided += 1
 
     rep.result = run_pipeline(paths.inbox, paths.internal, row_hook=hook, config_dir=config_dir, clients=only, files=keep)
+    taken: set = set()                             # 이번에 만든 업로드본 이름(달마다) — 서로 덮어쓰지 않게
     for o in rep.result.outcomes:
         src = paths.internal / o.client / o.period
         dest = paths.uploads / o.client / o.period
-        stem = Path(o.file).stem + "_upload"
-        for f in sorted(src.glob(stem + "*")):
-            if f.suffix.lower() == ".xls" or f.name.endswith(("_review.txt", "_review.csv",
-                                                              "_대사.txt")):
-                dest.mkdir(parents=True, exist_ok=True)
-                # 업로드본 이름 앞에 수임처 — 위하고 올리기 창에서 파일 이름만 보여도 어느 수임처 것인지(2026-12-16 사용성 점검 6차)
-                # 늘 붙인다 — '가나상사_11월'과 '11월'을 둘 다 넣었을 때 같은 이름으로 덮어쓰지 않게(이미 붙은 이름이어도)
-                name = f"{o.client}_{f.name}"
-                if not f.name.startswith(o.client + "_") and (dest / f.name).is_file():
-                    (dest / f.name).unlink()      # 이름을 바꾸기 전에 만든 같은 업로드본 — 예전처럼 새것으로 바뀐다(둘이 남지 않게).
-                                                  # 수임처 이름으로 시작하는 파일은 새 이름일 수 있어 건드리지 않는다
-                shutil.copy2(f, dest / name)
-                rep.copied.append(dest / name)
+        own = Path(o.file).stem
+        stem = own + "_upload"
+        outs = [f for f in sorted(src.glob(stem + "*"))
+                if f.suffix.lower() == ".xls" or f.name.endswith(("_review.txt", "_review.csv", "_대사.txt"))]
+        if not outs:
+            continue
+        # 업로드본 이름 앞에 수임처 — 위하고 올리기 창에서 파일 이름만 보여도 어느 수임처 것인지(2026-12-16 사용성 점검 6차).
+        # 이미 수임처 이름으로 시작하면 다시 붙이지 않고, 다른 원본의 업로드본과 이름이 겹치면 '_2'(덮어쓰지 않는다 — _upload_prefix)
+        prefix = _upload_prefix(paths, o, taken)
+        dest.mkdir(parents=True, exist_ok=True)
+        for f in outs:
+            name = prefix + f.name[len(own):]
+            if not f.name.startswith(o.client + "_") and (dest / f.name).is_file() and f.name != name:
+                (dest / f.name).unlink()      # 이름을 바꾸기 전(수임처를 붙이기 전)에 만든 같은 업로드본 — 예전처럼 새것으로 바뀐다(둘이 남지 않게).
+                                              # 수임처 이름으로 시작하는 파일은 새 이름일 수 있어 건드리지 않는다
+            shutil.copy2(f, dest / name)
+            rep.copied.append(dest / name)
+        _note_upload_source(paths, o, prefix)
     if rep.result.ok:
         done = paths.sheets / DONE
         done.mkdir(exist_ok=True)

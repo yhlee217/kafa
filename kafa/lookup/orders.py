@@ -381,14 +381,14 @@ def _text_orders(lines: list[str], spec: dict, year: int | None, config_dir: str
                 continue
             state = status_line(line)
             hit = person.match(line) if person else None
+            # 받는사람 · 주소 · 연락처 줄(과 머리말만 있던 줄의 아랫줄)은 건너뛰기만 한다 — 그 위의 상품 줄은 그대로 둔다
+            # (2026-12-26 다섯 번째 써 보기 중간: 앱 화면을 복사하면 늘 붙어 오는 이 줄 때문에 '장미 꽃다발'이 말없이 빠졌다)
             if skip_next[0]:
                 skip_next[0] = False                    # 머리말만 있던 줄의 아랫줄(이름 · 주소 값)
-                pending.clear()
             elif hit:
-                pending.clear()                         # 받는사람 · 주소 · 연락처 — 상품이 아니다
-                skip_next[0] = not _tidy(hit.group(1))
+                skip_next[0] = not _tidy(hit.group(1))  # 상품이 아니다
             elif _PHONE.search(line) or _ADDRESS.search(line):
-                pending.clear()
+                pass
             elif state == "partial":
                 seg["partial"] = True
             elif state == "cancel":

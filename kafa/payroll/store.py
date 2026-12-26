@@ -92,6 +92,29 @@ def load(client: str) -> dict:
     return _clean(yaml.safe_load(p.read_text(encoding="utf-8")))
 
 
+def employee_names(client: str = "") -> set[str]:
+    """사원 이름 — client 를 주면 그 수임처, 아니면 이 PC 의 모든 급여 파일. AI · 업무 비서로 보내기 전 가릴 이름으로만 쓴다
+    (다섯 번째 써 보기 중간: AI 지시의 사원 실명이 그대로 갔다 — 보안 제0원칙). 못 읽는 파일은 건너뛴다. 두 글자 이상만."""
+    import yaml
+    if client:
+        files = [path_for(client)]
+    else:
+        try:
+            files = sorted(folder().glob("*.yaml"))
+        except OSError:
+            return set()
+    out: set[str] = set()
+    for p in files:
+        try:
+            if not p.exists():
+                continue
+            data = _clean(yaml.safe_load(p.read_text(encoding="utf-8")))
+        except Exception:  # noqa: BLE001 — 깨진 파일은 그것만 빠진다
+            continue
+        out |= {str((v or {}).get("name") or "").strip() for v in data["people"].values()}
+    return {n for n in out if len(n) >= 2}
+
+
 def save(client: str, data: dict) -> Path | None:
     """저장 — 사원도 맞추기 숫자도 없으면 파일을 지운다."""
     import yaml

@@ -32,7 +32,7 @@ def test_parse_maps_korean_answers(tmp_path):
     got = parse_template(p)
     assert got["1인사업자"]["client_type"] == "individual"
     assert got["1인사업자"]["has_employees"] is False
-    assert "카페" in got["1인사업자"]["note"]
+    assert got["1인사업자"]["industry"] == "카페" and got["1인사업자"]["note"] == "혼자 운영"   # 업종은 비고가 아니라 업종(다섯 번째 써 보기 낮음)
     assert got["행복상사"] == {"client_type": "corporate", "has_employees": True}
 
 

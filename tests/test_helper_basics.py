@@ -328,7 +328,7 @@ def test_late_result_without_the_progress_window_is_shown(helper):  # noqa: F811
     k = helper.kafa()
     k.wait_for_timeout(300)
     k.evaluate("() => navNews({op: 'nav', goal: 'basics', ok: false, client: '고객A', error: '위하고 탭이 닫혀 멈췄습니다'})")
-    k.wait_for_function("() => /고객A: 위하고 기초정보를 가져오지 못했습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=5000)
+    k.wait_for_function("() => /고객A의 위하고 기초정보를 가져오지 못했습니다/.test(document.querySelector('#banner-wrap').innerText)", timeout=5000)
 
 
 

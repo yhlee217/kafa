@@ -219,7 +219,7 @@ def sheet_state(ctx: Ctx) -> dict:
     for name in sorted(counts):
         prof = client_profile(name, ctx.config_dir)
         kind = "법인" if prof.get("client_type") == "corporate" else "개인"
-        emp = ("직원 있음" if prof.get("has_employees", True) else "직원 없음") if prof.get("has_employees_by") != "default" else f"직원 모름(기본 {'있음' if prof.get('has_employees', True) else '없음'})"
+        emp = ("직원 있음" if prof.get("has_employees", True) else "직원 없음") if prof.get("has_employees_by") != "default" else f"직원 모름 — {'있는' if prof.get('has_employees', True) else '없는'} 것으로 처리"
         out["clients"].append({"name": name, "rows": counts[name], "left": left[name],
                                "profile": f"{kind} · {emp}"})
     out["accounts"] = _accounts(ctx)
@@ -390,8 +390,11 @@ def type_entry_codes(config_dir, types) -> dict[str, str]:
     from kafa.config_loader import load_rules
     from kafa.desk import _type_labels
     out = {str(code): name for code, name in _type_labels(config_dir).items() if name in types}
-    extra = load_rules(config_dir).get("type_entry_codes") or {}
+    rules = load_rules(config_dir)
+    extra = rules.get("type_entry_codes") or {}
     out.update({str(k): str(v) for k, v in extra.items() if str(v) in types})
+    words = rules.get("type_entry_words") or {}           # '면세' → 카면 같은 같은 뜻의 말(다섯 번째 써 보기 낮음)
+    out.update({str(k): str(v) for k, v in words.items() if str(v) in types and str(k) not in types})
     return out
 
 
@@ -425,6 +428,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
                     "failures": [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 처리하지 않았습니다 — " + x["why"]}
                                  for x in split["failed"]]}
     new_files = unsupported = 0
+    fresh_dirs: set[str] = set()                            # 새 파일이 있던 수임처 — 결과 알림 단추가 방금 처리한 곳으로 가게(다섯 번째 써 보기 낮음)
     if paths.inbox.is_dir():
         for folder in paths.inbox.iterdir():
             if folder.is_dir() and (not only or folder.name in only):
@@ -433,6 +437,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
                         unsupported += 1
                     elif f"{folder.name}/{f.name}" not in before:
                         new_files += 1
+                        fresh_dirs.add(folder.name)
     from kafa.pipeline.runner import list_inbox
     read = list_inbox(paths.inbox, paths.internal, clients=only)   # 이번에 읽는 파일 — 처리한 뒤 '처리함'으로
     rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)
@@ -452,8 +457,8 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             rep.kept = max(rep.kept, first.kept)
     return {"ok": not rep.failures, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
-            "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
-            "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
+            "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference, "settled": rep.settled, "settled_by": rep.settled_by, "settled_months": rep.settled_months,
+            "new_files": new_files, "new_clients": sorted(fresh_dirs), "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
             "by_month": _rows_by_month(ctx, only), "skipped": _skipped_clients(ctx, _only(client), read),
             "held_rows": rep.held_rows, "held_clients": rep.held_clients, "dup_of_held": rep.dup_of_held,
             "failures": [{"file": k, "why": _plain_why(v)} for k, v in rep.failures.items()]
@@ -579,7 +584,7 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
     res = rep.result
     return {"ok": res.ok, "client": str(client or "").strip(), "answered": rep.answered, "excluded": rep.excluded,
             "kept": rep.kept, "decided": rep.decided, "reco": rep.reco, "blank": rep.blank, "wehago": rep.wehago,
-            "outcomes": [{"client": o.client, "period": o.period, "written": o.written,
+            "outcomes": [{"client": o.client, "period": o.period, "written": o.written, "file": Path(str(o.file)).name,   # 같은 달 두 파일을 가려 보게(다섯 번째 써 보기 낮음)
                           "skipped": o.skipped, "dup": o.dup, "integrity": str(o.integrity)}
                          for o in res.outcomes],
             "failures": [{"file": k, "why": str(v)} for k, v in res.failures.items()],
@@ -607,7 +612,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/files": lambda: {"files": a.waiting_files(ctx, q.get("client", ""))},
             "/api/claude": lambda: a.claude_state(ctx),
             "/api/claude-key": lambda: a.claude_key_state(ctx),
-            "/api/uploads": lambda: {"uploads": a.list_uploads(ctx)},
+            "/api/uploads": lambda: {"uploads": a.list_uploads(ctx), "gaps": a.upload_gaps(ctx)},
             "/api/pg": lambda: a.pg_state(ctx),
             "/api/pg-results": lambda: a.pg_results(ctx),
             "/api/links": lambda: a.links(ctx),

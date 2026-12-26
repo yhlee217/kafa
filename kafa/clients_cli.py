@@ -172,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
         print("조사표에서 읽은 수임처가 없습니다(이름 칸이 비어 있는지 확인).",
               file=sys.stderr)
         return 1
+    from kafa.clients import industry_as_note
+    industry_as_note(profiles)                          # 명령 줄은 기본 정보를 건드리지 않는다 — 업종은 비고 앞에(업종 칸 채우기는 화면만)
     dest = _out_path(args.out)
     defaults, existing = _existing(dest)
     _save(dest, merge_profiles(existing, profiles), defaults)

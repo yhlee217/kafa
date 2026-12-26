@@ -156,7 +156,10 @@ def _when(when: dict) -> dict:
             raise ScheduleError("매달 며칠에 할지 적어 주세요(1~31).") from e
         if not 1 <= day <= 31:
             raise ScheduleError("매달 며칠은 1~31 사이로 적어 주세요.")
-        return {"repeat": "monthly", "day": day, "time": t}
+        out = {"repeat": "monthly", "day": day, "time": t}
+        if when.get("from"):                       # 시작하는 날 — 달력에서 누른 날부터(다섯 번째 써 보기 중간: 1월 27일을 눌렀는데 내일 돌았다)
+            out["from"] = _date(when.get("from"))
+        return out
     if rep == "once":
         return {"repeat": "once", "date": _date(when.get("date")), "time": t}
     raise ScheduleError("예약은 '매달' 또는 '한 번'만 됩니다.")
@@ -289,6 +292,14 @@ def _monthly_at(year: int, month: int, day: int, t: str) -> datetime:
     return _at(date(year, month, min(day, _cal.monthrange(year, month)[1])).isoformat(), t)
 
 
+def _from(w: dict) -> datetime | None:
+    """매달 예약의 시작하는 날(그날 0시) — 없으면 None."""
+    try:
+        return datetime.fromisoformat(str(w["from"])[:10]) if w.get("from") else None
+    except (TypeError, ValueError):
+        return None
+
+
 def last_due(run: dict, now: datetime) -> datetime | None:
     """now 이전(같은 때 포함)의 가장 최근 예정 때."""
     w = run.get("when") or {}
@@ -300,7 +311,8 @@ def last_due(run: dict, now: datetime) -> datetime | None:
         if at > now:
             y, m = (now.year - 1, 12) if now.month == 1 else (now.year, now.month - 1)
             at = _monthly_at(y, m, int(w["day"]), w["time"])
-        return at
+        start = _from(w)
+        return None if start and at < start else at
     return None
 
 
@@ -313,9 +325,11 @@ def next_due(run: dict, now: datetime) -> datetime | None:
         at = _at(w["date"], w["time"])
         return at if at > now and not run.get("last_due") else None
     if w.get("repeat") == "monthly":
-        at = _monthly_at(now.year, now.month, int(w["day"]), w["time"])
-        if at <= now:
-            y, m = (now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)
+        start = _from(w)
+        base = max(now, start - timedelta(microseconds=1)) if start else now
+        at = _monthly_at(base.year, base.month, int(w["day"]), w["time"])
+        if at <= base:
+            y, m = (base.year + 1, 1) if base.month == 12 else (base.year, base.month + 1)
             at = _monthly_at(y, m, int(w["day"]), w["time"])
         return at
     return None
@@ -347,7 +361,10 @@ def due_runs(internal, now: datetime | None = None, *, catch_up_days: int = CATC
 
 def describe_when(w: dict) -> str:
     if w.get("repeat") == "monthly":
-        return f"매달 {w.get('day')}일 {w.get('time')}"
+        start = _from(w)
+        since = (f" ({start.month}월 {start.day}일({'월화수목금토일'[start.weekday()]})부터)"
+                 if start and start.date() > date.today() else "")
+        return f"매달 {w.get('day')}일 {w.get('time')}{since}"
     if w.get("repeat") == "once":                      # 카드 · 일정 상자와 같은 날짜 모양(다섯 번째 써 보기 — '2027-01-01'만 옛 모양이었다)
         try:
             d = date.fromisoformat(str(w.get("date"))[:10])

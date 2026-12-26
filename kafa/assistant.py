@@ -605,6 +605,11 @@ def _vendors(ctx) -> set[str]:
         out |= {str(v.get("ceo") or "").strip() for v in client_info.load_all().values()}
     except Exception:  # noqa: BLE001
         pass
+    try:                                       # 급여 사원 이름 — AI 지시 가림과 같은 출처(payroll.store.employee_names, 다섯 번째 써 보기 중간)
+        from kafa.payroll.store import employee_names
+        out |= employee_names()
+    except Exception:  # noqa: BLE001
+        pass
     # 결제대행사(대행사 조회 창구)와 간편결제 · 밴 · 지로 회사(pg_sites.yaml 에 적은 이름)는 거래처가 아니라 길 이름 — 가리면 look pg 의
     # 창구가 모두 (상호)가 된다(검토 후속). 간편결제 · 밴 · 지로는 이름이 **같을 때만**(낱말 속 일치는 가게 이름 — '오렌지마켓' ⊃ '지마켓')
     from kafa.lookup.stage2 import PG_PAGE, route_for

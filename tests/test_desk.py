@@ -470,7 +470,8 @@ def test_old_claude_folder_moves_to_the_ai_folder(tmp_path):
 
 
 def test_upload_names_always_carry_the_client(base):
-    """'고객A_4월'과 '3월'을 같이 넣어도 업로드본 이름이 겹쳐 덮어쓰지 않는다 — 수임처는 늘 붙인다(사용성 점검 6차 검토)."""
+    """'고객A_3월'과 '3월'을 같이 넣어도 업로드본 이름이 겹쳐 덮어쓰지 않는다 — 수임처는 한 번만 붙이고, 겹치면 '_2'
+    (사용성 점검 6차 검토 · 다섯 번째 써 보기 검토)."""
     _xlsx(base / "1_받은자료" / "고객A" / "고객A_3월.xlsx",
           [_todo(vendor="사아자문구", bizno="444-44-44445", 일자="03-25", 합계=7700)])
     prepare(base)
@@ -478,7 +479,7 @@ def test_upload_names_always_carry_the_client(base):
     assert rep.result.ok
     out = base / "4_업로드본" / "고객A" / "2026-03"
     names = sorted(p.name for p in out.glob("*.xls"))
-    assert names == ["고객A_3월_upload.xls", "고객A_고객A_3월_upload.xls"]
+    assert names == ["고객A_3월_2_upload.xls", "고객A_3월_upload.xls"]
 
 
 
