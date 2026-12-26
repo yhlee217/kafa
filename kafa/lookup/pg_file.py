@@ -133,6 +133,27 @@ def link_file_results(sheet_rows: list[dict], results: dict, *, config_dir: str 
     return out
 
 
+def sheet_candidates(items: list[tuple], sheet_rows: list[dict], *, config_dir: str | None = None) -> dict[str, list[dict]]:
+    """파일의 줄 → 전표 검토에서 같은 날짜 · 금액 · 창구인 건 모두(수임처 가리지 않고) — 수임처를 고르지 않고 넣은 파일이
+    어느 수임처 것인지 짐작할 때만(actions._file_client_guess). 맞는 건이 없는 줄은 빠진다."""
+    from kafa.lookup.pg_auto import _amount, _norm_date
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    by_day: dict[tuple, list[dict]] = {}
+    for row in sheet_rows:
+        if row.get("exclude"):
+            continue
+        route, site = route_for(row.get("vendor", ""), config_dir=config_dir)
+        if route != PG_PAGE:
+            continue
+        by_day.setdefault((_norm_date(row.get("date")), abs(_amount(row.get("total"))), site.get("창구", "")), []).append(row)
+    out: dict[str, list[dict]] = {}
+    for key, date, amount, site in items:
+        cands = by_day.get((str(date or ""), abs(int(amount or 0)), str(site or "")), [])
+        if cands:
+            out[key] = cands
+    return out
+
+
 def match_sheet(items: list[tuple], sheet_rows: list[dict], *, client: str = "",
                 config_dir: str | None = None) -> dict[str, str]:
     """파일의 줄 → 전표 검토의 같은 건 {파일 줄 열쇠: 전표 검토 행 키}. items = [(열쇠, 결제일, 금액, 대행사 창구)].

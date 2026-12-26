@@ -344,6 +344,34 @@ def move_rows(internal, client: str, old_name: str, moved: dict) -> None:
         _save(p, data)
 
 
+def merge_snapshot_file(src, dest, tag: str = "되살림") -> int:
+    """휴지통의 줄 기록(src)을 지금 기록(dest)에 합친다 — 지금 것이 이기고, 겹치는 열쇠의 옛 것은 '열쇠@tag'로 함께 둔다(move_client 와
+    같은 식 — 여섯 번째 써 보기 검토 뒤: 지금 기록이 있으면 휴지통 기록이 통째로 지워졌다). 옮긴 열쇠 수. src 는 지운다."""
+    from pathlib import Path
+
+    from kafa.jsonstore import load_json
+    src, dest = Path(src), Path(dest)
+    with _LOCK:
+        a = load_json(src, {})
+        b = load_json(dest, {}) if dest.exists() else {}
+        n = 0
+        for k, v in (a or {}).items():
+            key = k
+            if key in b:
+                if b[key] == v:
+                    continue
+                key = f"{k}@{tag}"
+                i = 2
+                while key in b:
+                    key = f"{k}@{tag}{i}"
+                    i += 1
+            b[key] = v
+            n += 1
+        _save(dest, b)
+        src.unlink(missing_ok=True)
+    return n
+
+
 def move_client(internal, old: str, new: str, merge: bool = False) -> None:
     """수임처 이름 바꾸기 · 합치기 — 줄 기록 · 고친 뒤 파일 · 수집 기록을 따라 옮긴다."""
     import shutil

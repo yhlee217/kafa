@@ -830,10 +830,20 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
             # 수임처 삭제 · 넣은 파일 전체 삭제도 남긴다 — 되살리기만 세 번 남아 무엇을 지웠는지 몰랐다(여섯 번째 써 보기 낮음)
             "/api/remove-all-files": ("" if data.get("preview") or not data.get("ok")
                                       else f"담당자가 {client or '받은'} 넣은 파일 {data.get('removed', 0)}개를 지웠습니다(휴지통)"),
+            # 지운 수임처 이름은 지금 목록에 없어 보낼 때 가리지 못한다 — 아래에서 이 대화의 번호를 먼저 매겨 둔다(검토 뒤: 높음)
             "/api/remove-client": (f"담당자가 수임처 {client}{_josa(client, '을')} 지웠습니다(휴지통)" if data.get("ok") else ""),
             "/api/remove-clients": (f"담당자가 수임처 {len(body.get('clients') or [])}곳을 지웠습니다(휴지통)" if data.get("ok") else ""),
             "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")
                             else f"담당자가 {client or '모든 수임처'} 업로드본 만들기를 눌렀지만 만들지 못했습니다(화면 알림의 까닭)")}.get(path)
+    if line:
+        try:
+            # 줄에 들어간 수임처 이름(지운 것 · 휴지통에서 되살린 곳 포함)에 이 대화의 번호를 매겨 둔다 — 번호표에 있으면 목록에서
+            # 빠진 뒤에도 옛 이름으로 가린다. 대화에는 이름 그대로 두고 보낼 때마다 가리는 틀은 그대로(여섯 번째 써 보기 검토 뒤)
+            for who in [client, str(data.get("client") or "")] + [str(x) for x in (body.get("clients") or [])]:
+                if who.strip():
+                    conv.hold(who)
+        except Exception:  # noqa: BLE001
+            line = ""                                      # 번호를 못 매기면 이름이 그대로 나갈 수 있다 — 줄을 남기지 않는다
     if line:
         try:
             from datetime import datetime

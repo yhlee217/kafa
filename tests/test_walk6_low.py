@@ -87,30 +87,64 @@ def test_explain_vat_josa_follows_batchim():
 # ── 대행사 조회 ──
 
 def test_file_client_is_guessed_only_when_all_matches_are_one_client(tmp_path, monkeypatch):
-    """수임처를 고르지 않고 넣은 파일 — 맞는 건이 둘 이상이고 모두 한 수임처일 때만 그 수임처로 잇는다(다른 수임처 건과 섞이지 않게)."""
+    """수임처를 고르지 않고 넣은 파일 — 한 수임처에만 맞는 건이 세 건 이상이고 맞는 건의 대부분(80%)일 때만 그 수임처로 잇는다
+    (다른 수임처 건과 섞이지 않게 — 검토 뒤: 우연히 두 건만 맞아도 이었다)."""
     from kafa.lookup import approvals
     from kafa.lookup.pg_file import FileRow
     from kafa.screen import server
     ctx, _ = _ctx(tmp_path)
     kcp = "엔에이치엔한국사이버결제"
-    sheet = [{"key": "가상상사/11월.xlsx#3", "date": "2026-11-24", "total": 55000, "vendor": kcp, "client": "가상상사"},
-             {"key": "가상상사/11월.xlsx#4", "date": "2026-11-25", "total": 11000, "vendor": kcp, "client": "가상상사"}]
+    sheet = [{"key": f"가상상사/11월.xlsx#{i}", "date": f"2026-11-2{i}", "total": 11000 * i, "vendor": kcp, "client": "가상상사"}
+             for i in (3, 4, 5)]
     monkeypatch.setattr(server, "sheet_state", lambda _ctx: {"rows": sheet})
     monkeypatch.setattr(approvals, "for_rows", lambda _i, _r: {"가상상사/11월.xlsx#3": "30012345"})
 
-    def rows():
-        return [FileRow(row=1, date="2026-11-24", amount=55000, vendor=kcp), FileRow(row=2, date="2026-11-25", amount=11000, vendor=kcp)]
+    def rows(n=3):
+        return [FileRow(row=i, date=f"2026-11-2{i}", amount=11000 * i, vendor=kcp) for i in (3, 4, 5)][:n]
     got = rows()
     a._file_approvals(ctx, got, "")
-    assert got[0].approval == "30012345"                                    # 두 건 모두 가상상사 — 이어 붙인다
-    one = rows()[:1]
-    a._file_approvals(ctx, one, "")
-    assert one[0].approval == ""                                            # 한 건만 맞으면 수임처를 짐작하지 않는다
-    sheet.append({"key": "다른곳/11월.xlsx#1", "date": "2026-11-25", "total": 11000, "vendor": kcp, "client": "다른곳"})
-    sheet[1]["date"] = "2026-11-26"                                         # 둘째 건은 이제 다른 수임처와만 맞는다
+    assert got[0].approval == "30012345"                                    # 세 건 모두 가상상사 — 이어 붙인다
+    two = rows(2)
+    a._file_approvals(ctx, two, "")
+    assert two[0].approval == ""                                            # 두 건만 맞으면 수임처를 짐작하지 않는다
+    sheet.append({"key": "다른곳/11월.xlsx#1", "date": "2026-11-25", "total": 55000, "vendor": kcp, "client": "다른곳"})
     mixed = rows()
     a._file_approvals(ctx, mixed, "")
     assert mixed[0].approval == ""                                          # 맞는 건의 수임처가 섞이면 잇지 않는다
+
+
+def test_file_client_guess_ignores_two_chance_matches_out_of_ten(tmp_path, monkeypatch):
+    """열 건 가운데 두 건만 다른 수임처 건과 우연히 맞으면 잇지 않는다 — 그 수임처의 승인번호 · 찾은 가게가 이 파일에 적히지 않게."""
+    from kafa.lookup import cards
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    ctx, _ = _ctx(tmp_path)
+    monkeypatch.setattr(cards, "load_cards", dict)
+    kcp = "엔에이치엔한국사이버결제"
+    site = route_for(kcp, config_dir=ctx.config_dir)
+    assert site[0] == PG_PAGE
+    win = site[1].get("창구", "")
+    items = [(f"파일:{i}", f"2026-11-{10 + i:02d}", 1000 * (i + 1), win) for i in range(10)]
+    sheet = [{"key": "가상상사/11월.xlsx#1", "date": "2026-11-10", "total": 1000, "vendor": kcp, "client": "가상상사"},
+             {"key": "가상상사/11월.xlsx#2", "date": "2026-11-11", "total": 2000, "vendor": kcp, "client": "가상상사"}]
+    assert a._file_client_guess(ctx, items, sheet) == ""
+    # 나머지 여덟 건이 모두 나라인쇄에만 맞으면 — 여덟 건 · 맞는 건의 80% 라 나라인쇄로 잇는다
+    sheet += [{"key": f"나라인쇄/11월.xlsx#{i}", "date": f"2026-11-{10 + i:02d}", "total": 1000 * (i + 1), "vendor": kcp,
+               "client": "나라인쇄"} for i in range(2, 10)]
+    assert a._file_client_guess(ctx, items, sheet) == "나라인쇄"
+    sheet += [{"key": f"다온/11월.xlsx#{i}", "date": f"2026-11-{10 + i:02d}", "total": 1000 * (i + 1), "vendor": kcp,
+               "client": "다온"} for i in range(2, 9)]
+    assert a._file_client_guess(ctx, items, sheet) == ""                   # 두 수임처와 맞는 건이 많아 한 곳에만 맞는 건이 모자란다
+
+
+def test_file_client_guess_uses_local_card_list_first(tmp_path, monkeypatch):
+    """파일의 카드 뒤 4자리가 이 PC 카드 목록에서 한 수임처 카드에만 맞으면 그 수임처 — 여러 수임처와 맞으면 짐작하지 않는다."""
+    from kafa.lookup import cards
+    ctx, _ = _ctx(tmp_path)
+    monkeypatch.setattr(cards, "load_cards", lambda: {"가상상사": [{"number": "9410000000001111"}],
+                                                      "나라인쇄": [{"number": "9410000000002222"}]})
+    assert a._file_client_guess(ctx, [], [], hints=["1111"]) == "가상상사"
+    assert a._file_client_guess(ctx, [], [], hints=["1111", "2222"]) == ""
+    assert a._file_client_guess(ctx, [], [], hints=["9999"]) == ""          # 모르는 카드 · 맞는 건 없음 — 잇지 않는다
 
 
 def test_file_result_excel_writes_real_dates(tmp_path):
@@ -207,3 +241,62 @@ def test_trash_file_row_shows_sheet_rows(tmp_path):
                                                                   "reviewed": {"가상상사/11월.xlsx#2": 1, "가상상사/11월.xlsx#3": 1}}), encoding="utf-8")
     it = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "받은자료")
     assert (it["sheet_rows"], it["sheet_done"]) == (5, 2)
+
+
+# ── 검토 뒤 고침(2026-12-26) ──
+
+def test_removed_client_name_never_reaches_the_assistant_prompt(tmp_path):
+    """수임처 삭제 줄 — 지운 수임처는 지금 목록에 없어도 이 대화의 번호로 가린다(보안 제0원칙)."""
+    from kafa import assistant
+    from kafa.screen import assistant_actions as AA
+    from kafa.screen.server import _screen_note
+    ctx, _ = _ctx(tmp_path)
+    conv = AA._conv(ctx)
+    _screen_note(ctx, "/api/remove-client", {"client": "합성지운상사"}, {"ok": True})
+    _screen_note(ctx, "/api/trash-restore", {"id": "x"}, {"ok": True, "what": "합성옛곳 전표 검토 3건", "client": "합성옛곳"})
+    assert any("합성지운상사" in t["text"] for t in conv.turns)               # 화면 대화에는 이름 그대로
+    names = conv.names(ctx)
+    prompt = assistant._prompt(conv, names, "지운 곳 다시 볼 수 있나요")
+    assert "합성지운상사" not in prompt and "합성옛곳" not in prompt
+    assert conv.tokens["합성지운상사"] in prompt
+    assert conv.hold("합성지운상사") == conv.tokens["합성지운상사"]              # 번호는 한 번만 매긴다
+
+
+def test_surname_title_needs_whole_word_and_skips_common_nouns():
+    from kafa.recommend.host_picks import clean_note_report
+    for plain in ("공사장 식대는 복리후생비", "공사장비 대여료", "연회장 대관", "인사장 인쇄", "고사장 임대", "전기사님 출장비", "회장실 비품"):
+        sent, found = clean_note_report(plain, "가상상사")
+        assert sent == plain and found == [], plain
+    sent, _ = clean_note_report("공사장 식대 · 김대표님 식대 · 공사장비", "가상상사")
+    assert sent == "공사장 식대 · (대표) 식대 · 공사장비"
+    sent, found = clean_note_report("김대표가 공사장비 빌림 · 박실장 식대", "가상상사")
+    assert sent == "(대표)가 공사장비 빌림 · (직원) 식대"
+
+
+def test_surname_title_masks_with_more_particles():
+    from kafa.recommend.host_picks import clean_note_report
+    for text, want in (("김대표한테 준 돈", "(대표)한테 준 돈"), ("박실장네 가게 식대", "(직원)네 가게 식대"),
+                       ("최과장에게서 받은 영수증", "(직원)에게서 받은 영수증"), ("이사장님께서 사 온 것", "(대표)께서 사 온 것"),
+                       ("정부장이랑 점심", "(직원)이랑 점심"), ("김대표하고 회식", "(대표)하고 회식")):
+        assert clean_note_report(text, "가상상사")[0] == want, text
+
+
+def test_restoring_client_keeps_trashed_compare_record_when_one_exists(tmp_path):
+    """되살릴 때 지금 대조표 기록이 있으면 합친다 — 지금 것이 이기고 겹치는 옛 것은 '@되살림'으로 함께 둔다(통째로 지우지 않는다)."""
+    import json
+
+    from kafa.wehago_compare import _snap_path
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    snap = _snap_path(Paths(base).internal, "가상상사")
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    snap.write_text(json.dumps({"10월.xlsx": {"at": "옛"}, "11월.xlsx": {"at": "옛"}}), encoding="utf-8")
+    a.remove_client(ctx, "가상상사")
+    a.add_client_folder(ctx, "가상상사")
+    snap.write_text(json.dumps({"11월.xlsx": {"at": "새"}, "12월.xlsx": {"at": "새"}}), encoding="utf-8")
+    it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
+    r = a.trash_restore(ctx, it["id"], merge=True)
+    data = json.loads(snap.read_text(encoding="utf-8"))
+    assert data["11월.xlsx"] == {"at": "새"} and data["11월.xlsx@되살림"] == {"at": "옛"}
+    assert data["10월.xlsx"] == {"at": "옛"} and data["12월.xlsx"] == {"at": "새"}
+    assert "합침" in r["what"]

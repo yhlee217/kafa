@@ -2909,7 +2909,7 @@ def _file_approvals(ctx, rows, client: str) -> None:
                 route, site = route_for(r.vendor, config_dir=ctx.config_dir)
                 if route == PG_PAGE:
                     items.append((r.row, r.date, r.amount, site.get("창구", "")))
-            client = _file_client_guess(ctx, items, sheet_rows)
+            client = _file_client_guess(ctx, items, sheet_rows, hints=[r.card_hint for r in rows])
         if not str(client or "").strip():
             return
         nos = approvals.for_rows(_paths(ctx).internal, sheet_rows)
@@ -2919,15 +2919,44 @@ def _file_approvals(ctx, rows, client: str) -> None:
         return
 
 
-def _file_client_guess(ctx, items: list[tuple], sheet_rows: list[dict]) -> str:
-    """수임처를 고르지 않고 넣은 파일 — 파일의 대행사 건 가운데 전표 검토와 하나로 맞는 건이 둘 이상이고 모두 한 수임처면 그 수임처.
-    아니면 ''(잇지 않는다 — 다른 수임처의 같은 날 · 같은 금액 건을 잇지 않게). 여섯 번째 써 보기 낮음: 가게 · 승인번호를 적어 두고
-    수임처 없이 파일을 넣으면 모두 '대기' · '승인번호 없음'이었다."""
-    from kafa.lookup.pg_file import match_sheet
-    hit = match_sheet(items, sheet_rows, client="", config_dir=ctx.config_dir)
-    by_key = {r.get("key"): r for r in sheet_rows}
-    who = {str((by_key.get(k) or {}).get("client") or "") for k in hit.values()}
-    return next(iter(who)) if len(hit) >= 2 and len(who) == 1 else ""
+def _file_client_guess(ctx, items: list[tuple], sheet_rows: list[dict], hints=()) -> str:
+    """수임처를 고르지 않고 넣은 파일이 어느 수임처 것인지 — 확실할 때만, 아니면 ''(잇지 않는다: 다른 수임처의 승인번호 · 찾은 가게가
+    이 파일에 적히지 않게). 여섯 번째 써 보기 낮음: 가게 · 승인번호를 적어 두고 수임처 없이 파일을 넣으면 모두 '대기'였다.
+
+    1) 카드: 파일의 카드 뒤 4자리가 이 PC 의 카드 목록(~/.kafa/cards.yaml)에서 모두 한 수임처 카드에만 맞으면 그 수임처
+       (다른 수임처 카드와도 맞거나 섞이면 짐작하지 않는다).
+    2) 전표 검토: 같은 날짜 · 금액 · 창구 건이 있는 줄 가운데 한 수임처에만 맞는 줄이 그 수임처로 일정 수 · 일정 몫 이상
+       (config/lookup/pg_sites.yaml file_client_guess — 검토 뒤: 우연히 두 건만 맞아도 이었다)."""
+    from kafa.config_loader import load_pg_sites
+    from kafa.lookup.pg_file import sheet_candidates
+    hs = {str(h).strip() for h in hints or () if len(str(h or "").strip()) == 4}
+    if hs:
+        try:
+            from kafa.lookup.cards import load_cards
+            cards = load_cards()
+        except Exception:  # noqa: BLE001 — 카드 목록을 못 읽으면 전표 검토로만
+            cards = {}
+        owners = [{c for c, its in cards.items() if any(str(i.get("number") or "").endswith(h) for i in its)} for h in sorted(hs)]
+        if any(len(o) > 1 for o in owners) or len(set().union(*owners)) > 1:
+            return ""                                     # 카드가 여러 수임처를 가리킨다 — 짐작하지 않는다
+        if all(len(o) == 1 for o in owners):
+            return next(iter(owners[0]))
+    conf = (load_pg_sites(ctx.config_dir) or {}).get("file_client_guess") or {}
+    least = int(conf.get("min_matches", 3) or 3)
+    share = float(conf.get("min_share", 0.8) or 0.8)
+    cands = sheet_candidates(items, sheet_rows, config_dir=ctx.config_dir)
+    if not cands:
+        return ""
+    count: dict[str, int] = {}
+    for rows in cands.values():
+        who = {str(r.get("client") or "") for r in rows}
+        if len(who) == 1 and "" not in who:
+            c = next(iter(who))
+            count[c] = count.get(c, 0) + 1
+    if not count:
+        return ""
+    best, n = max(count.items(), key=lambda kv: kv[1])
+    return best if n >= least and n / len(cands) >= share else ""
 
 
 def _file_found_in_sheet(ctx, f, rows: list[dict]) -> dict[str, dict]:
@@ -2941,7 +2970,8 @@ def _file_found_in_sheet(ctx, f, rows: list[dict]) -> dict[str, dict]:
     except Exception:  # noqa: BLE001
         return {}
     items = [(d["key"], d["date"], d["amount"], d["site"]) for d in rows if d.get("status") != FOUND]
-    who = str(f.get("client") or "").strip() or _file_client_guess(ctx, items, sheet_rows)
+    who = str(f.get("client") or "").strip() or _file_client_guess(
+        ctx, items, sheet_rows, hints=[getattr(t, "card_hint", "") for t in f.get("targets") or []])
     if not who:                                          # 수임처를 모르면 다른 수임처의 같은 건과 잇지 않는다(다섯 번째 써 보기 검토)
         return {}
     mine = {t.key for t in f["targets"]}
@@ -6556,7 +6586,7 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False)
         got = _finish_file_restore(ctx, got, new_rel)
         # '…xlsx'과'처럼 조사가 틀렸다 — '파일과'(다섯 번째 써 보기 낮음)
         res = {"ok": True, "what": f"{rel[1]} '{dest.name}' 파일과 전표 검토 {got['rows']}건" if got["rows"] else f"{rel[1]} 넣은 파일 '{dest.name}'",
-               "where": "1_받은자료", "reviewed_back": got["reviewed"]}
+               "where": "1_받은자료", "reviewed_back": got["reviewed"], "client": rel[1]}
         notes = []
         if got.get("no_sheet"):
             notes.append(f"지금 전표 검토가 없어 그 파일의 전표 검토 {got['no_sheet']}건은 붙이지 않았습니다 — 처리하기를 누르면 다시 만들어집니다(고친 계정 · 메모는 기억해 둔 대로).")
@@ -6593,7 +6623,7 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False)
             # 그 사이 바뀐 파일은 '처리한 뒤 바뀜'으로 둔다(검토: 바뀐 파일의 새 건이 검토 없이 업로드본으로 갔다)
             left = _mark_restored(paths, {r for r in _sheet_rels(src) if r.startswith(dn + "/")}, _read_sigs(src), src.name[:15])
             src.unlink(missing_ok=True)
-            res = {"ok": True, "what": f"{m.group(1)} 전표 검토 {n}건", "where": "3_전표검토"}
+            res = {"ok": True, "what": f"{m.group(1)} 전표 검토 {n}건", "where": "3_전표검토", "client": dn}
             if left:
                 res["note"] = (f"지운 뒤 바뀐 파일({', '.join(Path(r).name for r in left[:3])})이 있습니다 — 처리하기를 다시 눌러 "
                                "새로 들어온 건까지 확인해 주세요(그 전에는 업로드본을 만들지 않습니다).")
@@ -6809,8 +6839,8 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
         if (g / part).exists():
             _merge_back(g / part, dest)
             done.append(label)
-    if (g / "대조기록").is_dir():                              # 대조표 기록(_내부/대조/<수임처>.json) — 지금 없을 때만(다시 만든 수임처의 새 기록을 덮지 않게)
-        from kafa.wehago_compare import SNAP_DIR
+    if (g / "대조기록").is_dir():                              # 대조표 기록(_내부/대조/<수임처>.json)
+        from kafa.wehago_compare import SNAP_DIR, merge_snapshot_file
         for f in sorted((g / "대조기록").glob("*.json")):
             dest = paths.internal / SNAP_DIR / f.name
             if not dest.exists():
@@ -6818,6 +6848,10 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
                 _move(f, dest)
                 if "대조표 · 위하고 표 읽기" not in done and "대조표 기록" not in done:
                     done.append("대조표 기록")
+            else:                                              # 지금 기록이 있으면 합친다 — 지금 것이 이기고 겹치는 옛 것은 '@되살림'으로 함께
+                merge_snapshot_file(f, dest)                   # (검토 뒤: 아래 묶음 지우기에 휴지통 기록이 통째로 사라졌다)
+                if "대조표 기록(지금 기록과 합침)" not in done:
+                    done.append("대조표 기록(지금 기록과 합침)")
         if not any((g / "대조기록").iterdir()):
             shutil.rmtree(g / "대조기록", ignore_errors=True)
     if rec.get("answers"):
@@ -6958,7 +6992,7 @@ def _restore_client(ctx, src: Path, when: str) -> dict:
     load_clients.cache_clear()
     if not done and rec is None:
         raise ActionError("되살릴 것을 찾지 못했습니다.")
-    return {"ok": True, "what": f"수임처 {dirname} ({' · '.join(dict.fromkeys(done)) or '목록'})", "where": "수임처 목록",
+    return {"ok": True, "what": f"수임처 {dirname} ({' · '.join(dict.fromkeys(done)) or '목록'})", "where": "수임처 목록", "client": dirname,
             "note": "카드번호 · 주민등록번호 · 지금 전표 검토의 건 · 위하고 올림 표시는 지울 때 남기지 않아 되살아나지 않습니다 — 다시 넣어 주세요."}
 
 
