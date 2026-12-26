@@ -264,7 +264,7 @@ def test_screen_notes_tell_failures_and_light_routes(ctx):
     _screen_note(ctx, "/api/finish", {"client": "나라상사"}, {"ok": False, "failures": ["x"]})
     _screen_note(ctx, "/api/remove-file", {"client": "나라상사"}, {"ok": True})
     notes = [t["text"] for t in conv.turns if t["role"] == "note"]
-    assert "만들지 못했습니다" in notes[0] and "파일 하나를 지웠습니다" in notes[1]
+    assert "만들지 못했습니다" in notes[0] and "넣은 파일 1개를 지웠습니다" in notes[1]
 
 
 def test_restore_that_stopped_to_ask_is_not_noted_as_restored(ctx):

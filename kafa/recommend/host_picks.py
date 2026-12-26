@@ -281,16 +281,27 @@ def _employees(client: str = "") -> set[str]:
 
 
 def people_of(client: str) -> dict[str, str]:
-    """그 수임처의 사람 이름 → 자리 말(대표 · 세무서 담당자 · 급여 사원은 직원) — AI 지시를 보내기 전 가릴 때만(이 PC 안에서만).
+    """사람 이름 → 자리 말(그 수임처 것이 앞서고, 다른 수임처의 대표 · 사원도)(대표 · 세무서 담당자 · 급여 사원은 직원) — AI 지시를 보내기 전 가릴 때만(이 PC 안에서만).
     사원 이름은 다섯 번째 써 보기 중간(보안 제0원칙)에서 더했다."""
-    out = {n: "(직원)" for n in _employees(client)} if str(client or "").strip() else {}
+    # 다른 수임처의 대표 · 사원 이름도 자리 말로 — '(상호)'로 가려 보냈다(일곱 번째 써 보기 낮음: 푸른상사 대표 이름이 다온인쇄 지시에).
+    # 이 수임처 것이 다른 곳 것보다 앞선다(같은 이름이 이곳 사원 · 다른 곳 대표면 '(직원)')
+    want = str(client or "").strip()
+    roles = (("ceo", "(대표)"), ("tax_officer", "(세무서 담당자)"))
+    out = {n: "(직원)" for n in _employees("")}
     try:
         from kafa.client_info import load_all as _info_all
-        info = (_info_all() or {}).get(str(client or "").strip()) or {}
+        infos = _info_all() or {}
     except Exception:  # noqa: BLE001
-        return out
-    out.update({str(info.get(k) or "").strip(): role for k, role in (("ceo", "(대표)"), ("tax_officer", "(세무서 담당자)"))
-                if len(str(info.get(k) or "").strip()) >= 2})            # 대표가 사원으로도 적혀 있으면 '(대표)'
+        infos = {}
+    for name, info in infos.items():
+        if name == want:
+            continue
+        out.update({str((info or {}).get(k) or "").strip(): role for k, role in roles if len(str((info or {}).get(k) or "").strip()) >= 2})
+    if want:
+        out.update({n: "(직원)" for n in _employees(want)})
+        info = infos.get(want) or {}
+        out.update({str(info.get(k) or "").strip(): role for k, role in roles
+                    if len(str(info.get(k) or "").strip()) >= 2})            # 대표가 사원으로도 적혀 있으면 '(대표)'
     return out
 
 

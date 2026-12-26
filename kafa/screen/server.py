@@ -492,7 +492,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference, "settled": rep.settled, "settled_by": rep.settled_by, "settled_months": rep.settled_months,
             "new_files": new_files, "new_clients": sorted(fresh_dirs), "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
-            "by_month": _rows_by_month(ctx, only), "skipped": _skipped_clients(ctx, _only(client), read),
+            "by_month": _rows_by_month(ctx, only), "read_files": [f.name for f in ok_read][:5], "skipped": _skipped_clients(ctx, _only(client), read),
             "held_rows": rep.held_rows, "held_clients": rep.held_clients, "dup_of_held": rep.dup_of_held,
             "failures": [{"file": k, "why": _plain_why(v)} for k, v in rep.failures.items()]
             + [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 이 수임처는 처리하지 않았습니다 — " + x["why"]} for x in split["failed"]]}
@@ -515,6 +515,7 @@ def _plain_why(v) -> str:
 
 def _rows_by_month(ctx: Ctx, only) -> list[dict]:
     """처리한 뒤 전표 검토 건을 달마다(이번에 처리한 수임처 몫) — 결과 알림이 두 달 숫자를 합쳐 보이지 않게(세 번째 써 보기)."""
+    from kafa.screen.actions import _held_fp as a_held_fp
     try:
         rows = sheet_state(ctx)["rows"]
     except Exception:  # noqa: BLE001
@@ -526,9 +527,17 @@ def _rows_by_month(ctx: Ctx, only) -> list[dict]:
         m = str(r.get("date") or "")[:7]
         if not re.fullmatch(r"\d{4}-\d{2}", m):
             continue
-        d = by.setdefault(m, {"month": m, "rows": 0, "pick": 0})
+        d = by.setdefault(m, {"month": m, "rows": 0, "pick": 0, "sheet_pick": 0, "sheet_reco": [], "sheet_blank": []})
         d["rows"] += 1
         d["pick"] += 0 if (r.get("chosen") or r.get("exclude")) else 1
+        # 보드와 같은 셈 재료 — 알림이 '계정 고를 것 0건'만 말하고 새로 들어간 추천(확인할 건)을 말하지 않았다(일곱 번째 써 보기 낮음)
+        if not r.get("exclude"):
+            fp = [str(r.get("key") or ""), f"{r.get('date') or ''}|{r.get('total') or ''}", a_held_fp(r)]
+            if r.get("chosen"):
+                d["sheet_reco"].append(fp)
+            else:
+                d["sheet_pick"] += 1
+                d["sheet_blank"].append(fp)
     return sorted(by.values(), key=lambda d: d["month"], reverse=True)
 
 
@@ -630,9 +639,14 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
     # 같은 달에 이미 '올렸음' 표시한 업로드본 — 결과 창이 '이미 올린 N개는 다시 올리지 마세요'로(일곱 번째 써 보기 높음)
     made = {(p.parent.parent.name, p.parent.name) for p in rep.copied if p.suffix.lower() == ".xls"}
     already, month_done = [], []
+    month_files: dict[tuple, dict] = {}                 # 그 달 업로드본이 이제 모두 몇 개인지(새로 만든 것 포함) — 결과 창(일곱 번째 써 보기 낮음)
     if made:
         new_names = {p.name for p in rep.copied}
         for u in a.list_uploads(ctx):
+            if (u["client"], u["period"]) in made:
+                mf = month_files.setdefault((u["client"], u["period"]), {"client": u["display"], "period": u["period"], "files": 0, "new": 0})
+                mf["files"] += 1
+                mf["new"] += 1 if u["name"] in new_names else 0
             if (u["client"], u["period"]) in made and u.get("month_marked") \
                     and not any(x["client"] == u["display"] and x["period"] == u["period"] for x in month_done):
                 month_done.append({"client": u["display"], "period": u["period"]})   # '끝'으로 표시한 달에 만든 파일(대조표 전송 등)
@@ -644,7 +658,9 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
                     hit["done"] += 1
     return {"ok": res.ok, "already": already, "month_done": month_done, "client": str(client or "").strip(), "answered": rep.answered, "excluded": rep.excluded,
             "kept": rep.kept, "decided": rep.decided, "reco": rep.reco, "blank": rep.blank, "wehago": rep.wehago,
+            "found": rep.found, "month_files": list(month_files.values()),
             "outcomes": [{"client": o.client, "period": o.period, "written": o.written, "file": Path(str(o.file)).name,   # 같은 달 두 파일을 가려 보게(다섯 번째 써 보기 낮음)
+                          "amount": o.amount,
                           "skipped": o.skipped, "dup": o.dup, "integrity": str(o.integrity)}
                          for o in res.outcomes],
             "failures": [{"file": k, "why": str(v)} for k, v in res.failures.items()],
@@ -796,7 +812,8 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/pg-request-export": lambda: a.pg_request_export(ctx, body.get("client", ""), bool(body.get("all"))),
              "/api/reviewed": lambda: a.reviewed_update(ctx, body.get("put"), body.get("drop"), body.get("migrate")),
              "/api/progress-mark": lambda: a.progress_mark(ctx, body.get("client", ""), body.get("period", ""),
-                                                          bool(body.get("on")), body.get("names"), bool(body.get("all"))),
+                                                          bool(body.get("on")), body.get("names"), bool(body.get("all")),
+                                                          body.get("left") or 0),
              "/api/client-prompt": lambda: a.client_prompt_save(ctx, body.get("client", ""), body.get("prompt", "")),
              "/api/client-info-save": lambda: a.client_info_save(ctx, body.get("client", ""), body.get("client_type"),
                                                                 body.get("fields") or {}),
@@ -866,6 +883,17 @@ def _post_routes(ctx: Ctx, body: dict):
     return heavy, light
 
 
+def _removed_clients_line(names) -> str:
+    """'담당자가 수임처 다온인쇄를 지웠습니다(휴지통)' — 여러 곳이면 이름을 셋까지(이름은 보낼 때 이 대화 번호로 가린다)."""
+    names = [str(n) for n in (names if isinstance(names, (list, tuple)) else []) if str(n).strip()]
+    if not names:
+        return ""
+    if len(names) == 1:
+        return f"담당자가 수임처 {names[0]}{_josa(names[0], '을')} 지웠습니다(휴지통)"
+    head = ", ".join(names[:3]) + (f" 외 {len(names) - 3}곳" if len(names) > 3 else "")
+    return f"담당자가 수임처 {len(names)}곳({head})을 지웠습니다(휴지통)"
+
+
 def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
     """담당자가 화면에서 직접 한 일 가운데 업무 비서가 알아야 할 것을 대화에 한 줄로(다음 질문에 가려서 함께 간다) — 전표 검토를 지운 것을
     몰라 '왜 비었는지 알 수 없다'고 했다(써 보기 점검). 대화가 없으면 하지 않는다."""
@@ -877,21 +905,23 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
                                    else "담당자가 전표 검토를 지웠습니다(받은 파일은 그대로 — 처리하기를 하면 다시 만듭니다)"),
             "/api/trash-restore": ("담당자가 휴지통에서 되살렸습니다" + (f" — {data.get('what')}" if data.get("what") else "")
                                    if data.get("ok") else ""),       # 같은 이름을 묻고 멈춘 것(ask_merge)은 되살린 것이 아니다(검토 후속)
-            "/api/remove-file": "" if data.get("preview") else f"담당자가 {client or '받은'} 파일 하나를 지웠습니다(휴지통)",
+            # 말투를 하나로 — '넣은 파일 1개' · 지운 수임처 이름(일곱 번째 써 보기 낮음: '파일 하나를' · '수임처 1곳을'이 섞였다)
+            "/api/remove-file": "" if data.get("preview") else f"담당자가 {client + ' ' if client else ''}넣은 파일 1개를 지웠습니다(휴지통)",
             "/api/remove-upload": f"담당자가 {client or ''} 업로드본을 지웠습니다(휴지통)",
             # 수임처 삭제 · 넣은 파일 전체 삭제도 남긴다 — 되살리기만 세 번 남아 무엇을 지웠는지 몰랐다(여섯 번째 써 보기 낮음)
             "/api/remove-all-files": ("" if data.get("preview") or not data.get("ok")
                                       else f"담당자가 {client or '받은'} 넣은 파일 {data.get('removed', 0)}개를 지웠습니다(휴지통)"),
             # 지운 수임처 이름은 지금 목록에 없어 보낼 때 가리지 못한다 — 아래에서 이 대화의 번호를 먼저 매겨 둔다(검토 뒤: 높음)
             "/api/remove-client": (f"담당자가 수임처 {client}{_josa(client, '을')} 지웠습니다(휴지통)" if data.get("ok") else ""),
-            "/api/remove-clients": (f"담당자가 수임처 {len(body.get('clients') or [])}곳을 지웠습니다(휴지통)" if data.get("ok") else ""),
+            "/api/remove-clients": (_removed_clients_line(data.get("removed") if isinstance(data.get("removed"), list) else body.get("clients") or [])
+                                    if data.get("ok") and path == "/api/remove-clients" else ""),
             "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")
                             else f"담당자가 {client or '모든 수임처'} 업로드본 만들기를 눌렀지만 만들지 못했습니다(화면 알림의 까닭)")}.get(path)
     if line:
         try:
             # 줄에 들어간 수임처 이름(지운 것 · 휴지통에서 되살린 곳 포함)에 이 대화의 번호를 매겨 둔다 — 번호표에 있으면 목록에서
             # 빠진 뒤에도 옛 이름으로 가린다. 대화에는 이름 그대로 두고 보낼 때마다 가리는 틀은 그대로(여섯 번째 써 보기 검토 뒤)
-            for who in [client, str(data.get("client") or "")] + [str(x) for x in (body.get("clients") or [])]:
+            for who in [client, str(data.get("client") or "")] + [str(x) for x in (body.get("clients") or [])] + [str(x) for x in (data.get("removed") if isinstance(data.get("removed"), list) else [])]:
                 if who.strip():
                     conv.hold(who)
         except Exception:  # noqa: BLE001

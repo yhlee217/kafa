@@ -182,6 +182,46 @@ def set_mark(internal: Path, period: str, client: str, on: bool) -> dict:
     return marks
 
 
+# ── 끝 표시에 붙인 한 마디(일곱 번째 써 보기 낮음: 대조표 다름이 남은 채 '그래도 끝으로' 한 곳) ──
+# `_내부/progress_notes.json` {기간: {수임처: {"at": 표시한 때, "text": 한 마디}}} — 표시한 때가 지금 표시와 같을 때만 보인다
+# (표시를 풀었다 다시 하면 옛 말이 붙지 않게).
+
+def _notes_path(internal: Path) -> Path:
+    return Path(internal) / "progress_notes.json"
+
+
+def load_mark_notes(internal: Path) -> dict:
+    p = _notes_path(internal)
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def set_mark_note(internal: Path, period: str, client: str, text: str) -> None:
+    notes = load_mark_notes(internal)
+    month = notes.setdefault(str(period), {})
+    stamp = str((load_marks(internal).get(str(period)) or {}).get(str(client)) or "")
+    if text and stamp:
+        month[str(client)] = {"at": stamp, "text": str(text)}
+    else:
+        month.pop(str(client), None)
+    if not month:
+        notes.pop(str(period), None)
+    p = _notes_path(internal)
+    if not notes and not p.exists():
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def mark_note(notes: dict, marks: dict, period: str, client: str) -> str:
+    """지금 끝 표시에 붙은 한 마디(표시한 때가 같을 때만)."""
+    n = (notes.get(str(period)) or {}).get(str(client)) or {}
+    stamp = str((marks.get(str(period)) or {}).get(str(client)) or "")
+    return str(n.get("text") or "") if stamp and n.get("at") == stamp else ""
+
+
 # ── 업로드본마다의 '위하고에 올림' 표시(일곱 번째 써 보기 높음) ──
 # 예전에는 달 하나로만 표시해, 새 자료로 달 표시가 풀리면 이미 올린 파일까지 '올리세요'로 돌아갔다(같은 전표가 두 번 올라갈 뻔).
 
@@ -329,13 +369,24 @@ def mark_files(internal: Path, uploads: Path, folder: str, period: str, on: bool
 STAGE_ORDER = ("review", "received", "upload", "none", "processed", "done")
 
 
+def kr_day(d, today: date | None = None) -> str:
+    """날짜 한 모양 — '12월 22일(화)', 올해가 아니면 '2027년 1월 25일(월)'. 화면 krDay · assistant.kr_day · schedule 이 같은 규칙
+    (일곱 번째 써 보기 낮음: 화면마다 해를 붙이는 규칙이 달랐다). 모르면 그대로."""
+    try:
+        d = d if isinstance(d, date) else date.fromisoformat(str(d)[:10])
+    except (TypeError, ValueError):
+        return str(d or "")
+    year = f"{d.year}년 " if d.year != (today or date.today()).year else ""
+    return f"{year}{d.month}월 {d.day}일({'월화수목금토일'[d.weekday()]})"
+
+
 def _kr_md(stamp: str) -> str:
-    """'2026-12-22 22:42' → '12월 22일(화)'. 모양이 다르면 앞 10자 그대로."""
+    """'2026-12-22 22:42' → '12월 22일(화)'(올해가 아니면 해까지). 모양이 다르면 앞 10자 그대로."""
     try:
         d = date.fromisoformat(str(stamp)[:10])
     except ValueError:
         return str(stamp)[5:10]
-    return f"{d.month}월 {d.day}일({'월화수목금토일'[d.weekday()]})"
+    return kr_day(d)
 
 
 def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, processed: int, marked: str,

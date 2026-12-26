@@ -1004,6 +1004,7 @@ class FinishReport:
     reco: int = 0                  # 손대지 않은 추천 계정 그대로 올린 건
     blank: int = 0                 # 계정 없이 올린 건(비워 두고 확정 · 추천 없음)
     wehago: int = 0                # 손대지 않은, 위하고가 채운 계정 그대로 올린 건
+    found: int = 0                 # 찾은 가게 · 산 것이 있는 건(업로드본 품명에는 넣지 않고 리포트에만 — 결과 창이 알린다)
     result: object = None          # PipelineResult
     copied: list = field(default_factory=list)
     archived: Path | None = None
@@ -1207,6 +1208,7 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
     def hook(file_rel, rows):
         if found_hook is not None:
             found_hook(file_rel, rows)
+            rep.found += sum(1 for r in rows if (r.실제가맹점 or r.실제품목))
         keys_now = tx_keys(rows)
         for i, row in enumerate(rows):
             tk = keys_now[i]

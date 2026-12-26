@@ -93,9 +93,11 @@ def people(client: str, config_dir: str | None = None) -> list[dict]:
     """화면에 보일 사원 목록 — 계정 이름 · 구분, 계정표에서 사라진 코드는 problem."""
     table = account_table(client, config_dir)
     out = []
-    for code, p in store.load(client)["people"].items():
+    data = store.load(client)["people"]
+    outs = set(outside_chart(client, [p["account"] for p in data.values()]))   # '그래도 쓰기'로 넣은 기본표 계정 — 꼬리표(일곱 번째 써 보기 낮음)
+    for code, p in data.items():
         acc = p["account"]
-        out.append({"code": code, "name": p["name"], "note": p["note"], "account": acc,
+        out.append({"code": code, "name": p["name"], "note": p["note"], "account": acc, "outside": acc in outs,
                     "account_name": table.get(acc, "") if acc is not None else "", "band": band_of(acc),
                     "problem": "" if acc is not None and acc in table else
                     ("계정을 아직 고르지 않았습니다" if acc is None else f"{acc} 가 이 수임처 계정표에 없습니다")})

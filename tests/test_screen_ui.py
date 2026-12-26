@@ -639,7 +639,7 @@ def _fake_lookup(screen, monkeypatch):
     real = pg_auto._cfg
     monkeypatch.setattr(pg_auto, "_cfg", lambda cd=None: {**real(cd), "wait_auto_seconds": 0.3, "wait_human_seconds": 0.3})
     screen.ctx.pg_session = FakeSession
-    screen.ctx.pg_drivers = {"toss": FakeDriver({"9410000000001111": HIT}),
+    screen.ctx.pg_drivers = {"toss": FakeDriver({"9410000000091111": HIT}),
                              "inicis": FakeDriver({}, name="inicis", auto=False)}
 
 
@@ -656,7 +656,7 @@ def test_review_pg_row_registers_a_card_then_looks_it_up(screen, monkeypatch):
     box.get_by_role("button", name="카드 등록하고 조회").click()
     veil = p.locator(".veil")
     expect(veil.locator("h2")).to_have_text("사업용 카드 — 다온인쇄")
-    veil.get_by_label("카드번호").fill("9410-0000-0000-1111")
+    veil.get_by_label("카드번호").fill("9410-0000-0009-1111")
     veil.get_by_role("button", name="카드 등록", exact=True).click()
     expect(veil).to_contain_text("9410-****-****-1111")
     veil.get_by_role("button", name="닫기").click()
@@ -691,7 +691,7 @@ def test_client_detail_and_pg_screen_register_cards(screen):
     expect(sec).to_contain_text("등록된 카드가 없습니다")
     sec.get_by_role("button", name="카드 등록").click()
     veil = p.locator(".veil").last                                            # 수임처 상세 모달 위의 카드 창
-    veil.get_by_label("카드번호").fill("9410000000001111")
+    veil.get_by_label("카드번호").fill("9410000000091111")
     veil.get_by_label("카드번호").press("Enter")                              # Enter 로도 등록
     expect(veil).to_contain_text("9410-****-****-1111")
     veil.get_by_role("button", name="닫기").click()
@@ -897,6 +897,9 @@ def test_app_order_history_is_matched_and_written(screen):
     expect(box).not_to_be_checked()
     box.check()
     dlg.get_by_role("button", name="적기").click()
+    ask = p.locator(".veil").last                                           # 받은 답을 바꾸기 전에 전 답 → 새 답을 묻는다(일곱 번째 써 보기 낮음)
+    expect(ask).to_contain_text("전 답: 합성문구 · 복사용지")
+    ask.get_by_role("button", name="바꾸기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("전에 받은 답 1건을 바꿨습니다")
     assert any("다른문구 · 다른 용지" in str(v or "") for v in _sheet_cells(screen, "메모"))
     assert not screen.errors, screen.errors
@@ -1256,7 +1259,7 @@ def test_registered_card_rows_are_looked_up_after_processing(screen, monkeypatch
     _fake_lookup(screen, monkeypatch)
     p = screen.page
     _open(screen, "home")
-    p.evaluate("api('/api/card-add', { client: '다온인쇄', number: '9410-0000-0000-1111', label: '' })")
+    p.evaluate("api('/api/card-add', { client: '다온인쇄', number: '9410-0000-0009-1111', label: '' })")
     p.wait_for_timeout(300)
     p.get_by_role("button", name="모두 처리하기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("저절로 조회", timeout=20000)
@@ -2743,7 +2746,7 @@ def test_round3_new_client_type_account_confirm_and_last_month(screen, monkeypat
     _go(screen, "home", "S.progPeriod = ''")
     item = p.locator(".todo", has_text="덜 끝난 수임처").first
     expect(item).to_contain_text("2026년 11월분이 덜 끝난 수임처")
-    item.get_by_role("button", name=re.compile("11월로 보기")).click()
+    item.get_by_role("button", name=re.compile("11월분 보기")).click()
     _settled(screen)
     assert p.evaluate("S.progPeriod") == "2026-11"
     assert not screen.errors, screen.errors
