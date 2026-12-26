@@ -2271,6 +2271,7 @@ async function viewHome() {
   // 홈 — 위: 먼저 할 것(급한 것 · 신고 준비 · 설정) · 한꺼번에 할 일(대행사 조회 · 수임처 확인 요청 · AI) · 다가오는 신고,
   // 아래: 수임처 보드 — 단계별 칸에 수임처 카드, 카드의 단추가 그 곳의 다음 할 일(2026-12-14 화면 개편, docs/decisions.md)
   const my = S.homeSeq = (S.homeSeq || 0) + 1;          // 달을 빨리 두 번 바꾸면 늦게 온 앞 달이 덮지 않게
+  const mut0 = S.asstMut || 0;                          // 읽는 사이에 일정 · 예약을 넣으면 비서 칸이 옛 목록을 그리지 않게(다섯 번째 써 보기 검토)
   const [ov, d, asst] = await Promise.all([api("/api/overview"), api("/api/progress?period=" + encodeURIComponent(S.progPeriod || "")),
     api("/api/assistant").catch(() => null)]);
   if (my !== S.homeSeq || S.route !== "home") return;
@@ -2278,6 +2279,7 @@ async function viewHome() {
   if (S.homeShown && S.homeShown !== d.period && S.prepBannerEl && S.bannerNow === S.prepBannerEl && S.prepBannerEl.isConnected) { banner(); S.prepBannerEl = null; }
   S.homeShown = d.period;
   S.prog = d;                                          // 지금 보는 달(넣은 파일의 달과 맞춰 보는 데)
+  if (asst) asst._mut = mut0;
   S.ov = ov; S.asst = asst; S.vat = d.vat;
   let pgi = null;
   if (ov.sheet) { try { pgi = await api("/api/pg-results"); S.pgInfo = pgi; } catch (e) { /* 대행사 칸만 못 그린다 */ } }
@@ -2550,13 +2552,21 @@ function assistantPanel(a) {
   // 방금 넣은 줄(색을 칠하고 접힌 목록에서도 보인다) — 칸이 다시 그려져도 1분은 남게(네 번째 써 보기: 적용하자마자 홈이 다시 그려 지워졌다)
   // 여러 줄을 2분 동안 — 넣고 옮긴 둘 다 보이게(네 번째 확인), 길게 두면 상자가 접히지 않았다(다섯 번째 써 보기)
   const freshTexts = () => { S.asstFresh = (Array.isArray(S.asstFresh) ? S.asstFresh : []).filter((f) => Date.now() - f.at < 120000); return S.asstFresh.map((f) => f.text); };
-  const addFresh = (t) => { freshTexts(); S.asstFresh.push({ text: t, at: Date.now() }); };
+  const addFresh = (t) => { freshTexts(); S.asstFresh.push({ text: t, at: Date.now() }); S.asstMut = (S.asstMut || 0) + 1; };
   let fresh = freshTexts();
+  let loadSeq = 0;
   async function reload() {
-    try { a = await api("/api/assistant"); S.asst = a; } catch (e) { return; }
+    if (!list.isConnected && S.asstReload && S.asstReload !== reload) return S.asstReload();   // 홈이 다시 그려 떨어진 칸이면 지금 칸을 새로
+    const my = ++loadSeq;                              // 늦게 온 앞 응답이 새 목록을 덮지 않게
+    let n;
+    try { n = await api("/api/assistant"); } catch (e) { return; }
+    if (my !== loadSeq) return;
+    a = n; S.asst = a;
     drawList();
   }
   S.asstReload = reload;                               // 달력에서 넣은 일정도 이 목록에 바로
+  // 홈이 비서 목록을 읽는 사이에 일정 · 예약을 넣었으면(카드 적용 직후 홈이 다시 그려질 때) 새로 읽는다
+  if (a && a._mut !== undefined && a._mut !== (S.asstMut || 0)) setTimeout(() => { if (S.asstReload === reload) reload(); }, 0);
   function drawList() {
     fresh = freshTexts();                              // 직접 넣기 · 다른 칸에서 넣은 것도(검토 후속)
     const rows = [];
@@ -2642,7 +2652,7 @@ function assistantPanel(a) {
   async function removeIt(kind, id, name) {
     if (!await askOk(kind === "run" ? "예약 삭제" : "일정 삭제", `'${name}'${josa(name, "을/를")} 삭제합니다.`, "삭제", true)) return;
     // 앞의 '예약을 넣었습니다 … 다음 실행' 알림이 남아 반대말을 했다(다섯 번째 써 보기 중간) — 지운 것을 알린다
-    try { await api("/api/schedule-remove", { kind, id }); await reload(); banner("info", `${kind === "run" ? "예약" : "일정"}을 지웠습니다 — ${name}`); } catch (e) { banner("bad", e.message); }
+    try { await api("/api/schedule-remove", { kind, id }); S.asstMut = (S.asstMut || 0) + 1; await reload(); banner("info", `${kind === "run" ? "예약" : "일정"}을 지웠습니다 — ${name}`); } catch (e) { banner("bad", e.message); }
   }
   async function runNow(r, btn) {
     await busy(btn, "여는 중…", async () => {
@@ -3010,7 +3020,7 @@ function assistantPanel(a) {
   drawList(); drawLog();
   if (a.checking) setTimeout(async () => {                     // Claude 연결 확인이 뒤에서 끝나면 칸을 다시 그린다(홈은 기다리지 않는다)
     // 아직 확인 중이어도 다시 그린다 — 새 칸이 또 1.5초 뒤에 묻는다(느린 PC에서 멈춰 있지 않게)
-    try { const n = await api("/api/assistant", undefined, { bg: true }); if (box.isConnected && S.route === "home") box.replaceWith(assistantPanel(n)); } catch (e) { /* 다음에 */ }
+    try { const m0 = S.asstMut || 0; const n = await api("/api/assistant", undefined, { bg: true }); if (n) n._mut = m0; if (box.isConnected && S.route === "home") box.replaceWith(assistantPanel(n)); } catch (e) { /* 다음에 */ }
   }, 1500);
   box.append(
     el("div", { class: "asst-h" }, el("strong", { text: "업무 비서" }),
@@ -3402,6 +3412,7 @@ function pushFresh(t) {
   // 방금 넣은 일정 · 예약 줄(비서 칸이 10분 동안 칠하고 접힌 목록에서도 보인다)
   S.asstFresh = (Array.isArray(S.asstFresh) ? S.asstFresh : []).filter((f) => Date.now() - f.at < 120000);
   S.asstFresh.push({ text: t, at: Date.now() });
+  S.asstMut = (S.asstMut || 0) + 1;
 }
 async function finishFrom(client, btn, back) {
   // 업로드본 만들기 — 그 수임처만(전표 검토로 가서 고칠 곳이 있으면 그 건으로). 다 만들면 back(작업 화면 · 홈)으로 돌아온다
