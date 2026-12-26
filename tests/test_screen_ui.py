@@ -3644,3 +3644,90 @@ def test_walk6_reviewed_marks_survive_a_fresh_browser(screen):
     marks = p.evaluate("api('/api/reviewed').then((d) => d.marks)")
     assert key in marks and marks.get("옛/옛.xlsx#1") == "2026-11-01|100"
     assert p.evaluate("localStorage.getItem('kafa-reviewed-rows')") is None
+
+
+def test_walk7_table_keys_only_reach_the_row_with_the_cursor(screen):
+    """표로 보기 — 다른 줄 체크 상자에서 친 숫자 · Enter 는 오른쪽에 열린 확정 건의 유형을 바꾸거나 다시 확정하지 않는다.
+    확정한 건의 유형을 바꾸고 다시 확정하면 먼저 묻는다(일곱 번째 써 보기 높음)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    keys = p.evaluate("visible().map((r) => r.key)")
+    k0, k1, k2 = keys[1], keys[0], keys[2]
+    p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    p.locator("#d-acct").fill("813")
+    p.keyboard.press("Enter")                                       # 접대비 — 유형은 '일반'으로, 확정
+    p.wait_for_function("(k) => S.reviewed.has(k)", arg=k0)
+    p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    t0 = p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k0)
+    p.locator(f'tr[data-key="{k1}"] input.pick').click()
+    p.locator(f'tr[data-key="{k2}"] input.pick').click()
+    expect(p.locator(f'tr[data-key="{k2}"] input.pick')).to_be_focused()   # 커서는 누른 체크 상자에 남는다
+    p.keyboard.type("811")
+    p.keyboard.press("Enter")
+    p.wait_for_timeout(300)
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k0) == t0
+    assert p.evaluate("S.sel") == k0
+    expect(p.locator(".veil")).to_have_count(0)
+    # 오른쪽 상세에서 유형을 바꾸고 다시 확정 — 묻는다, '유형 되돌리기'면 그 전 유형 · 확정 그대로
+    other = p.evaluate("(t) => S.types.find((x) => x !== t)", t0)
+    p.locator(f'.detail .seg button[data-t="{other}"]').click()
+    p.locator("#d-ok").click()
+    ask = p.locator(".veil").last
+    expect(ask.locator("h2")).to_have_text("확정한 건의 유형이 바뀝니다")
+    expect(ask).to_contain_text(f"{t0} → {other}")
+    ask.get_by_role("button", name="유형 되돌리기").click()
+    p.wait_for_function("([k, t]) => S.rows.find((r) => r.key === k).type_chosen === t", arg=[k0, t0])
+    assert p.evaluate("(k) => S.reviewed.has(k)", k0)
+    # 바꾸고 다시 확정을 고르면 바뀐 유형으로
+    p.locator(f'.detail .seg button[data-t="{other}"]').click()
+    p.locator("#d-ok").click()
+    p.locator(".veil").last.get_by_role("button", name=re.compile("다시 확정")).click()
+    p.wait_for_function("([k, t]) => S.rows.find((r) => r.key === k).type_chosen === t && S.typeAtConfirm.get(k) === t", arg=[k0, other])
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_upload_marks_stay_per_file(screen):
+    """이미 '올렸음'으로 표시한 업로드본은 새 업로드본이 생겨도 그대로 — 목록 배지는 '중 1개 남음 — 새 파일만',
+    올렸음 표시 창은 이미 올린 파일을 그대로 둔다고 말한다(일곱 번째 써 보기 높음)."""
+    import time
+    from kafa import progress as pg
+    from kafa.desk import finish
+    _prepare(screen)
+    finish(screen.base)
+    from kafa.screen.actions import _paths
+    paths = _paths(screen.ctx)
+    up = paths.uploads / "가나상사"
+    first = sorted(up.rglob("*.xls"))[0]
+    period = first.parent.name
+    old = time.time() - 300
+    os.utime(first, (old, old))
+    pg.set_mark(paths.internal, period, "가나상사", True)
+    pg.mark_files(paths.internal, paths.uploads, "가나상사", period, True)
+    newer = first.with_name(first.stem + "_추가.xls")
+    shutil.copy(first, newer)                                                 # 새 업로드본(지금 시각)
+    pg.set_mark(paths.internal, period, "가나상사", False)                     # 새 자료로 달 표시가 풀린 것처럼
+    _open(screen, "uploads")
+    p = screen.page
+    n = len(list(first.parent.glob("*.xls")))
+    row_old = p.locator("tbody tr", has_text=first.name).first
+    row_new = p.locator("tbody tr", has_text=newer.name)
+    expect(row_old.locator(".badge.b-ok")).to_have_text("올렸음")
+    expect(row_new.get_by_role("button", name="올렸음 표시")).to_be_visible()
+    expect(row_new).to_contain_text(f"{n}개 중 {n - (n - 1)}개 남음 — 새 파일만 올리세요")
+    row_new.get_by_role("button", name="올렸음 표시").click()
+    ask = p.locator(".veil").last
+    expect(ask).to_contain_text(f"이미 올린 {n - 1}개는 그대로")
+    ask.get_by_role("button", name="올렸음 표시").click()
+    _settled(screen)
+    expect(p.locator("tbody tr", has_text=newer.name).locator(".badge.b-ok")).to_have_text("올렸음")
+    p.locator("#banner-wrap").get_by_role("button", name="되돌리기").click()   # 되돌리기는 방금 표시한 새 파일만
+    p.wait_for_timeout(400)
+    _settled(screen)
+    expect(p.locator("tbody tr", has_text=newer.name).get_by_role("button", name="올렸음 표시")).to_be_visible()
+    expect(p.locator("tbody tr", has_text=first.name).first.locator(".badge.b-ok")).to_have_text("올렸음")
+    # 업로드본 만들기 확인 창에 넣는 줄 — 이미 올린 파일은 다시 올리지 말라고
+    said = p.evaluate("(per) => alreadyUp(['가나상사'], [per]).then((x) => x.el ? x.el.textContent : '')", period)
+    assert f"이미 올린 {n - 1}개는 다시 올리지 마세요" in said
+    assert not screen.errors, screen.errors

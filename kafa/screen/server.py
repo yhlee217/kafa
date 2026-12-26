@@ -199,9 +199,18 @@ def sheet_state(ctx: Ctx) -> dict:
             if k not in seen:
                 with using_client(r["client"]):                  # 그 수임처 계정표로 본다
                     code, got = resolve_account_text(r["chosen"], ctx.config_dir)
+                    taken = None
+                    if code is None:                             # 기본 계정인데 이 수임처가 그 코드를 다른 이름으로 쓴다 — 실제 까닭을(일곱 번째 써 보기 중간)
+                        from kafa import client_accounts as _ca
+                        from kafa import config_loader as _cl
+                        taken = _ca.taken_code(r["chosen"], _cl._base_account_codes(ctx.config_dir), _cl.load_account_codes(ctx.config_dir))
                     seen[k] = None if code is not None else {
-                        "field": "chosen", "message": f"'{r['chosen']}': {got}",
-                        "register": register_hint(r["chosen"], got, ctx.config_dir)}
+                        "field": "chosen",
+                        "message": (f"'{r['chosen']}': 이 수임처는 코드 {taken[0]}의 이름을 '{taken[1]}'{_josa(taken[1], '으로')} 바꿔 써서 "
+                                    f"'{r['chosen']}'{_josa(r['chosen'], '은')} 고를 수 없습니다 — 그 코드가 맞으면 '{taken[1]}'{_josa(taken[1], '을')}, "
+                                    "아니면 다른 계정을 골라 다시 확정해 주세요") if taken
+                        else f"'{r['chosen']}': {got}",
+                        "register": None if taken else register_hint(r["chosen"], got, ctx.config_dir)}
             if seen[k]:
                 r["problem"] = dict(seen[k])
     # 계정표를 따로 가진 수임처 — 그 수임처 건은 화면이 이 목록을 쓴다
@@ -591,7 +600,22 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
                 "errors": [{"key": f"{p['file']}#{p['row']}", "field": p["field"], "message": p["message"]}
                            for p in e.problems]}
     res = rep.result
-    return {"ok": res.ok, "client": str(client or "").strip(), "answered": rep.answered, "excluded": rep.excluded,
+    # 같은 달에 이미 '올렸음' 표시한 업로드본 — 결과 창이 '이미 올린 N개는 다시 올리지 마세요'로(일곱 번째 써 보기 높음)
+    made = {(p.parent.parent.name, p.parent.name) for p in rep.copied if p.suffix.lower() == ".xls"}
+    already, month_done = [], []
+    if made:
+        new_names = {p.name for p in rep.copied}
+        for u in a.list_uploads(ctx):
+            if (u["client"], u["period"]) in made and u.get("month_marked") \
+                    and not any(x["client"] == u["display"] and x["period"] == u["period"] for x in month_done):
+                month_done.append({"client": u["display"], "period": u["period"]})   # '끝'으로 표시한 달에 만든 파일(대조표 전송 등)
+            if (u["client"], u["period"]) in made and u["name"] not in new_names and u.get("marked"):
+                hit = next((x for x in already if x["client"] == u["display"] and x["period"] == u["period"]), None)
+                if hit is None:
+                    already.append({"client": u["display"], "period": u["period"], "done": 1})
+                else:
+                    hit["done"] += 1
+    return {"ok": res.ok, "already": already, "month_done": month_done, "client": str(client or "").strip(), "answered": rep.answered, "excluded": rep.excluded,
             "kept": rep.kept, "decided": rep.decided, "reco": rep.reco, "blank": rep.blank, "wehago": rep.wehago,
             "outcomes": [{"client": o.client, "period": o.period, "written": o.written, "file": Path(str(o.file)).name,   # 같은 달 두 파일을 가려 보게(다섯 번째 써 보기 낮음)
                           "skipped": o.skipped, "dup": o.dup, "integrity": str(o.integrity)}
@@ -622,6 +646,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/claude": lambda: a.claude_state(ctx),
             "/api/claude-key": lambda: a.claude_key_state(ctx),
             "/api/uploads": lambda: {"uploads": a.list_uploads(ctx), "gaps": a.upload_gaps(ctx)},
+            "/api/upload-month": lambda: a.upload_month_state(ctx, q.get("period", "")),
             "/api/pg": lambda: a.pg_state(ctx),
             "/api/pg-results": lambda: a.pg_results(ctx),
             "/api/links": lambda: a.links(ctx),
@@ -744,7 +769,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/pg-request-export": lambda: a.pg_request_export(ctx, body.get("client", ""), bool(body.get("all"))),
              "/api/reviewed": lambda: a.reviewed_update(ctx, body.get("put"), body.get("drop"), body.get("migrate")),
              "/api/progress-mark": lambda: a.progress_mark(ctx, body.get("client", ""), body.get("period", ""),
-                                                          bool(body.get("on"))),
+                                                          bool(body.get("on")), body.get("names")),
              "/api/client-prompt": lambda: a.client_prompt_save(ctx, body.get("client", ""), body.get("prompt", "")),
              "/api/client-info-save": lambda: a.client_info_save(ctx, body.get("client", ""), body.get("client_type"),
                                                                 body.get("fields") or {}),
