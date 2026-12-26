@@ -2797,7 +2797,7 @@ def test_round4_finish_from_work_returns_to_work(screen):
     expect(p.locator(".veil h2")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
     assert p.evaluate("S.route") == "work"
     expect(p.locator(".veil")).to_contain_text("④의 '위하고에 올렸어요'")
-    expect(p.locator(".veil")).to_contain_text("담당자 확정")                    # 결과는 셈 기준 하나로 나눠(두 번째 써 보기)
+    expect(p.locator(".veil")).to_contain_text("직접 고르거나 확정")              # 결과는 셈 기준 하나로 나눠(두 번째 써 보기) · 확인 창과 같은 말(여섯 번째)
     expect(p.locator(".veil")).not_to_contain_text("고친 계정")
     p.keyboard.press("Escape")
     # ④ 체크 칸도 업로드본 목록 · 보드와 같은 확인 창을 거친다(두 번째 써 보기: 이 칸만 바로 마감했다)
@@ -2807,13 +2807,13 @@ def test_round4_finish_from_work_returns_to_work(screen):
     p.locator(".veil").last.get_by_role("button", name="취소").click()
     expect(mark).not_to_be_checked()
     assert not p.evaluate("(async () => (await api('/api/progress')).clients.find(c => c.client === '가나상사').marked)()")
-    # 업로드본을 지우면 ④에 '휴지통에서 되살리기'(두 번째 써 보기: 누를 것이 없었다)
+    # 업로드본을 지우면 ④에 '휴지통 열기'(여섯 번째 써 보기 낮음 — 이름대로)(두 번째 써 보기: 누를 것이 없었다)
     up = p.evaluate("(async () => (await api('/api/uploads')).uploads.find(u => (u.display || u.client) === '가나상사'))()")
     p.evaluate(f"api('/api/remove-upload', {{ client: {up['client']!r}, period: {up['period']!r}, name: {up['name']!r} }})")
     _go(screen, "work", "S.cSel = '가나상사'")
     step4 = p.locator(".steps-w li[data-step='4']")
     expect(step4).to_contain_text("업로드본이 없습니다")
-    expect(step4.get_by_role("button", name="휴지통에서 되살리기")).to_be_visible()
+    expect(step4.get_by_role("button", name="휴지통 열기")).to_be_visible()
     assert not screen.errors, screen.errors
 
 
@@ -3314,7 +3314,7 @@ def test_automation_window_off_by_default(screen, monkeypatch):
     p.get_by_role("button", name="한 건 조회").click()
     expect(p.locator("#vh").get_by_role("button", name="조회 화면 열기 ↗")).to_be_visible()
     p.get_by_role("button", name="파일로 한꺼번에").click()
-    expect(p.locator("#view")).to_contain_text("건마다 '조회 화면 열기 ↗'로")
+    expect(p.locator("#vh")).to_contain_text("건마다 '조회 화면 열기 ↗'로")        # 제목 줄에 한 번만(여섯 번째 써 보기 낮음: 아래 띠가 같은 말을 되풀이했다)
     expect(p.locator("#vh").get_by_role("button", name="조회 시작")).to_have_count(0)
     p.evaluate("S.pgTab = 'sheet'")
     _go(screen, "settings")
@@ -3612,3 +3612,35 @@ def test_walk5_review_fixes_month_pick_font_fold_and_manage_flag(screen):
     _settled(screen)
     assert p.evaluate("S.viaManageNext") is False
     assert not screen.errors, screen.errors
+
+
+def test_walk6_same_vendor_apply_moves_only_the_account(screen):
+    """'같은 거래처 모두 적용'은 계정만 — 다른 건의 유형(세액 없는 건의 '일반')은 그대로(여섯 번째 써 보기 높음)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    got = screen.page.evaluate("""async () => {
+      const rows = S.rows.filter((x) => x.client === '가나상사' && inMonth(x) && !x.exclude).slice(0, 2);
+      rows[1].vendor = rows[0].vendor; rows[1].type_chosen = '일반'; rows[0].type_chosen = '카과';
+      S.sel = rows[0].key; renderDapji();
+      await confirmRow(rows[0], { chosen: rows[0].chosen || '소모품비', type: '카과', memo: rows[0].memo || '', exclude: false, all: true, blank: false });
+      return { chosen: [rows[0].chosen, rows[1].chosen], type: rows[1].type_chosen, done: S.reviewed.has(rows[1].key) };
+    }""")
+    assert got["chosen"][0] == got["chosen"][1] and got["type"] == "일반" and got["done"]
+    expect(screen.page.locator("#banner-wrap")).to_contain_text("유형은 건마다 그대로")
+
+
+def test_walk6_reviewed_marks_survive_a_fresh_browser(screen):
+    """'확정' 표시는 이 PC 파일에 — 브라우저 저장소를 비우고 다시 열어도 남고, 옛 저장소 값은 한 번 옮긴다(여섯 번째 써 보기 중간)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    key = p.evaluate("() => { const r = S.rows.find((x) => x.client === '가나상사' && x.chosen && !x.exclude) || S.rows[0]; S.reviewed.add(r.key); saveReviewed(); return r.key; }")
+    p.wait_for_function("(k) => api('/api/reviewed').then((d) => k in d.marks)", arg=key)
+    p.evaluate("localStorage.clear(); localStorage.setItem('kafa-reviewed-rows', JSON.stringify({'옛/옛.xlsx#1': '2026-11-01|100'}))")
+    p.reload()                                                    # 브라우저를 새로 켠 것처럼
+    _settled(screen)
+    _review(screen, "가나상사")
+    assert p.evaluate("(k) => S.reviewed.has(k)", key)
+    marks = p.evaluate("api('/api/reviewed').then((d) => d.marks)")
+    assert key in marks and marks.get("옛/옛.xlsx#1") == "2026-11-01|100"
+    assert p.evaluate("localStorage.getItem('kafa-reviewed-rows')") is None

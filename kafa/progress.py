@@ -199,7 +199,7 @@ def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, pr
     unreadable: 읽지 못한 받은 파일 수 — '처리 전'으로 세지 않고 따로 알린다(다섯 번째 써 보기)."""
     if marked:
         if not kafa_work:                         # kafa 기록 없이 '끝'으로만 표시한 달 — kafa 로 올린 것처럼 보였다(다섯 번째 써 보기 낮음)
-            return "done", f"끝 — 위하고에서 처리(표시 {_kr_md(marked)})"
+            return "done", f"끝 — 위하고에서 처리 · {_kr_md(marked)} 표시"   # 괄호가 겹쳤다('(표시 12월 26일(토))' — 여섯 번째 써 보기 낮음)
         return "done", f"끝 — {_kr_md(marked)} 위하고에 올림"   # 괄호가 겹치지 않게 '12월 22일(화) 위하고에 올림'(세 번째 써 보기 낮음)
     if sheet_rows:
         parts = ([f"계정 없음 {sheet_pick}"] if sheet_pick else []) + ([f"고칠 곳 {problems}"] if problems else []) \
@@ -209,7 +209,8 @@ def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, pr
     if uploads and fresh:                         # 업로드본을 만든 뒤 새 파일이 왔다 — 처리하기가 먼저(세 번째 써 보기: '업로드 대기'에 머물렀다)
         return "received", f"새 자료 {fresh}개 받음(업로드본 {uploads}개 있음)"   # 단추가 '처리하기' — 글은 되풀이하지 않는다(전체 써 보기 낮음)
     if uploads:
-        return "upload", "업로드본 있음 — 위하고에 올리기"
+        # 둘 이상이면 수를 밝힌다 — 목록은 '2개 — 모두 올리세요'인데 보드는 '업로드본 있음'뿐이었다(여섯 번째 써 보기 낮음)
+        return "upload", (f"업로드본 {uploads}개 — 모두 위하고에 올리기" if uploads > 1 else "업로드본 있음 — 위하고에 올리기")
     if waiting:
         return "received", f"자료 {waiting}개 받음"
     if unreadable:

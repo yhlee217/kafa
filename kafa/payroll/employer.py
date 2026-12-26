@@ -154,6 +154,10 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
             notes.append(f"{label}: 거래처 '{tname}'의 코드를 기초정보에서 찾지 못했습니다 — 위하고에서 넣을 때 고르세요.")
         vouchers.append({"kind": kind, "label": label, "total": total, "worker": worker, "company": company,
                          "office": off, "lines": lines})
+    from kafa.payroll.people import outside_chart
+    outside = outside_chart(client, [x["code"] for v in vouchers for x in v["lines"]])
+    if outside:                                        # 가져온 계정표에 없는 기본표 계정(여섯 번째 써 보기 낮음: 821 · 817 을 말없이 썼다)
+        notes.append(f"이 수임처 계정표에 없는 기본표 계정을 썼습니다({' · '.join(str(c) for c in outside)}) — 위하고에 그 계정이 있는지 확인하고 넣으세요.")
     if site == "(판)" and vouchers:                    # 안내('비워 두면 전부 현장 계정')와 다르게 보이는 까닭(세 번째 써 보기 낮음)
         notes.append("사원이 모두 판관(8xx)이라 회사분을 모두 (판) 계정으로 넣었습니다.")
     if used_payroll:

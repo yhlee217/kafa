@@ -126,7 +126,11 @@ def collect_rows(rows, *, config_dir: str | None = None) -> list[ClientAsk]:
 
     out = sorted(per.values(), key=lambda c: -c.건수)
     for c in out:
-        c.항목.sort(key=lambda a: (a.창구, a.거래일자))
+        # 앱마다 한 번 묶고 그 안에서 날짜 순 — 묶음 차례는 그 앱의 첫 결제일(화면의 보낼 글과 같은 차례 · 여섯 번째 써 보기 낮음)
+        first: dict[str, str] = {}
+        for a in c.항목:
+            first[a.창구] = min(first.get(a.창구, str(a.거래일자)), str(a.거래일자))
+        c.항목.sort(key=lambda a: (first[a.창구], a.창구, str(a.거래일자)))
     return out
 
 

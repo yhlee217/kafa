@@ -149,6 +149,39 @@ def clean_note(text: str, client: str = "", *, names=(), people=None, config_dir
 _JOSA = r"(?:으로|에게|에서|하고|께서|이랑|랑|은|는|이|가|을|를|의|에|와|과|도|로|만|께|님|씨)"
 
 
+def _josa_re(g: dict) -> str:
+    """이름 뒤에 붙는 조사 — 기본 + config recommend.prompt_guard.extra_particles('한테' · '네' · '더러' …). '김대표한테'가 그대로 갔다
+    (여섯 번째 써 보기 검토 뒤: 낮음). 긴 것부터."""
+    base = _JOSA[3:-1].split("|")
+    more = [str(x) for x in g.get("extra_particles") or () if str(x).strip()]
+    return "(?:" + "|".join(map(re.escape, sorted(set(base) | set(more), key=len, reverse=True))) + ")"
+
+
+def _surname_title_hits(t: str, g: dict) -> list[tuple[str, str]]:
+    """성 한 글자 + 자리 말('김대표' · '박실장님')을 낱말 통째로만 — 앞은 글 처음 · 띄어쓰기 · 문장 부호, 뒤는 끝 · 띄어쓰기 · 문장 부호
+    · 조사(님 포함). '공사장' · '연회장' · '전기사님'처럼 흔한 낱말은 config surname_title_stopwords · person_stopwords 로 뺀다
+    (여섯 번째 써 보기 검토 뒤: 중간 — 낱말 뜻이 바뀌어 AI 로 갔다)."""
+    roles = {str(k): str(v) for k, v in (g.get("surname_title_roles") or {}).items() if str(k)}
+    sur = str(g.get("surnames") or "")
+    if not roles or not sur:
+        return []
+    stop = {str(x) for x in (g.get("surname_title_stopwords") or ())} | {str(x) for x in (g.get("person_stopwords") or ())}
+    keys = "|".join(map(re.escape, sorted(roles, key=len, reverse=True)))
+    pat = re.compile(rf"(?<![가-힣A-Za-z0-9])[{re.escape(sur)}]({keys})(?={_josa_re(g)}?(?![가-힣A-Za-z0-9]))")
+    out = []
+    for m in pat.finditer(t):
+        w = m.group(0)
+        if w in stop or w.removesuffix("님") in stop:
+            continue
+        out.append((w, roles[m.group(1)]))
+    return out
+
+
+def _replace_word(t: str, word: str, role: str, g: dict) -> str:
+    """낱말 통째로만 바꾼다(다른 낱말 속은 그대로 — '공사장비'의 '공사장')."""
+    return re.sub(rf"(?<![가-힣A-Za-z0-9]){re.escape(word)}(?={_josa_re(g)}?(?![가-힣A-Za-z0-9]))", lambda m: role, t)
+
+
 def _guard(config_dir: str | None) -> dict:
     try:
         from kafa.config_loader import load_rules
@@ -170,8 +203,9 @@ def note_suspects(text: str, config_dir: str | None = None) -> list[tuple[str, s
     out: list[tuple[str, str]] = []
     sufs = sorted({str(x) for x in g.get("store_suffixes") or () if str(x)}, key=len, reverse=True)
     generic = sorted({str(x) for x in g.get("generic_prefixes") or () if str(x)}, key=len, reverse=True)
+    josa = _josa_re(g)
     if sufs:
-        pat = re.compile(r"(?<![가-힣A-Za-z0-9&])([가-힣A-Za-z0-9&]{2,}?)(" + "|".join(map(re.escape, sufs)) + r")(점)?(?=" + _JOSA + r"?(?![가-힣]))")
+        pat = re.compile(r"(?<![가-힣A-Za-z0-9&])([가-힣A-Za-z0-9&]{2,}?)(" + "|".join(map(re.escape, sufs)) + r")(점)?(?=" + josa + r"?(?![가-힣]))")
         for m in pat.finditer(t):
             head, word = m.group(1), m.group(0)
             for gp in generic:                              # '동네문구점' 은 흔한 말 — '동네한빛문구점' 이면 '한빛문구점'이 상호
@@ -189,7 +223,7 @@ def note_suspects(text: str, config_dir: str | None = None) -> list[tuple[str, s
     not_end = tuple(str(x) for x in g.get("person_not_endings") or () if str(x))
     if (strong or lead) and sur:
         nm = rf"([{re.escape(sur)}][가-힣]{{2}})"
-        tail = rf"(?={_JOSA}?(?![가-힣]))"
+        tail = rf"(?={josa}?(?![가-힣]))"
         both = "|".join(map(re.escape, sorted(set(strong) | set(lead), key=len, reverse=True)))
         pats = [(re.compile(rf"(?<![가-힣])(?:{both})\s*{nm}{tail}"), True)]          # 자리 말 → 이름
         if strong:
@@ -204,6 +238,9 @@ def note_suspects(text: str, config_dir: str | None = None) -> list[tuple[str, s
                 if after_title and not_end and w.endswith(not_end):   # '기사 유류대' · '직원 교통비' — 비용 낱말
                     continue
                 out.append((w, "(사람)"))
+    # 성 한 글자 + 자리 말('김대표' · '박실장님')도 사람 지칭 — 자리 말에 따라 '(대표)' · '(직원)'(여섯 번째 써 보기 낮음, 보안 제0원칙).
+    # 자리 말 · 바꿀 말은 config recommend.prompt_guard.surname_title_roles(낱말 통째로만 — _surname_title_hits)
+    out += _surname_title_hits(t, g)
     return list(dict.fromkeys(out))
 
 
@@ -224,8 +261,13 @@ def clean_note_report(text: str, client: str = "", *, names=(), people=None, con
         t = t.replace(n, role)
     t = mask_short_names(mask_names(t, others), others)
     found = note_suspects(t, config_dir)
+    g = _guard(config_dir)
+    short = set(_surname_title_hits(t, g))
     for w, role in sorted(found, key=lambda x: len(x[0]), reverse=True):
-        t = t.replace(w, role)                              # 찾은 낱말은 어디에 있든 통째로(자리 말이 붙어도 — '홍길동대표' 가 그대로 갔다, 검토 후속)
+        if (w, role) in short:                              # '김대표' 꼴은 낱말 통째로만 — 다른 낱말 속('공사장비')은 그대로(검토 뒤)
+            t = _replace_word(t, w, role, g)
+        else:
+            t = t.replace(w, role)                          # 찾은 낱말은 어디에 있든 통째로(자리 말이 붙어도 — '홍길동대표' 가 그대로 갔다, 검토 후속)
     return mask_numbers(t)[:500], [w for w, _ in found]
 
 

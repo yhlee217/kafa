@@ -78,6 +78,17 @@ def _account(client: str, account, config_dir: str | None) -> int:
     return code
 
 
+def outside_chart(client: str, codes) -> list[int]:
+    """가져온 수임처 계정표가 있을 때 그 표(가져온 것 · 직접 추가)에 없는 코드 — 기본표에서 온 계정. 표가 없으면 [].
+    여섯 번째 써 보기 낮음: '이 수임처 계정표에 있는 계정만'이라 했는데 기본표 계정(802)이 말없이 들어갔다."""
+    from kafa import client_accounts
+    data = client_accounts.load(client)
+    if not data or not data.get("accounts"):
+        return []
+    own = set(data["accounts"]) | set((data.get("custom") or {}).values())
+    return sorted({int(c) for c in codes if c is not None and int(c) not in own})
+
+
 def people(client: str, config_dir: str | None = None) -> list[dict]:
     """화면에 보일 사원 목록 — 계정 이름 · 구분, 계정표에서 사라진 코드는 problem."""
     table = account_table(client, config_dir)
@@ -92,12 +103,15 @@ def people(client: str, config_dir: str | None = None) -> list[dict]:
 
 
 def save_person(client: str, code, name="", account=None, note="", *, old_code=None,
-                config_dir: str | None = None) -> dict:
-    """사원 한 명 저장(새로 · 고치기). old_code 를 주면 그 사원의 코드를 바꾼다."""
+                config_dir: str | None = None, force: bool = False) -> dict:
+    """사원 한 명 저장(새로 · 고치기). old_code 를 주면 그 사원의 코드를 바꾼다.
+    가져온 수임처 계정표에 없는(기본표) 계정이면 force 없이는 저장하지 않고 {'ask_outside': 코드}를 돌려준다."""
     if not str(client or "").strip():
         raise PayrollError("수임처를 골라 주세요.")
     code = _code(code)
     acc = _account(client, account, config_dir)
+    if not force and outside_chart(client, [acc]):
+        return {"code": code, "account": acc, "ask_outside": acc}
     data = store.load(client)
     old = _code(old_code) if old_code not in (None, "") else None
     if code != old and code in data["people"]:

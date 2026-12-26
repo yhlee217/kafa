@@ -34,7 +34,7 @@ def test_month_dest_does_not_repeat_the_month(tmp_path):
 def test_marked_month_without_kafa_work_says_done_in_wehago():
     from kafa.progress import stage_of
     kw = dict(waiting=0, sheet_rows=0, sheet_pick=0, uploads=0, processed=0, marked="2026-12-26 10:00")
-    assert stage_of(**kw, kafa_work=False)[1].startswith("끝 — 위하고에서 처리(표시 ")
+    assert stage_of(**kw, kafa_work=False)[1].startswith("끝 — 위하고에서 처리 · ")   # 여섯 번째 써 보기 낮음: 괄호 겹침을 풀었다
     assert stage_of(**kw)[1].endswith("위하고에 올림")
 
 

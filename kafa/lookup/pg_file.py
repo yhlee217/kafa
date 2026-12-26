@@ -133,6 +133,27 @@ def link_file_results(sheet_rows: list[dict], results: dict, *, config_dir: str 
     return out
 
 
+def sheet_candidates(items: list[tuple], sheet_rows: list[dict], *, config_dir: str | None = None) -> dict[str, list[dict]]:
+    """파일의 줄 → 전표 검토에서 같은 날짜 · 금액 · 창구인 건 모두(수임처 가리지 않고) — 수임처를 고르지 않고 넣은 파일이
+    어느 수임처 것인지 짐작할 때만(actions._file_client_guess). 맞는 건이 없는 줄은 빠진다."""
+    from kafa.lookup.pg_auto import _amount, _norm_date
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    by_day: dict[tuple, list[dict]] = {}
+    for row in sheet_rows:
+        if row.get("exclude"):
+            continue
+        route, site = route_for(row.get("vendor", ""), config_dir=config_dir)
+        if route != PG_PAGE:
+            continue
+        by_day.setdefault((_norm_date(row.get("date")), abs(_amount(row.get("total"))), site.get("창구", "")), []).append(row)
+    out: dict[str, list[dict]] = {}
+    for key, date, amount, site in items:
+        cands = by_day.get((str(date or ""), abs(int(amount or 0)), str(site or "")), [])
+        if cands:
+            out[key] = cands
+    return out
+
+
 def match_sheet(items: list[tuple], sheet_rows: list[dict], *, client: str = "",
                 config_dir: str | None = None) -> dict[str, str]:
     """파일의 줄 → 전표 검토의 같은 건 {파일 줄 열쇠: 전표 검토 행 키}. items = [(열쇠, 결제일, 금액, 대행사 창구)].
@@ -180,6 +201,15 @@ def fill_approvals(rows: list[FileRow], sheet_rows: list[dict], approvals: dict[
     return n
 
 
+def _as_date(v):
+    """'2026-11-24' → date(엑셀 날짜 칸). 모양이 다르면 그대로."""
+    from datetime import date
+    try:
+        return date.fromisoformat(str(v)[:10]) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(v)[:10]) else v
+    except ValueError:
+        return v
+
+
 def result_path(base: Path, name: str) -> Path:
     return Path(base) / FOLDER / f"{Path(name).stem}_조회결과.xlsx"
 
@@ -209,10 +239,12 @@ def write_results(base: Path, name: str, targets: list, results: dict, live: dic
         if rec and (rec.get("date") != t.date or rec.get("amount") != t.amount):
             rec = {}
         rec.update({k: v for k, v in (live.get(t.key) or {}).items() if v and k != "skeleton"})
-        ws.append([t.row, t.date, t.vendor, shown.get(t.site, t.site), t.amount, rec.get("status") or "대기",
+        ws.append([t.row, _as_date(t.date), t.vendor, shown.get(t.site, t.site), t.amount, rec.get("status") or "대기",
                    rec.get("merchant", ""), rec.get("product", ""), rec.get("bizno", ""),
                    rec.get("card", ""), rec.get("note", "")])
         ws.cell(ws.max_row, 5).number_format = "#,##0"
+        if not isinstance(ws.cell(ws.max_row, 2).value, str):
+            ws.cell(ws.max_row, 2).number_format = "yyyy-mm-dd"   # 날짜 칸으로(여섯 번째 써 보기 낮음: 글자였다)
     for col, w in zip("ABCDEFGHIJK", (8, 11, 24, 14, 11, 10, 24, 28, 14, 21, 40)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A2"

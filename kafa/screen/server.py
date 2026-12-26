@@ -148,6 +148,11 @@ def sheet_state(ctx: Ctx) -> dict:
     out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES), "nondeduct_accounts": nondeduct, "account_aliases": aliases,
            "exempt_hint": {"keywords": [str(x) for x in (exempt_hint.get("keywords") or [])], "note": str(exempt_hint.get("note") or "")},
            "clients": [], "has_type": False, "has_amounts": False, "legacy": False, "reference": _reference_rows(paths)}
+    from kafa.screen import reviewed_store
+    try:   # '확정' 표시 — 이 PC 파일에(여섯 번째 써 보기 중간: 브라우저 저장소에만 있었다). 판은 화면이 늦게 온 옛 표시를 버리게(검토 뒤 고침)
+        out["reviewed"], out["reviewed_version"] = reviewed_store.load_versioned(paths.internal)
+    except reviewed_store.StoreError as e:
+        out["reviewed_error"] = str(e)                     # 못 읽으면 표시를 보내지 않는다 — 화면이 가진 표시를 비우지 않게
     if sheet is None:
         return out
     cells = _cells(sheet)
@@ -407,8 +412,9 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     # 처리하기 전 — 넣은 파일 중 아직 전표 검토에 들어가지 않은 것(새 자료). 없으면 화면이 '처리할 새 자료가 없습니다'(사용성 점검 4차)
     try:
         before = {str(r.get("file") or "") for r in sheet_state(ctx)["rows"]}
+        known = set(before)                                   # '끝' 표시 풀기에 — 못 읽었으면 None(아무것도 풀지 않는다, 검토 뒤 고침)
     except Exception:  # noqa: BLE001
-        before = set()
+        before, known = set(), None
     paths = a._paths(ctx)
     # 여러 달이 든 파일은 먼저 달별로 나눈다 — 처리하기는 파일 하나를 가장 많은 한 달로 기록한다(2026-12-19 사용자: 한 해 치가 8월분으로).
     # 나누지 못한 파일이 있는 수임처는 이번에 처리하지 않는다(한 달로 잘못 잡히지 않게)
@@ -455,7 +461,8 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             first = rep
             rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)   # 답을 반영해 전표 검토를 다시 만든다
             rep.kept = max(rep.kept, first.kept)
-    return {"ok": not rep.failures, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
+    unmarked = a.release_marks_for_new_rows(ctx, known)     # '끝'으로 표시한 달에 새 건이 들어왔다 — 표시를 푼다(여섯 번째 써 보기 높음)
+    return {"ok": not rep.failures, "unmarked": unmarked, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference, "settled": rep.settled, "settled_by": rep.settled_by, "settled_months": rep.settled_months,
             "new_files": new_files, "new_clients": sorted(fresh_dirs), "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
@@ -558,7 +565,9 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
         files, other = a.period_files(ctx, only, period)
     multi = a.multi_month_waiting(ctx, only)
     if files is not None:                           # 고른 달 파일만 본다 — 다른 달의 여러 달 파일이 이 달을 막지 않게(검토 후속)
-        multi = [x for x in multi if x["file"] in set(files)]
+        # 단, 고른 달 거래가 든 여러 달 파일은 다른 달 쪽으로 빠졌어도 막는다 — 그 파일의 고른 달 건이 업로드본에서 빠진 채
+        # 만들어졌다(여섯 번째 써 보기 검토 뒤 고침: 12월이 많고 11월도 든 파일)
+        multi = [x for x in multi if x["file"] in set(files) or period in x["months"]]
     if multi:                                       # 여러 달 파일은 한 달 업로드본으로 묶인다(2026-12-19 8월분) — 먼저 달별로
         raise a.ActionError("여러 달 거래가 든 처리 전 파일이 있어 업로드본을 만들지 않았습니다 — 한 달 업로드본으로 묶이지 않게 먼저 달별로 나눠 주세요"
                             "(수임처 상세 › 넣은 파일 › '달별로 나누기'): "
@@ -622,9 +631,11 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/payroll-period": lambda: a.payroll_recon_period(ctx, q.get("client", ""), q.get("start", ""), q.get("end", "")),
             "/api/client-info": lambda: a.client_info_form(ctx, q.get("client", "")),
             "/api/client-merge-preview": lambda: a.merge_preview(ctx, q.get("drop", ""), q.get("keep", "")),
+            "/api/remove-preview": lambda: a.remove_preview(ctx, [x for x in q.get("clients", "").split("\n") if x]),
             "/api/accounts": lambda: {"accounts": _accounts(ctx, q.get("client", ""))},
             "/api/account-chart": lambda: a.account_chart(ctx, q.get("client", "")),
             "/api/progress": lambda: a.progress(ctx, q.get("period", "")),
+            "/api/reviewed": lambda: a.reviewed_state(ctx),
             "/api/calendar": lambda: a.calendar(ctx, q.get("month", "")),
             "/api/trash": lambda: a.trash_list(ctx),
             "/api/pg-requests": lambda: a.pg_requests(ctx, q.get("all") == "1"),
@@ -706,7 +717,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/wehago-acc-url": lambda: a.wehago_acc_url_save(ctx, body.get("client", ""), body.get("url", "")),
              "/api/payroll-person-save": lambda: a.payroll_person_save(ctx, body.get("client", ""), body.get("code", ""),
                                                                       body.get("name", ""), body.get("account"),
-                                                                      body.get("note", ""), body.get("old_code")),
+                                                                      body.get("note", ""), body.get("old_code"), body.get("force", False)),
              "/api/payroll-person-remove": lambda: a.payroll_person_remove(ctx, body.get("client", ""), body.get("code", "")),
              "/api/payroll-employer": lambda: a.payroll_employer(ctx, body.get("client", ""), body.get("start", ""), body.get("end", "")),
              "/api/payroll-journal-read": lambda: a.payroll_journal_read(ctx, body.get("client", ""), body.get("month", ""), body.get("text", "")),
@@ -731,6 +742,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/pg-answers-import": lambda: a.pg_answers_import(ctx, body.get("filename", ""), body.get("data", ""),
                                                                    body.get("client", "")),
              "/api/pg-request-export": lambda: a.pg_request_export(ctx, body.get("client", ""), bool(body.get("all"))),
+             "/api/reviewed": lambda: a.reviewed_update(ctx, body.get("put"), body.get("drop"), body.get("migrate")),
              "/api/progress-mark": lambda: a.progress_mark(ctx, body.get("client", ""), body.get("period", ""),
                                                           bool(body.get("on"))),
              "/api/client-prompt": lambda: a.client_prompt_save(ctx, body.get("client", ""), body.get("prompt", "")),
@@ -815,8 +827,23 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
                                    if data.get("ok") else ""),       # 같은 이름을 묻고 멈춘 것(ask_merge)은 되살린 것이 아니다(검토 후속)
             "/api/remove-file": "" if data.get("preview") else f"담당자가 {client or '받은'} 파일 하나를 지웠습니다(휴지통)",
             "/api/remove-upload": f"담당자가 {client or ''} 업로드본을 지웠습니다(휴지통)",
+            # 수임처 삭제 · 넣은 파일 전체 삭제도 남긴다 — 되살리기만 세 번 남아 무엇을 지웠는지 몰랐다(여섯 번째 써 보기 낮음)
+            "/api/remove-all-files": ("" if data.get("preview") or not data.get("ok")
+                                      else f"담당자가 {client or '받은'} 넣은 파일 {data.get('removed', 0)}개를 지웠습니다(휴지통)"),
+            # 지운 수임처 이름은 지금 목록에 없어 보낼 때 가리지 못한다 — 아래에서 이 대화의 번호를 먼저 매겨 둔다(검토 뒤: 높음)
+            "/api/remove-client": (f"담당자가 수임처 {client}{_josa(client, '을')} 지웠습니다(휴지통)" if data.get("ok") else ""),
+            "/api/remove-clients": (f"담당자가 수임처 {len(body.get('clients') or [])}곳을 지웠습니다(휴지통)" if data.get("ok") else ""),
             "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")
                             else f"담당자가 {client or '모든 수임처'} 업로드본 만들기를 눌렀지만 만들지 못했습니다(화면 알림의 까닭)")}.get(path)
+    if line:
+        try:
+            # 줄에 들어간 수임처 이름(지운 것 · 휴지통에서 되살린 곳 포함)에 이 대화의 번호를 매겨 둔다 — 번호표에 있으면 목록에서
+            # 빠진 뒤에도 옛 이름으로 가린다. 대화에는 이름 그대로 두고 보낼 때마다 가리는 틀은 그대로(여섯 번째 써 보기 검토 뒤)
+            for who in [client, str(data.get("client") or "")] + [str(x) for x in (body.get("clients") or [])]:
+                if who.strip():
+                    conv.hold(who)
+        except Exception:  # noqa: BLE001
+            line = ""                                      # 번호를 못 매기면 이름이 그대로 나갈 수 있다 — 줄을 남기지 않는다
     if line:
         try:
             from datetime import datetime
@@ -839,6 +866,11 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
             conv.turns.append({"role": "note", "text": line, "human": True, **({"card": True} if settled else {})})
         except Exception:  # noqa: BLE001
             pass
+
+
+def _josa(word: str, particle: str) -> str:
+    from kafa.assistant import _josa as josa
+    return josa(word, particle)
 
 
 def _finish_what(data: dict, client: str = "") -> str:

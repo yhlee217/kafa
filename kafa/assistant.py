@@ -1126,6 +1126,21 @@ class Conversation:
             self.tokens[new] = tok
             self.retired[old] = tok
 
+    def hold(self, name: str) -> str:
+        """이 이름에 대화의 번호를 지금 매겨 둔다(이미 있으면 그 번호) — 지운 수임처는 지금 목록에 없어 가리지 못하고 그대로 나갔다
+        (여섯 번째 써 보기 검토 뒤: 화면 줄 '수임처 ○○을 지웠습니다'). 번호표에 있으면 목록에서 빠져도 옛 이름으로 계속 가린다."""
+        name = str(name or "").strip()
+        if not name:
+            return ""
+        if name in self.tokens:
+            return self.tokens[name]
+        if name in self.retired:
+            return self.retired[name]
+        n = max((int(t[len(TOKEN):]) for t in list(self.tokens.values()) + list(self.retired.values())
+                 if _TOKEN_RE.fullmatch(str(t))), default=0)
+        self.tokens[name] = f"{TOKEN}{n + 1}"
+        return self.tokens[name]
+
 
 def find_cli(cfg: dict) -> str:
     """Claude Code CLI 실행 파일 — 설정의 경로, 아니면 PATH 의 claude(Windows 는 claude.cmd · claude.exe)."""
