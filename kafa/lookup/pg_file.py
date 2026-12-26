@@ -133,6 +133,53 @@ def link_file_results(sheet_rows: list[dict], results: dict, *, config_dir: str 
     return out
 
 
+def match_sheet(items: list[tuple], sheet_rows: list[dict], *, client: str = "",
+                config_dir: str | None = None) -> dict[str, str]:
+    """파일의 줄 → 전표 검토의 같은 건 {파일 줄 열쇠: 전표 검토 행 키}. items = [(열쇠, 결제일, 금액, 대행사 창구)].
+    link_file_results 와 같은 기준(같은 날짜 · 금액 · 창구 · 수임처, 딱 하나일 때만) — 전표 검토에서 이미 찾은 가게 ·
+    적어 둔 승인번호를 '파일로 한꺼번에'가 잇게(다섯 번째 써 보기 낮음)."""
+    from kafa.lookup.pg_auto import _amount, _norm_date
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    by_day: dict[tuple, list[dict]] = {}
+    for row in sheet_rows:
+        if row.get("exclude") or (client and row.get("client") != client):
+            continue
+        route, site = route_for(row.get("vendor", ""), config_dir=config_dir)
+        if route != PG_PAGE:
+            continue
+        by_day.setdefault((_norm_date(row.get("date")), abs(_amount(row.get("total"))), site.get("창구", "")), []).append(row)
+    out: dict[str, str] = {}
+    taken: set[str] = set()
+    for key, date, amount, site in items:
+        cands = by_day.get((str(date or ""), abs(int(amount or 0)), str(site or "")), [])
+        if len(cands) != 1 or cands[0]["key"] in taken:
+            continue
+        taken.add(cands[0]["key"])
+        out[key] = cands[0]["key"]
+    return out
+
+
+def fill_approvals(rows: list[FileRow], sheet_rows: list[dict], approvals: dict[str, str], *, client: str = "",
+                   config_dir: str | None = None) -> int:
+    """승인번호가 빈 파일 줄에 전표 검토의 같은 건에 적어 둔 승인번호를 넣는다(KCP · 웰컴 건이 '승인번호가 없어 뺀 건'이 되지 않게). 넣은 수."""
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    items = []
+    for r in rows:
+        if r.approval:
+            continue
+        route, site = route_for(r.vendor, config_dir=config_dir)
+        if route == PG_PAGE:
+            items.append((r.row, r.date, r.amount, site.get("창구", "")))
+    hit = match_sheet(items, sheet_rows, client=client, config_dir=config_dir)
+    n = 0
+    for r in rows:
+        k = hit.get(r.row)
+        if k and approvals.get(k):
+            r.approval = approvals[k]
+            n += 1
+    return n
+
+
 def result_path(base: Path, name: str) -> Path:
     return Path(base) / FOLDER / f"{Path(name).stem}_조회결과.xlsx"
 

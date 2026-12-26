@@ -113,7 +113,7 @@ def build_review(
 
         # 미해소/검토
         if r.needs_review or r.판정유형 == Verdict.UNRESOLVED:
-            reasons = "; ".join(r.review_reasons) or r.판정유형.value
+            reasons = "; ".join(r.review_reasons) or VERDICT_LABEL.get(r.판정유형, r.판정유형.value)
             if is_hint(r.추천근거):                           # Claude 가 판단 불가 · 낮은 확신
                 reasons += f" · {r.추천근거}"
             rep.review_lines.append(f"{tag} {reasons}")
@@ -140,7 +140,7 @@ def build_review(
         if not bizno_digits:
             suspect_reason = "사업자번호 미상"
         elif not valid_bizno(bizno_digits):
-            suspect_reason = "사업자번호 체크섬 무효"
+            suspect_reason = "사업자번호 모양이 맞지 않음"   # '체크섬 무효'는 낯선 말(다섯 번째 써 보기 낮음)
         elif known and bizno_digits not in known:
             suspect_reason = "마스터 미등록 신규 거래처"
         if suspect_reason and tag not in seen_suspect:
@@ -194,12 +194,20 @@ def render_report(rep: ReviewReport) -> str:
     return out
 
 
-# 중간 산출물 CSV 컬럼 (담당자 검증용 — 수작업 결과와 대조)
+# 판정유형을 담당자 말로 — 'rule_confirmed' · 'unresolved' 같은 영어가 보였다(다섯 번째 써 보기 낮음). DB 에는 영어 값 그대로 둔다
+VERDICT_LABEL = {
+    Verdict.RULE_CONFIRMED: "규칙 확정",
+    Verdict.RECOMMENDED: "추천",
+    Verdict.UNRESOLVED: "미해소",
+    Verdict.REVIEW: "검토",
+}
+
+# 중간 산출물 CSV 컬럼 (담당자 검증용 — 수작업 결과와 대조). 규칙ID(판정근거)는 맨 뒤 참고 칸으로
 _CSV_COLUMNS = [
     "거래일자", "거래처", "사업자번호", "품명", "공급가액", "세액", "합계",
     "유형코드", "차변계정코드", "대변계정코드", "공제여부",
     "의제대상여부", "면세매입액", "판정유형", "신뢰도", "근거",
-    "추천근거", "검토사유", "판정근거", "스킵사유",
+    "추천근거", "검토사유", "스킵사유", "규칙ID(참고)",
 ]
 
 
@@ -233,13 +241,13 @@ def write_review_csv(rows: list[ClassifiedRow], path: str | Path,
                 _DEDUCT_LABEL.get(r.공제여부, ""),
                 "Y" if r.의제대상여부 else "",
                 r.면세매입액 or "",
-                r.판정유형.value,
+                VERDICT_LABEL.get(r.판정유형, r.판정유형.value),
                 f"{r.신뢰도:.2f}" if r.신뢰도 is not None else "",
                 explain(r),
                 r.추천근거,
                 "; ".join(r.review_reasons),
-                ",".join(r.판정근거),
                 r.skip_reason,
+                ",".join(r.판정근거),
             ])
     return out
 

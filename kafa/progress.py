@@ -194,10 +194,12 @@ def _kr_md(stamp: str) -> str:
 
 
 def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, processed: int, marked: str,
-             problems: int = 0, readable: int | None = None, unreadable: int = 0) -> tuple[str, str]:
+             problems: int = 0, readable: int | None = None, unreadable: int = 0, kafa_work: bool = True) -> tuple[str, str]:
     """(단계, 한 줄 설명). 뒤 단계가 앞 단계를 이긴다 — 위하고에 올렸다고 표시했으면 끝.
     unreadable: 읽지 못한 받은 파일 수 — '처리 전'으로 세지 않고 따로 알린다(다섯 번째 써 보기)."""
     if marked:
+        if not kafa_work:                         # kafa 기록 없이 '끝'으로만 표시한 달 — kafa 로 올린 것처럼 보였다(다섯 번째 써 보기 낮음)
+            return "done", f"끝 — 위하고에서 처리(표시 {_kr_md(marked)})"
         return "done", f"끝 — {_kr_md(marked)} 위하고에 올림"   # 괄호가 겹치지 않게 '12월 22일(화) 위하고에 올림'(세 번째 써 보기 낮음)
     if sheet_rows:
         parts = ([f"계정 없음 {sheet_pick}"] if sheet_pick else []) + ([f"고칠 곳 {problems}"] if problems else []) \

@@ -1090,6 +1090,31 @@ def _same_amount(a: str, b) -> bool:
         return False
 
 
+def _upload_name(paths, o, fname: str, outcomes) -> str:
+    """업로드본(과 리포트) 이름 — 앞에 수임처 이름을 붙이되, 원본 이름이 이미 수임처로 시작하면 다시 붙이지 않는다
+    ('가나상사_가나상사_11월_추가_upload.xls' — 다섯 번째 써 보기 낮음).
+    '가나상사_11월'과 '11월'처럼 붙이면 같은 이름이 되는 원본이 함께 있으면(이번에 처리 · 받은자료 · 보관함) 덮어쓰지 않게 예전처럼 한 번 더 붙이고,
+    수임처로 시작하지 않는 원본은 그런 짝이 있으면 ' (2)'를 붙인다."""
+    client, src = o.client, Path(o.file).stem
+    pre = client + "_"
+    dest = paths.uploads / client / o.period
+
+    def in_dir(d: Path, stem: str) -> bool:
+        return d.is_dir() and any(f.stem == stem or re.fullmatch(re.escape(stem) + r"_\d+", f.stem) for f in d.glob("*.xlsx"))
+
+    def seen_now(stem: str) -> bool:                   # 이번에 처리하거나 받은자료에 있는 원본
+        return any(x.client == client and Path(x.file).stem == stem for x in outcomes) or in_dir(paths.inbox / client, stem)
+
+    if src.startswith(pre):
+        bare = src[len(pre):]
+        return f"{pre}{fname}" if seen_now(bare) or in_dir(paths.internal / "_archive" / client, bare) else fname
+    # 짝('가나상사_11월')을 앞서 따로 처리해 그쪽이 수임처를 한 번만 붙인 이름을 가졌다 — 덮어쓰지 않게 ' (2)'
+    if (not seen_now(pre + src) and in_dir(paths.internal / "_archive" / client, pre + src) and fname.startswith(src)
+            and not any(f.name.startswith(pre + pre + src) for f in (dest.iterdir() if dest.is_dir() else []))):
+        return pre + src + " (2)" + fname[len(src):]
+    return pre + fname
+
+
 def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=None, files=None) -> FinishReport:
     """업로드본 만들기. clients 가 있으면 그 수임처만 — 그 수임처의 전표 검토 행만 보고(다른 수임처의 고칠 곳에 막히지 않는다),
     그 수임처의 받은 자료만 처리 · 보관하고, 전표 검토에서 그 수임처 행만 꺼내 _반영됨 에 따로 남긴다(2026-12-14).
@@ -1223,8 +1248,9 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                                                               "_대사.txt")):
                 dest.mkdir(parents=True, exist_ok=True)
                 # 업로드본 이름 앞에 수임처 — 위하고 올리기 창에서 파일 이름만 보여도 어느 수임처 것인지(2026-12-16 사용성 점검 6차)
-                # 늘 붙인다 — '가나상사_11월'과 '11월'을 둘 다 넣었을 때 같은 이름으로 덮어쓰지 않게(이미 붙은 이름이어도)
-                name = f"{o.client}_{f.name}"
+                # 이미 수임처 이름으로 시작하면 다시 붙이지 않는다('가나상사_가나상사_11월_추가' — 다섯 번째 써 보기 낮음).
+                # 다만 이번에 만든 다른 업로드본과 이름이 겹치면('가나상사_11월'과 '11월'을 함께 넣음) 예전처럼 한 번 더 붙여 덮어쓰지 않게
+                name = _upload_name(paths, o, f.name, rep.result.outcomes)
                 if not f.name.startswith(o.client + "_") and (dest / f.name).is_file():
                     (dest / f.name).unlink()      # 이름을 바꾸기 전에 만든 같은 업로드본 — 예전처럼 새것으로 바뀐다(둘이 남지 않게).
                                                   # 수임처 이름으로 시작하는 파일은 새 이름일 수 있어 건드리지 않는다

@@ -133,6 +133,16 @@ def collect_rows(rows, *, config_dir: str | None = None) -> list[ClientAsk]:
 TITLE_TAIL = " — 카드 결제 내역 확인 요청"      # 요청서 첫 줄 '<수임처> — …' — 되받을 때 수임처를 여기서 읽는다
 
 
+def _as_date(text):
+    """'2026-11-05' → date(엑셀 날짜 칸). 못 읽으면 글 그대로."""
+    from datetime import date as _d
+    try:
+        y, m, d = str(text or "")[:10].split("-")
+        return _d(int(y), int(m), int(d))
+    except (ValueError, TypeError):
+        return text
+
+
 def read_answers(path: str | Path) -> tuple[str, list[dict]]:
     """수임처가 채워 보낸 자료요청서 → (수임처, [{date, amount, site, merchant, product}]).
 
@@ -346,7 +356,9 @@ def _write_xlsx(client: ClientAsk, path: Path, office: str = "") -> None:
     답칸 = PatternFill("solid", fgColor="FFF9E6")
     for offset, item in enumerate(client.항목, start=1):
         r = head_row + offset
-        ws.cell(row=r, column=1, value=item.거래일자)
+        일자 = ws.cell(row=r, column=1, value=_as_date(item.거래일자))
+        if not isinstance(일자.value, str):                # 날짜 칸으로 두고 보이는 모양은 화면과 같게 '11월 5일(목)'(다섯 번째 써 보기 낮음)
+            일자.number_format = 'm"월" d"일"(aaa)'
         구분 = ws.cell(row=r, column=2, value=item.구분)
         if item.구분 == "환불":
             구분.font = Font(color="B03A2E", bold=True)

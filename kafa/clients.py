@@ -382,11 +382,32 @@ def parse_template(path, issues: list | None = None) -> dict[str, dict]:
             prof["has_employees"] = False
         elif emp and issues is not None:
             issues.append((i + 1, "직원 있나요?", emp_raw))
-        note = " / ".join(x for x in (업종, 비고, *더) if x)
+        # 업종은 비고가 아니라 업종으로 — 넣을 때 기본 정보의 업종(종목)이 비어 있으면 채운다(다섯 번째 써 보기 낮음: '비고 인쇄'로 저장됐다)
+        if 업종:
+            prof["industry"] = 업종
+        note = " / ".join(x for x in (비고, *더) if x)
         if note:
             prof["note"] = note
         out[safe_name(name)] = prof
     return out
+
+
+def pop_industry(profiles: dict[str, dict]) -> dict[str, str]:
+    """parse_template 결과에서 업종을 떼어 {수임처: 업종} — 속성(clients.yaml)에는 두지 않고 기본 정보 업종(종목) 빈 칸에만 채운다."""
+    return {n: str(p.pop("industry")) for n, p in profiles.items() if p.get("industry")}
+
+
+def fill_industry(industries: dict[str, str]) -> list[str]:
+    """기본 정보의 업종(종목)이 빈 곳만 조사표 업종으로 채운다 → 채운 수임처. 적어 둔 값은 덮지 않는다."""
+    from kafa.client_info import get, save
+    done = []
+    for name, ind in industries.items():
+        info = get(name) or {}
+        if str(info.get("biz_item") or "").strip():
+            continue
+        save(name, {**info, "biz_item": ind})
+        done.append(name)
+    return done
 
 
 def profiles_from_master(path) -> dict[str, dict]:

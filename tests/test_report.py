@@ -62,7 +62,7 @@ def test_vat_anomaly_detected():
 
 def test_suspect_vendor_detected():
     rep = build_review(_rows())
-    assert any("체크섬" in ln for ln in rep.suspect_vendor_lines)
+    assert any("사업자번호 모양이 맞지 않음" in ln for ln in rep.suspect_vendor_lines)   # 체크섬 무효 → 쉬운 말(다섯 번째 써 보기 낮음)
 
 
 def test_render_has_sections_and_checkpoint():
