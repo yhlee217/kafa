@@ -432,6 +432,8 @@ def merge_profiles(existing: dict, new: dict) -> dict:
     out = {k: dict(v or {}) for k, v in (existing or {}).items()}
     for cid, prof in (new or {}).items():
         cur = out.setdefault(cid, {})
+        if prof.get("client_type") is not None and "client_type_by" not in prof:
+            cur.pop("client_type_by", None)       # 조사표 · 마스터로 정한 구분 — '이름으로 짐작' 표시를 지운다(다섯 번째 써 보기 중간)
         cur.update({k: v for k, v in prof.items() if v is not None})
     return out
 

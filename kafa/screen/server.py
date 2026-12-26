@@ -452,7 +452,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             rep.kept = max(rep.kept, first.kept)
     return {"ok": not rep.failures, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
-            "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference,
+            "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference, "settled": rep.settled, "settled_by": rep.settled_by,
             "new_files": new_files, "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
             "by_month": _rows_by_month(ctx, only), "skipped": _skipped_clients(ctx, _only(client), read),
             "held_rows": rep.held_rows, "held_clients": rep.held_clients, "dup_of_held": rep.dup_of_held,
@@ -607,7 +607,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/files": lambda: {"files": a.waiting_files(ctx, q.get("client", ""))},
             "/api/claude": lambda: a.claude_state(ctx),
             "/api/claude-key": lambda: a.claude_key_state(ctx),
-            "/api/uploads": lambda: {"uploads": a.list_uploads(ctx)},
+            "/api/uploads": lambda: {"uploads": a.list_uploads(ctx), "gaps": a.upload_gaps(ctx)},
             "/api/pg": lambda: a.pg_state(ctx),
             "/api/pg-results": lambda: a.pg_results(ctx),
             "/api/links": lambda: a.links(ctx),

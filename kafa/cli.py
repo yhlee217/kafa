@@ -72,6 +72,23 @@ def _settle_agent_review(c, confidence, config_dir) -> None:
     c.needs_review = bool(keep)
 
 
+def _settle_found_agent(c, row) -> None:
+    """대행사 건에 실제 가게를 찾아 두었고(대행사 조회 · 찾은 가게 적기 · 수임처 답) 계정도 정해졌으면 '실제 가맹점을 알 수 없습니다'
+    검토 사유를 '찾은 가게: …'로 바꾼다 — 업로드본의 검토 리포트가 찾은 건을 '확인 필요'로 남겨 담당자가 다시 찾았다
+    (2026-12-26 다섯 번째 써 보기 중간). 가게 이름은 리포트의 거래처처럼 가린다."""
+    shop = str(getattr(row, "실제가맹점", "") or "").strip()
+    if not getattr(c, "is_agent", False) or not shop or c.차변계정코드 is None:
+        return
+    keep = [r for r in c.review_reasons if "실제 가맹점" not in r
+            and "정산사업자" not in r and "카드사가 직접" not in r]
+    if len(keep) == len(c.review_reasons):
+        return
+    from kafa.security import mask_name
+    what = " · ".join(x for x in (mask_name(shop), str(getattr(row, "실제품목", "") or "").strip()) if x)
+    c.review_reasons = keep + [f"찾은 가게: {what}"]      # 검토 표시는 그대로 — 전표 검토에서 빠지지 않게(사유 글만 바꾼다)
+    c.add_rule("AGENT-FOUND")
+
+
 def _personal_card(row: InputRow, client_type: str | None, config_dir: str | None) -> list[str]:
     """대표자 개인카드로 넣은 건이면 확인할 것(문구) — 아니면 빈 목록. 설정 rules.yaml personal_card."""
     from kafa.config_loader import load_rules
@@ -200,6 +217,7 @@ def classify_rows(rows: list[InputRow], *,
                 _settle_agent_review(c, rec.confidence, config_dir)
             elif is_hint(rec.basis):
                 c.추천근거 = rec.basis          # Claude 가 판단 불가 · 낮은 확신 — 담당자 참고용
+        _settle_found_agent(c, row)
         # 유형 기준표(담당자 기준, 켜져 있을 때만) — 위하고 기본 유형 대신 계정·수임처·세액으로.
         apply_type_policy(c, profile, config_dir=config_dir)
         # 추천으로 계정이 정해졌으면 계정 규칙(접대비 → 불공제)을 건다 — 환불 swap 전에.

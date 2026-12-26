@@ -229,15 +229,27 @@ def clean_note_report(text: str, client: str = "", *, names=(), people=None, con
     return mask_numbers(t)[:500], [w for w, _ in found]
 
 
+def _employees(client: str = "") -> set[str]:
+    """급여 사원 이름(~/.kafa/payroll) — 가릴 때만. 못 읽으면 빈 것."""
+    try:
+        from kafa.payroll.store import employee_names
+        return employee_names(str(client or "").strip())
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def people_of(client: str) -> dict[str, str]:
-    """그 수임처의 사람 이름 → 자리 말(대표 · 세무서 담당자) — AI 지시를 보내기 전 가릴 때만(이 PC 안에서만)."""
+    """그 수임처의 사람 이름 → 자리 말(대표 · 세무서 담당자 · 급여 사원은 직원) — AI 지시를 보내기 전 가릴 때만(이 PC 안에서만).
+    사원 이름은 다섯 번째 써 보기 중간(보안 제0원칙)에서 더했다."""
+    out = {n: "(직원)" for n in _employees(client)} if str(client or "").strip() else {}
     try:
         from kafa.client_info import load_all as _info_all
         info = (_info_all() or {}).get(str(client or "").strip()) or {}
     except Exception:  # noqa: BLE001
-        return {}
-    return {str(info.get(k) or "").strip(): role for k, role in (("ceo", "(대표)"), ("tax_officer", "(세무서 담당자)"))
-            if len(str(info.get(k) or "").strip()) >= 2}
+        return out
+    out.update({str(info.get(k) or "").strip(): role for k, role in (("ceo", "(대표)"), ("tax_officer", "(세무서 담당자)"))
+                if len(str(info.get(k) or "").strip()) >= 2})            # 대표가 사원으로도 적혀 있으면 '(대표)'
+    return out
 
 
 def known_names(client: str = "", *, db=None, rows=(), config_dir: str | None = None) -> set[str]:
@@ -263,7 +275,7 @@ def known_names(client: str = "", *, db=None, rows=(), config_dir: str | None = 
 
 
 def person_and_vendor_names(client: str = "") -> set[str]:
-    """사람 이름(대표자 · 세무서 담당자 — 기본 정보)과 기초정보 거래처 · 카드 이름 — client 를 주면 그 수임처, 아니면 전부.
+    """사람 이름(대표자 · 세무서 담당자 — 기본 정보 · 급여 사원)과 기초정보 거래처 · 카드 이름 — client 를 주면 그 수임처, 아니면 전부.
     AI 지시 요약뿐 아니라 처리하기 때 질문지 · 자동 묻기로 가는 지시도 이 목록으로 가린다(전체 써 보기 두 번째 · 검토 후속 — 보안 제0원칙).
     금융 탭(계좌 이름 '보통예금' 등)은 넣지 않는다 — 계정 낱말이 가려져 지시가 망가졌다. 이 PC 안에서만 쓴다."""
     out: set[str] = set()
@@ -275,6 +287,7 @@ def person_and_vendor_names(client: str = "") -> set[str]:
                 out |= {str((info or {}).get(k) or "").strip() for k in ("ceo", "tax_officer")}
     except Exception:  # noqa: BLE001
         pass
+    out |= _employees(want)                                    # 급여 사원 이름(다섯 번째 써 보기 중간)
     try:
         from kafa import client_basics
         for name, tabs in (client_basics._view() or {}).items():   # 읽기만(잠금 없이)

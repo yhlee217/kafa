@@ -698,6 +698,8 @@ class PrepareReport:
     sheet: Path | None = None
     dup_skipped: int = 0       # 이미 업로드본을 만들었거나 다른 파일과 겹쳐서 전표 검토에서 뺀 행
     reference: int = 0         # 이미 위하고에서 전표확정한 행 — 참고로만 읽고 전표 검토 · 업로드본에서 뺐다
+    settled: int = 0           # 위하고가 이미 계정을 정해 검토할 것이 없는 행 — 전표 검토에는 없고 업로드본에는 그대로 들어간다(다섯 번째 써 보기 중간)
+    settled_by: dict = field(default_factory=dict)   # 수임처마다 그 수
     held_rows: int = 0         # 받은 파일을 읽지 못한 수임처의 앞 전표 검토 건(지우지 않고 그대로 둔 것)
     held_clients: list = field(default_factory=list)   # 받은 파일을 하나라도 읽지 못한 수임처(그 파일 몫만 붙잡고 다른 파일은 처리했다)
     dup_of_held: int = 0       # 다른 파일에 새로 들어온 같은 거래(읽지 못한 파일의 옛 건이 있어 뺀 것)
@@ -826,6 +828,9 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
             if r is not None:
                 r.tx = occ.get(r.row, r.tx)
                 rows.append(r)
+            elif not c.skipped and c.source is not None:
+                rep.settled += 1
+                rep.settled_by[ctx.client] = rep.settled_by.get(ctx.client, 0) + 1
 
     only = set(clients) if clients else None
     res = prepare_questions(paths.inbox, paths.internal, config_dir=config_dir, on_file=on_file,
@@ -1145,8 +1150,11 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
         if a.get("tx") and str(f).replace("\\", "/") not in live:
             by_tx.setdefault((folder_of(f), a["tx"]), []).append(a)
     used_ans: set = set()
+    found_hook = _found_hook(paths, config_dir)     # 찾은 실제 가게 — 리포트가 '실제 가맹점을 알 수 없습니다'로 남기지 않게(다섯 번째 써 보기 중간)
 
     def hook(file_rel, rows):
+        if found_hook is not None:
+            found_hook(file_rel, rows)
         keys_now = tx_keys(rows)
         for i, row in enumerate(rows):
             tk = keys_now[i]

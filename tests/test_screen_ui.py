@@ -521,6 +521,7 @@ def test_home_todo_list_and_progress_board(screen):
     box = p.locator(".detail.one .ask-in textarea")
     expect(box).to_contain_text("39,000원")
     key = p.evaluate("S.sel")
+    p.locator(".detail.one .ask-in summary").click()                         # 보낼 글은 접혀 있다(다섯 번째 써 보기 중간)
     box.click()
     box.press("ArrowUp")
     assert p.evaluate("S.sel") == key
@@ -3508,7 +3509,7 @@ def test_progress_month_can_be_marked_done_in_wehago(screen):
     dlg = p.locator(".veil").last
     expect(dlg).to_contain_text("위하고에서 이미 끝냈으면")
     dlg.get_by_role("button", name="위하고에서 끝냄 표시").click()
-    expect(p.locator("#banner-wrap")).to_contain_text("위하고에서 처리")
+    expect(p.locator(".veil .prog-t").locator("xpath=ancestor::*[contains(@class,'box')]")).to_contain_text("위하고에서 처리)'으로 표시했습니다")   # 진행표 창 안에만(다섯 번째 써 보기 중간)
     got = p.evaluate(f"(async () => (await api('/api/progress?period={per}')).clients.find(c => c.client === {who!r}).marked)()")
     assert got
     p.evaluate(f"api('/api/progress-mark', {{ client: {who!r}, period: {per!r}, on: false }})")   # 되돌려 둔다
@@ -3548,3 +3549,34 @@ def test_guessed_company_type_opens_unpressed(screen):
     expect(dlg.locator(".seg button[aria-pressed='true']")).to_have_count(0)
     assert not screen.errors, screen.errors
 
+
+
+def test_walk5_picked_row_stays_in_the_chip_list_and_trash_name_is_asked(screen):
+    """다섯 번째 써 보기 중간 — '계정 없음' 칩에서 고른 건은 다른 건으로 옮겨도 흐리게 남아 ↑로 돌아간다.
+    휴지통에 같은 이름의 수임처가 있으면 새로 만들기 전에 묻는다."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    p.evaluate("() => { S.one = true; S.chip = 'pick'; renderDapji(); }")
+    _settled(screen)
+    key = p.evaluate("() => { const v = visible(); select(v[0].key); return v[0].key; }")
+    p.evaluate("() => { const r = S.rows.find((x) => x.key === S.sel); setField(r, 'chosen', '(판)소모품비'); }")
+    p.evaluate("() => { const v = visible(); select(v[1].key); renderDapji(); }")
+    _settled(screen)
+    assert p.evaluate(f"visible().some((r) => r.key === {key!r})")
+    expect(p.locator(f".queue .q[data-key='{key}']")).to_contain_text("고름 · 확정 전")
+    p.keyboard.press("ArrowUp")
+    assert p.evaluate("S.sel") == key
+    # 휴지통에 같은 이름 — 새로 만들기 전에 묻는다
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    a.client_save(Ctx(base=screen.base), "가상삭제상사", {}, new=True)
+    a.remove_client(Ctx(base=screen.base), "가상삭제상사")
+    _open(screen, "clients")
+    p.evaluate("newClientDialog()")
+    p.locator(".veil input[type=text]").first.fill("가상삭제상사")
+    p.locator(".veil").last.get_by_role("button", name="추가").click()
+    expect(p.locator(".veil").last).to_contain_text("휴지통에 같은 이름이 있습니다")
+    p.locator(".veil").last.get_by_role("button", name="취소").click()
+    assert "가상삭제상사" not in {c["name"] for c in a.clients_overview(Ctx(base=screen.base))}
+    assert not screen.errors, screen.errors
