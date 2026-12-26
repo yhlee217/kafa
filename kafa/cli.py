@@ -64,23 +64,28 @@ def _settle_agent_review(c, confidence, config_dir) -> None:
     floor = float(cfg.get("auto_accept_confidence", 0.85))
     if confidence is None or float(confidence) < floor:
         return
-    keep = [r for r in c.review_reasons if "실제 가맹점" not in r
-            and "정산사업자" not in r and "카드사가 직접" not in r]
+    keep = _agent_reasons_kept(c, config_dir)
     if len(keep) != len(c.review_reasons):
         c.review_reasons = keep
         c.add_rule("AGENT-HIST")
     c.needs_review = bool(keep)
 
 
-def _settle_found_agent(c, row) -> None:
+def _agent_reasons_kept(c, config_dir: str | None = None) -> list[str]:
+    """대행사 검토 사유 가운데 찾은 가게 · 이력으로 풀리지 않는 것만 — 풀리는 말은 config rules.yaml payment_agents.found_clears."""
+    from kafa.config_loader import load_rules
+    words = (load_rules(config_dir).get("payment_agents") or {}).get("found_clears") or ["실제 가맹점", "정산사업자", "카드사가 직접"]
+    return [r for r in c.review_reasons if not any(str(w) in r for w in words)]
+
+
+def _settle_found_agent(c, row, config_dir: str | None = None) -> None:
     """대행사 건에 실제 가게를 찾아 두었고(대행사 조회 · 찾은 가게 적기 · 수임처 답) 계정도 정해졌으면 '실제 가맹점을 알 수 없습니다'
     검토 사유를 '찾은 가게: …'로 바꾼다 — 업로드본의 검토 리포트가 찾은 건을 '확인 필요'로 남겨 담당자가 다시 찾았다
     (2026-12-26 다섯 번째 써 보기 중간). 가게 이름은 리포트의 거래처처럼 가린다."""
     shop = str(getattr(row, "실제가맹점", "") or "").strip()
     if not getattr(c, "is_agent", False) or not shop or c.차변계정코드 is None:
         return
-    keep = [r for r in c.review_reasons if "실제 가맹점" not in r
-            and "정산사업자" not in r and "카드사가 직접" not in r]
+    keep = _agent_reasons_kept(c, config_dir)
     if len(keep) == len(c.review_reasons):
         return
     from kafa.security import mask_name
@@ -217,7 +222,7 @@ def classify_rows(rows: list[InputRow], *,
                 _settle_agent_review(c, rec.confidence, config_dir)
             elif is_hint(rec.basis):
                 c.추천근거 = rec.basis          # Claude 가 판단 불가 · 낮은 확신 — 담당자 참고용
-        _settle_found_agent(c, row)
+        _settle_found_agent(c, row, config_dir)
         # 유형 기준표(담당자 기준, 켜져 있을 때만) — 위하고 기본 유형 대신 계정·수임처·세액으로.
         apply_type_policy(c, profile, config_dir=config_dir)
         # 추천으로 계정이 정해졌으면 계정 규칙(접대비 → 불공제)을 건다 — 환불 swap 전에.

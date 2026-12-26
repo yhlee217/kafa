@@ -148,6 +148,8 @@ def sheet_state(ctx: Ctx) -> dict:
     out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES), "nondeduct_accounts": nondeduct, "account_aliases": aliases,
            "exempt_hint": {"keywords": [str(x) for x in (exempt_hint.get("keywords") or [])], "note": str(exempt_hint.get("note") or "")},
            "clients": [], "has_type": False, "has_amounts": False, "legacy": False, "reference": _reference_rows(paths)}
+    from kafa.screen import reviewed_store
+    out["reviewed"] = reviewed_store.load(paths.internal)  # '확정' 표시 — 이 PC 파일에(여섯 번째 써 보기 중간: 브라우저 저장소에만 있었다)
     if sheet is None:
         return out
     cells = _cells(sheet)
@@ -455,7 +457,8 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             first = rep
             rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)   # 답을 반영해 전표 검토를 다시 만든다
             rep.kept = max(rep.kept, first.kept)
-    return {"ok": not rep.failures, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
+    unmarked = a.release_marks_for_new_rows(ctx, before)     # '끝'으로 표시한 달에 새 건이 들어왔다 — 표시를 푼다(여섯 번째 써 보기 높음)
+    return {"ok": not rep.failures, "unmarked": unmarked, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference, "settled": rep.settled, "settled_by": rep.settled_by, "settled_months": rep.settled_months,
             "new_files": new_files, "new_clients": sorted(fresh_dirs), "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
@@ -625,6 +628,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/accounts": lambda: {"accounts": _accounts(ctx, q.get("client", ""))},
             "/api/account-chart": lambda: a.account_chart(ctx, q.get("client", "")),
             "/api/progress": lambda: a.progress(ctx, q.get("period", "")),
+            "/api/reviewed": lambda: a.reviewed_state(ctx),
             "/api/calendar": lambda: a.calendar(ctx, q.get("month", "")),
             "/api/trash": lambda: a.trash_list(ctx),
             "/api/pg-requests": lambda: a.pg_requests(ctx, q.get("all") == "1"),
@@ -731,6 +735,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/pg-answers-import": lambda: a.pg_answers_import(ctx, body.get("filename", ""), body.get("data", ""),
                                                                    body.get("client", "")),
              "/api/pg-request-export": lambda: a.pg_request_export(ctx, body.get("client", ""), bool(body.get("all"))),
+             "/api/reviewed": lambda: a.reviewed_update(ctx, body.get("put"), body.get("drop"), body.get("migrate")),
              "/api/progress-mark": lambda: a.progress_mark(ctx, body.get("client", ""), body.get("period", ""),
                                                           bool(body.get("on"))),
              "/api/client-prompt": lambda: a.client_prompt_save(ctx, body.get("client", ""), body.get("prompt", "")),

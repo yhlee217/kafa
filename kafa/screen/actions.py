@@ -1164,6 +1164,8 @@ def split_waiting(ctx, client: str, filename: str, months=None, period: str = ""
     _remap_answer_keys(ctx, keys)
     from kafa.lookup import approvals as _ap
     _ap.remap(_paths(ctx).internal, keys)                     # 승인번호도 나눈 파일의 새 열쇠로(반박 검토)
+    from kafa.screen import reviewed_store
+    reviewed_store.move_keys(paths.internal, keys)            # '확정' 표시도 새 열쇠로(여섯 번째 써 보기 — 이제 이 PC 파일에 있다)
     try:
         from kafa.wehago_compare import move_rows
         move_rows(paths.internal, folder.name, target.name, {o: (nf.split("/", 1)[1], ni) for o, (nf, ni) in moved.items()})
@@ -1255,11 +1257,18 @@ def multi_month_waiting(ctx, only=None) -> list[dict]:
     return out
 
 
+class _Everything:
+    """무엇이든 들어 있다고 답하는 모음(전표 검토를 못 읽었을 때 — 안전한 쪽)."""
+    def __contains__(self, _x) -> bool:
+        return True
+
+
 def period_files(ctx, only, period: str) -> tuple[list[str], list[str]]:
     """업로드본을 고른 달만 만들 때 — (그 달 받은 파일, 다른 달 받은 파일), 받은자료 기준 '수임처/파일'.
     파일의 달은 거래가 가장 많은 달(file_month — 업로드본 기간과 같은 기준). 화면(작업 화면 · 진행표)이 그 파일을 보이는 달
-    (count_month — 이번 차례보다 뒤 달 · 이미 올린 달은 이번 차례 달로)이어도 그 달 쪽에 넣는다(검토 후속 — 화면엔 11월로 보이는데
-    만들 수 없었다). 달을 모르는 파일도 그 달 쪽에(예전처럼 함께 만든다). 2026-12-21 사용자: 처리할 달을 11월로 놓았는데 10월 건이 섞였다."""
+    (count_month — 이미 올린 달은 이번 차례 달로)이 고른 달이고 전표 검토에 건이 없으면 그 달 쪽에 넣는다(검토 후속 — 화면엔 11월로 보이는데
+    만들 수 없었다). 이번 차례보다 뒤 달 파일은 넣지 않는다(여섯 번째 써 보기 높음). 달을 모르는 파일도 그 달 쪽에(예전처럼 함께 만든다).
+    2026-12-21 사용자: 처리할 달을 11월로 놓았는데 10월 건이 섞였다."""
     from kafa import progress as pg
     from kafa.pipeline.runner import list_inbox, resolve_client
     paths = _paths(ctx)
@@ -1269,12 +1278,27 @@ def period_files(ctx, only, period: str) -> tuple[list[str], list[str]]:
     other: list[str] = []
     if not paths.inbox.is_dir():
         return mine, other
+    seen: list = []
+
+    def in_sheet() -> set:
+        if not seen:
+            try:
+                from kafa.screen.server import sheet_state
+                seen.append({str(r.get("file") or "").replace("\\", "/") for r in sheet_state(ctx)["rows"]})
+            except Exception:  # noqa: BLE001 — 못 읽으면 건이 있다고 본다(다른 달을 함께 만들지 않게)
+                seen.append(None)
+        return seen[0] if seen[0] is not None else _Everything()
     for f in list_inbox(paths.inbox, paths.internal, clients=only):
         m = file_month(paths, f)
         who = resolve_client(paths.inbox, f)
         done = {p for p, x in marks.items() if x.get(who)}
         shown = count_month(m, current, done)
-        (mine if not m or period in (m, shown) else other).append(f.relative_to(paths.inbox).as_posix())
+        # 이번 차례보다 뒤 달(12월) 파일은 화면엔 이번 차례 달에 보여도 그 달 업로드본에 넣지 않는다 — 확인 창이 '12월분 2건은 그대로 둡니다'라고
+        # 했는데 12월 업로드본까지 만들고 보관함으로 옮겼다(여섯 번째 써 보기 높음). 그 달은 '볼 달'에서 12월을 골라 따로 만든다.
+        # 끝 표시한 앞 달의 파일은 전표 검토에 건이 없을 때만 화면에 보이는 달 쪽에 — 건이 있으면(확인 창이 그 달은 그대로 둔다고 말한다) 제 달로
+        rel = f.relative_to(paths.inbox).as_posix()
+        ok = not m or m == period or (m < current and shown == period and rel not in in_sheet())
+        (mine if ok else other).append(rel)
     return mine, other
 
 
@@ -3976,6 +4000,8 @@ def rename_client(ctx, old: str, new: str) -> dict:
     from kafa.lookup import approvals as _ap
     _ap.move_client(_paths(ctx).internal, _client_dir_name(old), _client_dir_name(new))   # 승인번호(열쇠가 받은자료 폴더 이름으로 시작)
     _follow_upload_gaps(paths, old_dir, new_dir)               # 지운 업로드본에서 빠진 건 · 휴지통의 그 업로드본
+    from kafa.screen import reviewed_store
+    reviewed_store.move_prefix(paths.internal, old_dir, new_dir)   # '확정' 표시도 새 파일 경로로(여섯 번째 써 보기 중간: 이름을 바꾸면 확정 0)
     from kafa.progress import load_marks
     marks = load_marks(paths.internal)                          # 위하고 올림 표시도 새 이름으로(바꾼 뒤 빠진 건 알림이 다시 떴다 — 다섯 번째 써 보기 검토)
     if any(old in m for m in marks.values()):
@@ -4082,7 +4108,35 @@ def merge_preview(ctx, drop: str, keep: str) -> dict:
     if "client_type" in merged and "client_type_by" not in merged:
         after.pop("client_type_by", None)
     type_note = _type_change_note(now, after)
-    return {"changes": out + ([type_note] if type_note else []), "sizes": {n: _client_size(ctx, n) for n in (drop, keep) if n}}
+    info_lines, blocked = _merge_info_lines(drop, keep)
+    return {"changes": out + ([type_note] if type_note else []) + info_lines, "blocked": blocked,
+            "sizes": {n: _client_size(ctx, n) for n in (drop, keep) if n}}
+
+
+def _merge_info_lines(drop: str, keep: str) -> tuple[list[str], str]:
+    """합치기 확인 창 — 기본 정보 가운데 남기는 쪽 빈 칸을 없어지는 쪽 값으로 채울 것(사업자번호는 가려서), 옮기지 않는 수임 · 폐업 상태,
+    그리고 막는 까닭(사업자번호가 서로 다름). 여섯 번째 써 보기 중간: '해지' · 사업자번호가 확인 창에 나오지 않은 채 옮겨 왔다."""
+    from kafa import client_info as ci
+    di, ki = ci.get(drop) or {}, ci.get(keep) or {}
+    a, b = re.sub(r"\D", "", ki.get("bizno", "")), re.sub(r"\D", "", di.get("bizno", ""))
+    if len(a) == 10 and len(b) == 10 and a != b:
+        return [], "두 수임처의 사업자등록번호가 서로 다릅니다 — 다른 사업자 같습니다. 합치지 않습니다."
+
+    def show(k: str, v: str) -> str:
+        dg = re.sub(r"\D", "", str(v))
+        if k == "bizno" and len(dg) == 10:
+            return f"{dg[:3]}-**-***{dg[-2:]}"
+        return "(가림)" if k == "ceo_rrn" else str(v)
+    out = []
+    for k, label in ci.LABEL.items():
+        v = str(di.get(k) or "").strip()
+        if not v or str(ki.get(k) or "").strip():
+            continue
+        if k in ci.LIFECYCLE:
+            out.append(f"{label}: 없어지는 쪽 값({v})은 옮기지 않습니다 — 남기는 쪽 그대로({str(ki.get(k) or '').strip() or '비어 있음'})")
+        else:
+            out.append(f"{label}: — → {show(k, v)}(없어지는 쪽 값으로 채움)")
+    return out, ""
 
 
 def _client_size(ctx, name: str) -> dict:
@@ -4194,11 +4248,12 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
         dp = profiles.pop(drop) or {}
         profiles[keep] = _merged_profile(dp, profiles.get(keep) or {}, keep)   # 짐작한 구분은 옮기지 않는다
         _save(out, profiles, defaults)
-    # 5) 기본 정보 — keep 의 빈 칸만 drop 값으로(사업자번호 · 대표자 …)
+    # 5) 기본 정보 — keep 의 빈 칸만 drop 값으로(사업자번호 · 대표자 …). 수임 · 폐업 상태(LIFECYCLE)는 옮기지 않는다 — 남기는 쪽 그대로
+    #    (여섯 번째 써 보기 중간: 없어지는 쪽의 '해지'가 확인 창에 나오지 않은 채 옮겨 와 '수임 중'에서 빠졌다)
     di = ci.get(drop)
     if di:
         ki = ci.get(keep)
-        ci.save(keep, {**{k: v for k, v in di.items() if v}, **{k: v for k, v in ki.items() if v}})
+        ci.save(keep, {**{k: v for k, v in di.items() if v and k not in ci.LIFECYCLE}, **{k: v for k, v in ki.items() if v}})
         ci.remove(drop)
     # 6) 카드 — 합치고 겹친 번호는 하나로(cards.py 가 저장할 때 다시 본다)
     cards = load_cards()
@@ -4239,6 +4294,8 @@ def _move_client_traces(ctx, drop: str, keep: str, ddir: str, kdir: str) -> None
     from kafa.lookup import approvals as _ap
     _ap.move_client(_paths(ctx).internal, ddir, kdir)              # 승인번호도 합친 수임처로
     _follow_upload_gaps(_paths(ctx), ddir, kdir)                   # 지운 업로드본에서 빠진 건 · 휴지통의 그 업로드본
+    from kafa.screen import reviewed_store
+    reviewed_store.move_prefix(_paths(ctx).internal, ddir, kdir, merge=True)   # 묶어 둔 '확정' 표시도 합친 이름으로(겹치면 남기는 쪽)
     from kafa.lookup.pg_auto import store_path
     from kafa.progress import load_marks
     paths = _paths(ctx)
@@ -4747,13 +4804,18 @@ def progress(ctx, period: str = "") -> dict:
                 continue
             if f"{folder}/{f.name}" in sheet_files:
                 continue
-            m = count_month(file_month(paths, f), current, done)
+            own = file_month(paths, f)
+            m = count_month(own, current, done)
             got[m] = got.get(m, 0) + 1
+            if own and own != m:                               # 다른 달 거래 파일이 이 달에 보인다 — 글에 '(12월분 1개 포함)'(여섯 번째 써 보기 중간)
+                lm = late_in.setdefault((folder, m), {})
+                lm[own] = lm.get(own, 0) + 1
             if f.suffix.lower() == ".xlsx":
                 xl[m] = xl.get(m, 0) + 1
             periods.add(m)
         return got
     readable: dict[str, dict] = {}                        # 처리하기가 읽을 수 있는 파일(.xlsx)만 — 달마다
+    late_in: dict[tuple, dict] = {}                       # (수임처 폴더, 보이는 달) → {파일의 거래 달: 수}
     bad_files = failed_files(paths)
     unread: dict[str, int] = {}
     out = []
@@ -4792,6 +4854,9 @@ def progress(ctx, period: str = "") -> dict:
                                    readable=readable.get(folder, {}).get(period, 0), unreadable=unread.get((folder, period), 0),
                                    kafa_work=bool(mine or uploads.get(folder, 0) or processed.get(name, 0) or (name, period) in sheet_months
                                                   or (folder, period) in upload_months))
+        late = late_in.get((folder, period)) or {}
+        if stage == "received" and late and waiting and label.startswith("자료 "):
+            label = f"{label}({' · '.join(f'{int(m[5:])}월분 {n}개' for m, n in sorted(late.items()))} 포함)"
         if stage == "done" and upload_blank.get(folder):
             label = f"{label} · 계정 빈 {upload_blank[folder]}건은 위하고에서"
         elif stage == "upload" and upload_blank.get(folder):     # 올리기 전에도 계정 빈 건을 보인다(네 번째 써 보기 중간 — 마감 카드에만 있었다)
@@ -4892,6 +4957,41 @@ def progress_mark(ctx, client: str, period: str, on: bool) -> dict:
         raise ActionError("수임처와 달을 골라 주세요.")
     pg.set_mark(_paths(ctx).internal, period, client, bool(on))
     return {"ok": True}
+
+
+def release_marks_for_new_rows(ctx, before_files: set) -> list[dict]:
+    """처리하기 뒤 — '끝'(위하고 올림 · 위하고에서 끝냄)으로 표시한 달에 새로 처리된 건이 생기면 그 표시를 푼다.
+    표시가 남아 있으면 새 건이 보드 · 작업 화면 ④ · 진행표 · '지난 달 덜 끝난 곳' 어디서도 할 일로 잡히지 않고
+    카드 글이 '위하고에 올림'으로 바뀌었다(여섯 번째 써 보기 높음). before_files: 처리 전 전표 검토에 있던 파일('수임처/파일').
+    돌려주는 것: [{client, period, rows}] — 화면이 '끝 표시를 풀었습니다'로 알린다."""
+    from kafa import progress as pg
+    from kafa.screen.server import sheet_state
+    paths = _paths(ctx)
+    marks = pg.load_marks(paths.internal)
+    if not marks:
+        return []
+    try:
+        rows = sheet_state(ctx)["rows"]
+    except Exception:  # noqa: BLE001 — 전표 검토를 못 읽으면 표시는 그대로
+        return []
+    new: dict[tuple, int] = {}
+    for r in rows:
+        f = str(r.get("file") or "").replace("\\", "/")
+        if f in before_files:
+            continue
+        p = str(r.get("date") or "")[:7]
+        month = marks.get(p) or {}
+        if not month:
+            continue
+        folder = f.split("/")[0] if "/" in f else ""
+        who = next((n for n in month if n == str(r.get("client") or "") or (folder and _client_dir_name(n) == folder)), None)
+        if who:
+            new[(who, p)] = new.get((who, p), 0) + 1
+    out = []
+    for (who, p), n in sorted(new.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        pg.set_mark(paths.internal, p, who, False)
+        out.append({"client": who, "period": p, "rows": n})
+    return out
 
 
 def _vat_cycle_now(prof: dict, ctx) -> str:
@@ -5526,11 +5626,43 @@ def _known_elsewhere(ctx, name: str) -> bool:
     return _client_sheet_stats(ctx, name)["rows"] > 0
 
 
+def reviewed_done(marks: dict, r: dict) -> bool:
+    """그 건에 '확정' 표시가 있나 — 화면 markDone 과 같은 셈(그대로 표시 '날짜|합계' 또는 묶어 둔 표시 '?…'가 지금 값과 같을 때)."""
+    from kafa.desk import _EXCLUDE_WORDS
+    v = marks.get(f"{r.get('file') or ''}#{r.get('row')}")
+    if not v:
+        return False
+    fp = f"{r.get('date') or ''}|{r.get('total') or ''}"
+    if v == fp:
+        return True
+    ex = r.get("exclude")
+    ex = ex if isinstance(ex, bool) else str(ex or "").strip().lower() in _EXCLUDE_WORDS
+    return v.startswith("?") and v == f"?{fp}|{r.get('chosen') or ''}|{1 if ex else 0}|{r.get('type_chosen') or ''}"
+
+
+def reviewed_state(ctx) -> dict:
+    from kafa.screen import reviewed_store
+    return {"marks": reviewed_store.load(_paths(ctx).internal)}
+
+
+def reviewed_update(ctx, put=None, drop=None, migrate=None) -> dict:
+    """화면의 '확정' 표시 바뀐 것만(put · drop). migrate: 브라우저 저장소에 있던 옛 표시 — 처음 한 번, 이미 있는 열쇠는 그대로."""
+    from kafa.screen import reviewed_store
+    internal = _paths(ctx).internal
+    clean = lambda m: {str(k): v for k, v in (m or {}).items() if isinstance(v, str) and v and len(str(k)) < 600} if isinstance(m, dict) else {}
+    if migrate:
+        reviewed_store.update(internal, clean(migrate), only_new=True)
+    marks = reviewed_store.update(internal, clean(put), [str(k) for k in (drop or []) if isinstance(k, str)])
+    return {"ok": True, "count": len(marks), **({"marks": marks} if migrate else {})}
+
+
 def _client_sheet_stats(ctx, name: str) -> dict:
-    """이번 전표 검토에서 이 수임처 건 — 전체 · 골라야 함(계정 빈 칸) · 추천됨 · 올리지 않음."""
+    """이번 전표 검토에서 이 수임처 건 — 전체 · 골라야 함(계정 빈 칸) · 추천됨(확정 전) · 확정 · 올리지 않음.
+    확정은 '확정' 표시(_내부/reviewed.json)로 센다 — 전표 검토 · 보드와 같은 셈(여섯 번째 써 보기 중간: 상세만 확정한 건을 '추천 검토'로 셌다)."""
     from kafa.desk import find_sheet, read_sheet
+    from kafa.screen import reviewed_store
     sheet = find_sheet(_paths(ctx))
-    out = {"rows": 0, "pick": 0, "reco": 0, "excl": 0}
+    out = {"rows": 0, "pick": 0, "reco": 0, "done": 0, "excl": 0}
     if sheet is None:
         return out
     try:
@@ -5538,6 +5670,7 @@ def _client_sheet_stats(ctx, name: str) -> dict:
     except Exception:  # noqa: BLE001 — 전표 검토가 깨져도 상세 화면은 그린다
         return out
     out["months"] = {}                                   # 달마다 건수 — 작업 화면 '10월분 전표 검토 N건'(다섯 번째 써 보기)
+    marks = reviewed_store.load(_paths(ctx).internal)
     for r in rows:
         out["rows"] += 1
         m = str(r.get("date") or "")[:7]
@@ -5545,6 +5678,8 @@ def _client_sheet_stats(ctx, name: str) -> dict:
             out["months"][m] = out["months"].get(m, 0) + 1
         if str(r.get("exclude") or "").strip():
             out["excl"] += 1
+        elif reviewed_done(marks, r):
+            out["done"] += 1
         elif r.get("chosen"):
             out["reco"] += 1
         else:

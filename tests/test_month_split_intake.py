@@ -547,8 +547,11 @@ def test_finish_takes_a_late_file_of_an_uploaded_month_where_the_screen_shows_it
     assert mine == ["고객A/늦게온.xlsx"] and not other
     assert a.period_files(ctx, ["고객A"], prev)[0] == ["고객A/늦게온.xlsx"]          # 원래 달로 골라도 된다
     from kafa.screen.server import run_prepare
-    run_prepare(ctx, client="고객A", auto=False)
-    out = run_finish(ctx, client="고객A", period=now)
+    got = run_prepare(ctx, client="고객A", auto=False)
+    # 처리하면 그 달의 '끝' 표시가 풀리고(새 건이 들어왔다) 건은 제 달에 — 업로드본도 그 달로 고른다(여섯 번째 써 보기 높음)
+    assert got["unmarked"] == [{"client": "고객A", "period": prev, "rows": 2}]
+    assert a.period_files(ctx, ["고객A"], now)[0] == []
+    out = run_finish(ctx, client="고객A", period=prev)
     assert out["ok"] and [o["period"] for o in out["outcomes"]] == [prev] and not (folder / "늦게온.xlsx").exists()
 
 
