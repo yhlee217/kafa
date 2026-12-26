@@ -191,6 +191,23 @@ def sheet_state(ctx: Ctx) -> dict:
             "type_chosen": get(row, "확정 유형"),
             "exclude": get(row, "올리지 않음").lower() in _EXCLUDE_WORDS,
             "memo": get(row, "메모")})
+    # 오픈마켓 · 배달처럼 이력이 참고로만 쓰이는 갈래(config payment_agents.groups 의 history_reference) — 업로드본 확인 창이
+    # '다음 달부터 자동으로 쓰입니다'에서 따로 말한다(일곱 번째 써 보기 중간)
+    try:
+        from kafa.config_loader import load_rules as _lr
+        from kafa.rules.agents import agent_of
+        _groups = (_lr(ctx.config_dir).get("payment_agents") or {}).get("groups") or {}
+        _ref = {g for g, spec in _groups.items() if (spec or {}).get("history_reference")}
+        _hit: dict[tuple, bool] = {}
+        for r in out["rows"]:
+            k = (r["vendor"], r["업태"], r["종목"])
+            if k not in _hit:
+                got = agent_of(r["vendor"], 업태=r["업태"], 종목=r["종목"], config_dir=ctx.config_dir) if _ref else None
+                _hit[k] = bool(got and got[0] in _ref)
+            if _hit[k]:
+                r["seller_unknown"] = True
+    except Exception:  # noqa: BLE001 — 표시만 — 못 읽어도 화면은 그린다
+        pass
     # 업로드본 만들기에서 막힐 계정(대변 쪽 · 코드표에 없음 …)은 화면을 열 때부터 빨갛게 — 미리 고치게
     seen: dict[tuple, str] = {}
     for r in out["rows"]:
@@ -539,6 +556,7 @@ def _skipped_clients(ctx: Ctx, only, read) -> list[str]:
 
 def _rows_by_client(ctx: Ctx, only, held=()) -> list[dict]:
     """처리한 뒤 전표 검토의 수임처별 건수 · 계정 없음(모두 처리하기 결과를 수임처마다 보여 주려고)."""
+    from kafa.screen.actions import _held_fp as a_held_fp
     try:
         rows = sheet_state(ctx)["rows"]
     except Exception:  # noqa: BLE001
@@ -553,9 +571,18 @@ def _rows_by_client(ctx: Ctx, only, held=()) -> list[dict]:
         d["pick"] += 0 if (r.get("chosen") or r.get("exclude")) else 1
         m = str(r.get("date") or "")[:7]                    # 달마다도 — 알림이 보드와 같은 달로 쓰고 다른 달은 따로 붙인다(세 번째 써 보기 중간)
         if re.fullmatch(r"\d{4}-\d{2}", m):
-            dm = d["months"].setdefault(m, {"rows": 0, "pick": 0})
+            dm = d["months"].setdefault(m, {"rows": 0, "pick": 0, "sheet_pick": 0, "sheet_reco": [], "sheet_blank": []})
             dm["rows"] += 1
             dm["pick"] += 0 if (r.get("chosen") or r.get("exclude")) else 1
+            # 보드 카드와 같은 셈 재료(진행표 progress 의 sheet_pick · sheet_reco · sheet_blank) — 화면이 이 PC 의 '확정' 표시와
+            # 맞춰 'N건 남음(계정 없음 a · 추천 검토 b)'을 같은 함수로 쓴다(일곱 번째 써 보기 중간: 알림 '6건(계정 없음 5)' · 보드 '6건 남음(…)')
+            if not r.get("exclude"):
+                fp = [str(r.get("key") or ""), f"{r.get('date') or ''}|{r.get('total') or ''}", a_held_fp(r)]
+                if r.get("chosen"):
+                    dm["sheet_reco"].append(fp)
+                else:
+                    dm["sheet_pick"] += 1
+                    dm["sheet_blank"].append(fp)
     return sorted(by.values(), key=lambda d: (not d["held"], -d["pick"], d["client"]))   # 못 한 곳을 먼저(잘려 안 보이지 않게)
 
 
@@ -707,7 +734,7 @@ def _post_routes(ctx: Ctx, body: dict):
                                                                          include_closed=bool(body.get("include_closed"))),
              "/api/discard-sheet": lambda: a.discard_sheet(ctx, body.get("client", "")),
              "/api/client-rename": lambda: a.rename_client(ctx, body.get("client", ""), body.get("new", "")),
-             "/api/client-merge": lambda: a.merge_clients(ctx, body.get("drop", ""), body.get("keep", "")),
+             "/api/client-merge": lambda: a.merge_clients(ctx, body.get("drop", ""), body.get("keep", ""), type_ok=body.get("type_ok") is True),
              "/api/claude-auto": lambda: run_prepare(ctx, auto=True),
              "/api/update-apply": lambda: a.update_apply(ctx),
              # 여러 달이 한 업로드본으로 묶인 것 되돌리기 — 받은자료 · 중복 기록 · 처리 이력을 바꾸니 잠금 안에서

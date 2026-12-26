@@ -231,8 +231,8 @@ def test_found_shop_replaces_the_unknown_merchant_reason():
     assert "가상철물" not in c.review_reasons[0]                 # 리포트의 거래처처럼 가린다
     assert c.needs_review and rules == ["AGENT-FOUND"]
     c2 = SimpleNamespace(is_agent=True, 차변계정코드=None, needs_review=True, review_reasons=["실제 가맹점을 알 수 없습니다"], add_rule=rules.append)
-    _settle_found_agent(c2, row)                               # 계정이 없으면 그대로
-    assert c2.review_reasons == ["실제 가맹점을 알 수 없습니다"]
+    _settle_found_agent(c2, row)                               # 계정이 없어도 받은 답을 적고 위하고에서 채우라고(일곱 번째 써 보기 중간)
+    assert c2.review_reasons[0].startswith("찾은 가게: ") and "위하고에서 계정 채우기" in c2.review_reasons[0]
 
 
 # ── 검토 뒤 고침(2026-12-26) ──

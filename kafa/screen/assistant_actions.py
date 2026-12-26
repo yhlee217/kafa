@@ -541,6 +541,12 @@ def month_events(ctx, year: int, month: int) -> list[dict]:
             start = schedule._from(w)                    # 그날 0시 — 그날의 차례는 돈다
             if start and d < start.date():
                 continue
+            # 넣은 때보다 앞선 차례(넣은 날 아침 9시 차례를 오후에 넣음)는 돌지 않는다 — due_runs 와 같게 다음 실행일부터 찍는다
+            # (일곱 번째 써 보기 중간: 12월 26일 오후에 '매달 26일 09:00'을 넣으면 오늘 칸에 이미 돈 것처럼 찍혔다)
+            made_at = str(r.get("created") or "")
+            if made_at and schedule._stamp(schedule._at(d.isoformat(), str(w.get("time") or ""))) < made_at[:16] \
+                    and not str(r.get("pending") or "").startswith(d.isoformat()):   # 고치며 남긴 '기다리는 차례'는 보인다
+                continue
         if first <= d <= last:
             text = schedule.describe_run(r)
             what = text.split(" — ", 1)[1] if " — " in text else text

@@ -1522,9 +1522,10 @@ def survey_template(ctx) -> dict:
     from kafa.clients import write_template
     dest = _free(_paths(ctx).base / SURVEY_FILE)
     try:
-        from kafa import client_info
-        _out, _defaults, profiles = _client_store()
-        names = sorted(str(n) for n in profiles if str(client_info.get(str(n)).get("engaged") or "") != "해지")
+        # 수임처 목록과 같은 기준(받은자료 폴더 · 기본 정보 · 속성을 합친 것, 해지 제외) — 속성만 보면 받은자료 폴더로만 생긴 곳이
+        # 빠졌다(일곱 번째 써 보기 중간). 조사표가 없는 곳을 맨 위에(채울 곳부터)
+        rows = [c for c in clients_overview(ctx) if str(c.get("engaged") or "") != "해지"]
+        names = [str(c["name"]) for c in sorted(rows, key=lambda c: (bool(c.get("surveyed")), str(c["name"])))]
     except Exception:  # noqa: BLE001 — 읽지 못하면 빈 양식
         names = []
     write_template(dest, names)
@@ -1748,6 +1749,8 @@ def _upload_stats(p: Path) -> dict:
         rows = blank = 0
         total = 0.0
         months: dict[str, int] = {}
+        blank_rows: list[dict] = []                      # 계정 빈 건의 날짜 · 거래처 · 합계 — 목록 배지를 누르면 보인다(이 PC 화면에만, 일곱 번째 써 보기 중간)
+        vi = ci.get("거래처(가맹점명)", ci.get("거래처"))
         for r in range(1, ws.nrows):
             vals = ws.row_values(r)
             if not any(str(v).strip() for v in vals):
@@ -1759,12 +1762,20 @@ def _upload_stats(p: Path) -> dict:
                     months[f"{dg[:4]}-{dg[4:6]}"] = months.get(f"{dg[:4]}-{dg[4:6]}", 0) + 1
             if "차변계정코드" in ci and not str(vals[ci["차변계정코드"]]).strip():
                 blank += 1
+                if len(blank_rows) < 30:
+                    dg = re.sub(r"\D", "", str(vals[ci["거래일자"]])) if "거래일자" in ci else ""
+                    try:
+                        amt = int(round(float(str(vals[ci["합계"]]).replace(",", "") or 0))) if "합계" in ci else None
+                    except ValueError:
+                        amt = None
+                    blank_rows.append({"date": f"{dg[:4]}-{dg[4:6]}-{dg[6:8]}" if len(dg) >= 8 else "",
+                                       "vendor": str(vals[vi]).strip() if vi is not None else "", "total": amt})
             if "합계" in ci:
                 try:
                     total += float(str(vals[ci["합계"]]).replace(",", "") or 0)
                 except ValueError:
                     pass
-        got = {"rows": rows, "blank": blank, "total": int(round(total)), "months": dict(sorted(months.items()))}
+        got = {"rows": rows, "blank": blank, "blank_rows": blank_rows, "total": int(round(total)), "months": dict(sorted(months.items()))}
     except Exception:  # noqa: BLE001 — 못 읽어도 목록은 보인다
         got = {}
     _UPLOAD_STATS[sig] = got
@@ -4314,8 +4325,24 @@ def merge_preview(ctx, drop: str, keep: str) -> dict:
         after.pop("client_type_by", None)
     type_note = _type_change_note(now, after)
     info_lines, blocked = _merge_info_lines(drop, keep)
+    conflict = _type_conflict(dp, kp)
     return {"changes": out + ([type_note] if type_note else []) + info_lines, "blocked": blocked,
+            **({"type_conflict": conflict} if conflict else {}),
             "sizes": {n: _client_size(ctx, n) for n in (drop, keep) if n}}
+
+
+def _type_conflict(dp: dict, kp: dict) -> dict | None:
+    """두 곳 모두 사람이 정한 구분(개인 · 법인)이 서로 다르면 {'drop': 말, 'keep': 말} — 합치기 전에 '같은 사업자가 맞나요?'를 따로 묻는다
+    (일곱 번째 써 보기 중간: 개인 · 법인이 다른 두 곳이 경고 없이 합쳐졌다). 이름으로 짐작한 구분(client_type_by: name)은 세지 않는다."""
+    def human(p: dict) -> str:
+        p = p or {}
+        v = p.get("client_type")
+        return "" if v in (None, "") or p.get("client_type_by") == "name" else str(v)
+    a, b = human(dp), human(kp)
+    if not a or not b or a == b:
+        return None
+    word = lambda v: "법인" if v == "corporate" else "개인" if v == "individual" else v   # noqa: E731
+    return {"drop": word(a), "keep": word(b)}
 
 
 def _merge_info_lines(drop: str, keep: str) -> tuple[list[str], str]:
@@ -4383,7 +4410,7 @@ def _merged_profile(dp: dict, kp: dict, keep: str) -> dict:
     return kp
 
 
-def merge_clients(ctx, drop: str, keep: str) -> dict:
+def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False) -> dict:
     """같은 수임처가 두 이름으로 갈라진 것을 keep 하나로 — drop 의 받은자료 · 내부 · 보관함 · 업로드본 폴더, 지금 전표 검토의 건,
     처리 이력, 조사표 속성(빈 것만), 기본 정보(빈 칸만 — 사업자번호 등), 카드(겹친 번호는 하나로), 계정과목 · 위하고 기초정보 ·
     위하고 바로가기(keep 에 없을 때)를 옮기고 drop 은 없앤다. 사업자번호가 서로 다르면 합치지 않는다."""
@@ -4408,6 +4435,12 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
     a, b = re.sub(r"\D", "", ci.get(keep).get("bizno", "")), re.sub(r"\D", "", ci.get(drop).get("bizno", ""))
     if len(a) == 10 and len(b) == 10 and a != b:
         raise ActionError("두 수임처의 사업자등록번호가 달라 합치지 않습니다(다른 사업자입니다).")
+    _, _, _profs0 = _client_store()
+    conflict = _type_conflict(_profs0.get(drop) or {}, _profs0.get(keep) or {})
+    if conflict and not type_ok:                               # 사람이 정한 구분이 서로 다르다 — 화면이 따로 물은 뒤에만(일곱 번째 써 보기 중간)
+        from kafa.assistant import _josa
+        raise ActionError(f"'{drop}'{_josa(drop, '은')} {conflict['drop']}, '{keep}'{_josa(keep, '은')} {conflict['keep']}으로 정해져 있어 합치지 않았습니다"
+                          " — 같은 사업자가 맞는지 확인한 뒤 다시 합쳐 주세요.")
     paths = _paths(ctx)
     ddir, kdir = _client_dir_name(drop), _client_dir_name(keep)
     # 1) 지금 전표 검토에 drop 건이 있으면 합치지 않는다 — 같은 이름 파일이 겹치면 검토한 답이 다른 건에 붙을 수 있다(2026-12-16 검토)
@@ -4430,6 +4463,10 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
         if rows:
             raise ActionError(f"'{drop}' 건 {len(rows)}건이 지금 전표 검토에 있습니다 — 그 건의 업로드본을 먼저 만들고(또는 처리하기를 다시 한 뒤) 합쳐 주세요.")
     sheet_rows = 0
+    # 0) 되돌릴 기록 — 없어지는 쪽의 조사표 속성 · 기본 정보 · 계정과목 · 급여와, 남기는 쪽의 합치기 전 속성 · 기본 정보를 휴지통 '수임처' 묶음에
+    #    (삭제 → 휴지통과 같은 묶음). 되살리면 없어진 쪽이 따로 돌아오고, 남긴 쪽에서 그 값으로 채운 칸만 되돌린다(일곱 번째 써 보기 중간:
+    #    합치기는 휴지통에 남지 않아 되돌릴 수 없었다). 주민등록번호는 남기지 않는다(삭제와 같게)
+    undo = _merge_undo_record(ctx, drop, keep, ddir)
     # 2) 폴더(받은자료 · 내부 · 보관함 · 업로드본)
     files = 0
     renamed: dict = {}                                        # 받은자료에서 같은 이름이 있어 ' (합침)'을 붙인 파일 — '확정' 표시가 따라가게(검토 뒤 고침)
@@ -4507,8 +4544,62 @@ def merge_clients(ctx, drop: str, keep: str) -> dict:
     load_clients.cache_clear()
     _assistant_follow(ctx, drop, keep)
     note = _type_change_note(type_before, client_profile(keep, ctx.config_dir))
+    filled = _merge_undo_finish(undo, keep)
     return {"ok": True, "keep": keep, "drop": drop, "files": files, "history": history, "sheet_rows": sheet_rows,
-            **({"type_note": note} if note else {})}
+            "filled": filled, "undo": bool(undo), **({"type_note": note} if note else {})}
+
+
+def _merge_undo_record(ctx, drop: str, keep: str, ddir: str):
+    """합치기 되돌릴 기록을 휴지통 묶음(_ClientTrash)에 먼저 적는다 — 못 적어도 합치기는 한다(None)."""
+    try:
+        from kafa import client_accounts
+        from kafa import client_info as ci
+        from kafa.payroll import store as payroll_store
+        _, _, profiles = _client_store()
+        strip = lambda d: {k: v for k, v in (d or {}).items() if k != "ceo_rrn"}   # noqa: E731
+        group = _ClientTrash(ctx, drop, ddir)
+        pay = payroll_store.load(drop) if payroll_store.path_for(drop).exists() and payroll_store.path_for(drop) != payroll_store.path_for(keep) else {}
+        group.record.update({
+            "clients": {drop: dict(profiles.get(drop) or {})}, "info": {drop: strip(ci.get(drop))},
+            "accounts": {drop: client_accounts.load(drop) or {} if client_accounts.path_for(drop) != client_accounts.path_for(keep) else {}},
+            "payroll": {drop: pay or {}}, "lost": [],
+            "merged_into": keep,
+            "keep_before": {"clients": dict(profiles.get(keep) or {}), "info": strip(ci.get(keep))}})
+        group.save()
+        return group
+    except Exception:  # noqa: BLE001 — 되돌릴 기록은 덤이다
+        return None
+
+
+def _merge_undo_finish(group, keep: str) -> list[str]:
+    """합친 뒤 남긴 쪽에서 채워진 칸(사람이 읽는 이름)을 돌려주고, 되살릴 때 그 칸만 되돌리게 합친 뒤 값도 기록에 적는다."""
+    from kafa import client_info as ci
+    from kafa.client_info import LABEL as INFO_LABEL
+    _, _, profiles = _client_store()
+    before = (group.record.get("keep_before") if group else None) or {}
+    pb, ib = before.get("clients") or {}, before.get("info") or {}
+    pa = dict(profiles.get(keep) or {})
+    ia = {k: v for k, v in (ci.get(keep) or {}).items() if k != "ceo_rrn"}
+    out: list[str] = []
+    for k, v in pa.items():
+        if k in ("client_type_by",) or v in (None, "") or pb.get(k) == v:
+            continue
+        w = _MERGE_WORDS.get(k) or _FILL_WORD.get(k)
+        if w and w not in out:
+            out.append(w)
+    for k, v in ia.items():
+        if v in (None, "") or str(ib.get(k) or "") == str(v):
+            continue
+        w = INFO_LABEL.get(k, k)
+        if w not in out:
+            out.append(w)
+    if group is not None:
+        try:
+            group.record["keep_after"] = {"clients": pa, "info": ia}
+            group.save()
+        except Exception:  # noqa: BLE001
+            pass
+    return out
 
 
 def _move_client_traces(ctx, drop: str, keep: str, ddir: str, kdir: str, renamed: dict | None = None) -> None:
@@ -7128,6 +7219,12 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
                 dup = int(side.get("rows") or 0) - n - left
                 if dup > 0:
                     notes.append(f"전표 검토 {dup}건은 지금 전표 검토에 같은 건이 있어 다시 붙이지 않았습니다.")
+    if rec.get("merged_into"):                                 # 합치기 되돌리기 — 남긴 쪽에서 이 곳 값으로 채운 칸만(그 뒤 고친 칸은 그대로) 되돌린다
+        back = _merge_undo_keep(rec)
+        if back:
+            done.append(f"{rec['merged_into']}에서 합칠 때 채운 {' · '.join(back)} 되돌림")
+        notes.append(f"합칠 때 {rec['merged_into']}(으)로 옮긴 넣은 파일 · 업로드본 · 처리 이력 · 카드는 {rec['merged_into']}에 그대로 있습니다"
+                     " — 필요하면 수임처 상세에서 옮겨 주세요.")
     shutil.rmtree(g, ignore_errors=True)
     load_clients.cache_clear()
     lost = [str(x) for x in rec.get("lost") or []] if "lost" in rec else ["카드번호", "대표자 주민등록번호", "적어 둔 승인번호", "위하고 기초정보"]
@@ -7137,6 +7234,55 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
     return {"ok": True, "what": f"수임처 {name} ({' · '.join(dict.fromkeys(done)) or '목록'})", "where": "수임처 목록",
             "merged": bool(merge), "client": name, "sheet_back": any(str(x).startswith("전표 검토") for x in done),
             "note": " ".join(notes), "reviewed_back": reviewed}
+
+
+def _merge_undo_keep(rec: dict) -> list[str]:
+    """합치기 기록(keep_before · keep_after)으로 남긴 쪽 칸을 되돌린다 — 지금 값이 합친 뒤 값 그대로인 칸만. 되돌린 칸 이름."""
+    from kafa import client_info as ci
+    from kafa.client_info import LABEL as INFO_LABEL
+    from kafa.clients_cli import _save
+    keep = str(rec.get("merged_into") or "")
+    before, after = rec.get("keep_before") or {}, rec.get("keep_after") or {}
+    if not keep or not after:
+        return []
+    out: list[str] = []
+    store, defaults, profiles = _client_store()
+    if keep in profiles:
+        now = dict(profiles.get(keep) or {})
+        pb, pa = before.get("clients") or {}, after.get("clients") or {}
+        changed = False
+        for k, v in pa.items():
+            if pb.get(k) == v or now.get(k) != v:
+                continue
+            if k in pb:
+                now[k] = pb[k]
+            else:
+                now.pop(k, None)
+            changed = True
+            w = _MERGE_WORDS.get(k) or _FILL_WORD.get(k)
+            if w and w not in out:
+                out.append(w)
+        if changed:
+            if "client_type" in pb and "client_type_by" in pb:
+                now["client_type_by"] = pb["client_type_by"]
+            elif "client_type" not in pb:
+                now.pop("client_type_by", None)
+            profiles[keep] = now
+            _save(store, profiles, defaults)
+    info_now = ci.get(keep) or {}
+    if info_now:
+        ib, ia = before.get("info") or {}, after.get("info") or {}
+        fixed = dict(info_now)
+        for k, v in ia.items():
+            if str(ib.get(k) or "") == str(v or "") or str(info_now.get(k) or "") != str(v or ""):
+                continue
+            fixed[k] = ib.get(k, "")
+            w = INFO_LABEL.get(k, k)
+            if w not in out:
+                out.append(w)
+        if fixed != info_now:
+            ci.save(keep, fixed)
+    return out
 
 
 def _restore_client(ctx, src: Path, when: str) -> dict:

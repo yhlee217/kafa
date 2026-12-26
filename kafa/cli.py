@@ -87,15 +87,42 @@ def _settle_found_agent(c, row, config_dir: str | None = None) -> None:
     검토 사유를 '찾은 가게: …'로 바꾼다 — 업로드본의 검토 리포트가 찾은 건을 '확인 필요'로 남겨 담당자가 다시 찾았다
     (2026-12-26 다섯 번째 써 보기 중간). 가게 이름은 리포트의 거래처처럼 가린다."""
     shop = str(getattr(row, "실제가맹점", "") or "").strip()
-    if not getattr(c, "is_agent", False) or not shop or c.차변계정코드 is None:
+    product = str(getattr(row, "실제품목", "") or "").strip()
+    if not getattr(c, "is_agent", False) or not (shop or product):
         return
     keep = _agent_reasons_kept(c, config_dir)
     if len(keep) == len(c.review_reasons):
         return
     from kafa.security import mask_name
-    what = " · ".join(x for x in (mask_name(shop), str(getattr(row, "실제품목", "") or "").strip()) if x)
-    c.review_reasons = keep + [f"찾은 가게: {what}"]      # 검토 표시는 그대로 — 전표 검토에서 빠지지 않게(사유 글만 바꾼다)
+    what = " · ".join(x for x in (mask_name(shop) if shop else "", product) if x)
+    # 계정이 빈 채 올라가는 건(주문내역 · 수임처 답은 받았지만 계정을 비워 둠)도 받은 답을 적는다 — '주문내역 확인 필요'로만 남았다
+    # (2026-12-26 일곱 번째 써 보기 중간). 가게 이름은 그대로 가리고, 산 것만 적는다(주문 원문 줄은 쓰지 않는다)
+    line = f"찾은 가게: {what}" if c.차변계정코드 is not None else f"찾은 가게: {what} — 계정이 비어 있습니다(위하고에서 계정 채우기)"
+    c.review_reasons = keep + [line]                     # 검토 표시는 그대로 — 전표 검토에서 빠지지 않게(사유 글만 바꾼다)
     c.add_rule("AGENT-FOUND")
+
+
+def _cap_reference_pick(c, row, config_dir: str | None = None) -> None:
+    """오픈마켓 · 배달(config payment_agents.groups 의 history_reference) 건의 추천은 참고로만 — 확신을 history_reference_cap 으로
+    낮추고 근거 앞에 history_reference_note 를 붙인다. 판매자마다 계정이 달라 같은 플랫폼 이력이 일관돼도 이번 건이 같다는 근거가 없다
+    (2026-12-26 일곱 번째 써 보기 중간: '이력 추천 · 확신 100%'가 '실제 판매자를 알 수 없습니다'와 함께 나왔다).
+    찾은 가게 · 수임처 답(실제가맹점)이 있는 건은 그대로 둔다."""
+    from kafa.config_loader import load_rules
+    from kafa.rules.models import Verdict
+    if not getattr(c, "is_agent", False) or c.판정유형 != Verdict.RECOMMENDED or c.차변계정코드 is None:
+        return
+    if str(getattr(row, "실제가맹점", "") or "").strip():
+        return
+    cfg = load_rules(config_dir).get("payment_agents") or {}
+    spec = (cfg.get("groups") or {}).get(getattr(c, "agent_group", "")) or {}
+    if not spec.get("history_reference"):
+        return
+    cap = float(cfg.get("history_reference_cap", 0.5))
+    note = str(cfg.get("history_reference_note") or "참고")
+    c.신뢰도 = min(float(c.신뢰도), cap) if c.신뢰도 is not None else cap
+    if not str(c.추천근거 or "").startswith(note):
+        c.추천근거 = f"{note} — {c.추천근거}" if c.추천근거 else note
+    c.add_rule("AGENT-REF")
 
 
 def _personal_card(row: InputRow, client_type: str | None, config_dir: str | None) -> list[str]:
@@ -227,6 +254,7 @@ def classify_rows(rows: list[InputRow], *,
             elif is_hint(rec.basis):
                 c.추천근거 = rec.basis          # Claude 가 판단 불가 · 낮은 확신 — 담당자 참고용
         _settle_found_agent(c, row, config_dir)
+        _cap_reference_pick(c, row, config_dir)
         # 유형 기준표(담당자 기준, 켜져 있을 때만) — 위하고 기본 유형 대신 계정·수임처·세액으로.
         apply_type_policy(c, profile, config_dir=config_dir)
         # 추천으로 계정이 정해졌으면 계정 규칙(접대비 → 불공제)을 건다 — 환불 swap 전에.
