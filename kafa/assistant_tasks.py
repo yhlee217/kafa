@@ -557,7 +557,9 @@ def run(tool: str, a: dict, ctx, *, level: str = "confirm") -> tuple[str, dict]:
         return f"자료요청서를 만들었습니다 — {r['file']}(5_대행사조회 › 자료요청)", {}   # 파일 이름을 앞에(다섯 번째 써 보기 — 중간에서 끊겼다)
     if tool == "propose_trash_restore":
         r = A.trash_restore(ctx, a["id"])
-        return f"되살렸습니다 — {r.get('what') or ''}".rstrip(" —"), {}
+        if r.get("ask_merge"):                                # 같은 이름 수임처가 있다 — 합칠지는 휴지통 화면에서 묻는다(말없이 합치지 않게)
+            raise TaskError(f"지금 같은 이름의 수임처({r['ask_merge']})가 있어 되살리지 않았습니다 — 관리 › 휴지통에서 [되살리기]를 누르면 합칠지 묻습니다")
+        return f"되살렸습니다 — {r.get('what') or ''}".rstrip(" —"), {"reviewed_back": r.get("reviewed_back") or {}}
     if tool == "propose_payroll_entries":
         r = A.payroll_employer(ctx, a["client"], a["from"], a["to"])
         made, missing, failed = len(r.get("results") or []), len(r.get("missing") or []), len(r.get("failed") or [])

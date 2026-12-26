@@ -142,6 +142,10 @@ def test_claude_answer_and_uploads_list(app, tmp_path):
     assert "가나다인쇄소" not in json.dumps(q, ensure_ascii=False)               # 질문 파일엔 이름이 없다
     code, r = _call(url + "/api/claude-answer", {"text": "아무 말"})
     assert code == 400 and "답을 찾지 못했습니다" in r["error"]
+    wrong = json.dumps({"answers": [{"id": "없는번호", "code": 826, "confidence": 0.9}]})
+    code, r = _call(url + "/api/claude-answer", {"text": wrong})                  # 질문에 없는 번호만 — 넣지 않는다(네 번째 써 보기 중간)
+    assert code == 400 and "맞는 답 0개" in r["error"]
+    assert not [f for f in (base / "2_AI").iterdir() if f.name.startswith("AI_답_")]
     text = "답입니다\n```json\n" + json.dumps({"answers": [{"id": q["id"], "code": 826, "confidence": 0.9}]}) + "\n```"
     code, r = _call(url + "/api/claude-answer", {"text": text})
     assert code == 200 and r["answers"] == 1

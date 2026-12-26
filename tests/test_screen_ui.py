@@ -123,7 +123,7 @@ def test_prepare_button_opens_the_review(screen):
     screen.page.get_by_role("button", name="처리하기").first.click()
     expect(screen.page.locator("#banner-wrap")).to_contain_text("처리했습니다", timeout=20000)
     # 모두 처리하기 — 첫 수임처 표 대신 홈에서 수임처별로(사용성 점검 4차)
-    expect(screen.page.locator("#banner-wrap")).to_contain_text("수임처별:")
+    expect(screen.page.locator("#banner-wrap")).to_contain_text("수임처별 —")
     assert screen.page.evaluate("S.route") == "home"
     expect(screen.page.locator(".bcol[data-col=review] .bcard")).not_to_have_count(0)
 
@@ -150,6 +150,16 @@ def test_review_sort_search_confirm_and_bulk(screen):
     p.locator("#d-acct").fill("소모품비")
     p.keyboard.press("Enter")
     assert p.evaluate(f"S.reviewed.has({key!r})")
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == "(판)소모품비"   # 맨 위 그 계정 이름 그대로(네 번째 써 보기 높음)
+
+    # '소모품'(172 자산 계정과 이름이 같음)+Enter 는 바로 넣지 않고 맨 위(비용 계정)를 밝힌다 — 한 번 더 Enter 에 그 계정
+    _settled(screen)
+    nxt = p.evaluate("(() => { const r = visible().find(x => !S.reviewed.has(x.key) && !x.exclude); S.sel = r.key; renderDapji(); return r.key; })()")
+    _settled(screen)
+    p.locator("#d-acct").fill("소모품")
+    p.keyboard.press("Enter")
+    lit = p.evaluate("(() => { const o = document.querySelector('#acpop .ao[aria-selected=true]'); return o ? o.textContent : ''; })()")
+    assert not p.evaluate(f"S.reviewed.has({nxt!r})") and "소모품비" in lit
 
     # 일괄은 체크한 건만 — 체크가 없으면 일괄 단추가 없다
     assert p.locator(".bulk button", has_text="업로드 제외").count() == 0
@@ -168,11 +178,11 @@ def test_review_sort_search_confirm_and_bulk(screen):
     expect(p.locator("#save")).to_contain_text("저장됨")
     assert _sheet_cells(screen, "올리지 않음").count("예") == 0
 
-    # 찾기 → 거름 지우기 → 다른 수임처로 → 두 줄만 체크(Shift 로 사이까지) → 'N건 확정'('추천'을 붙이지 않는다) → 계정 바꾸기는 고른 건만
+    # 찾기 → 찾기 지우기 → 다른 수임처로 → 두 줄만 체크(Shift 로 사이까지) → 'N건 확정'('추천'을 붙이지 않는다) → 계정 바꾸기는 고른 건만
     p.locator("button.chip", has_text="전체").click()
     p.locator("#gfind").fill("꽃")
     p.wait_for_function("() => visible().length === 1")
-    p.locator(".bulk button", has_text="거름 지우기").click()
+    p.locator(".bulk button", has_text="찾기 지우기").click()
     p.evaluate("pickClient('가나상사'); S.chip = 'all'; renderDapji()")
     p.wait_for_function("() => visible().length > 2 && visible().every(r => r.client === '가나상사')")
     boxes = p.locator("tbody tr input.pick")
@@ -214,7 +224,7 @@ def test_finish_makes_the_upload(screen):
     _open(screen, "dapji")
     p = screen.page
     p.get_by_role("button", name="업로드본 만들기").first.click()
-    p.locator(".veil .btn-pri").click()                                      # '그대로 만들기' 또는 '만들기'
+    p.locator(".veil [data-make]").click()                                    # '그대로 만들기' 또는 '만들기'
     expect(p.locator(".veil")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
     assert p.evaluate("S.route") == "uploads"
     assert list(screen.base.joinpath("4_업로드본").rglob("*.xls"))
@@ -859,7 +869,7 @@ def test_app_order_history_is_matched_and_written(screen):
     _settled(screen)
     p.locator("[data-ask='가나상사']").get_by_role("button", name="주문내역 넣기").click()
     dlg = p.locator(".veil").last
-    expect(dlg).to_contain_text("쿠팡 · 네이버페이 앱의 주문 · 결제 내역")
+    expect(dlg).to_contain_text("간편결제 앱(네이버페이 · 쿠팡 등)의 주문 · 결제 내역")
     lines = f"{row['date'].replace('-', '.')} 합성문구, 복사용지 {abs(row['amount']):,}원\n{row['date'].replace('-', '.')} 다른 카드 1,234원"
     # 앱을 모르는 글 — 맞춰도 미리 체크하지 않는다(검토 후속)
     dlg.get_by_label("복사한 주문내역 붙여넣기").fill(lines)
@@ -1059,8 +1069,8 @@ def test_wehago_import_dialog(screen, tmp_path):
     p.get_by_role("button", name="위하고에서 가져오기").click()
     expect(p.locator(".veil")).to_contain_text("콘솔에 붙여넣을 글 복사")
     p.locator(".veil input[type=file]").set_input_files(str(f))
-    expect(p.locator(".veil")).to_contain_text("kafa 에 있는 수임처 1곳")
-    expect(p.locator(".veil")).to_contain_text("kafa 에 없는 수임처 2곳")
+    expect(p.locator(".veil")).to_contain_text("kafa에 있는 수임처 1곳")
+    expect(p.locator(".veil")).to_contain_text("kafa에 없는 수임처 2곳")
     expect(p.locator(".veil")).to_contain_text("해지 1곳")
     p.locator(".veil").get_by_role("button", name="가져오기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("있던 수임처 1곳 기본 정보 채움 · 새 수임처 1곳 추가")
@@ -1083,7 +1093,7 @@ def test_clients_bulk_delete_and_import_undo(screen, tmp_path):
     _open(screen, "clients")
     p.get_by_role("button", name="위하고에서 가져오기").click()
     p.locator(".veil input[type=file]").set_input_files(str(f))
-    expect(p.locator(".veil")).to_contain_text("kafa 에 없는 수임처 3곳")
+    expect(p.locator(".veil")).to_contain_text("kafa에 없는 수임처 3곳")
     p.locator(".veil").get_by_role("button", name="가져오기").click()
     expect(p.locator("#view")).to_contain_text("새가게3")
     # 둘을 골라 한꺼번에 삭제
@@ -1318,7 +1328,7 @@ def test_client_detail_imports_wehago_basics(screen, tmp_path):
     p.locator(".cl-veil .cl-tabs [data-tab=general]").click()
     p.locator(".cl-veil [data-panel=general] input[type=file]").set_input_files(files)
     expect(p.locator("#banner-wrap")).to_contain_text("위하고 기초정보를 가져왔습니다")
-    expect(p.locator("#banner-wrap")).to_contain_text("거래처등록 › 카드")
+    expect(p.locator("#banner-wrap")).to_contain_text("카드 1장을 가져왔습니다(새로 1장)")   # 개발 기록 모양이 아니라 문장으로(네 번째 써 보기 낮음)
     _settled(screen)
     expect(p.locator(".cl-veil [data-panel=general] table.wgrid tbody tr")).to_have_count(1)
     p.locator(".cl-veil .cl-tabs [data-tab=cards]").click()
@@ -1403,6 +1413,8 @@ def test_client_detail_top_buttons_show_grids(screen, tmp_path):
     dlg.get_by_label("사원코드").fill("1001")
     dlg.get_by_label("급여 계정").fill("504")
     dlg.get_by_label("급여 계정").press("Enter")
+    ask = p.locator(".veil", has_text="직원 있음으로 정할까요?")                 # 첫 사원 — 처리 기준의 직원을 정하지 않았으면 묻는다(네 번째 써 보기 낮음)
+    ask.get_by_role("button", name="취소").click()
     expect(p.locator(".veil")).to_have_count(1)
     _settled(screen)
     expect(tabs.locator("[data-tab=people]")).to_have_attribute("aria-pressed", "true")   # 다시 그려도 사원 표 그대로
@@ -1600,6 +1612,15 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     p.locator(".veil").get_by_label("며칠").select_option("16")                  # 며칠은 오늘 날짜로 미리 골라 있다(다섯 번째 써 보기) — '16일' 고르기(전체 써 보기 낮음)
     p.locator(".veil").get_by_role("button", name="넣기", exact=True).click()
     expect(panel.locator(".asst-list")).to_contain_text("처리하기(모든 곳) · 매달 16일")
+    # 예약 줄을 누르면 [고치기] — 같은 창이 값을 채워 열리고 고친 대로 바뀐다(네 번째 써 보기 낮음: 지우고 다시 넣어야 했다)
+    panel.locator(".asst-list .asst-it", has_text="매달 16일").first.click()
+    p.locator(".veil").get_by_role("button", name="고치기").click()
+    expect(p.locator(".veil").get_by_label("며칠")).to_have_value("16")
+    p.locator(".veil").get_by_label("며칠").select_option("20")
+    p.locator(".veil").get_by_role("button", name="고치기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("예약을 고쳤습니다")
+    runs = schedule.load(screen.base / "_내부")["runs"]
+    assert len(runs) == 1 and runs[0]["when"]["day"] == 20
     # 달력에 사무실 일정도
     panel.get_by_role("button", name="달력으로 보기").click()
     expect(p.locator(".veil h2")).to_contain_text("신고 기한 · 일정")
@@ -2129,6 +2150,7 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     expect(dlg.locator(".warnbox")).to_contain_text("계정표에 없는")
     dlg.get_by_label("급여 계정").fill("504")
     dlg.get_by_label("급여 계정").press("Enter")
+    p.locator(".veil", has_text="직원 있음으로 정할까요?").get_by_role("button", name="직원 있음으로").click()   # 첫 사원 — 직원 유무를 같이 정한다(네 번째 써 보기 낮음)
     expect(p.locator(".veil")).to_have_count(1)
     sec = p.locator(".cl-veil [data-panel=people]")
     expect(sec.locator("tbody tr")).to_contain_text("504 (제)임금")
@@ -2205,6 +2227,114 @@ def test_review_detail_edits_are_saved_without_confirm(screen):
     assert not screen.errors, screen.errors
 
 
+def test_unpicked_text_is_not_saved_when_leaving_the_account_field(screen):
+    """계정 칸에 '소모'만 두고 벗어나거나 [확정]을 눌러도 첫 후보를 저장하지 않는다 — 빨간 칸으로 남고, 목록에서 고르면 저장(네 번째 써 보기 중간)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    key = p.evaluate("(S.rows.filter(inClient).find(r => !r.chosen && !r.exclude) || {}).key")
+    assert key, "합성 자료에 계정 없는 건이 있어야 한다"
+    p.evaluate(f"S.chip = 'all'; S.sel = {key!r}; renderDapji()")
+    acct = p.locator(".detail #d-acct")
+    acct.fill("소모")
+    acct.press("Escape")                                                  # 목록만 닫는다
+    acct.press("Tab")                                                     # 칸을 벗어남
+    expect(p.locator(".detail #d-acct")).to_have_class(re.compile(r"\berr\b"))
+    _settled(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == ""
+    p.locator(".detail").get_by_role("button", name="확정", exact=True).click()
+    assert key not in p.evaluate("[...S.reviewed]") and p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == ""
+    acct = p.locator(".detail #d-acct")
+    acct.fill("소모")
+    acct.press("ArrowDown")
+    acct.press("Enter")                                                   # 목록에서 고른 것은 저장
+    _settled(screen)
+    got = p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen")
+    assert "소모" in got and got.startswith("(")
+    assert not screen.errors, screen.errors
+
+
+def test_code_help_pick_of_a_non_top_account_confirms(screen):
+    """F2 코드도움에서 고른 계정은 맨 위 줄이 아니어도 저장 · 확정된다 — '172 소모품'이 (판)소모품비에 밀려 빨갛게 거절됐다(검토 후속)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    key = p.evaluate("(S.rows.filter(inClient).find(r => !r.chosen && !r.exclude) || {}).key")
+    assert key, "합성 자료에 계정 없는 건이 있어야 한다"
+    p.evaluate(f"S.chip = 'all'; S.sel = {key!r}; renderDapji()")
+    _settled(screen)
+    p.locator(".detail #d-acct").focus()
+    p.keyboard.press("F2")
+    expect(p.locator(".veil")).to_contain_text("계정과목 코드도움")
+    p.keyboard.type("172")
+    p.keyboard.press("Enter")
+    expect(p.locator(".detail #d-acct")).to_have_value("소모품")
+    expect(p.locator(".detail #d-acct")).not_to_have_class(re.compile(r"\berr\b"))
+    _saved(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == "소모품"
+    p.locator(".detail").get_by_role("button", name="확정", exact=True).click()
+    assert key in p.evaluate("[...S.reviewed]")
+    assert not screen.errors, screen.errors
+
+
+def test_exact_account_name_that_is_not_the_top_hit_is_saved(screen):
+    """계정 이름과 똑같이 친 글자('원재료' 153)는 맨 위 줄((제)원재료비)이 아니어도 저장된다. 저장된 값은 다시 고르지 않아도 확정되고,
+    표 칸에서도 받는다(검토 후속 — 맨 위가 아니면 거절해 수정이 말없이 사라졌다). 이름 일부('소모')는 여전히 저장하지 않는다."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    keys = p.evaluate("S.rows.filter(inClient).filter(r => !r.chosen && !r.exclude).map(r => r.key)")
+    assert len(keys) >= 2, "합성 자료에 계정 없는 건이 둘 있어야 한다"
+    key, other = keys[0], keys[1]
+    p.evaluate(f"S.chip = 'all'; S.sel = {key!r}; renderDapji()")
+    _settled(screen)
+    acct = p.locator(".detail #d-acct")
+    acct.fill("원재료")
+    acct.press("Escape")
+    acct.press("Tab")
+    _saved(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == "원재료"
+    p.evaluate(f"S.sel = {key!r}; renderDapji()")                          # 다시 연 건 — 저장된 값 그대로 확정
+    _settled(screen)
+    p.locator(".detail").get_by_role("button", name="확정", exact=True).click()
+    assert key in p.evaluate("[...S.reviewed]")
+    expect(p.locator(".detail #d-need")).not_to_contain_text("저장하지 않았습니다")
+    # 표 칸: 똑같은 이름은 저장, 이름 일부는 저장하지 않는다
+    cell = p.locator(f'tbody tr[data-key="{other}"] input.acct')
+    cell.fill("원재료")
+    cell.press("Escape")
+    cell.press("Tab")
+    _saved(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {other!r}).chosen") == "원재료"
+    cell = p.locator(f'tbody tr[data-key="{other}"] input.acct')
+    cell.fill("소모")
+    cell.press("Escape")
+    cell.press("Tab")
+    _saved(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {other!r}).chosen") == "원재료"
+    assert not screen.errors, screen.errors
+
+
+def test_blank_confirm_does_not_save_leftover_unpicked_text(screen):
+    """'계정 비워 두고 확정'은 칸에 남은 고르지 않은 글자('소모')를 저장하지 않고 빈 계정으로 확정한다(검토 후속)."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    key = p.evaluate("(S.rows.filter(inClient).find(r => !r.chosen && !r.exclude) || {}).key")
+    p.evaluate(f"S.chip = 'all'; S.sel = {key!r}; renderDapji()")
+    _settled(screen)
+    acct = p.locator(".detail #d-acct")
+    acct.fill("소모")
+    acct.press("Escape")
+    acct.press("Tab")
+    expect(p.locator(".detail #d-acct")).to_have_class(re.compile(r"\berr\b"))
+    p.locator(".detail").get_by_role("button", name="계정 비워 두고 확정").click()
+    assert key in p.evaluate("[...S.reviewed]")
+    _saved(screen)
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") == ""
+    assert not screen.errors, screen.errors
+
+
 def test_table_edit_then_detail_confirm_keeps_the_account(screen):
     """표 칸에 계정을 넣고 오른쪽 '확정' — 넣은 계정이 지워지지 않는다(H2). 칩 숫자 · 줄 색도 바로 바뀐다."""
     _prepare(screen)
@@ -2218,7 +2348,7 @@ def test_table_edit_then_detail_confirm_keeps_the_account(screen):
     box.click()
     box.fill("소모품비")
     box.press("Tab")
-    expect(p.locator(".detail #d-acct")).to_have_value("소모품비")          # 상세 칸도 같은 값
+    expect(p.locator(".detail #d-acct")).to_have_value("(판)소모품비")      # 상세 칸도 같은 값 — 맨 위 줄 그 계정 이름으로(네 번째 써 보기 중간)
     expect(p.locator('.chips .chip[data-tone="warn"] .num')).to_have_text(str(before - 1))   # '계정 없음' 칩 숫자
     expect(p.locator(f'tbody tr[data-key="{key}"] td.pickc')).not_to_have_class(re.compile(r"lane-warn"))
     p.locator(".detail").get_by_role("button", name="확정", exact=True).click()
@@ -2242,7 +2372,8 @@ def test_bad_cell_does_not_block_other_saves_and_leaving_asks(screen):
     acct.fill("없는계정가나다")
     p.locator(".detail").get_by_role("button", name="확정", exact=True).click()
     p.wait_for_function(f"() => S.errs.has({k2!r})", timeout=8000)
-    expect(p.locator("#banner-wrap")).to_contain_text("나머지는 저장했습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("계정표에 없어 저장하지 않았습니다")   # 한 번만 짧게(네 번째 써 보기 중간)
+    expect(p.locator(".detail #d-acct")).to_have_class(re.compile(r"\berr\b"))   # 거절된 칸은 빨갛게
     assert k2 not in p.evaluate("[...S.reviewed]")                       # 저장 못 한 건은 확정으로 보이지 않는다
     p.locator("#nav .brand").click()                                       # 홈으로 — 저장 못 한 칸이 있다고 묻는다
     ask = p.locator(".veil").last
@@ -2381,6 +2512,56 @@ def test_discard_with_a_bad_cell_does_not_ask(screen):
     expect(p.locator("#banner-wrap")).to_contain_text("전표 검토를 지웠습니다")
     assert p.evaluate("S.route") == "home" and p.locator(".veil").count() == 0
     assert not screen.errors, screen.errors
+
+
+def test_held_review_marks_bind_type_and_count_the_same_everywhere(screen):
+    """지운 전표 검토의 묶어 둔 '확정' 표시(검토 후속) — 유형까지 묶어, 다시 처리해 유형이 추천으로 돌아오면 확정이 아니다.
+    홈 보드 셈(recoLeft)도 전표 검토와 같은 셈이고, 다른 수임처를 확정해도(saveReviewed) 묶어 둔 표시는 지워지지 않는다."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    k = p.evaluate("S.rows.find((r) => r.client === '가나상사' && r.chosen && !r.exclude).key")
+    # 확정한 뒤 지움 — 그때 유형은 고친 값('일반'이 아니면 '일반', 맞으면 '카과')
+    got = p.evaluate("""(k) => { const r = S.rows.find((x) => x.key === k); const orig = r.type_chosen;
+      S.reviewed.add(k); saveReviewed(); const typ = orig === '일반' ? '카과' : '일반';
+      r.type_chosen = typ; holdReviewed([r]); const held = store.get(REVIEWED_KEY, {})[k];
+      r.type_chosen = orig; return { held, orig, typ, now: loadReviewed().has(k), left: k in (store.get(REVIEWED_KEY, {}) || {}) }; }""", k)
+    assert got["held"].startswith("?") and got["held"].endswith("|" + got["typ"])
+    assert got["now"] is False and got["left"] is False                   # 유형이 돌아왔다 — 확정으로 돌아오지 않고 표시도 버린다
+    # 같은 값이면 확정으로 — 홈 보드 셈도 같게(서버가 보낸 묶음 모양이 화면 heldFp 와 같다)
+    held = p.evaluate("(k) => { const r = S.rows.find((x) => x.key === k); S.reviewed.add(k); saveReviewed(); holdReviewed([r]); return heldFp(r); }", k)
+    prog = p.evaluate("(k) => api('/api/progress?period=' + encodeURIComponent(S.rows.find((x) => x.key === k).date.slice(0, 7)))", k)
+    c = next(x for x in prog["clients"] if x["client"] == "가나상사")
+    hit = [e for e in c["sheet_reco"] if e[0] == k]
+    assert hit and hit[0][2] == held                                       # 서버가 보낸 묶음 모양 = 화면 heldFp
+    assert p.evaluate("(c) => recoLeft(c)", c) == len(c["sheet_reco"]) - 1  # 홈 셈도 확정으로(전표 검토와 같게)
+    # 다른 수임처 줄만 남은 화면에서 저장해도 묶어 둔 표시는 남는다
+    p.evaluate("(k) => { S.rows = S.rows.filter((r) => r.key !== k); saveReviewed(); }", k)
+    assert p.evaluate("(k) => store.get(REVIEWED_KEY, {})[k]", k) == held
+    assert p.evaluate("(k) => markDone(store.get(REVIEWED_KEY, {})[k], 'x|y', null)", k) is False   # 묶어 둔 표시는 지문만으로는 확정이 아니다
+
+
+def test_schedule_edit_keeps_a_client_list_it_cannot_show(screen):
+    """예약 고치기 — 여러 수임처(업무 비서가 넣은 것) · 이름을 바꾼 곳 목록은 고르기에 '(그대로: …)'로 두고, 때만 고쳐도 그 목록 그대로(검토 후속:
+    '모든 수임처'로 넓어져 사람 없는 처리하기가 모든 곳을 돌았다)."""
+    from datetime import datetime
+
+    from kafa import schedule
+    internal = screen.base / "_내부"
+    run = schedule.add_run(internal, kind="prepare", when={"repeat": "monthly", "day": 16, "time": "09:00"},
+                           clients=["가나상사", "없는상회"], now=datetime(2026, 12, 1, 8, 0))
+    p = screen.page
+    _open(screen, "home")
+    panel = p.locator("aside.asst")
+    panel.locator(".asst-list .asst-it", has_text="매달 16일").first.click()
+    p.locator(".veil").get_by_role("button", name="고치기").click()
+    who = p.locator(".veil").get_by_label("어느 수임처")
+    expect(who.locator("option:checked")).to_have_text("(그대로: 가나상사, 없는상회)")
+    p.locator(".veil").get_by_label("며칠").select_option("20")
+    p.locator(".veil").get_by_role("button", name="고치기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("예약을 고쳤습니다")
+    got = next(r for r in schedule.load(internal)["runs"] if r["id"] == run["id"])
+    assert got["when"]["day"] == 20 and got["clients"] == ["가나상사", "없는상회"]
 
 
 def test_dialogs_escape_enter_focus_and_errors_inside(screen):
@@ -2676,7 +2857,7 @@ def test_round5_intake_checks(screen, tmp_path):
     sec.locator(".filerow", has_text="11월.xlsx").get_by_role("button", name="삭제").click()
     ask = p.locator(".veil").last
     expect(ask).to_contain_text("전표 검토")                                 # 함께 빠질 건수를 먼저 알린다
-    expect(ask).to_contain_text("아주 지움(되살릴 수 없음): 이 파일로 만든 전표 검토")   # 휴지통 · 아주 지움을 줄로 나눠(두 번째 써 보기)
+    expect(ask).to_contain_text("휴지통으로(파일과 함께 되살림): 이 파일로 만든 전표 검토")   # 전표 검토도 파일과 함께 휴지통에(네 번째 써 보기 중간)
     expect(ask).not_to_contain_text("언제든 되살릴 수 있습니다")
     p.keyboard.press("Escape")
     assert (screen.base / "1_받은자료" / "가나상사" / "11월.xlsx").exists()
@@ -2689,7 +2870,7 @@ def test_round6_uploads_list_and_mark(screen):
     _open(screen, "dapji")
     p = screen.page
     p.get_by_role("button", name="업로드본 만들기").first.click()
-    p.locator(".veil .btn-pri").click()
+    p.locator(".veil [data-make]").click()
     expect(p.locator(".veil")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
     p.keyboard.press("Escape")
     _go(screen, "uploads")
@@ -2995,7 +3176,7 @@ def test_assistant_file_card_puts_a_wehago_file_where_it_belongs(screen, tmp_pat
     panel.locator("input[type=file]").set_input_files(str(f))
     log = panel.locator(".asst-log")
     expect(log).to_contain_text("위하고 '신용카드' 다운로드본")
-    expect(log).to_contain_text("AI 에게 보내지 않았습니다")
+    expect(log).to_contain_text("AI에게 보내지 않았습니다")
     expect(panel.get_by_label("넣을 수임처")).to_have_value("가나상사")            # 파일 이름에서 찾음
     log.get_by_role("button", name="자료 넣기").click()
     expect(log).to_contain_text("가나상사에 파일 1개를 넣었습니다", timeout=8000)
@@ -3062,11 +3243,11 @@ def test_assistant_convert_unknown_table_with_ai_mapping_then_put_as_personal_ca
     log.get_by_role("button", name="양식 바꾸기").click()
     dlg = p.locator(".veil", has=p.locator("h2", has_text="양식 바꾸기")).last
     expect(dlg).to_contain_text("칸 5개 · 4줄")
-    dlg.locator("summary", has_text="AI 에게 칸 대응 묻기").click()
-    preview = dlg.get_by_label("AI 에게 보낼 표 요약")
+    dlg.locator("summary", has_text="AI에게 칸 대응 묻기").click()
+    preview = dlg.get_by_label("AI에게 보낼 표 요약")
     assert "가나상사" not in preview.input_value() and "김합성" not in preview.input_value()
     assert not seen                                                              # 누르기 전에는 아무것도 안 간다
-    dlg.get_by_role("button", name="AI 에게 칸 대응 묻기").click()
+    dlg.get_by_role("button", name="AI에게 칸 대응 묻기").click()
     expect(dlg.locator("p[role=status]")).to_contain_text("확신 80%")
     assert seen and "가나상사" not in seen[0] and "12,000" not in seen[0]
     expect(dlg.get_by_label("금액(꼭)")).to_have_value("2")
@@ -3090,7 +3271,7 @@ def test_assistant_asks_ai_what_an_unknown_table_is_with_the_masked_summary_firs
     _open(screen, "home")
     panel = p.locator("aside.asst")
     panel.locator("input[type=file]").set_input_files(str(f))
-    panel.locator(".asst-log").get_by_role("button", name="AI 에게 무엇인지 묻기").click()
+    panel.locator(".asst-log").get_by_role("button", name="AI에게 무엇인지 묻기").click()
     box = panel.get_by_label("함께 보낼 파일 요약")
     expect(box).to_be_visible()
     expect(panel.locator(".asst-att")).to_contain_text("파일 요약")
@@ -3112,7 +3293,7 @@ def test_automation_window_off_by_default(screen, monkeypatch):
     p.locator('.rail-b[data-rail="w"]').click()
     expect(p.locator(".rail-pop")).to_contain_text("평소 브라우저로 위하고를 엽니다")
     p.locator(".rail-pop").get_by_role("button", name="위하고 열기").click()
-    expect(p.locator("#banner-wrap")).to_contain_text("평소 Edge 로 위하고를 엽니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("평소 Edge로 위하고를 엽니다")
     assert screen.ctx.wehago is None                                          # 자동화 창은 만들지도 않음
     _go(screen, "work", "S.ov = null; S.cSel = '가나상사'")                    # 바로 #work 로 연 것처럼(S.ov 없음)
     expect(p.get_by_role("button", name="위하고에서 자동 받기")).to_have_count(0)
@@ -3121,7 +3302,7 @@ def test_automation_window_off_by_default(screen, monkeypatch):
     expect(p.locator("#view")).to_contain_text("위하고에서 받기")
     expect(p.locator("#view")).to_contain_text("기초정보")
     _go(screen, "pg")
-    expect(p.locator("#view")).to_contain_text("대행사 조회는 평소 Edge 에서 직접 찾습니다")
+    expect(p.locator("#view")).to_contain_text("대행사 조회는 평소 Edge에서 직접 찾습니다")
     assert "끝까지 조회합니다" not in p.locator("#view").inner_text()            # 프로그램이 조회한다는 옛 설명 없음
     p.get_by_role("button", name="한 건 조회").click()
     expect(p.locator("#vh").get_by_role("button", name="조회 화면 열기 ↗")).to_be_visible()
@@ -3189,7 +3370,7 @@ def test_read_grid_without_helper_shows_the_button_way(screen):
     expect(card).to_contain_text("① kafa 도우미(Edge 확장) — 권장")
     expect(card).to_contain_text("② 즐겨찾기 단추 'kafa 표 읽기' — 도우미를 쓸 수 없을 때")
     expect(card).to_contain_text("압축을 푼 항목 로드")
-    card.get_by_role("button", name="단추 만들기(Edge 에서 열기)").click()
+    card.get_by_role("button", name="단추 만들기(Edge에서 열기)").click()
     expect(p.locator("#banner-wrap")).to_contain_text("'단추 만들기' 쪽을 열었습니다")
     assert not screen.errors, screen.errors
 
@@ -3321,7 +3502,7 @@ def test_progress_month_can_be_marked_done_in_wehago(screen):
     who, per = hit
     p.get_by_role("button", name="수임처별로 보기").first.click()
     table = p.locator(".veil .prog-t")
-    expect(p.locator(".veil").first).to_contain_text("위하고에서 처리(kafa 를 쓰기 전 달")
+    expect(p.locator(".veil").first).to_contain_text("위하고에서 처리(kafa를 쓰기 전 달")
     row = table.locator("tr", has=p.locator("button.link", has_text=who))
     row.locator(f"button.mo[title^='{int(per[:4])}년 {int(per[5:])}월분']").click()
     dlg = p.locator(".veil").last
@@ -3366,3 +3547,4 @@ def test_guessed_company_type_opens_unpressed(screen):
     expect(dlg).to_contain_text("kafa 짐작: 개인")
     expect(dlg.locator(".seg button[aria-pressed='true']")).to_have_count(0)
     assert not screen.errors, screen.errors
+

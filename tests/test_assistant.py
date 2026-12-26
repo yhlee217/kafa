@@ -77,6 +77,66 @@ def test_run_created_after_this_months_time_waits_for_next_month(ctx):
     assert schedule.due_runs(i, datetime(2026, 12, 16, 10, 1)) == []
 
 
+def test_edit_run_changes_when_and_does_not_catch_up_past_times(ctx):
+    """예약 고치기(네 번째 써 보기 낮음) — 고친 때부터 센다: 이번 달 이미 지난 날로 고쳐도 바로 돌지 않는다."""
+    i = _internal(ctx)
+    run = schedule.add_run(i, kind="prepare", when={"repeat": "monthly", "day": 28, "time": "09:00"},
+                           now=datetime(2026, 12, 1, 8, 0))
+    got = schedule.edit_run(i, run["id"], kind="prepare", when={"repeat": "monthly", "day": 10, "time": "10:30"},
+                            clients=["가상상사"], now=datetime(2026, 12, 16, 9, 0))
+    assert got["id"] == run["id"] and got["when"] == {"repeat": "monthly", "day": 10, "time": "10:30"} and got["clients"] == ["가상상사"]
+    assert len(schedule.load(i)["runs"]) == 1
+    assert schedule.due_runs(i, datetime(2026, 12, 16, 9, 1)) == []               # 12월 10일은 고치기 전 — 따라잡지 않는다
+    assert schedule.due_runs(i, datetime(2027, 1, 10, 10, 30))[0][1] == datetime(2027, 1, 10, 10, 30)
+    with pytest.raises(schedule.ScheduleError):
+        schedule.edit_run(i, run["id"], kind="prepare", when={"repeat": "once", "date": "2020-01-01", "time": "09:00"})
+    with pytest.raises(schedule.ScheduleError):
+        schedule.edit_run(i, "없는예약", kind="prepare", when={"repeat": "monthly", "day": 1, "time": "09:00"})
+
+
+def test_edit_fired_once_run_turns_it_back_on(ctx):
+    """이미 돈 한 번 예약(꺼짐)을 앞날로 고치면 다시 켜져 그날 돈다(검토 후속: 고쳤다고 했지만 돌지 않았다)."""
+    i = _internal(ctx)
+    run = schedule.add_run(i, kind="prepare", when={"repeat": "once", "date": "2026-12-20", "time": "09:00"},
+                           now=datetime(2026, 12, 1, 8, 0))
+    schedule.update_run(i, run["id"], enabled=False, last_due="2026-12-20 09:00", last_run="2026-12-20 09:00")   # scheduler.run_now 가 한 것
+    got = schedule.edit_run(i, run["id"], kind="prepare", when={"repeat": "once", "date": "2027-01-05", "time": "09:00"},
+                            now=datetime(2026, 12, 25, 10, 0))
+    assert got["enabled"] is True and got["last_due"] == "" and got["kept"] == ""
+    assert schedule.next_due(got, datetime(2026, 12, 25, 10, 0)) == datetime(2027, 1, 5, 9, 0)
+    assert [r["id"] for r, _at, _s in schedule.due_runs(i, datetime(2027, 1, 5, 9, 1))] == [run["id"]]
+
+
+def test_edit_run_keeps_a_waiting_occurrence(ctx):
+    """이번 차례가 기다리는 중(다른 작업 중)에 수임처만 고치면 그 차례는 그대로 돈다. 때를 이미 지난 때로 고쳐 그 달에 돌지 않게 되면
+    '기다리는 예약'(pending)으로 남겨 '지금 하기'로 보이고 알린다 — 조용히 건너뛰지 않는다(검토 후속)."""
+    i = _internal(ctx)
+    run = schedule.add_run(i, kind="prepare", when={"repeat": "monthly", "day": 16, "time": "09:00"},
+                           now=datetime(2026, 12, 1, 8, 0))
+    schedule.update_run(i, run["id"], pending="2026-12-16 09:00", last_result="기다림 — 다른 작업이 진행 중")
+    now = datetime(2026, 12, 16, 9, 20)
+    got = schedule.edit_run(i, run["id"], kind="prepare", when={"repeat": "monthly", "day": 16, "time": "09:00"},
+                            clients=["가상상사"], now=now)
+    assert got["clients"] == ["가상상사"] and got["pending"] == "2026-12-16 09:00" and got["created"] == "2026-12-01 08:00"
+    due = schedule.due_runs(i, datetime(2026, 12, 16, 9, 21))
+    assert [(r["id"], at) for r, at, _s in due] == [(run["id"], datetime(2026, 12, 16, 9, 0))]   # 그 차례가 그대로 돈다
+    # 기다리지 않았어도 이미 지난 이번 차례(아직 돌지 않음)는 수임처만 고칠 때 그대로
+    run2 = schedule.add_run(i, kind="prepare", when={"repeat": "monthly", "day": 16, "time": "09:00"}, now=datetime(2026, 12, 1, 8, 0))
+    schedule.edit_run(i, run2["id"], kind="prepare", when={"repeat": "monthly", "day": 16, "time": "09:00"}, clients=["나상사"], now=now)
+    assert run2["id"] in [r["id"] for r, _at, _s in schedule.due_runs(i, datetime(2026, 12, 16, 9, 21))]
+    # 때를 같은 날 뒤로(10:00) 옮기면 새 때에 돈다 — 따로 남기지 않는다
+    got = schedule.edit_run(i, run["id"], kind="prepare", when={"repeat": "monthly", "day": 16, "time": "10:00"}, now=now)
+    assert got["kept"] == "" and got["pending"] == ""
+    assert run["id"] in [r["id"] for r, _at, _s in schedule.due_runs(i, datetime(2026, 12, 16, 10, 0))]
+    # 이미 지난 때(15일)로 옮기면 이 달에는 돌지 않는다 — 기다리던 차례를 남기고 알린다
+    schedule.update_run(i, run["id"], when={"repeat": "monthly", "day": 16, "time": "09:00"}, created="2026-12-01 08:00",
+                        pending="2026-12-16 09:00")
+    got = schedule.edit_run(i, run["id"], kind="prepare", when={"repeat": "monthly", "day": 15, "time": "09:00"}, now=now)
+    assert got["kept"] == "2026-12-16 09:00" and got["pending"] == "2026-12-16 09:00" and "아직 하지 않았습니다" in got["last_result"]
+    assert run["id"] not in [r["id"] for r, _at, _s in schedule.due_runs(i, datetime(2026, 12, 16, 9, 21))]   # 저절로 돌지는 않는다 — '지금 하기'로
+    assert "kept" not in next(r for r in schedule.load(i)["runs"] if r["id"] == run["id"])
+
+
 def test_once_run_rejects_past_and_validates(ctx):
     i = _internal(ctx)
     with pytest.raises(schedule.ScheduleError):

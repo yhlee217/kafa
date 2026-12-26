@@ -142,6 +142,12 @@ def write_results(base: Path, name: str, targets: list, results: dict, live: dic
     import openpyxl
     from openpyxl.styles import Font, PatternFill
     live = live or {}
+    try:                                         # 대행사 이름은 화면과 같은 모양(표시) — '케이지이니시스' 대신 'KG이니시스'(네 번째 써 보기 중간)
+        from kafa.config_loader import load_pg_sites
+        sites = (((load_pg_sites() or {}).get("routes") or {}).get("pg_page") or {}).get("sites") or {}
+        shown = {str(k): str((v or {}).get("표시") or k) for k, v in sites.items()}
+    except Exception:  # noqa: BLE001 — 설정을 못 읽으면 저장된 이름 그대로
+        shown = {}
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "대행사 조회"
@@ -156,7 +162,7 @@ def write_results(base: Path, name: str, targets: list, results: dict, live: dic
         if rec and (rec.get("date") != t.date or rec.get("amount") != t.amount):
             rec = {}
         rec.update({k: v for k, v in (live.get(t.key) or {}).items() if v and k != "skeleton"})
-        ws.append([t.row, t.date, t.vendor, t.site, t.amount, rec.get("status") or "대기",
+        ws.append([t.row, t.date, t.vendor, shown.get(t.site, t.site), t.amount, rec.get("status") or "대기",
                    rec.get("merchant", ""), rec.get("product", ""), rec.get("bizno", ""),
                    rec.get("card", ""), rec.get("note", "")])
         ws.cell(ws.max_row, 5).number_format = "#,##0"

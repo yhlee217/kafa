@@ -216,6 +216,71 @@ def update_run(internal, id_: str, **fields) -> dict:
     return run
 
 
+def _stamp(at: datetime) -> str:
+    return at.strftime("%Y-%m-%d %H:%M")
+
+
+def outstanding(run: dict, now: datetime, *, catch_up_days: int = CATCH_UP_DAYS) -> str:
+    """아직 하지 않은 지난 차례 — 'YYYY-MM-DD HH:MM'(기다리는 것 · 예정 때가 지났는데 아직 돌지 않은 것), 없으면 ''.
+    due_runs 와 같은 기준(만든 때 · 지난번 처리한 때 뒤, 너무 지난 것은 빼고)."""
+    if not run.get("enabled", True):
+        return ""
+    if run.get("pending"):
+        return str(run["pending"])
+    try:
+        at = last_due(run, now)
+    except (KeyError, TypeError, ValueError):
+        return ""
+    if at is None or now - at > timedelta(days=catch_up_days):
+        return ""
+    s = _stamp(at)
+    if (run.get("last_due") and s <= str(run["last_due"])) or (run.get("created") and s < str(run["created"])):
+        return ""
+    return s
+
+
+def edit_run(internal, id_: str, *, kind: str, when: dict, clients=None, parts=None, now: datetime | None = None) -> dict:
+    """예약 고치기 — 무엇을 · 언제 · 어느 수임처를 바꾼다(네 번째 써 보기 낮음: 지우고 다시 넣어야 했다).
+    - 때가 그대로면(수임처 · 받을 것만 고침) 만든 때 · 지난번 · 기다리는 차례를 그대로 둔다 — 기다리던 이번 차례가 사라지지 않게(검토 후속).
+    - 때를 바꾸면 만든 때를 지금으로 — 바꾼 때가 이미 지났어도 따라잡아 바로 돌지 않게(due_runs 는 만든 때 앞의 예정을 건너뛴다).
+      다만 옛 때로 이미 지났는데 아직 하지 않은 이번 달 차례가 있고 새 때로는 그 달에 돌지 않으면 '기다리는 예약'(pending)으로 남겨
+      홈 '지금 하기'로 보이게 한다(조용히 건너뛰지 않게). 돌려준 값의 'kept' 가 그 차례다.
+    - 한 번 예약은 고치면 다시 켠다(enabled) — 이미 돈 한 번 예약을 앞날로 옮겨도 돌지 않았다(검토 후속)."""
+    if kind not in KINDS:
+        raise ScheduleError("예약할 수 있는 일은 처리하기 · 위하고 자동 받기뿐입니다.")
+    if kind == "collect":
+        _need_automation()
+    w = _when(when)
+    now = now or datetime.now()
+    if w["repeat"] == "once" and _at(w["date"], w["time"]) <= now:
+        raise ScheduleError("이미 지난 때입니다 — 앞으로의 날짜 · 시간을 골라 주세요.")
+    ps = [p for p in (parts or PARTS) if p in PARTS] if kind == "collect" else []
+    if kind == "collect" and not ps:
+        raise ScheduleError("받을 것을 골라 주세요(신용카드 매입 · 기초정보).")
+    cl = sorted({_text(c, 80) for c in (clients or []) if _text(c, 80)})
+    with _LOCK:
+        data = load(internal)
+        run = _find(data["runs"], str(id_), "예약")
+        old_when = run.get("when") or {}
+        kept = ""
+        if old_when == w and run.get("kind") == kind and w["repeat"] == "monthly":
+            run.update({"kind": kind, "when": w, "parts": ps, "clients": cl})   # 때 그대로 — 기다리는 차례 · 만든 때 그대로(저절로 다시 돈다)
+        else:
+            left = outstanding(run, now) if old_when.get("repeat") == "monthly" and run.get("kind") == kind else ""
+            if left:
+                probe = {"when": w, "enabled": True}
+                nxt = next_due(probe, now)
+                if nxt is not None and _stamp(nxt)[:7] == left[:7]:   # 새 때로 그 달에 돈다 — 따로 남기지 않는다
+                    left = ""
+            run.update({"kind": kind, "when": w, "parts": ps, "clients": cl,
+                        "created": _stamp(now), "last_due": "", "pending": left,
+                        **({"last_result": f"{left} 차례는 아직 하지 않았습니다 — 홈 '지금 하기'로 할 수 있습니다"} if left else {}),
+                        **({"enabled": True} if w["repeat"] == "once" else {})})
+            kept = left
+        _save(internal, data)
+    return {**run, "kept": kept}
+
+
 def _at(d: str, t: str) -> datetime:
     return datetime.fromisoformat(f"{d}T{t or '00:00'}")
 

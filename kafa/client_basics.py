@@ -480,6 +480,9 @@ def _parse_rows(s: Sheet, data: list[list[str]], cfg: dict) -> list[dict]:
             item = {"code": _code_shown(col(row, "code")), "name": name, "bizno": biz}
             if col(row, "ceo"):
                 item["ceo"] = col(row, "ceo")
+            raw_biz = re.sub(r"\D", "", col(row, "bizno")) if "bizno" in s.cols else ""
+            if not biz and len(raw_biz) == 10:              # 검증 숫자가 맞지 않는 번호 — 넣지 않되 셈은 알린다(네 번째 써 보기 낮음: 말없이 버렸다)
+                item["bad_bizno"] = 1
             out.append({k: v for k, v in item.items() if v})
         elif s.kind == "금융":
             acct = re.sub(r"[^\d\-]", "", col(row, "account_no").replace(NUMERIC_LONG, ""))
@@ -585,6 +588,9 @@ def import_files(client: str, files: list[tuple[str, Path]], *, config_dir: str 
                     if shape:
                         line["shape"] = shape
             elif s.kind in ("일반", "금융"):
+                bad_biz = sum(1 for r in s.rows if r.pop("bad_bizno", 0))
+                if bad_biz:
+                    line["bad_bizno"] = bad_biz
                 line.update(read=len(s.rows), **(upsert(client, s.kind, s.rows) if s.rows else {"added": 0, "updated": 0}))
             elif s.kind == "회사" and s.note:
                 line["error"] = s.note

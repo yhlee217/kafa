@@ -133,8 +133,9 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
             continue
         tcode, tname = _trade(trades, spec.get("trade") or [label])
         memo = str(spec.get("memo") or label)
-        line = lambda side, acc, amt: {"side": side, "code": acc[0], "account": acc[1], "trade_code": tcode, "trade": tname,  # noqa: E731
-                                       "memo": memo, "amount": int(amt)}
+        part_memo = spec.get("part_memo") or {}            # 대변 줄마다 적요(장기요양 줄이 '건강보험료'였다 — 네 번째 써 보기 낮음)
+        line = lambda side, acc, amt, m=None: {"side": side, "code": acc[0], "account": acc[1], "trade_code": tcode, "trade": tname,  # noqa: E731
+                                               "memo": m or memo, "amount": int(amt)}
         lines = []
         if worker:
             lines.append(line("차변", wh, worker))
@@ -142,8 +143,8 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
             lines.append(line("차변", exp_off, off))
         if exp_site:
             lines.append(line("차변", exp_site, company - off))
-        for _part, amt in bill_parts:
-            lines.append(line("대변", liab, amt))
+        for part, amt in bill_parts:
+            lines.append(line("대변", liab, amt, str(part_memo.get(part) or "") or None))
         dr = sum(x["amount"] for x in lines if x["side"] == "차변")
         cr = sum(x["amount"] for x in lines if x["side"] == "대변")
         if dr != cr:                                   # 계산상 늘 같지만, 다르면 만들지 않는다

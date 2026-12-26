@@ -55,6 +55,12 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
     db = VoucherStore(out_dir / "kafa.db")
     try:
         prior = load_office_prior(db, config_dir=config_dir)
+        wide: list = []
+
+        def wide_names() -> set:               # 처음 지시를 만날 때 한 번만 모은다
+            if not wide:
+                wide.append(known_names(db=db, config_dir=config_dir))
+            return wide[0]
         guards: dict = {}       # 수임처마다 하나 — 앞 파일에서 본 전표는 뒤 파일에서 '중복'(저장은 하지 않는다)
         for f in files:
             token = set_active_client(resolve_client(inbox, f))     # 그 수임처 계정표로
@@ -70,7 +76,9 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
                 names = known_names(ctx.client, db=db, rows=ctx.rows, config_dir=config_dir)   # 가릴 상호(이 PC 안에서만)
                 qs.add(classified, picks, config_dir=config_dir,
                        scope=client_scope(ctx.client, prompt) if prompt else None,
-                       note=clean_note(prompt, ctx.client, names=names, people=people_of(ctx.client)) if prompt else "", names=names,   # 질문지로 가는 지시도 대표 → '(대표)'(검토 후속)
+                       note=clean_note(prompt, ctx.client, names=names | wide_names(), people=people_of(ctx.client),
+                                       config_dir=config_dir) if prompt else "", names=names,   # 질문지로 가는 지시도 대표 → '(대표)'(검토 후속).
+                       # 지시는 모든 수임처의 거래처 · 대표 이름으로 가린다(네 번째 써 보기 중간 — 다른 수임처 거래처 이름이 그대로 갔다)
                        file_rel=f.relative_to(inbox).as_posix())
                 if on_file is not None:
                     on_file(f.relative_to(inbox).as_posix(), ctx, classified)
@@ -99,7 +107,7 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
             if qid and qid not in qs.questions and qid not in picks_now:
                 q = sent_features(q, names)                # 예전 질문도 지금 기준으로 다시 가린다(번호는 보내기 직전에 또)
                 if q.get("note"):
-                    q["note"] = clean_note(q["note"], names=names)
+                    q["note"] = clean_note(q["note"], names=names, config_dir=config_dir)
                 qs.questions[qid] = q
     res.questions = qs
     res.path = write_questions(out_dir, qs.questions,

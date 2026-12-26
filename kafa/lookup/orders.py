@@ -546,7 +546,7 @@ def read_orders(source: str | Path | None = None, config_dir: str | None = None,
         if ext not in FILE_EXT:
             raise OrdersError("주문내역 엑셀(.xlsx · .xls) · .csv · PDF · 화면 캡처(PNG · JPG)를 넣어 주세요.")
         if ext in TABLE_EXT:
-            out.how = "엑셀"
+            out.how = "CSV" if ext == ".csv" else "엑셀"   # CSV 를 '(엑셀)'이라 했다(네 번째 써 보기 낮음)
             out.extend(group_orders(_table_orders(_rows_of(file), spec, year, hint, config_dir)))
         else:
             lines: list[str] = []

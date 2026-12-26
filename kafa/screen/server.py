@@ -652,7 +652,7 @@ def _post_routes(ctx: Ctx, body: dict):
     from kafa.screen import assistant_actions as asst
     heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
              "/api/prepare": lambda: run_prepare(ctx, client=body.get("client", "")),
-             "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", ""), bool(body.get("replace"))),
+             "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", ""), bool(body.get("replace")), merge=bool(body.get("merge"))),
              "/api/finish": lambda: run_finish(ctx, client=body.get("client", ""), reviewed=body.get("reviewed"),
                                                period=body.get("period", "")),
              "/api/survey-template": lambda: a.survey_template(ctx),
@@ -682,12 +682,13 @@ def _post_routes(ctx: Ctx, body: dict):
                                                   body.get("data", ""), force=bool(body.get("force")),
                                                   months=body.get("months"), period=body.get("period", "")),
              "/api/remove-file": lambda: a.remove_waiting(ctx, body.get("client", ""), body.get("filename", ""),
-                                                      preview=bool(body.get("preview"))),
-             "/api/remove-all-files": lambda: a.remove_all_waiting(ctx, body.get("client", ""), preview=bool(body.get("preview"))),
+                                                      preview=bool(body.get("preview")), reviewed=body.get("reviewed")),
+             "/api/remove-all-files": lambda: a.remove_all_waiting(ctx, body.get("client", ""), preview=bool(body.get("preview")),
+                                                              reviewed=body.get("reviewed")),
              "/api/remove-upload": lambda: a.remove_upload(ctx, body.get("client", ""), body.get("period", ""),
                                                           body.get("name", "")),
-             "/api/remove-client": lambda: a.remove_client(ctx, body.get("client", "")),
-             "/api/remove-clients": lambda: a.remove_clients(ctx, body.get("clients") or []),
+             "/api/remove-client": lambda: a.remove_client(ctx, body.get("client", ""), reviewed=body.get("reviewed")),
+             "/api/remove-clients": lambda: a.remove_clients(ctx, body.get("clients") or [], reviewed=body.get("reviewed")),
              "/api/import-undo": lambda: a.import_undo(ctx),
              "/api/client-save": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}),
              "/api/client-accounts-preview": lambda: a.client_accounts_preview(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", "")),
@@ -789,6 +790,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/schedule-add-event": lambda: asst.add_event(ctx, body.get("fields") or {}),
              "/api/schedule-update-event": lambda: asst.update_event(ctx, body.get("id", ""), body.get("fields") or {}),
              "/api/schedule-add-run": lambda: asst.add_run(ctx, body.get("fields") or {}),
+             "/api/schedule-update-run": lambda: asst.update_run(ctx, body.get("id", ""), body.get("fields") or {}),
              "/api/schedule-remove": lambda: asst.remove(ctx, body.get("kind", ""), body.get("id", "")),
              "/api/schedule-toggle": lambda: asst.toggle_run(ctx, body.get("id", ""), bool(body.get("enabled"))),
              "/api/schedule-run-now": lambda: asst.run_now(ctx, body.get("id", ""))}
@@ -804,7 +806,8 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
     client = str(body.get("client") or "")
     line = {"/api/discard-sheet": (f"담당자가 {client} 전표 검토 건을 지웠습니다(다른 수임처는 그대로 · 받은 파일도 그대로)" if client
                                    else "담당자가 전표 검토를 지웠습니다(받은 파일은 그대로 — 처리하기를 하면 다시 만듭니다)"),
-            "/api/trash-restore": "담당자가 휴지통에서 되살렸습니다" + (f" — {data.get('what')}" if data.get("what") else ""),
+            "/api/trash-restore": ("담당자가 휴지통에서 되살렸습니다" + (f" — {data.get('what')}" if data.get("what") else "")
+                                   if data.get("ok") else ""),       # 같은 이름을 묻고 멈춘 것(ask_merge)은 되살린 것이 아니다(검토 후속)
             "/api/remove-file": "" if data.get("preview") else f"담당자가 {client or '받은'} 파일 하나를 지웠습니다(휴지통)",
             "/api/remove-upload": f"담당자가 {client or ''} 업로드본을 지웠습니다(휴지통)",
             "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")

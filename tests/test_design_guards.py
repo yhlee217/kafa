@@ -349,3 +349,13 @@ def test_no_module_defines_one_top_level_function_twice():
         c = collections.Counter(n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
         bad += [f"{p.relative_to(root)}: {k}" for k, v in c.items() if v > 1]
     assert not bad, bad
+
+
+def test_app_prepare_note_declares_in_view_before_using_it_and_says_month_once():
+    """화면 처리하기 결과: inView 를 선언하기 전에 부르면(TDZ) 대행사 건이 있을 때 결과 알림 대신 오류가 났다 ·
+    '12월분분 파일'처럼 '분'이 겹쳤다(전체 시스템 네 번째 써 보기 중간 검토 후속)."""
+    src = (Path(__file__).resolve().parents[1] / "kafa" / "screen" / "app.html").read_text(encoding="utf-8")
+    decl = src.index("const inView = (k) =>")
+    use = src.index("allAuto.filter((k) => inView(k))")
+    assert decl < use
+    assert '"")}분 파일 ${laterFiles' not in src

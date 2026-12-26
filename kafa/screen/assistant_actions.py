@@ -40,7 +40,8 @@ def state(ctx) -> dict:
     items.sort(key=lambda x: (x["date"], x["time"] or "99:99", x["kind"] != "event"))
     runs = [{"id": r["id"], "text": r["text"], "next": r["next"], "enabled": r.get("enabled", True),
              "kind": r.get("kind"), "last_run": r.get("last_run", ""), "last_result": r.get("last_result", ""),
-             "pending": r.get("pending", "")} for r in view["runs"]]
+             "pending": r.get("pending", ""), "when": r.get("when") or {}, "clients": r.get("clients") or [],   # 예약 고치기 창이 값을 채운다(이 PC 화면만)
+             "parts": r.get("parts") or []} for r in view["runs"]]
     cfg = settings(ctx.config_dir)
     conv = _conv(ctx)
     ready, why, need_login, checking = True, "", False, False
@@ -438,6 +439,24 @@ def add_run(ctx, fields: dict) -> dict:
     except (KeyError, TypeError, ValueError):
         nxt = None
     # 화면이 방금 넣은 줄을 칠하게(네 번째 확인) · 다음 때가 주말이면 알리게(세 번째 써 보기 낮음)
+    return {"ok": True, "run": run, "text": schedule.describe_run(run), "next": nxt.strftime("%Y-%m-%d %H:%M") if nxt else ""}
+
+
+def update_run(ctx, id_: str, fields: dict) -> dict:
+    """예약 고치기 — 넣기와 같은 칸(네 번째 써 보기 낮음)."""
+    from kafa import schedule
+    from kafa.screen.actions import ActionError
+    when = ({"repeat": "monthly", "day": fields.get("day"), "time": fields.get("time")}
+            if fields.get("repeat") == "monthly" else {"repeat": "once", "date": fields.get("date"), "time": fields.get("time")})
+    try:
+        run = schedule.edit_run(_internal(ctx), id_, kind=fields.get("kind"), when=when, clients=fields.get("clients") or [],
+                                parts=fields.get("parts") or None)
+    except schedule.ScheduleError as e:
+        raise ActionError(str(e)) from e
+    try:
+        nxt = schedule.next_due(run, datetime.now())
+    except (KeyError, TypeError, ValueError):
+        nxt = None
     return {"ok": True, "run": run, "text": schedule.describe_run(run), "next": nxt.strftime("%Y-%m-%d %H:%M") if nxt else ""}
 
 

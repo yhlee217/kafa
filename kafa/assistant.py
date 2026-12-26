@@ -520,7 +520,7 @@ def system_prompt(today: date, office: str = "", *, web: bool = True, domains=("
         "look client 의 review.pg 는 대행사 건 전부(직접 찾을 건 포함)다 — 화면 '대행사 조회 N건'과 다르니, 그 숫자를 말할 때는 look pg 로 나눠 말한다. "
         "예약 카드에는 '켜져 있어야 돌아갑니다'가 이미 적혀 있다 — 답에서 되풀이하지 않는다. "
         "날짜는 '1월 25일(월)'처럼 쓰고 해가 올해와 다르면 '2027년 1월 25일(월)'처럼 해를 붙인다. 기간은 괄호를 겹치지 말고 '12월 21일(월)부터 27일(일)까지'로 쓴다. "
-        "화면 열기 카드가 달을 실어 열면 '볼 달에서 고르세요'는 덧붙이지 않는다. 남은 건은 '계정 없음 N · 추천 확인 M'처럼 나눠 말한다. "
+        "화면 열기 카드가 달을 실어 열면 '볼 달에서 고르세요'는 덧붙이지 않는다. 남은 건은 '계정 없음 N · 추천 검토 M'처럼 화면 칩 이름 그대로 나눠 말한다. "
         "세법 답의 출처는 같은 곳을 두 번 적지 않고, 확인하지 못한 부분은 본문 곳곳이 아니라 끝에 한 줄로 모은다. "
         "기초정보 카드는 질문 끝 '화면 상태'에 도우미가 없다고 되어 있으면 단추가 '설치 순서 보기'다 — 그때 '열기'라고 하지 말고 '설치 순서 보기'를 누르라고 한다. "
         "단추는 부른 순서대로 붙으니, 글에서도 그 순서대로 설명한다. 계정 카드는 도구가 돌려준 account_as_saved 이름(앞 표시 '(판)' 포함)으로 말한다.\n"
@@ -1760,7 +1760,7 @@ def confirm(ctx, conv: Conversation, pid: str, ok: bool = True) -> dict:
     _log_apply(ctx, p, p.done, ok=True)
     if p.run_at == "server":
         _settle_twins(conv, p, f"같은 일을 다른 카드에서 이미 했습니다({datetime.now().strftime('%H:%M')})")
-    out = {"ok": True, "message": p.done, **{k: v for k, v in (p.extra or {}).items() if k == "changed_keys"}}
+    out = {"ok": True, "message": p.done, **{k: v for k, v in (p.extra or {}).items() if k in ("changed_keys", "reviewed_back")}}
     if p.run_at == "screen":                          # 화면이 허락표(runDirective)로 기존 기능을 부른다 — 등록부에 적은 값만 넘긴다
         keep = (op.args if op is not None else ()) or ()
         out["directive"] = {"screen": p.screen, "args": {k: v for k, v in p.args.items() if k in keep}}
