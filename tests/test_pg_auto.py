@@ -532,9 +532,10 @@ def test_screen_file_batch_and_single_lookup(tmp_path, fast):
         assert st["targets"][0]["skeleton"] and "합성상점" not in st["targets"][0]["skeleton"]
         ws = openpyxl.load_workbook(base / "5_대행사조회" / "11월_조회결과.xlsx").active
         got = [[c.value for c in r] for r in ws.iter_rows(min_row=2)]
-        assert got[0][:8] == [1, "2026-03-15", "토스페이먼츠", "토스페이먼츠", 22000, FOUND, "합성상점", "합성상품"]
+        assert str(got[0][1])[:10] == "2026-03-15"                  # 결제일은 엑셀 날짜 칸(여섯 번째 써 보기 낮음 — 글자였다)
+        assert got[0][:1] + got[0][2:8] == [1, "토스페이먼츠", "토스페이먼츠", 22000, FOUND, "합성상점", "합성상품"]
         assert got[0][9] == "9410-****-****-1111" and got[1][5] == NONE
-        assert CARD_A not in json.dumps(got, ensure_ascii=False)
+        assert CARD_A not in json.dumps(got, ensure_ascii=False, default=str)
         assert _call(url + "/api/pg-file-export", {})[0] == 200
         assert _call(url + "/api/open", {"what": "pg"})[0] == 200
 

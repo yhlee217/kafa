@@ -631,6 +631,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/payroll-period": lambda: a.payroll_recon_period(ctx, q.get("client", ""), q.get("start", ""), q.get("end", "")),
             "/api/client-info": lambda: a.client_info_form(ctx, q.get("client", "")),
             "/api/client-merge-preview": lambda: a.merge_preview(ctx, q.get("drop", ""), q.get("keep", "")),
+            "/api/remove-preview": lambda: a.remove_preview(ctx, [x for x in q.get("clients", "").split("\n") if x]),
             "/api/accounts": lambda: {"accounts": _accounts(ctx, q.get("client", ""))},
             "/api/account-chart": lambda: a.account_chart(ctx, q.get("client", "")),
             "/api/progress": lambda: a.progress(ctx, q.get("period", "")),
@@ -716,7 +717,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/wehago-acc-url": lambda: a.wehago_acc_url_save(ctx, body.get("client", ""), body.get("url", "")),
              "/api/payroll-person-save": lambda: a.payroll_person_save(ctx, body.get("client", ""), body.get("code", ""),
                                                                       body.get("name", ""), body.get("account"),
-                                                                      body.get("note", ""), body.get("old_code")),
+                                                                      body.get("note", ""), body.get("old_code"), body.get("force", False)),
              "/api/payroll-person-remove": lambda: a.payroll_person_remove(ctx, body.get("client", ""), body.get("code", "")),
              "/api/payroll-employer": lambda: a.payroll_employer(ctx, body.get("client", ""), body.get("start", ""), body.get("end", "")),
              "/api/payroll-journal-read": lambda: a.payroll_journal_read(ctx, body.get("client", ""), body.get("month", ""), body.get("text", "")),
@@ -826,6 +827,11 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
                                    if data.get("ok") else ""),       # 같은 이름을 묻고 멈춘 것(ask_merge)은 되살린 것이 아니다(검토 후속)
             "/api/remove-file": "" if data.get("preview") else f"담당자가 {client or '받은'} 파일 하나를 지웠습니다(휴지통)",
             "/api/remove-upload": f"담당자가 {client or ''} 업로드본을 지웠습니다(휴지통)",
+            # 수임처 삭제 · 넣은 파일 전체 삭제도 남긴다 — 되살리기만 세 번 남아 무엇을 지웠는지 몰랐다(여섯 번째 써 보기 낮음)
+            "/api/remove-all-files": ("" if data.get("preview") or not data.get("ok")
+                                      else f"담당자가 {client or '받은'} 넣은 파일 {data.get('removed', 0)}개를 지웠습니다(휴지통)"),
+            "/api/remove-client": (f"담당자가 수임처 {client}{_josa(client, '을')} 지웠습니다(휴지통)" if data.get("ok") else ""),
+            "/api/remove-clients": (f"담당자가 수임처 {len(body.get('clients') or [])}곳을 지웠습니다(휴지통)" if data.get("ok") else ""),
             "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")
                             else f"담당자가 {client or '모든 수임처'} 업로드본 만들기를 눌렀지만 만들지 못했습니다(화면 알림의 까닭)")}.get(path)
     if line:
@@ -850,6 +856,11 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
             conv.turns.append({"role": "note", "text": line, "human": True, **({"card": True} if settled else {})})
         except Exception:  # noqa: BLE001
             pass
+
+
+def _josa(word: str, particle: str) -> str:
+    from kafa.assistant import _josa as josa
+    return josa(word, particle)
 
 
 def _finish_what(data: dict, client: str = "") -> str:

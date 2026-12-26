@@ -7,9 +7,17 @@ from __future__ import annotations
 
 from kafa.rules.models import ClassifiedRow
 
+def _eul(word) -> str:
+    """'카과' → '를', '일반' → '을' — 끝 글자 받침으로. 한글이 아니면 '을(를)'."""
+    ch = str(word or "").strip()[-1:] or " "
+    if not ("가" <= ch <= "힣"):
+        return "을(를)"
+    return "을" if (ord(ch) - 0xAC00) % 28 else "를"
+
+
 # 규칙ID → 근거 문장(맥락 필요 시 람다)
 _RULES = {
-    "VAT-001": lambda r: f"위하고 유형 '{r.source.유형}'을 코드로 매핑",
+    "VAT-001": lambda r: f"위하고 유형 '{r.source.유형}'{_eul(r.source.유형)} 코드로 바꿈",   # 받침에 맞춘 조사(여섯 번째 써 보기 낮음: "'카과'을")
     "VAT-002": lambda r: "과세/공제 상태로 유형 도출",
     "DED-001": lambda r: "면세사업 관련 등 자동 불공제",
     "DED-002": lambda r: f"국세청 컬럼('{r.source.국세청}')을 따라 공제여부 판정",

@@ -204,6 +204,14 @@ def note_suspects(text: str, config_dir: str | None = None) -> list[tuple[str, s
                 if after_title and not_end and w.endswith(not_end):   # '기사 유류대' · '직원 교통비' — 비용 낱말
                     continue
                 out.append((w, "(사람)"))
+    # 성 한 글자 + 자리 말('김대표' · '박실장님')도 사람 지칭 — 자리 말에 따라 '(대표)' · '(직원)'(여섯 번째 써 보기 낮음, 보안 제0원칙).
+    # 자리 말 · 바꿀 말은 config recommend.prompt_guard.surname_title_roles
+    roles = {str(k): str(v) for k, v in (g.get("surname_title_roles") or {}).items() if str(k)}
+    if roles and sur:
+        keys = "|".join(map(re.escape, sorted(roles, key=len, reverse=True)))
+        pat = re.compile(rf"(?<![가-힣])[{re.escape(sur)}]({keys})(?={_JOSA}?(?![가-힣]))")
+        for m in pat.finditer(t):
+            out.append((m.group(0), roles[m.group(1)]))
     return list(dict.fromkeys(out))
 
 

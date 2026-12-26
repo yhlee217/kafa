@@ -45,6 +45,7 @@ class ReviewReport:
     needs_human: int = 0        # 미해소 또는 검토 — 담당자 손이 필요한 행
     ai_unreviewed: int = 0      # AI 추정으로 정했고 담당자가 아직 보지 않은 행(사람 확인으로 센다) — 2026-12-15 설계 점검
     kept_unconfirmed: int = 0   # 전표 검토에서 확정하지 않은 추천을 그대로 올린 행(전표상태 kept_status)
+    desk_done: int = 0          # 담당자가 정한 행(전표 검토 확정 · 위하고 전표확정) — 자동으로도, 확인할 것으로도 세지 않는다(여섯 번째 써 보기 낮음)
     review_lines: list[str] = field(default_factory=list)
     recommendation_lines: list[str] = field(default_factory=list)
     vat_anomaly_lines: list[str] = field(default_factory=list)
@@ -76,8 +77,10 @@ def build_review(
     vat_tol = float(rep_cfg.get("vat_rate_tol", 0.01))
     known = {("".join(c for c in (b or "") if c.isdigit())) for b in (known_biznos or [])}
 
-    from kafa.config_loader import desk_marks
+    from kafa.config_loader import desk_marks, status_settings
     kept_status = desk_marks(config_dir)[0]
+    confirmed, desk_status = status_settings(config_dir)
+    by_desk = set(confirmed) | {desk_status}
     rep = ReviewReport(total=len(rows))
     seen_vat: set[str] = set()
     seen_suspect: set[str] = set()
@@ -103,7 +106,10 @@ def build_review(
             rep.ai_unreviewed += 1
         if r.source is not None and (r.source.전표상태 or "").strip() == kept_status:
             rep.kept_unconfirmed += 1
-        if r.판정유형 == Verdict.UNRESOLVED or r.needs_review or ai:
+        desk = r.source is not None and (r.source.전표상태 or "").strip() in by_desk
+        if desk and r.판정유형 != Verdict.UNRESOLVED:
+            rep.desk_done += 1            # 담당자가 고른 건 — '사람확인'으로 세어 숫자가 맞지 않았다(여섯 번째 써 보기 낮음)
+        elif r.판정유형 == Verdict.UNRESOLVED or r.needs_review or ai:
             rep.needs_human += 1          # AI 추정은 담당자가 보기 전엔 '자동 처리'로 치지 않는다
         else:
             rep.auto_done += 1
@@ -161,15 +167,16 @@ def render_report(rep: ReviewReport) -> str:
     """한 화면 요약 + 체크포인트."""
     head = (
         "── 검토 리포트 (담당자 전용) ──\n"
-        f"총 {rep.total} | 작성 {rep.written} | 스킵 {rep.skipped} | "
-        f"미해소 {rep.unresolved} | 추천 {rep.recommended} | 검토 {rep.needs_review} | "
-        f"반전 {rep.reversals} | 의제후보 {rep.deemed_candidates}\n"
+        # 낯선 낱말 대신(여섯 번째 써 보기 낮음): 스킵 → 뺀 건, 반전 → 환불 · 취소, 의제후보 → 의제 매입 후보, 미해소 → 계정 없음
+        f"총 {rep.total} | 올림 {rep.written} | 뺀 건 {rep.skipped} | "
+        f"계정 없음 {rep.unresolved} | 추천 {rep.recommended} | 검토 {rep.needs_review} | "
+        f"환불 · 취소 {rep.reversals} | 의제 매입 후보 {rep.deemed_candidates}\n"
         f"자동처리율 {rep.automation_rate:.1%} "
-        f"(자동 {rep.auto_done} / 사람확인 {rep.needs_human} / 작성 {rep.written})"
+        f"(자동 {rep.auto_done} / 담당자 확정 {rep.desk_done} / 확인할 것 {rep.needs_human} / 올림 {rep.written})"
     )
     parts = [
         head,
-        _section("미해소·검토(담당자 확인 필요)", rep.review_lines),
+        _section("계정 없음 · 검토(담당자 확인 필요)", rep.review_lines),
         _section("미추천 자동 추천 내역", rep.recommendation_lines),
         _section("부가율 이상 거래처", rep.vat_anomaly_lines),
         _section("홈택스 미등록 의심 거래처", rep.suspect_vendor_lines),
@@ -178,7 +185,7 @@ def render_report(rep: ReviewReport) -> str:
     # 체크포인트
     checks = []
     if rep.unresolved:
-        checks.append(f"미해소 {rep.unresolved}건 계정 확정")
+        checks.append(f"계정 없음 {rep.unresolved}건 계정 정하기")
     if rep.needs_review:
         checks.append(f"검토 {rep.needs_review}건 공제/계정 판단")
     if rep.ai_unreviewed:
@@ -217,6 +224,9 @@ def write_review_csv(rows: list[ClassifiedRow], path: str | Path,
 
     수용 기준의 '수작업 결과 대조'·'추천+근거+신뢰도' 검증에 사용.
     """
+    from kafa.config_loader import status_settings
+    confirmed, desk_status = status_settings()
+    by_desk = set(confirmed) | {desk_status}
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8-sig", newline="") as fh:
@@ -241,7 +251,9 @@ def write_review_csv(rows: list[ClassifiedRow], path: str | Path,
                 _DEDUCT_LABEL.get(r.공제여부, ""),
                 "Y" if r.의제대상여부 else "",
                 r.면세매입액 or "",
-                VERDICT_LABEL.get(r.판정유형, r.판정유형.value),
+                # 담당자가 고른 건은 '규칙 확정'이 아니라 '담당자 확정'(여섯 번째 써 보기 낮음)
+                "담당자 확정" if src is not None and (src.전표상태 or "").strip() in by_desk and r.판정유형 != Verdict.UNRESOLVED
+                else VERDICT_LABEL.get(r.판정유형, r.판정유형.value),
                 f"{r.신뢰도:.2f}" if r.신뢰도 is not None else "",
                 explain(r),
                 r.추천근거,
@@ -274,8 +286,8 @@ def build_summary(rows: list[ClassifiedRow], *, mask: bool = True) -> ReviewSumm
 
 
 def render_text(summary: ReviewSummary) -> str:
-    head = (f"총 {summary.total}건 | 스킵 {summary.skipped} | "
-            f"미해소 {summary.unresolved} | 검토 {summary.needs_review} | "
-            f"반전 {summary.reversals} | 의제후보 {summary.deemed_candidates}")
+    head = (f"총 {summary.total}건 | 뺀 건 {summary.skipped} | "
+            f"계정 없음 {summary.unresolved} | 검토 {summary.needs_review} | "
+            f"환불 · 취소 {summary.reversals} | 의제 매입 후보 {summary.deemed_candidates}")
     body = "\n".join(f"  - {ln}" for ln in summary.lines)
     return head + ("\n" + body if body else "")

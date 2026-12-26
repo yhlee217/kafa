@@ -2899,16 +2899,35 @@ def _file_approvals(ctx, rows, client: str) -> None:
     ([조회 시작]이 수임처를 정하면 다시 읽어 잇는다 · 다섯 번째 써 보기 검토). 승인번호는 이 PC 안에서만 쓴다."""
     from kafa.lookup import approvals
     from kafa.lookup.pg_file import fill_approvals
-    if not str(client or "").strip():
-        return
+    from kafa.lookup.stage2 import PG_PAGE, route_for
     try:
         from kafa.screen.server import sheet_state
         sheet_rows = sheet_state(ctx)["rows"]
+        if not str(client or "").strip():
+            items = []
+            for r in rows:
+                route, site = route_for(r.vendor, config_dir=ctx.config_dir)
+                if route == PG_PAGE:
+                    items.append((r.row, r.date, r.amount, site.get("창구", "")))
+            client = _file_client_guess(ctx, items, sheet_rows)
+        if not str(client or "").strip():
+            return
         nos = approvals.for_rows(_paths(ctx).internal, sheet_rows)
         if nos:
             fill_approvals(rows, sheet_rows, nos, client=client, config_dir=ctx.config_dir)
     except Exception:  # noqa: BLE001 — 전표 검토가 없거나 못 읽으면 파일 값 그대로
         return
+
+
+def _file_client_guess(ctx, items: list[tuple], sheet_rows: list[dict]) -> str:
+    """수임처를 고르지 않고 넣은 파일 — 파일의 대행사 건 가운데 전표 검토와 하나로 맞는 건이 둘 이상이고 모두 한 수임처면 그 수임처.
+    아니면 ''(잇지 않는다 — 다른 수임처의 같은 날 · 같은 금액 건을 잇지 않게). 여섯 번째 써 보기 낮음: 가게 · 승인번호를 적어 두고
+    수임처 없이 파일을 넣으면 모두 '대기' · '승인번호 없음'이었다."""
+    from kafa.lookup.pg_file import match_sheet
+    hit = match_sheet(items, sheet_rows, client="", config_dir=ctx.config_dir)
+    by_key = {r.get("key"): r for r in sheet_rows}
+    who = {str((by_key.get(k) or {}).get("client") or "") for k in hit.values()}
+    return next(iter(who)) if len(hit) >= 2 and len(who) == 1 else ""
 
 
 def _file_found_in_sheet(ctx, f, rows: list[dict]) -> dict[str, dict]:
@@ -2921,11 +2940,12 @@ def _file_found_in_sheet(ctx, f, rows: list[dict]) -> dict[str, dict]:
         sheet_rows = sheet_state(ctx)["rows"]
     except Exception:  # noqa: BLE001
         return {}
-    if not str(f.get("client") or "").strip():           # 수임처를 모르면 다른 수임처의 같은 건과 잇지 않는다(다섯 번째 써 보기 검토)
+    items = [(d["key"], d["date"], d["amount"], d["site"]) for d in rows if d.get("status") != FOUND]
+    who = str(f.get("client") or "").strip() or _file_client_guess(ctx, items, sheet_rows)
+    if not who:                                          # 수임처를 모르면 다른 수임처의 같은 건과 잇지 않는다(다섯 번째 써 보기 검토)
         return {}
     mine = {t.key for t in f["targets"]}
-    hit = match_sheet([(d["key"], d["date"], d["amount"], d["site"]) for d in rows if d.get("status") != FOUND],
-                      sheet_rows, client=str(f.get("client") or ""), config_dir=ctx.config_dir)
+    hit = match_sheet(items, sheet_rows, client=who, config_dir=ctx.config_dir)
     if not hit:
         return {}
     merged, _ = _results_linked(ctx, sheet_rows)
@@ -3667,6 +3687,87 @@ def remove_client(ctx, name: str, reviewed=None) -> dict:
     return {"ok": True, "removed": removed}
 
 
+def remove_preview(ctx, names) -> dict:
+    """수임처 삭제 창에 적을 것 — 실제로 있는 것만(여섯 번째 써 보기 낮음: 없는 것까지 열다섯 가지를 한 문단으로 적었다).
+    읽기만 한다. {'keep': 휴지통으로 가는 것, 'lost': 아주 지워지는 것, 'sheet': 전표 검토 건 키(화면이 확정 수를 센다)}.
+    화면 밖으로 나가지 않는다(이름 · 개수만)."""
+    from kafa import client_accounts, client_basics
+    from kafa.lookup.cards import load_cards
+    from kafa.payroll import store as payroll_store
+    from kafa.progress import load_marks
+    from kafa.wehago_compare import SNAP_DIR, _snap_path
+    paths = _paths(ctx)
+    names = [str(n or "").strip() for n in (names or []) if str(n or "").strip()]
+    _, _, profiles = _client_store()
+    try:
+        from kafa.client_info import load_all as _info_all
+        infos = _info_all() or {}
+    except Exception:  # noqa: BLE001
+        infos = {}
+    try:
+        from kafa.screen.server import sheet_state
+        sheet_rows = sheet_state(ctx)["rows"]
+    except Exception:  # noqa: BLE001
+        sheet_rows = []
+    try:
+        from kafa.lookup import approvals as _ap
+        appr_keys = list(_ap._read(paths.internal))
+    except Exception:  # noqa: BLE001
+        appr_keys = []
+    cards_all = load_cards()
+    marks = load_marks(paths.internal)
+    files = uploads = 0
+    keys: list[str] = []
+    keep: list[str] = []
+    lost: list[str] = []
+    cards = 0
+
+    def add(lst, word):
+        if word not in lst:
+            lst.append(word)
+    for name in names:
+        dirname = _client_dir_name(name)
+        folder = paths.inbox / dirname
+        if folder.is_dir():
+            files += len(_waiting(folder))
+        keys += [r["key"] for r in sheet_rows if r.get("client") == name or str(r.get("key", "")).startswith(dirname + "/")]
+        up = paths.uploads / dirname
+        if up.is_dir():
+            uploads += sum(1 for f in up.iterdir() if f.is_file() and f.suffix.lower() == ".xls")
+        if (paths.internal / dirname).is_dir() and not dirname.startswith("_"):
+            add(keep, "처리 중간 파일")
+        if (paths.internal / SNAP_DIR / dirname).is_dir() or _snap_path(paths.internal, name).is_file():
+            add(keep, "대조표 기록")
+        if any(name in m for m in marks.values()):
+            add(keep, "'위하고 올림' 표시")
+        prof = profiles.get(name)
+        if prof is not None:
+            add(keep, "조사표 속성")
+            if str((prof or {}).get("prompt") or "").strip():
+                add(keep, "AI 지시")
+        info = infos.get(name) or {}
+        if any(str(v or "").strip() for k, v in info.items() if k != "ceo_rrn"):
+            add(keep, "기본 정보")
+        if str(info.get("ceo_rrn") or "").strip():
+            add(lost, "대표자 주민등록번호(되살린 뒤 다시 넣어야 합니다)")
+        if client_accounts.path_for(name).exists():
+            add(keep, "계정과목")
+        if payroll_store.path_for(name).exists():
+            add(keep, "사원 · 급여 맞추기")
+        pay_dir = paths.base / PAYROLL_FOLDER / dirname
+        if pay_dir.is_dir() and any(pay_dir.iterdir()):
+            add(keep, "급여 전표")
+        cards += len(cards_all.get(name) or [])
+        if any(k.startswith(dirname + "/") for k in appr_keys):
+            add(lost, "적어 둔 승인번호")
+        if client_basics.get(name):
+            add(lost, "위하고 기초정보(위하고에서 다시 가져올 수 있습니다)")
+    head = ([f"받은자료 폴더(넣은 파일 {files}개)"] if files else []) + ([f"업로드본 {uploads}개"] if uploads else [])
+    if cards:
+        lost.insert(0, f"카드번호 {cards}장")
+    return {"keep": head + keep, "lost": lost, "sheet": keys}
+
+
 class _ClientTrash:
     """수임처 삭제 한 번 = 휴지통의 한 묶음(폴더). 기록.yaml 에 이름 · 폴더 이름 · 지운 기록들을 적는다 — 되살릴 때 이것만 본다.
     (예전처럼 분 단위 시각 · 이름 일부로 짐작하지 않는다 — 2026-12-14 휴지통 검토)"""
@@ -3724,6 +3825,12 @@ def _remove_client_traces(ctx, name: str, dirname: str, group: "_ClientTrash") -
     if snap.is_dir():
         group.move(snap, "대조")
         done.append("대조표 · 위하고 표 읽기")
+    from kafa.wehago_compare import _snap_path
+    snap_file = _snap_path(paths.internal, name)            # 줄마다 위하고 원래 값 · kafa 값(이름 · 번호가 든다) — 지워도 남았다(여섯 번째 써 보기 낮음)
+    if snap_file.is_file():
+        group.move(snap_file, "대조기록", snap_file.name)
+        if "대조표 · 위하고 표 읽기" not in done:
+            done.append("대조표 기록")
     pay_dir = paths.base / PAYROLL_FOLDER / dirname          # 4대보험 회사분 전표 등 — 같은 이름을 다시 만들면 섞였다(다섯 번째 써 보기 낮음)
     if pay_dir.is_dir() and any(pay_dir.iterdir()):
         group.move(pay_dir, "급여전표")
@@ -4461,13 +4568,15 @@ def _payroll_client(ctx, client: str) -> str:
     return client
 
 
-def payroll_person_save(ctx, client: str, code, name="", account=None, note="", old_code=None) -> dict:
+def payroll_person_save(ctx, client: str, code, name="", account=None, note="", old_code=None, force=False) -> dict:
     from kafa.payroll.people import PayrollError, people, save_person
     client = _payroll_client(ctx, client)
     try:
-        got = save_person(client, code, name, account, note, old_code=old_code, config_dir=ctx.config_dir)
+        got = save_person(client, code, name, account, note, old_code=old_code, config_dir=ctx.config_dir, force=bool(force))
     except PayrollError as e:
         raise ActionError(str(e)) from None
+    if got.get("ask_outside"):                         # 가져온 계정표에 없는 기본표 계정 — 저장 전에 묻는다(여섯 번째 써 보기 낮음)
+        return {"ok": False, **got}
     return {"ok": True, **got, "people": people(client, ctx.config_dir)}
 
 
@@ -5597,8 +5706,16 @@ def client_accounts_preview(ctx, name: str, filename: str, data_b64: str) -> dic
     for n, c in base.items():
         by_code.setdefault(c, set()).add(client_accounts._norm(n))
         first.setdefault(c, n)
+    from collections import Counter as _Counter
+    counts = _Counter(client_accounts._norm(n) for n in accounts.values())
+    # 표 안에서 같은 이름이 여러 코드(533 · 534 외주가공비)면 상세 요약처럼 '이름이 다름'에서 빼고 따로 알린다
+    # (여섯 번째 써 보기 낮음: 미리보기 '이름이 다른 줄 2개' · 결과 '이름이 다름 1')
+    same: dict[str, list[int]] = {}
+    for c, n in sorted(accounts.items()):
+        if counts[client_accounts._norm(n)] > 1:
+            same.setdefault(n, []).append(c)
     renamed = [{"code": c, "name": n, "base": first[c]} for c, n in sorted(accounts.items())
-               if c in by_code and client_accounts._norm(n) not in by_code[c]]   # 상세 요약(client_accounts.summary)과 같은 셈
+               if c in by_code and client_accounts._norm(n) not in by_code[c] and counts[client_accounts._norm(n)] == 1]   # 상세 요약(client_accounts.summary)과 같은 셈
     # 기본표의 같은 이름 계정이 이 표에서는 다른 코드 — 기본 코드 줄은 목록에서 빠지고 새 코드로 고른다(세 번째 써 보기 중간: 잡비 848 → 856 이 보이지 않았다)
     by_bare = _base_by_bare(base)
     moved = []
@@ -5611,7 +5728,8 @@ def client_accounts_preview(ctx, name: str, filename: str, data_b64: str) -> dic
     had = len(((client_accounts.load(name) or {}).get("accounts")) or {})
     return {"chart": True, "count": len(accounts), "renamed": renamed[:5], "renamed_n": len(renamed),
             "moved": moved[:5], "moved_n": len(moved),
-            "new_n": len(new), "gone_n": gone, "had": had, "kind_word": "CSV 파일" if suffix == ".csv" else ""}
+            "new_n": len(new), "gone_n": gone, "had": had, "kind_word": "CSV 파일" if suffix == ".csv" else "",
+            "same_name": [{"name": n, "codes": cs} for n, cs in same.items()][:5]}
 
 
 def client_accounts_add(ctx, name: str, account: str, code, force: bool = False) -> dict:
@@ -6143,7 +6261,7 @@ def client_info_save(ctx, name: str, client_type: str | None, fields: dict) -> d
 _STAMP = re.compile(r"^(\d{8}-\d{6})(?:-\d+)?_(.+)$")      # 겹침 번호는 시각 쪽(-2)에 — 원래 이름의 '_숫자' 는 그대로 둔다
 TRASH_KIND = {"받은자료": "넣은 파일", "업로드본": "업로드본", "전표검토": "전표 검토", "수임처": "수임처", CLIENT_GROUP: "수임처",
               "계정과목": "수임처 계정과목", "대행사조회": "대행사 조회 파일", "가져오기_되돌리기": "가져오기 되돌리기"}
-_GROUP_PARTS = ("폴더", "업로드본", "처리중간", "자료요청", "대조", "급여전표")
+_GROUP_PARTS = ("폴더", "업로드본", "처리중간", "자료요청", "대조", "대조기록", "급여전표")
 
 
 def _group_labels(g: Path, rec: dict) -> list[str]:
@@ -6180,7 +6298,7 @@ def _group_labels(g: Path, rec: dict) -> list[str]:
         out.append("자료요청서 · 받은 답")
     if (g / "처리중간").exists():
         out.append("처리 중간 파일")
-    if (g / "대조").exists():
+    if (g / "대조").exists() or (g / "대조기록").exists():
         out.append("대조표")
     if rec.get("pg"):
         out.append("대행사 조회 기록")
@@ -6270,6 +6388,14 @@ def trash_list(ctx) -> dict:
                     rel = p.parent.relative_to(top).parts
                     add(p, sub, client=rel[0] if rel else "", period=rel[1] if len(rel) > 1 else "",
                         restorable=True)
+                    side = p.with_name(p.name + SHEET_SIDE_INFO)   # 함께 들어간 전표 검토 — 줄에 보이지 않았다(여섯 번째 써 보기 낮음)
+                    if side.is_file():
+                        try:
+                            si = json.loads(side.read_text(encoding="utf-8")) or {}
+                            items[-1]["sheet_rows"] = int(si.get("rows") or 0)
+                            items[-1]["sheet_done"] = sum(1 for v in (si.get("reviewed") or {}).values() if v)
+                        except (OSError, ValueError, TypeError):
+                            pass
         elif sub == CLIENT_GROUP:
             for g in sorted(top.iterdir()):
                 if not (g.is_dir() and _STAMP.match(g.name)):
@@ -6683,6 +6809,17 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
         if (g / part).exists():
             _merge_back(g / part, dest)
             done.append(label)
+    if (g / "대조기록").is_dir():                              # 대조표 기록(_내부/대조/<수임처>.json) — 지금 없을 때만(다시 만든 수임처의 새 기록을 덮지 않게)
+        from kafa.wehago_compare import SNAP_DIR
+        for f in sorted((g / "대조기록").glob("*.json")):
+            dest = paths.internal / SNAP_DIR / f.name
+            if not dest.exists():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                _move(f, dest)
+                if "대조표 · 위하고 표 읽기" not in done and "대조표 기록" not in done:
+                    done.append("대조표 기록")
+        if not any((g / "대조기록").iterdir()):
+            shutil.rmtree(g / "대조기록", ignore_errors=True)
     if rec.get("answers"):
         now = _load_answers(ctx)
         more = [x for x in rec["answers"] if x not in now]
@@ -7811,7 +7948,11 @@ def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, 
         for b, info in zip(out_before, res.before):
             b.update({"fixed": info["fixed"], "state": info["state"]})
         out_after = [{**row(a), **info} for a, info in zip(after, res.after)]
-    return {"client": folder, "period": period, "events": events(paths.internal, folder, period),
+    from kafa.progress import load_marks
+    # 위하고 올림 표시(전송했어요) — 대조표가 '전송함 · 12월 26일 [풀기]'로 보이게(여섯 번째 써 보기 낮음)
+    month_marks = load_marks(paths.internal).get(str(period)) or {}
+    marked = str(month_marks.get(client) or month_marks.get(folder) or "")
+    return {"client": folder, "period": period, "events": events(paths.internal, folder, period), "marked": marked,
             "has_snapshot": bool(before), "before": out_before, "after": out_after, "files": len(files),
             "summary": res.summary if res is not None else None}
 

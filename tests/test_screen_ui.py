@@ -2807,13 +2807,13 @@ def test_round4_finish_from_work_returns_to_work(screen):
     p.locator(".veil").last.get_by_role("button", name="취소").click()
     expect(mark).not_to_be_checked()
     assert not p.evaluate("(async () => (await api('/api/progress')).clients.find(c => c.client === '가나상사').marked)()")
-    # 업로드본을 지우면 ④에 '휴지통에서 되살리기'(두 번째 써 보기: 누를 것이 없었다)
+    # 업로드본을 지우면 ④에 '휴지통 열기'(여섯 번째 써 보기 낮음 — 이름대로)(두 번째 써 보기: 누를 것이 없었다)
     up = p.evaluate("(async () => (await api('/api/uploads')).uploads.find(u => (u.display || u.client) === '가나상사'))()")
     p.evaluate(f"api('/api/remove-upload', {{ client: {up['client']!r}, period: {up['period']!r}, name: {up['name']!r} }})")
     _go(screen, "work", "S.cSel = '가나상사'")
     step4 = p.locator(".steps-w li[data-step='4']")
     expect(step4).to_contain_text("업로드본이 없습니다")
-    expect(step4.get_by_role("button", name="휴지통에서 되살리기")).to_be_visible()
+    expect(step4.get_by_role("button", name="휴지통 열기")).to_be_visible()
     assert not screen.errors, screen.errors
 
 
@@ -3314,7 +3314,7 @@ def test_automation_window_off_by_default(screen, monkeypatch):
     p.get_by_role("button", name="한 건 조회").click()
     expect(p.locator("#vh").get_by_role("button", name="조회 화면 열기 ↗")).to_be_visible()
     p.get_by_role("button", name="파일로 한꺼번에").click()
-    expect(p.locator("#view")).to_contain_text("건마다 '조회 화면 열기 ↗'로")
+    expect(p.locator("#vh")).to_contain_text("건마다 '조회 화면 열기 ↗'로")        # 제목 줄에 한 번만(여섯 번째 써 보기 낮음: 아래 띠가 같은 말을 되풀이했다)
     expect(p.locator("#vh").get_by_role("button", name="조회 시작")).to_have_count(0)
     p.evaluate("S.pgTab = 'sheet'")
     _go(screen, "settings")

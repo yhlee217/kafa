@@ -180,6 +180,15 @@ def fill_approvals(rows: list[FileRow], sheet_rows: list[dict], approvals: dict[
     return n
 
 
+def _as_date(v):
+    """'2026-11-24' → date(엑셀 날짜 칸). 모양이 다르면 그대로."""
+    from datetime import date
+    try:
+        return date.fromisoformat(str(v)[:10]) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(v)[:10]) else v
+    except ValueError:
+        return v
+
+
 def result_path(base: Path, name: str) -> Path:
     return Path(base) / FOLDER / f"{Path(name).stem}_조회결과.xlsx"
 
@@ -209,10 +218,12 @@ def write_results(base: Path, name: str, targets: list, results: dict, live: dic
         if rec and (rec.get("date") != t.date or rec.get("amount") != t.amount):
             rec = {}
         rec.update({k: v for k, v in (live.get(t.key) or {}).items() if v and k != "skeleton"})
-        ws.append([t.row, t.date, t.vendor, shown.get(t.site, t.site), t.amount, rec.get("status") or "대기",
+        ws.append([t.row, _as_date(t.date), t.vendor, shown.get(t.site, t.site), t.amount, rec.get("status") or "대기",
                    rec.get("merchant", ""), rec.get("product", ""), rec.get("bizno", ""),
                    rec.get("card", ""), rec.get("note", "")])
         ws.cell(ws.max_row, 5).number_format = "#,##0"
+        if not isinstance(ws.cell(ws.max_row, 2).value, str):
+            ws.cell(ws.max_row, 2).number_format = "yyyy-mm-dd"   # 날짜 칸으로(여섯 번째 써 보기 낮음: 글자였다)
     for col, w in zip("ABCDEFGHIJK", (8, 11, 24, 14, 11, 10, 24, 28, 14, 21, 40)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A2"
