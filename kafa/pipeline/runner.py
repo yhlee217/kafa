@@ -32,6 +32,7 @@ class FileOutcome:
     ai_applied: int = 0     # Claude 답(_ai/picks.json)으로 계정을 채운 행
     dup: int = 0            # 이미 업로드본을 만들었거나 앞 파일과 겹쳐서 뺀 행(skipped 에 들어 있다)
     archived: str = ""      # 보관함(_archive/<수임처>)에 옮긴 이름 — 같은 이름이 있으면 '<이름>_2.xlsx'(업로드본 되돌리기가 찾는다)
+    amount: str = ""        # 업로드한 합계(원) — 결과 창 '합계 41,900원 맞음'(일곱 번째 써 보기 낮음)
 
 
 @dataclass
@@ -258,7 +259,7 @@ def run_pipeline(inbox, output_dir, *, client_type: Optional[str] = None,
                                    if not c.skipped
                                    and is_ai_basis(c.추천근거)),
                     dup=sum(1 for c in res["classified"] if c.skip_reason == SKIP_REASON),
-                    archived=moved.name))
+                    archived=moved.name, amount=str(int(tally.업로드.금액))))
             except Exception as e:  # noqa: BLE001 — 파일별 에러 격리
                 result.failures[str(f.relative_to(inbox))] = f"{type(e).__name__}: {e}"
             finally:

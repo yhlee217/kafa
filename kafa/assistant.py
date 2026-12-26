@@ -1010,12 +1010,8 @@ def _cli_env() -> dict:
 
 def kr_day(d) -> str:
     """'2026-12-29' → '12월 29일(화)' — 카드 · 답이 같은 날짜 모양(세 번째 써 보기: 한 칸에 서너 가지였다). 모르면 그대로."""
-    try:
-        d = d if isinstance(d, date) else date.fromisoformat(str(d)[:10])
-    except (TypeError, ValueError):
-        return str(d or "")
-    year = f"{d.year}년 " if d.year != date.today().year else ""   # 해가 다르면 해까지(검토 후속 — 연말에 엉뚱한 해를 골라도 보이게)
-    return f"{year}{d.month}월 {d.day}일({'월화수목금토일'[d.weekday()]})"
+    from kafa.progress import kr_day as _kr          # 해가 다르면 해까지 — 진행표 · 예약과 같은 규칙 하나(일곱 번째 써 보기 낮음)
+    return _kr(d)
 
 
 def _when_of(a: dict) -> dict:

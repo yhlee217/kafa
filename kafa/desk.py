@@ -1004,6 +1004,7 @@ class FinishReport:
     reco: int = 0                  # 손대지 않은 추천 계정 그대로 올린 건
     blank: int = 0                 # 계정 없이 올린 건(비워 두고 확정 · 추천 없음)
     wehago: int = 0                # 손대지 않은, 위하고가 채운 계정 그대로 올린 건
+    found: int = 0                 # 찾은 가게 · 산 것이 있는 건(업로드본 품명에는 넣지 않고 리포트에만 — 결과 창이 알린다)
     result: object = None          # PipelineResult
     copied: list = field(default_factory=list)
     archived: Path | None = None
@@ -1207,6 +1208,7 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
     def hook(file_rel, rows):
         if found_hook is not None:
             found_hook(file_rel, rows)
+            rep.found += sum(1 for r in rows if (r.실제가맹점 or r.실제품목))
         keys_now = tx_keys(rows)
         for i, row in enumerate(rows):
             tk = keys_now[i]
@@ -1275,6 +1277,7 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
         # 이미 수임처 이름으로 시작하면 다시 붙이지 않고, 다른 원본의 업로드본과 이름이 겹치면 '_2'(덮어쓰지 않는다 — _upload_prefix)
         prefix = _upload_prefix(paths, o, taken)
         dest.mkdir(parents=True, exist_ok=True)
+        built = []
         for f in outs:
             name = prefix + f.name[len(own):]
             if not f.name.startswith(o.client + "_") and (dest / f.name).is_file() and f.name != name:
@@ -1282,7 +1285,12 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                                               # 수임처 이름으로 시작하는 파일은 새 이름일 수 있어 건드리지 않는다
             shutil.copy2(f, dest / name)
             rep.copied.append(dest / name)
+            if name.lower().endswith(".xls"):
+                built.append(name)
         _note_upload_source(paths, o, prefix)
+        # kafa 가 만든 때 — '올렸음' 표시 뒤에 다시 만든 파일인지를 파일 시각이 아니라 이 기록으로 본다(엑셀이 다시 저장해도 그대로)
+        from kafa.progress import note_file_builds
+        note_file_builds(paths.internal, o.client, o.period, built)
     if rep.result.ok:
         done = paths.sheets / DONE
         done.mkdir(exist_ok=True)

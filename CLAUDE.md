@@ -70,6 +70,7 @@ kafa/
   clients.py          수임처 속성 조사표(엑셀 .xlsx/.xls) ↔ ~/.kafa/clients.yaml(레포 밖, 실명) + CLI(kafa-clients)
   client_accounts.py  수임처별 계정과목 — ~/.kafa/accounts/<수임처>.yaml(SmartA 추출본 · 업로드 양식 가져오기 · 직접 추가).
                       config_loader.using_client(수임처) 안에서 load_account_codes · load_credit_side_codes 가 기본표에 겹친다
+                      (표 안 같은 이름 여러 코드는 코드마다 — '(제)외주가공비(534)', split_same_names)
   client_basics.py    위하고 기초정보 가져오기 — 회계 › 기초정보 엑셀(거래처등록 일반 · 금융 · 카드, 회사등록, 계정과목)을 수임처마다 한꺼번에.
                       시트마다 알아봄(칸 이름 config/fetch/wehago_basics.yaml + 카드번호 · 사업자번호 값 모양). ~/.kafa/wehago_basics.json(0600 · 파일이 그대로면 다시 읽지 않음 — 옛 yaml 은 옮기고 .bak).
                       수임처 계정표가 바뀌면 그 수임처 전표 검토를 다시 맞춘다(actions.rematch_after_chart — 고친 칸은 그대로, 새 자료가 있으면 알리기만)
@@ -128,7 +129,8 @@ kafa/
                       (처리하기는 사람 없이, 위하고 자동 받기는 창이 열려 있을 때만 — 아니면 홈 '지금 하기'). 7일 안 따라잡기
   winapp.py           Windows — kafa 창(Edge 앱 창)을 작업 표시줄에서 kafa 로 묶기(AppUserModelID · 다시 열기 명령 — 우클릭에 Edge 가 안 보이게)
   winfocus.py         Windows — 연 탐색기 창을 kafa 창 앞으로(Alt 눌렀다 뗀 것으로 치고 SetForegroundWindow) · 일반 브라우저에 켜진 위하고 창 찾기 · 닫기
-  progress.py         홈의 수임처 진행표(그 달 단계 · '위하고 올림' 표시 _내부/progress.json) · 다가오는 신고(config/calendar.yaml)
+  progress.py         홈의 수임처 진행표(그 달 단계 · '위하고 올림' 표시 _내부/progress.json, 업로드본마다의 '올렸음'은
+                      _내부/<수임처>/_state/upload_marks.json — 새 자료로 달 표시가 풀려도 올린 파일은 그대로) · 다가오는 신고(config/calendar.yaml)
   run_cli.py          kafa-run — 수집→속성→처리를 한 명령으로(설정은 ~/.kafa/run.json)
   desk.py, desk_cli.py  아버님 PC(Windows)용 kafa-desk — 처리하기(엑셀 전표 검토·AI 질문 파일 2_AI/) /
                       업로드본 만들기(전표 검토 → 업로드본, 답은 처리 이력으로 학습). 쓰는 법 docs/desk.md

@@ -229,7 +229,7 @@ def write_results(base: Path, name: str, targets: list, results: dict, live: dic
     ws = wb.active
     ws.title = "대행사 조회"
     head = ["원래 줄", "결제일", "카드 내역의 이름", "대행사", "금액", "상태", "찾은 가게", "상품", "사업자번호",
-            "카드", "비고"]
+            "카드", "승인번호", "비고"]   # 승인번호 — 화면에는 보이는데 엑셀에서 빠졌다(KCP · KSNET 조회에 필요, 일곱 번째 써 보기 낮음)
     ws.append(head)
     for c in ws[1]:
         c.font = Font(bold=True)
@@ -241,11 +241,11 @@ def write_results(base: Path, name: str, targets: list, results: dict, live: dic
         rec.update({k: v for k, v in (live.get(t.key) or {}).items() if v and k != "skeleton"})
         ws.append([t.row, _as_date(t.date), t.vendor, shown.get(t.site, t.site), t.amount, rec.get("status") or "대기",
                    rec.get("merchant", ""), rec.get("product", ""), rec.get("bizno", ""),
-                   rec.get("card", ""), rec.get("note", "")])
+                   rec.get("card", ""), str(getattr(t, "approval", "") or ""), rec.get("note", "")])
         ws.cell(ws.max_row, 5).number_format = "#,##0"
         if not isinstance(ws.cell(ws.max_row, 2).value, str):
             ws.cell(ws.max_row, 2).number_format = "yyyy-mm-dd"   # 날짜 칸으로(여섯 번째 써 보기 낮음: 글자였다)
-    for col, w in zip("ABCDEFGHIJK", (8, 11, 24, 14, 11, 10, 24, 28, 14, 21, 40)):
+    for col, w in zip("ABCDEFGHIJKL", (8, 11, 24, 14, 11, 10, 24, 28, 14, 21, 12, 40)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A2"
     out = result_path(base, name)

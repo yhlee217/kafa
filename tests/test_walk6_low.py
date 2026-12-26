@@ -27,7 +27,7 @@ def test_screen_notes_for_removing_clients_and_all_files(tmp_path):
     _screen_note(ctx, "/api/remove-all-files", {"client": "가상상사", "preview": True}, {"ok": True, "preview": True})
     notes = [t["text"] for t in conv.turns if t["role"] == "note"]
     assert notes[0] == "담당자가 수임처 가상상사를 지웠습니다(휴지통)"
-    assert notes[1] == "담당자가 수임처 2곳을 지웠습니다(휴지통)"
+    assert notes[1] == "담당자가 수임처 2곳(가상상사, 나라인쇄)을 지웠습니다(휴지통)"   # 이름도(일곱 번째 써 보기 낮음)
     assert notes[2].startswith("담당자가 가상상사 넣은 파일 3개를 지웠습니다")
     assert len(notes) == 3                                                   # 미리 보기는 적지 않는다
 

@@ -1,6 +1,9 @@
 """이번 달 진행 — 수임처별 단계(자료 → 전표 검토 → 업로드본 → 위하고 올림)와 다가오는 신고 기한.
 
 '위하고에 올림'은 kafa 가 알 수 없어 담당자가 표시한다 — `_내부/progress.json` {기간: {수임처: 표시한 때}}.
+업로드본마다의 표시는 `_내부/<수임처 폴더>/_state/upload_marks.json` {"기간/파일": 표시한 때} — 달 표시가 풀려도(새 자료)
+이미 올린 파일은 '올렸음'으로 남는다(일곱 번째 써 보기 높음). 수임처 폴더 안에 두어 이름 바꾸기 · 삭제 · 되살리기를 따라간다.
+kafa 가 업로드본을 만든 때는 같은 곳 upload_builds.json — 표시한 뒤 다시 만든 파일만 '올렸음'이 풀린다(파일 시각으로 보지 않는다).
 신고 기한은 config/calendar.yaml(일반 기한 — 담당자가 고쳐 쓴다, 근거는 docs/domain_notes.md).
 """
 from __future__ import annotations
@@ -179,22 +182,216 @@ def set_mark(internal: Path, period: str, client: str, on: bool) -> dict:
     return marks
 
 
+# ── 끝 표시에 붙인 한 마디(일곱 번째 써 보기 낮음: 대조표 다름이 남은 채 '그래도 끝으로' 한 곳) ──
+# `_내부/progress_notes.json` {기간: {수임처: {"at": 표시한 때, "text": 한 마디}}} — 표시한 때가 지금 표시와 같을 때만 보인다
+# (표시를 풀었다 다시 하면 옛 말이 붙지 않게).
+
+def _notes_path(internal: Path) -> Path:
+    return Path(internal) / "progress_notes.json"
+
+
+def load_mark_notes(internal: Path) -> dict:
+    p = _notes_path(internal)
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def set_mark_note(internal: Path, period: str, client: str, text: str) -> None:
+    notes = load_mark_notes(internal)
+    month = notes.setdefault(str(period), {})
+    stamp = str((load_marks(internal).get(str(period)) or {}).get(str(client)) or "")
+    if text and stamp:
+        month[str(client)] = {"at": stamp, "text": str(text)}
+    else:
+        month.pop(str(client), None)
+    if not month:
+        notes.pop(str(period), None)
+    p = _notes_path(internal)
+    if not notes and not p.exists():
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def mark_note(notes: dict, marks: dict, period: str, client: str) -> str:
+    """지금 끝 표시에 붙은 한 마디(표시한 때가 같을 때만)."""
+    n = (notes.get(str(period)) or {}).get(str(client)) or {}
+    stamp = str((marks.get(str(period)) or {}).get(str(client)) or "")
+    return str(n.get("text") or "") if stamp and n.get("at") == stamp else ""
+
+
+# ── 업로드본마다의 '위하고에 올림' 표시(일곱 번째 써 보기 높음) ──
+# 예전에는 달 하나로만 표시해, 새 자료로 달 표시가 풀리면 이미 올린 파일까지 '올리세요'로 돌아갔다(같은 전표가 두 번 올라갈 뻔).
+
+FILE_MARKS = "upload_marks.json"
+
+
+def file_marks_path(internal: Path, folder: str) -> Path:
+    return Path(internal) / str(folder) / "_state" / FILE_MARKS
+
+
+def load_file_marks(internal: Path, folder: str) -> dict:
+    """{"기간/파일": 표시한 때(초까지)}. 못 읽으면 빈 것."""
+    p = file_marks_path(internal, folder)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in data.items() if isinstance(v, str) and v} if isinstance(data, dict) else {}
+
+
+def save_file_marks(internal: Path, folder: str, marks: dict) -> None:
+    p = file_marks_path(internal, folder)
+    if not marks and not p.exists():
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(dict(sorted(marks.items())), ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _file_time(p: Path) -> str:
+    return datetime.fromtimestamp(Path(p).stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+
+
+# kafa 가 업로드본을 만든 때 — {"기간/파일": 만든 때(초까지)}. '표시한 뒤 kafa 가 같은 이름으로 다시 만들었나'를 파일 시각(mtime)이 아니라
+# 이 기록으로 본다(일곱 번째 써 보기 검토 뒤: 엑셀에서 열어 다시 저장만 해도 '올렸음'이 풀려 같은 전표를 또 올릴 뻔했다)
+FILE_BUILDS = "upload_builds.json"
+
+
+def file_builds_path(internal: Path, folder: str) -> Path:
+    return Path(internal) / str(folder) / "_state" / FILE_BUILDS
+
+
+def load_file_builds(internal: Path, folder: str) -> dict:
+    p = file_builds_path(internal, folder)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in data.items() if isinstance(v, str) and v} if isinstance(data, dict) else {}
+
+
+def save_file_builds(internal: Path, folder: str, builds: dict) -> None:
+    p = file_builds_path(internal, folder)
+    if not builds and not p.exists():
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(dict(sorted(builds.items())), ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def note_file_builds(internal: Path, folder: str, period: str, names) -> None:
+    """업로드본을 만들었다(desk.finish) — 그 파일들을 지금 만든 것으로 적는다."""
+    names = [Path(str(n)).name for n in names or []]
+    if not names:
+        return
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    builds = load_file_builds(internal, folder)
+    builds.update({f"{period}/{n}": now for n in names})
+    save_file_builds(internal, folder, builds)
+
+
+def kept_mark(key: str, fmarks: dict, builds: dict | None = None) -> str:
+    """파일 표시가 아직 그 파일 것인가 — 표시한 뒤 kafa 가 같은 이름으로 다시 만들었으면 아니다(만든 기록이 표시보다 뒤).
+    만든 기록이 없는(예전) 파일은 표시를 그대로 믿는다 — 파일 시각은 엑셀이 다시 저장해도 바뀐다."""
+    stamp = fmarks.get(key) or ""
+    if not stamp:
+        return ""
+    built = (builds or {}).get(key, "")
+    return stamp if not built or built <= stamp else ""
+
+
+def file_mark(p: Path, period: str, fmarks: dict, month_stamp: str = "", builds: dict | None = None) -> str:
+    """그 업로드본을 '위하고에 올림'으로 표시한 때 — 아니면 ''.
+    - 파일 표시가 있으면 그것(표시한 뒤 kafa 가 같은 이름으로 다시 만든 파일은 아니다 — builds: 만든 기록, kept_mark)
+    - 그 달에 파일 표시가 하나도 없는 예전 기록이면 달 표시로 — 표시하기 전에 만든 파일만(표시 뒤에 만든 새 파일은 '올렸음'이 아니다:
+      일곱 번째 써 보기 중간 — 대조표로 끝낸 달에 만든 업로드본이 '올렸음'으로 보였다). 만든 때는 만든 기록, 없으면(예전 파일) 파일 시각"""
+    key = f"{period}/{Path(p).name}"
+    if not Path(p).is_file():
+        return ""
+    if fmarks.get(key):
+        return kept_mark(key, fmarks, builds)
+    if month_stamp and not any(k.startswith(f"{period}/") for k in fmarks):
+        try:
+            made = (builds or {}).get(key) or _file_time(p)
+        except OSError:
+            return ""
+        return month_stamp if made[:16] <= str(month_stamp)[:16] else ""
+    return ""
+
+
+def month_files(uploads: Path, folder: str, period: str) -> list[Path]:
+    d = Path(uploads) / str(folder) / str(period)
+    return sorted(f for f in d.glob("*.xls") if f.is_file()) if d.is_dir() else []
+
+
+def freeze_file_marks(internal: Path, uploads: Path, folder: str, period: str, month_stamp: str) -> None:
+    """표시를 바꾸기 전에(달 표시를 풀거나 · 다시 표시하거나 · 수임처를 합치기 전에) — 예전(달로만 표시) 기록의 '올렸음' 파일을
+    파일 표시로 남긴다."""
+    fm = load_file_marks(internal, folder)
+    if any(k.startswith(f"{period}/") for k in fm) or not month_stamp:
+        return
+    builds = load_file_builds(internal, folder)
+    got = {f"{period}/{f.name}": (month_stamp if len(month_stamp) > 16 else f"{month_stamp[:16]}:59")
+           for f in month_files(uploads, folder, period) if file_mark(f, period, fm, month_stamp, builds)}
+    if got:
+        save_file_marks(internal, folder, {**fm, **got})
+
+
+def mark_files(internal: Path, uploads: Path, folder: str, period: str, on: bool, names=None, month_stamp: str = "") -> list[str]:
+    """그 달 업로드본을 '올렸음'으로(on — 아직 표시 없는 파일만 지금 시각으로, 새로 표시한 파일 이름들만 돌려준다) 또는 풀기
+    (names 가 있으면 그 파일만, None 이면 그 달 모두). month_stamp: 그 달 표시 — 예전(달로만 표시) 기록이면 먼저 파일 표시로 남긴다
+    (검토 뒤 고침: 이미 올린 파일까지 새로 표시한 것으로 돌려줘 [되돌리기]가 그 파일들을 풀었다)."""
+    if month_stamp:
+        freeze_file_marks(internal, uploads, folder, period, month_stamp)
+    fm = load_file_marks(internal, folder)
+    builds = load_file_builds(internal, folder)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    done = []
+    if on:
+        for f in month_files(uploads, folder, period):
+            k = f"{period}/{f.name}"
+            if not file_mark(f, period, fm, "", builds):
+                fm[k] = now
+                done.append(f.name)
+    else:
+        pick = None if names is None else {Path(str(n)).name for n in names}
+        for k in list(fm):
+            if k.startswith(f"{period}/") and (pick is None or k[len(period) + 1:] in pick):
+                fm.pop(k)
+                done.append(k[len(period) + 1:])
+    save_file_marks(internal, folder, fm)
+    return done
+
+
 # ── 단계 ──
 
 STAGE_ORDER = ("review", "received", "upload", "none", "processed", "done")
 
 
+def kr_day(d, today: date | None = None) -> str:
+    """날짜 한 모양 — '12월 22일(화)', 올해가 아니면 '2027년 1월 25일(월)'. 화면 krDay · assistant.kr_day · schedule 이 같은 규칙
+    (일곱 번째 써 보기 낮음: 화면마다 해를 붙이는 규칙이 달랐다). 모르면 그대로."""
+    try:
+        d = d if isinstance(d, date) else date.fromisoformat(str(d)[:10])
+    except (TypeError, ValueError):
+        return str(d or "")
+    year = f"{d.year}년 " if d.year != (today or date.today()).year else ""
+    return f"{year}{d.month}월 {d.day}일({'월화수목금토일'[d.weekday()]})"
+
+
 def _kr_md(stamp: str) -> str:
-    """'2026-12-22 22:42' → '12월 22일(화)'. 모양이 다르면 앞 10자 그대로."""
+    """'2026-12-22 22:42' → '12월 22일(화)'(올해가 아니면 해까지). 모양이 다르면 앞 10자 그대로."""
     try:
         d = date.fromisoformat(str(stamp)[:10])
     except ValueError:
         return str(stamp)[5:10]
-    return f"{d.month}월 {d.day}일({'월화수목금토일'[d.weekday()]})"
+    return kr_day(d)
 
 
 def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, processed: int, marked: str,
-             problems: int = 0, readable: int | None = None, unreadable: int = 0, kafa_work: bool = True) -> tuple[str, str]:
+             problems: int = 0, readable: int | None = None, unreadable: int = 0, kafa_work: bool = True,
+             uploads_done: int = 0) -> tuple[str, str]:
     """(단계, 한 줄 설명). 뒤 단계가 앞 단계를 이긴다 — 위하고에 올렸다고 표시했으면 끝.
     unreadable: 읽지 못한 받은 파일 수 — '처리 전'으로 세지 않고 따로 알린다(다섯 번째 써 보기)."""
     if marked:
@@ -208,6 +405,10 @@ def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, pr
     fresh = waiting if readable is None else readable   # 처리하기가 읽는 파일(.xlsx)만 — 옛 .xls 가 남아 늘 '처리하기'에 묶이지 않게(검토 후속)
     if uploads and fresh:                         # 업로드본을 만든 뒤 새 파일이 왔다 — 처리하기가 먼저(세 번째 써 보기: '업로드 대기'에 머물렀다)
         return "received", f"새 자료 {fresh}개 받음(업로드본 {uploads}개 있음)"   # 단추가 '처리하기' — 글은 되풀이하지 않는다(전체 써 보기 낮음)
+    if uploads and uploads_done:                  # 이미 올린 파일이 있다 — 새 파일만(일곱 번째 써 보기 높음: 모두 '올리세요'로 돌아갔다)
+        left = max(0, uploads - uploads_done)
+        return "upload", (f"업로드본 {uploads}개 중 {left}개 남음 — 새 파일만 위하고에 올리기" if left
+                          else f"업로드본 {uploads}개 모두 올림 — '올렸음 표시'만 남음")
     if uploads:
         # 둘 이상이면 수를 밝힌다 — 목록은 '2개 — 모두 올리세요'인데 보드는 '업로드본 있음'뿐이었다(여섯 번째 써 보기 낮음)
         return "upload", (f"업로드본 {uploads}개 — 모두 위하고에 올리기" if uploads > 1 else "업로드본 있음 — 위하고에 올리기")

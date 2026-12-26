@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -143,32 +142,72 @@ def rename(old: str, new: str) -> None:
 
 # ── 겹치기 ──
 
+def code_label(name: str, code: int) -> str:
+    """같은 이름이 여러 코드일 때 고를 이름 — '(제)외주가공비(534)'."""
+    return f"{name}({int(code)})"
+
+
+def split_same_names(accounts: dict[int, str], base: dict[str, int]) -> dict[int, str]:
+    """표 안에서 같은 이름이 여러 코드면(533 · 534 외주가공비) 코드마다 따로 고르게 {코드: 고를 이름}.
+    기본표에서 그 이름을 쓰는 코드가 하나면 그 코드는 이름 그대로, 나머지는 이름 뒤에 코드를 붙인다('(제)외주가공비(534)').
+    코드가 열쇠 — 한 코드도 빠지지 않는다(일곱 번째 써 보기 중간: 534 가 말없이 사라지고 기본표의 534 도 함께 사라졌다).
+    이름만으로는 어느 코드인지 모르니(위하고 자료의 '외주가공비') 이름 그대로는 기본표가 정한 하나에만 둔다."""
+    aliases: dict[int, set[str]] = {}
+    for n, c in base.items():
+        aliases.setdefault(c, set()).add(_norm(n))
+    groups: dict[str, list[int]] = {}
+    for c, n in accounts.items():
+        groups.setdefault(_norm(n), []).append(c)
+    out = dict(accounts)
+    for key, cs in groups.items():
+        if len(cs) < 2:
+            continue
+        own = [c for c in cs if key in aliases.get(c, set())]
+        keep = own[0] if len(own) == 1 else None
+        for c in cs:
+            if c != keep:
+                out[c] = code_label(accounts[c], c)
+    return out
+
+
 def overlay_codes(base: dict[str, int], chart: dict) -> dict[str, int]:
     """기본 {이름: 코드} 위에 수임처 계정표를 겹친다.
 
     - 수임처가 그 코드를 **다른 이름으로** 쓰면 기본 이름(들)은 그 수임처에서 빼고 수임처 이름을 쓴다(예: 845).
       같은 이름이면 기본 별칭까지 그대로 둔다(다운로드본의 옛 표기도 알아보게).
-    - 수임처 표 안에서 같은 이름이 여러 코드면(대손충당금 등) 이름으로는 못 고르니 뺀다.
+    - 수임처 표 안에서 같은 이름이 여러 코드면 코드마다 따로 — 이름 뒤에 코드를 붙여 고른다(split_same_names, 2026-12-26).
     - 직접 추가한 계정이 마지막에 이긴다. 기본표에 없는 코드(회사설정 칸)도 그대로 들어간다.
     """
     by_code: dict[int, list[str]] = {}
     for n, c in base.items():
         by_code.setdefault(c, []).append(n)
-    imported = chart.get("accounts") or {}
+    imported = split_same_names(chart.get("accounts") or {}, base)
     custom = chart.get("custom") or {}
     renamed = {c for c, n in imported.items()
                if c in by_code and _norm(n) not in {_norm(b) for b in by_code[c]}}
     renamed |= {c for n, c in custom.items() if c in by_code and _norm(n) not in {_norm(b) for b in by_code[c]}}
     out = {n: c for n, c in base.items() if c not in renamed}
-    counts = Counter(_norm(n) for n in imported.values())
     for c, n in imported.items():
-        if counts[_norm(n)] == 1:
-            out.pop(n, None)
-            out[n] = c                       # 뒤에 넣는다 — 코드 → 이름(표시)은 수임처 이름이 이긴다
+        out.pop(n, None)
+        out[n] = c                           # 뒤에 넣는다 — 코드 → 이름(표시)은 수임처 이름이 이긴다
     for n, c in custom.items():
         out.pop(n, None)
         out[n] = c
     return out
+
+
+def taken_code(text: str, base: dict[str, int], mapping: dict[str, int]) -> tuple[int, str] | None:
+    """기본표의 계정 이름인데 이 수임처는 그 코드를 다른 이름으로 쓴다 → (코드, 이 수임처 이름). 아니면 None.
+    전표 검토가 '이 수임처 계정으로 등록'을 권하던 것 대신 실제 까닭을 말하려고(일곱 번째 써 보기 중간: 830 을 인쇄재료비로 추가하자
+    (판)소모품비로 확정한 건이 말없이 풀렸다)."""
+    t = _norm(text)
+    if not t or any(_norm(n) == t for n in mapping):
+        return None
+    code = next((c for n, c in base.items() if _norm(n) == t), None)
+    if code is None:
+        return None
+    now = [n for n, c in mapping.items() if c == code]
+    return (code, now[-1]) if now else None
 
 
 def overlay_credit(base: frozenset[int], chart: dict) -> frozenset[int]:
@@ -181,7 +220,7 @@ def overlay_credit(base: frozenset[int], chart: dict) -> frozenset[int]:
 
 def summary(client: str, base: dict[str, int]) -> dict | None:
     """수임처 상세에 보일 요약 — 기본표와 이름이 다른 계정(renamed) · 기본표에 없는 계정(new) · 직접 추가(custom).
-    표 안에서 같은 이름이 여러 코드인 계정(대손충당금 등)은 이름으로 고를 수 없어 목록에서 뺀다."""
+    표 안에서 같은 이름이 여러 코드인 계정은 코드를 붙인 이름으로(split_same_names — 겹친 표와 같은 셈)."""
     data = load(client)
     if not data:
         return None
@@ -190,11 +229,8 @@ def summary(client: str, base: dict[str, int]) -> dict | None:
     for n, c in base.items():
         aliases.setdefault(c, set()).add(_norm(n))
         first.setdefault(c, n)
-    counts = Counter(_norm(n) for n in data["accounts"].values())
     renamed, new = [], []
-    for c, n in sorted(data["accounts"].items()):
-        if counts[_norm(n)] > 1:
-            continue
+    for c, n in sorted(split_same_names(data["accounts"], base).items()):
         if c not in aliases:
             new.append({"code": c, "name": n})
         elif _norm(n) not in aliases[c]:

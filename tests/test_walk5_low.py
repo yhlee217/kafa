@@ -113,7 +113,7 @@ def test_review_csv_uses_korean_verdicts_and_codes_last(tmp_path):
                           판정유형=Verdict.UNRESOLVED, 판정근거=["DED-006", "VAT-001"])]
     p = write_review_csv(rows, tmp_path / "r.csv")
     head, line = list(csv.reader(io.StringIO(p.read_text(encoding="utf-8-sig"))))
-    assert head[-1] == "규칙ID(참고)" and line[-1] == "DED-006,VAT-001"
+    assert head[-1] == "규칙 번호" and line[-1] == "DED-006,VAT-001"
     assert line[head.index("판정유형")] == "미해소"
     rep = build_review(rows)
     assert any("사업자번호 모양이 맞지 않음" in x for x in rep.suspect_vendor_lines)

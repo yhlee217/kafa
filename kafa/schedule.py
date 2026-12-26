@@ -362,13 +362,13 @@ def due_runs(internal, now: datetime | None = None, *, catch_up_days: int = CATC
 def describe_when(w: dict) -> str:
     if w.get("repeat") == "monthly":
         start = _from(w)
-        since = (f" ({start.month}월 {start.day}일({'월화수목금토일'[start.weekday()]})부터)"
-                 if start and start.date() > date.today() else "")
+        from kafa.progress import kr_day                # 날짜 모양 하나(일곱 번째 써 보기 낮음)
+        since = (f" ({kr_day(start.date())}부터)" if start and start.date() > date.today() else "")
         return f"매달 {w.get('day')}일 {w.get('time')}{since}"
     if w.get("repeat") == "once":                      # 카드 · 일정 상자와 같은 날짜 모양(다섯 번째 써 보기 — '2027-01-01'만 옛 모양이었다)
         try:
-            d = date.fromisoformat(str(w.get("date"))[:10])
-            day = (f"{d.year}년 " if d.year != date.today().year else "") + f"{d.month}월 {d.day}일({'월화수목금토일'[d.weekday()]})"
+            from kafa.progress import kr_day
+            day = kr_day(date.fromisoformat(str(w.get("date"))[:10]))
         except (TypeError, ValueError):
             day = str(w.get("date") or "")
         return f"한 번 {day} {w.get('time')}"

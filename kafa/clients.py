@@ -471,16 +471,19 @@ def to_yaml(profiles: dict[str, dict], *, defaults: dict | None = None) -> str:
     return header + yaml.safe_dump(doc, allow_unicode=True, sort_keys=False)
 
 
-def resolve_account_text(text, config_dir: str | None = None) -> tuple[int | None, str]:
+def resolve_account_text(text, config_dir: str | None = None, *, codes: dict | None = None,
+                         credit=None) -> tuple[int | None, str]:
     """'접대비'·'813'·'(판)접대비(기업업무추진비)' → (코드, 계정 이름) 또는 (None, 이유).
 
     이름 일부만 주면 판매관리비 (판) 쪽을 고른다(해외접대비 같은 갈래는 뺀다). 대변 쪽 계정은
     받지 않는다. 계정 코드표에 없는 계정(수임처가 따로 만든 것)은 아직 받지 않는다.
+    codes · credit: 주면 지금 계정표 대신 그 표로 본다(계정표를 바꾸기 전 미리보기 — 바꾼 뒤와 같은 셈).
     """
     from kafa.config_loader import load_account_codes, unusable_debit_codes
 
-    credit = unusable_debit_codes(config_dir)              # 대변 쪽이라도 담당자가 허용한 코드(400 손익)는 받는다
-    every = load_account_codes(config_dir)
+    if credit is None:
+        credit = unusable_debit_codes(config_dir)          # 대변 쪽이라도 담당자가 허용한 코드(400 손익)는 받는다
+    every = load_account_codes(config_dir) if codes is None else codes
     mapping = {n: c for n, c in every.items() if c not in credit}
     by_code: dict[int, str] = {}
     for n, c in mapping.items():

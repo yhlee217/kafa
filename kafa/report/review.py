@@ -93,7 +93,9 @@ def build_review(
 
         if r.판정유형 == Verdict.UNRESOLVED:
             rep.unresolved += 1
-        if r.판정유형 == Verdict.RECOMMENDED:
+        kept = r.source is not None and (r.source.전표상태 or "").strip() == kept_status
+        # 확정하지 않은 추천(전표 검토에서 손대지 않음)도 '추천'으로 센다 — 머리는 '추천 0'인데 체크포인트는 '확정하지 않은 추천 1건'이었다(일곱 번째 써 보기 낮음)
+        if r.판정유형 == Verdict.RECOMMENDED or kept:
             rep.recommended += 1
         if r.needs_review:
             rep.needs_review += 1
@@ -104,7 +106,7 @@ def build_review(
         ai = r.판정유형 == Verdict.RECOMMENDED and is_ai_basis(r.추천근거)
         if ai and not r.needs_review:
             rep.ai_unreviewed += 1
-        if r.source is not None and (r.source.전표상태 or "").strip() == kept_status:
+        if kept:
             rep.kept_unconfirmed += 1
         desk = r.source is not None and (r.source.전표상태 or "").strip() in by_desk
         if desk and r.판정유형 != Verdict.UNRESOLVED:
@@ -214,7 +216,7 @@ _CSV_COLUMNS = [
     "거래일자", "거래처", "사업자번호", "품명", "공급가액", "세액", "합계",
     "유형코드", "차변계정코드", "대변계정코드", "공제여부",
     "의제대상여부", "면세매입액", "판정유형", "신뢰도", "근거",
-    "추천근거", "검토사유", "스킵사유", "규칙ID(참고)",
+    "추천근거", "검토사유", "뺀 까닭", "규칙 번호",   # '스킵사유' · '규칙ID(참고)'는 낯선 말(일곱 번째 써 보기 낮음)
 ]
 
 
@@ -224,9 +226,10 @@ def write_review_csv(rows: list[ClassifiedRow], path: str | Path,
 
     수용 기준의 '수작업 결과 대조'·'추천+근거+신뢰도' 검증에 사용.
     """
-    from kafa.config_loader import status_settings
+    from kafa.config_loader import desk_marks, status_settings
     confirmed, desk_status = status_settings()
     by_desk = set(confirmed) | {desk_status}
+    kept_status = desk_marks()[0]
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8-sig", newline="") as fh:
@@ -251,8 +254,9 @@ def write_review_csv(rows: list[ClassifiedRow], path: str | Path,
                 _DEDUCT_LABEL.get(r.공제여부, ""),
                 "Y" if r.의제대상여부 else "",
                 r.면세매입액 or "",
-                # 담당자가 고른 건은 '규칙 확정'이 아니라 '담당자 확정'(여섯 번째 써 보기 낮음)
-                "담당자 확정" if src is not None and (src.전표상태 or "").strip() in by_desk and r.판정유형 != Verdict.UNRESOLVED
+                # 담당자가 고른 건은 '규칙 확정'이 아니라 '담당자 확정'(여섯 번째 써 보기 낮음), 확정하지 않은 추천은 '추천 그대로'(일곱 번째 써 보기 낮음)
+                "추천 그대로" if src is not None and (src.전표상태 or "").strip() == kept_status and r.판정유형 != Verdict.UNRESOLVED
+                else "담당자 확정" if src is not None and (src.전표상태 or "").strip() in by_desk and r.판정유형 != Verdict.UNRESOLVED
                 else VERDICT_LABEL.get(r.판정유형, r.판정유형.value),
                 f"{r.신뢰도:.2f}" if r.신뢰도 is not None else "",
                 explain(r),

@@ -639,7 +639,7 @@ def _fake_lookup(screen, monkeypatch):
     real = pg_auto._cfg
     monkeypatch.setattr(pg_auto, "_cfg", lambda cd=None: {**real(cd), "wait_auto_seconds": 0.3, "wait_human_seconds": 0.3})
     screen.ctx.pg_session = FakeSession
-    screen.ctx.pg_drivers = {"toss": FakeDriver({"9410000000001111": HIT}),
+    screen.ctx.pg_drivers = {"toss": FakeDriver({"9410000000091111": HIT}),
                              "inicis": FakeDriver({}, name="inicis", auto=False)}
 
 
@@ -656,7 +656,7 @@ def test_review_pg_row_registers_a_card_then_looks_it_up(screen, monkeypatch):
     box.get_by_role("button", name="카드 등록하고 조회").click()
     veil = p.locator(".veil")
     expect(veil.locator("h2")).to_have_text("사업용 카드 — 다온인쇄")
-    veil.get_by_label("카드번호").fill("9410-0000-0000-1111")
+    veil.get_by_label("카드번호").fill("9410-0000-0009-1111")
     veil.get_by_role("button", name="카드 등록", exact=True).click()
     expect(veil).to_contain_text("9410-****-****-1111")
     veil.get_by_role("button", name="닫기").click()
@@ -691,7 +691,7 @@ def test_client_detail_and_pg_screen_register_cards(screen):
     expect(sec).to_contain_text("등록된 카드가 없습니다")
     sec.get_by_role("button", name="카드 등록").click()
     veil = p.locator(".veil").last                                            # 수임처 상세 모달 위의 카드 창
-    veil.get_by_label("카드번호").fill("9410000000001111")
+    veil.get_by_label("카드번호").fill("9410000000091111")
     veil.get_by_label("카드번호").press("Enter")                              # Enter 로도 등록
     expect(veil).to_contain_text("9410-****-****-1111")
     veil.get_by_role("button", name="닫기").click()
@@ -897,6 +897,9 @@ def test_app_order_history_is_matched_and_written(screen):
     expect(box).not_to_be_checked()
     box.check()
     dlg.get_by_role("button", name="적기").click()
+    ask = p.locator(".veil").last                                           # 받은 답을 바꾸기 전에 전 답 → 새 답을 묻는다(일곱 번째 써 보기 낮음)
+    expect(ask).to_contain_text("전 답: 합성문구 · 복사용지")
+    ask.get_by_role("button", name="바꾸기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("전에 받은 답 1건을 바꿨습니다")
     assert any("다른문구 · 다른 용지" in str(v or "") for v in _sheet_cells(screen, "메모"))
     assert not screen.errors, screen.errors
@@ -1256,7 +1259,7 @@ def test_registered_card_rows_are_looked_up_after_processing(screen, monkeypatch
     _fake_lookup(screen, monkeypatch)
     p = screen.page
     _open(screen, "home")
-    p.evaluate("api('/api/card-add', { client: '다온인쇄', number: '9410-0000-0000-1111', label: '' })")
+    p.evaluate("api('/api/card-add', { client: '다온인쇄', number: '9410-0000-0009-1111', label: '' })")
     p.wait_for_timeout(300)
     p.get_by_role("button", name="모두 처리하기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("저절로 조회", timeout=20000)
@@ -2743,7 +2746,7 @@ def test_round3_new_client_type_account_confirm_and_last_month(screen, monkeypat
     _go(screen, "home", "S.progPeriod = ''")
     item = p.locator(".todo", has_text="덜 끝난 수임처").first
     expect(item).to_contain_text("2026년 11월분이 덜 끝난 수임처")
-    item.get_by_role("button", name=re.compile("11월로 보기")).click()
+    item.get_by_role("button", name=re.compile("11월분 보기")).click()
     _settled(screen)
     assert p.evaluate("S.progPeriod") == "2026-11"
     assert not screen.errors, screen.errors
@@ -3644,3 +3647,458 @@ def test_walk6_reviewed_marks_survive_a_fresh_browser(screen):
     marks = p.evaluate("api('/api/reviewed').then((d) => d.marks)")
     assert key in marks and marks.get("옛/옛.xlsx#1") == "2026-11-01|100"
     assert p.evaluate("localStorage.getItem('kafa-reviewed-rows')") is None
+
+
+def test_walk7_table_keys_only_reach_the_row_with_the_cursor(screen):
+    """표로 보기 — 다른 줄 체크 상자에서 친 숫자 · Enter 는 오른쪽에 열린 확정 건의 유형을 바꾸거나 다시 확정하지 않는다.
+    확정한 건의 유형을 바꾸고 다시 확정하면 먼저 묻는다(일곱 번째 써 보기 높음)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    keys = p.evaluate("visible().map((r) => r.key)")
+    k0, k1, k2 = keys[1], keys[0], keys[2]
+    p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    p.locator("#d-acct").fill("830")
+    p.keyboard.press("Enter")                                       # 소모품비 — 유형을 고를 수 있는 계정(접대비는 '일반'만 — 일곱 번째 써 보기 중간), 확정
+    p.wait_for_function("(k) => S.reviewed.has(k)", arg=k0)
+    p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    t0 = p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k0)
+    p.locator(f'tr[data-key="{k1}"] input.pick').click()
+    p.locator(f'tr[data-key="{k2}"] input.pick').click()
+    expect(p.locator(f'tr[data-key="{k2}"] input.pick')).to_be_focused()   # 커서는 누른 체크 상자에 남는다
+    p.keyboard.type("811")
+    p.keyboard.press("Enter")
+    p.wait_for_timeout(300)
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k0) == t0
+    assert p.evaluate("S.sel") == k0
+    expect(p.locator(".veil")).to_have_count(0)
+    # 오른쪽 상세에서 유형을 바꾸고 다시 확정 — 묻는다, '유형 되돌리기'면 그 전 유형 · 확정 그대로
+    other = p.evaluate("(t) => S.types.find((x) => x !== t)", t0)
+    p.locator(f'.detail .seg button[data-t="{other}"]').click()
+    p.locator("#d-ok").click()
+    ask = p.locator(".veil").last
+    expect(ask.locator("h2")).to_have_text("확정한 건의 유형이 바뀝니다")
+    expect(ask).to_contain_text(f"{t0} → {other}")
+    ask.get_by_role("button", name="유형 되돌리기").click()
+    p.wait_for_function("([k, t]) => S.rows.find((r) => r.key === k).type_chosen === t", arg=[k0, t0])
+    assert p.evaluate("(k) => S.reviewed.has(k)", k0)
+    # 바꾸고 다시 확정을 고르면 바뀐 유형으로
+    p.locator(f'.detail .seg button[data-t="{other}"]').click()
+    p.locator("#d-ok").click()
+    p.locator(".veil").last.get_by_role("button", name=re.compile("다시 확정")).click()
+    p.wait_for_function("([k, t]) => S.rows.find((r) => r.key === k).type_chosen === t && S.typeAtConfirm.get(k) === t", arg=[k0, other])
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_table_row_click_keeps_keys_on_that_row(screen):
+    """표로 보기 — 줄의 칸을 누르면(커서가 바탕으로 가도) Enter · Alt+숫자가 그 건에 듣는다. 줄 고르기 체크 상자에서는 여전히
+    듣지 않는다(검토 뒤 고침 7)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    keys = p.evaluate("visible().filter((r) => !r.exclude).map((r) => r.key)")
+    k0, k1 = keys[0], keys[1]
+    p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    p.wait_for_function("(k) => S.sel === k", arg=k0)
+    assert p.evaluate("document.activeElement === document.body || !document.activeElement.closest('tr[data-key], .detail')")
+    want = p.evaluate("(k) => { const r = S.rows.find((x) => x.key === k); return S.types.find((t) => t !== r.type_chosen); }", k0)
+    idx = p.evaluate("(t) => S.types.indexOf(t) + 1", want)
+    p.keyboard.press(f"Alt+{idx}")
+    p.wait_for_function("([k, t]) => S.rows.find((r) => r.key === k).type_chosen === t", arg=[k0, want])
+    if not p.evaluate("(k) => !!S.rows.find((r) => r.key === k).chosen", k0):
+        p.evaluate("(k) => { const r = S.rows.find((x) => x.key === k); setField(r, 'chosen', '(판)소모품비'); renderDapji(); }", k0)
+        p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    p.keyboard.press("Enter")
+    p.wait_for_function("(k) => S.reviewed.has(k)", arg=k0)
+    # 다른 줄 체크 상자에 커서가 있으면 숫자 · Enter 는 듣지 않는다
+    sel = p.evaluate("S.sel")
+    before = p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", sel)
+    p.locator(f'tr[data-key="{k1}"] input.pick').click()
+    expect(p.locator(f'tr[data-key="{k1}"] input.pick')).to_be_focused()
+    p.keyboard.press("Alt+1")
+    p.keyboard.press("Enter")
+    p.wait_for_timeout(300)
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", sel) == before
+    expect(p.locator(".veil")).to_have_count(0)
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_one_by_one_enter_on_detail_checkbox_confirms(screen):
+    """한 건씩 보기 — '업로드 제외' 체크 상자를 누른 뒤 Enter 는 예전처럼 확정(다음 건)으로(검토 뒤 고침 8)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='all'")
+    p = screen.page
+    k = p.evaluate("S.sel")
+    assert k
+    p.locator("#d-ex").click()
+    expect(p.locator("#d-ex")).to_be_focused()
+    p.keyboard.press("Enter")
+    p.wait_for_function("(k) => S.reviewed.has(k) && S.rows.find((r) => r.key === k).exclude", arg=k)
+    assert p.evaluate("S.sel") != k
+    assert p.evaluate("keyAtSel(document.querySelector('#d-ex') || document.body)") is True
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_bulk_confirm_remembers_the_type(screen):
+    """일괄 확정한 건도 확정한 때의 유형을 적어 둔다 — 유형을 바꿔 다시 확정하면 묻는다(검토 뒤 고침 9)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    keys = p.evaluate("""() => { S.typeAtConfirm = new Map(); const reco = S.rows.filter((r) => r.client === '가나상사' && rowState(r) === 'reco');
+      bulkConfirm(reco); return reco.map((r) => r.key); }""")
+    assert keys
+    p.locator(".veil").last.locator(".btn-pri").click()
+    p.wait_for_function("(ks) => ks.every((k) => S.reviewed.has(k) && S.typeAtConfirm.has(k))", arg=keys)
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_upload_marks_stay_per_file(screen):
+    """이미 '올렸음'으로 표시한 업로드본은 새 업로드본이 생겨도 그대로 — 목록 배지는 '중 1개 남음 — 새 파일만',
+    올렸음 표시 창은 이미 올린 파일을 그대로 둔다고 말한다(일곱 번째 써 보기 높음)."""
+    import time
+    from kafa import progress as pg
+    from kafa.desk import finish
+    _prepare(screen)
+    finish(screen.base)
+    from kafa.screen.actions import _paths
+    paths = _paths(screen.ctx)
+    up = paths.uploads / "가나상사"
+    first = sorted(up.rglob("*.xls"))[0]
+    period = first.parent.name
+    old = time.time() - 300
+    os.utime(first, (old, old))
+    pg.set_mark(paths.internal, period, "가나상사", True)
+    pg.mark_files(paths.internal, paths.uploads, "가나상사", period, True)
+    newer = first.with_name(first.stem + "_추가.xls")
+    shutil.copy(first, newer)                                                 # 새 업로드본(지금 시각)
+    pg.set_mark(paths.internal, period, "가나상사", False)                     # 새 자료로 달 표시가 풀린 것처럼
+    _open(screen, "uploads")
+    p = screen.page
+    n = len(list(first.parent.glob("*.xls")))
+    row_old = p.locator("tbody tr", has_text=first.name).first
+    row_new = p.locator("tbody tr", has_text=newer.name)
+    expect(row_old.locator(".badge.b-ok")).to_have_text("올렸음")
+    expect(row_new.get_by_role("button", name="올렸음 표시")).to_be_visible()
+    expect(row_new).to_contain_text(f"{n}개 중 {n - (n - 1)}개 남음 — 새 파일만 올리세요")
+    row_new.get_by_role("button", name="올렸음 표시").click()
+    ask = p.locator(".veil").last
+    expect(ask).to_contain_text(f"이미 올린 {n - 1}개는 그대로")
+    ask.get_by_role("button", name="올렸음 표시").click()
+    _settled(screen)
+    expect(p.locator("tbody tr", has_text=newer.name).locator(".badge.b-ok")).to_have_text("올렸음")
+    p.locator("#banner-wrap").get_by_role("button", name="되돌리기").click()   # 되돌리기는 방금 표시한 새 파일만
+    p.wait_for_timeout(400)
+    _settled(screen)
+    expect(p.locator("tbody tr", has_text=newer.name).get_by_role("button", name="올렸음 표시")).to_be_visible()
+    expect(p.locator("tbody tr", has_text=first.name).first.locator(".badge.b-ok")).to_have_text("올렸음")
+    # 업로드본 만들기 확인 창에 넣는 줄 — 이미 올린 파일은 다시 올리지 말라고
+    said = p.evaluate("(per) => alreadyUp(['가나상사'], [per]).then((x) => x.el ? x.el.textContent : '')", period)
+    assert f"이미 올린 {n - 1}개는 다시 올리지 마세요" in said
+    assert not screen.errors, screen.errors
+
+
+# ── 일곱 번째 써 보기 중간 ──
+
+def test_walk7_mid_home_calendar_reachable_when_first_card_folds(screen):
+    """1280x720 · 아주 크게 — '먼저 할 것'이 접히고 업무 비서도 접혀도 달력 · 직접 넣기가 제목 줄에 남는다."""
+    _prepare(screen)
+    p = screen.page
+    p.set_viewport_size({"width": 1280, "height": 720})
+    _open(screen, "home")
+    p.evaluate("localStorage.removeItem('kafa-first-shut'); setFontLevel(2); viewHome()")
+    _settled(screen)
+    card = p.locator(".todo-card")
+    expect(card).to_have_class(re.compile("shut"))
+    cal = card.locator("h3 button[data-cal]")
+    expect(cal).to_be_visible()
+    cal.click()
+    expect(p.locator(".veil.cal-veil h2")).to_contain_text("신고 기한")
+    p.evaluate("setFontLevel(0)")
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_mid_compare_header_count_matches_cells_at_1280(screen):
+    """1280 대조표 — 보이는 머리 칸 수와 보이는 줄 칸 수가 같다(품명을 숨기면 머리줄도 함께)."""
+    _prepare(screen)
+    p = screen.page
+    p.set_viewport_size({"width": 1280, "height": 720})
+    _open(screen, "home")
+    period = p.evaluate("(async () => (await api('/api/progress')).period)()")
+    p.evaluate(f"openCompare('가나상사', {period!r})")
+    _settled(screen)
+    expect(p.locator(".cmp-t").first).to_be_visible()
+    got = p.evaluate("""() => [...document.querySelectorAll('.cmp-t')].map((t) => {
+      const vis = (x) => getComputedStyle(x).display !== 'none';
+      const th = [...t.querySelectorAll('thead th')].filter(vis).length;
+      const tr = [...t.querySelectorAll('tbody tr')].find((r) => r.children.length > 1);
+      return [th, tr ? [...tr.children].filter(vis).length : th]; })""")
+    assert got and all(h == c for h, c in got), got
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_mid_nondeductible_account_keeps_type_general(screen):
+    """접대비 건에 카과를 고르면 업로드본처럼 '일반'으로 두고 까닭을 말한다. 업로드본 확인 창은 유형이 바뀌어 나가는 건을 센다."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='all'")
+    p = screen.page
+    name = p.evaluate("S.accounts.map((a) => a.name || a).find((n) => String(n).includes('접대비') && String(n).startsWith('(판)'))")
+    k = p.evaluate("S.sel")
+    p.evaluate(f"(() => {{ const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'chosen', {name!r}); renderDapji(); }})()")
+    p.locator('.detail .seg button[data-t="카과"]').click()
+    p.wait_for_function("(k) => S.rows.find((r) => r.key === k).type_chosen === '일반'", arg=k)
+    expect(p.locator('.detail .seg button[data-t="일반"]')).to_have_attribute("aria-pressed", "true")
+    expect(p.locator("#banner-wrap")).to_contain_text("업로드본에는 유형 '일반'")
+    # 예전에 저장된 '접대비 · 카과' 건 — 업로드본 확인 창이 센다
+    p.evaluate(f"(() => {{ const r = S.rows.find((x) => x.key === {k!r}); r.type_chosen = '카과'; }})()")
+    p.evaluate("setTimeout(() => doFinish(null, '가나상사'), 0)")
+    expect(p.locator(".veil [data-typeflip]")).to_contain_text("유형이 바뀌어 나가는 건 1건")
+    p.locator(".veil").last.get_by_role("button", name="취소").click()
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_mid_excluded_row_is_called_excluded_and_skipped(screen):
+    """업로드에서 뺀 건 — 목록에는 '업로드 제외', 묻기 칸은 뺀 까닭, '확정 → 다음 건'은 뺀 건을 건너뛴다."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='pick'")
+    p = screen.page
+    vis = p.evaluate("visible().map((r) => [r.key, r.vendor])")
+    i = next(n for n, (_, v) in enumerate(vis) if v.startswith("네이버"))
+    assert 0 < i < len(vis) - 1, vis
+    nk, prev = vis[i][0], vis[i - 1][0]
+    p.evaluate(f"S.sel = {nk!r}; renderDapji()")
+    p.locator("#d-ex").click()
+    p.wait_for_function("(k) => S.rows.find((r) => r.key === k).exclude", arg=nk)
+    expect(p.locator(f'.queue .q[data-key="{nk}"] .fl')).to_have_text("업로드 제외")
+    expect(p.locator("#d-askin")).to_contain_text("업로드에서 뺀 건이라")
+    p.evaluate(f"S.sel = {prev!r}; renderDapji()")
+    p.locator("#d-acct").fill("830")
+    p.keyboard.press("Enter")
+    p.wait_for_function("(k) => S.reviewed.has(k)", arg=prev)
+    assert p.evaluate("S.sel") not in (nk, prev)
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_mid_table_unknown_account_cell_turns_red(screen):
+    """표로 보기 — 계정표에 없는 이름을 치고 Tab: 그 계정 칸 테두리가 빨갛고, 오른쪽 배지는 '계정 없음 · 저장 안 됨'."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='다온인쇄'; S.one=false; S.chip='all'")
+    p = screen.page
+    k = p.evaluate("visible().find((r) => !r.exclude).key")
+    cell = p.locator(f'tr[data-key="{k}"] input.acct')
+    cell.click()
+    cell.fill("커피값")
+    p.keyboard.press("Tab")
+    p.wait_for_function("(k) => S.errs.has(k)", arg=k, timeout=8000)
+    expect(cell).to_have_class(re.compile(r"\berr\b"))
+    expect(p.locator("#d-tag")).to_contain_text("계정 없음 · 저장 안 됨")
+    assert not screen.errors, screen.errors
+
+
+@pytest.mark.parametrize("level", [0, 2])
+def test_walk7_mid_focused_account_stays_above_the_confirm_bar(screen, level):
+    """1280x720(보통 · 아주 크게) — 커서를 둔 계정 칸은 늦게 채워지는 대행사 칸에 밀려도 [확정] 줄 위에 보인다."""
+    _prepare(screen)
+    p = screen.page
+    p.set_viewport_size({"width": 1280, "height": 720})
+    _open(screen, "home")
+    p.evaluate(f"setFontLevel({level})")
+    _go(screen, "dapji", "S.client='다온인쇄'; S.one=true; S.chip='all'")
+    for k in p.evaluate("visible().map((r) => r.key)"):
+        p.evaluate(f"S.sel = {k!r}; renderDapji(); const a = $('d-acct'); a && a.focus({{preventScroll: true}})")
+        p.wait_for_timeout(700)
+        top, bottom, bar = p.evaluate("""() => { const a = $('d-acct'), b = document.querySelector('.detail .d-acts');
+          const i = a.getBoundingClientRect(); return [i.top, i.bottom, b.getBoundingClientRect().top]; }""")
+        assert bottom <= bar + 1 and top >= 0, (k, top, bottom, bar)
+    p.evaluate("setFontLevel(0)")
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_mid_upload_blank_badge_shows_the_rows(screen):
+    """업로드본 목록의 '계정 빈 건' 배지 — 누르면 날짜 · 거래처 · 금액과 위하고에서 채우라는 실제 길."""
+    _prepare(screen)
+    from kafa.screen.server import run_finish
+    res = run_finish(screen.ctx, client="다온인쇄")
+    assert res["ok"], res
+    _open(screen, "uploads")
+    p = screen.page
+    badge = p.locator("button.badge", has_text="계정 빈 건").first
+    expect(badge).to_be_visible()
+    badge.click()
+    v = p.locator(".veil").last
+    expect(v).to_contain_text("위하고 신용카드 화면에서")
+    expect(v.locator(".dl-row").first).to_contain_text("원")
+    v.get_by_role("button", name="닫기").click()
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_mid_prepare_banner_counts_like_the_board(screen):
+    """모두 처리하기 알림의 수임처별 줄 — 보드 카드와 같은 'N건 남음(계정 없음 a · 추천 검토 b)'(같은 함수)."""
+    _open(screen, "home")
+    p = screen.page
+    p.get_by_role("button", name="처리하기").first.click()
+    expect(p.locator("#banner-wrap")).to_contain_text("처리했습니다", timeout=20000)
+    text = p.evaluate("document.querySelector('#banner-wrap').textContent")
+    assert "수임처별 —" in text
+    for c in ("가나상사", "다온인쇄"):
+        word = p.evaluate(f"leftWord(S.prog.clients.find((x) => x.client === {c!r}))")
+        assert "건 남음(" in word
+        assert f"{c} 11월분 {word}" in text, (c, word, text)
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_mid_merge_with_different_types_asks_first(screen):
+    """사람이 정한 개인 · 법인이 다른 두 곳 — '같은 사업자가 맞나요?'를 따로 묻고, 끝난 알림은 채운 칸 · 되돌리는 길을 말한다."""
+    from kafa import client_info as ci
+    from kafa.screen import actions as a
+    a.client_save(screen.ctx, "가상푸른", {"client_type": "individual"}, new=True)
+    a.client_save(screen.ctx, "가상한빛", {"client_type": "corporate"}, new=True)
+    ci.save("가상한빛", {"bizno": "220-81-62517"})
+    _open(screen, "clients")
+    p = screen.page
+    p.evaluate("setTimeout(() => mergeClientsDialog('가상한빛', '가상푸른'), 0)")   # 창을 기다리는 약속 — 시험이 묶이지 않게
+    ask = p.locator(".veil").last
+    expect(ask.locator("h2")).to_have_text("같은 사업자가 맞나요?")
+    expect(ask).to_contain_text("법인")
+    ask.get_by_role("button", name="같은 사업자 — 계속").click()
+    sure = p.locator(".veil").last
+    expect(sure.locator("h2")).to_have_text("같은 수임처 합치기")
+    expect(sure).to_contain_text("휴지통")
+    sure.get_by_role("button", name="합치기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("합쳤습니다")
+    text = p.evaluate("document.querySelector('#banner-wrap').textContent")
+    assert "사업자등록번호" in text and "휴지통" in text, text
+    assert not screen.errors, screen.errors
+
+
+# ── 일곱 번째 써 보기 중간 — 검토 뒤 고침 ──
+
+def test_walk7_fix_select_all_then_keys_do_not_reach_the_open_row(screen):
+    """머리 체크 상자(모두 고르기) · '고르기 풀기' 뒤에는 커서가 바탕이어도 친 숫자 · Enter 가 오른쪽에 열린 건에 가지 않는다."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    keys = p.evaluate("visible().filter((r) => !r.exclude).map((r) => r.key)")
+    k0 = keys[0]
+    p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    other = p.evaluate("S.types[1]")
+    p.locator(f'.detail .seg button[data-t="{other}"]').click()
+    p.locator("#d-acct").fill("830")
+    p.keyboard.press("Enter")
+    p.wait_for_function("(k) => S.reviewed.has(k)", arg=k0)
+    p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    p.wait_for_function("(k) => S.sel === k", arg=k0)
+    t0 = p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k0)
+    assert t0 and t0 != p.evaluate("S.types[0]")
+    p.locator("thead input.pick").click()                            # 모두 고르기
+    p.wait_for_function("() => S.checked && S.checked.size > 0")
+    p.keyboard.type("811")
+    p.keyboard.press("Enter")
+    p.wait_for_timeout(300)
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k0) == t0
+    expect(p.locator(".veil")).to_have_count(0)
+    p.get_by_role("button", name="고르기 풀기").click()               # 다시 그린 뒤에도
+    p.wait_for_function("() => !S.checked.size")
+    p.keyboard.type("1")
+    p.keyboard.press("Enter")
+    p.wait_for_timeout(300)
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k0) == t0
+    expect(p.locator(".veil")).to_have_count(0)
+    assert p.evaluate("S.sel") == k0
+    # 그 줄 칸을 다시 누르면 다시 듣는다
+    p.locator(f'tr[data-key="{k0}"] td.vend').click()
+    assert p.evaluate("keyAtSel(document.body)") is True
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_low_fix_scrolling_the_grid_keeps_the_selected_row_listening(screen):
+    """줄 칸을 누른 뒤 표를 내려 보거나(스크롤 칸 · 빈 곳을 눌러도) Enter 는 고른 줄을 확정한다. 체크 상자는 여전히 막는다."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    k = p.evaluate("visible().find((r) => !r.exclude && r.chosen && !S.reviewed.has(r.key)).key")
+    p.locator(f'tr[data-key="{k}"] td.vend').click()
+    p.wait_for_function("(k) => S.sel === k && S.keyRow === k", arg=k)
+    p.evaluate("document.querySelector('.grid .scroll').scrollTop = 120")
+    p.locator(".grid .scroll").dispatch_event("pointerdown")         # 스크롤 막대 · 줄 아래 빈 곳
+    assert p.evaluate("S.keyRow") == k
+    assert p.evaluate("keyAtSel(document.querySelector('.grid .scroll'))") is True   # 커서가 스크롤 칸으로 가도
+    p.locator("thead input.pick").dispatch_event("pointerdown")      # 머리 체크 상자는 여전히 막는다
+    assert p.evaluate("S.keyRow") == ""
+    p.locator(f'tr[data-key="{k}"] td.vend').click()
+    p.wait_for_function("(k) => S.keyRow === k", arg=k)
+    p.locator(".grid .scroll").dispatch_event("pointerdown")
+    p.evaluate("document.activeElement && document.activeElement.blur && document.activeElement.blur()")
+    p.keyboard.press("Enter")
+    p.wait_for_function("(k) => S.reviewed.has(k)", arg=k)
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_fix_nondeductible_account_on_a_confirmed_row_does_not_ask_type(screen):
+    """확정한 건의 계정을 접대비로 바꿔 유형이 '일반'이 되면 다시 확정할 때 '유형 되돌리기'를 묻지 않는다(되돌릴 수 없는 유형)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='all'")
+    p = screen.page
+    name = p.evaluate("S.accounts.map((a) => a.name || a).find((n) => String(n).includes('접대비') && String(n).startsWith('(판)'))")
+    k = p.evaluate("visible().find((r) => !r.exclude).key")
+    p.evaluate(f"""(() => {{ S.sel = {k!r}; const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'chosen', '(판)소모품비');
+      setField(r, 'type_chosen', '카과'); S.reviewed.add(r.key); typeConfirmed(r); renderDapji();
+      setField(r, 'chosen', {name!r}); renderDapji(); }})()""")
+    p.wait_for_function("(k) => S.rows.find((r) => r.key === k).type_chosen === '일반'", arg=k)
+    p.locator("#d-ok").click()
+    p.wait_for_function("(k) => S.typeAtConfirm.get(k) === '일반'", arg=k)
+    expect(p.locator(".veil")).to_have_count(0)
+    assert p.evaluate("(k) => S.reviewed.has(k)", k)
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_fix_unexcluding_restores_the_queue_label(screen):
+    """한 건씩 보기 — '업로드 제외'를 풀면 목록 표시도 처음 그릴 때와 같게('업로드 제외'가 남지 않는다)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='pick'")
+    p = screen.page
+    k = p.evaluate("visible().find((r) => !r.exclude).key")
+    p.evaluate(f"S.sel = {k!r}; renderDapji()")
+    p.locator("#d-ex").click()
+    expect(p.locator(f'.queue .q[data-key="{k}"] .fl')).to_have_text("업로드 제외")
+    p.locator("#d-ex").click()
+    p.wait_for_function("(k) => !S.rows.find((r) => r.key === k).exclude", arg=k)
+    label = lambda: p.evaluate(f"(document.querySelector('.queue .q[data-key=\"{k}\"] .fl') || {{}}).textContent || ''")   # noqa: E731
+    now = label()
+    assert now != "업로드 제외"
+    p.evaluate("renderDapji()")
+    assert label() == now                                               # 처음 그릴 때와 같은 표시
+    assert not screen.errors, screen.errors
+
+
+def test_walk7_fix_bulk_type_reports_nondeductible_rows_once(screen):
+    """여러 건 유형을 카과로 — 접대비 건은 '일반'으로 두고 띠 하나에 따로 센다."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    name = p.evaluate("S.accounts.map((a) => a.name || a).find((n) => String(n).includes('접대비') && String(n).startsWith('(판)'))")
+    k1, k2 = p.evaluate("visible().filter((r) => !r.exclude).slice(0, 2).map((r) => r.key)")
+    p.evaluate(f"""(() => {{ S.bulkApplying = true; const a = S.rows.find((x) => x.key === {k1!r}), b = S.rows.find((x) => x.key === {k2!r});
+      setField(a, 'chosen', {name!r}); setField(a, 'type_chosen', '일반'); setField(b, 'chosen', '(판)소모품비'); setField(b, 'type_chosen', '일반');
+      S.bulkApplying = false; banner(); S.checked = new Set([a.key, b.key]); renderDapji(); }})()""")
+    p.evaluate("bulkSet(checkedRows(), 'type_chosen')")
+    veil = p.locator(".veil").last
+    veil.locator('.seg button[data-t="카과"]').click()
+    veil.get_by_role("button", name="2건 바꾸기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text(re.compile(r"1건은 접대비[^ ]*라 유형을 '일반'으로 두었습니다"))
+    text = p.evaluate("document.querySelector('#banner-wrap').textContent")
+    assert "1건" in text and "고를 수 없어" not in text, text                 # 건마다 띠는 띄우지 않는다
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k1) == "일반"
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k2) == "카과"
+    assert not screen.errors, screen.errors
