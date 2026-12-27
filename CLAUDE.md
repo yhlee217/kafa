@@ -93,7 +93,7 @@ kafa/
                       도우미 0.3.3: 표 하나 읽을 때마다 넘기고 ✓, 칸 색(새 파랑 · 그대로 검정 · 줄면 빨강), 계정 목록 표는 머리글로 찾고 트리는 자손까지.
                       도우미 0.3.4: 표 줄 수가 멈출 때까지 기다렸다 읽고 못 읽으면 다시(설정 helper.settle_ms · read_retries), 위하고 목록 이름 앞 번호를 떼고 맞추고
                       수임처관리 가져오기 때 남긴 위하고 이름(wehago_links.yaml name)으로 찾음(합친 수임처)
-                      진단 콘솔 스크립트 fetch/wehago_grid_probe.js(값 없이 칸 이름 · 줄 수 — 수임처 상세 › 계정과목 '표 진단 스크립트 복사')
+                      진단 콘솔 스크립트 fetch/wehago_grid_probe.js(값 없이 칸 이름 · 줄 수 — 수임처 상세 › 계정과목 '표 점검 글 복사')
                       위하고 반영 0단계 시험: fetch/grid_try.py — `collect try-type` 신용카드 화면 첫째 줄 유형을 읽고 바꿔 보고 되돌림
                       (사람처럼 번호+Tab / 표 기능, 다른 칸은 지문으로만 비교, 설정 config/fetch/wehago_fix.yaml, 안내 docs/위하고_반영_0단계_시험.md)
   client_info.py      수임처 기본 정보(사업자번호 · 대표자 · 주민번호 · 주소 · 연락처 · 세무서 · 수임 여부) — ~/.kafa/client_info.yaml(0600).

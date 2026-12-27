@@ -97,8 +97,9 @@ def test_merge_does_not_carry_the_dropped_names_guess(tmp_path):
     a.client_save(ctx, "가나상사", {"client_type": "individual", "client_type_guessed": True}, new=True)
     a.client_save(ctx, "(주)가나 상사", {"client_type": "corporate", "client_type_guessed": True, "has_employees": False}, new=True)
     pv = a.merge_preview(ctx, "(주)가나 상사", "가나상사")
-    assert not any("법인" in c for c in pv["changes"])
-    assert any("정해지지 않았습니다" in c for c in pv["changes"])
+    # 알림이 '개인 · 법인이 아직 정해지지 않았습니다'로 바뀌어(열 번째 써 보기 낮음) '법인' 낱말 대신 바뀐 값 · 짐작 값으로 본다
+    assert not any("→ 법인" in c or "짐작: 법인" in c for c in pv["changes"])
+    assert any("정해지지 않았습니다(이름으로 짐작: 개인)" in c for c in pv["changes"])
     assert set(pv["sizes"]) == {"(주)가나 상사", "가나상사"}
     r = a.merge_clients(ctx, "(주)가나 상사", "가나상사")
     prof = client_profile("가나상사", ctx.config_dir)

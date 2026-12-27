@@ -12,7 +12,7 @@ from tests.test_claude_auto import FakeClient
 def test_note_hides_client_name_and_long_numbers():
     t = hp.clean_note("(주)가나상사는 인테리어 업체. 가나상사 철물은 원재료, 사업자 123-45-67890", "(주)가나상사")
     assert "가나상사" not in t and "123-45-67890" not in t
-    assert t.startswith("이 수임처는 인테리어") and "#" in t
+    assert t.startswith("이 수임처는 인테리어") and "(번호)" in t and "#" not in t   # 번호 자리는 '(번호)'(열 번째 써 보기 낮음)
     assert hp.client_scope("가나상사", "a") != hp.client_scope("가나상사", "b")      # 지시가 바뀌면 새로 묻는다
     assert hp.client_scope("가나상사", "a  b") == hp.client_scope("가나상사", "a b")
 

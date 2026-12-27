@@ -1234,9 +1234,10 @@ def _mark_line(client: str, body: dict, data: dict) -> str:
     names = [str(n) for n in (body.get("names") or []) if str(n).strip()]
     ups = int(data.get("month_uploads") or 0)
     if names:
+        # 파일 이름은 비서에게 보내지 않는다(반박 검토) — 수만, 상태 이름은 '위하고에 올림' 하나로(열 번째 써 보기 낮음)
         what = f"업로드본 {len(names)}개"
-        return (f"담당자가 {client} {period} {what}{_josa(what, '을')} 올렸음으로 표시했습니다" if body.get("on")
-                else f"담당자가 {client} {period} {what}의 올렸음 표시를 풀었습니다")
+        return (f"담당자가 {client} {period} {what}{_josa(what, '을')} '위하고에 올림'으로 표시했습니다" if body.get("on")
+                else f"담당자가 {client} {period} {what}의 '위하고에 올림' 표시를 풀었습니다")
     if body.get("on"):
         return (f"담당자가 {client} {period}{_josa(period, '을')} 위하고에 올림으로 표시했습니다" + (f"(업로드본 {ups}개)" if ups > 1 else "")
                 if ups else f"담당자가 {client} {period}{_josa(period, '을')} '끝(위하고에서 처리)'으로 표시했습니다")

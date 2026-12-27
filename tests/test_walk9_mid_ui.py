@@ -81,7 +81,7 @@ def test_remove_preview_counts_like_the_trash_row(tmp_path):
     for i in range(3):
         (up / f"가상상사_{i}_upload.xls").write_bytes(b"x")
     pv = a.remove_preview(ctx, ["가상상사"])
-    assert pv["keep"][:2] == ["업로드본 3개", "받은자료 폴더"]
+    assert pv["keep"][:2] == ["업로드본 3개", "받은자료 0개(빈 폴더)"]   # 늘 개수로(열 번째 써 보기 낮음)
     assert pv["per"][0]["uploads"] == 3 and pv["history"] == 0
 
 

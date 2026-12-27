@@ -581,7 +581,7 @@ def test_client_work_screen_and_manage_tabs(screen):
     assert p.locator("#nav .brand .ic").inner_text().strip() == "K"
     p.locator("#nav").get_by_role("button", name="관리").click()               # 왼쪽 막대 '관리' → 옆 작은 창의 메뉴
     expect(p.locator(".rail-pop")).to_be_visible()
-    p.locator(".rail-pop").get_by_role("menuitem", name="수임처").click()
+    p.locator(".rail-pop").get_by_role("menuitem", name=re.compile("^수임처")).click()   # 대행사 조회 설명에 '수임처에 확인 요청'이 들어가(열 번째 써 보기 낮음) 앞에서 맞춘다
     _settled(screen)
     expect(p.locator(".rail-pop")).to_have_count(0)
     expect(p.locator("#subnav button[aria-current=page]")).to_have_text("수임처")
@@ -632,7 +632,12 @@ def test_pg_client_request_bundle(screen):
     msg = card.locator("textarea").input_value()
     assert "11월 8일 39,000원" in msg and "pay.naver.com" in msg and "다온인쇄" not in msg
     card.get_by_role("button", name="보낼 글 복사").click()
-    expect(card.locator("button").first).to_have_text(re.compile("복사했습니다|글을 선택했습니다"))
+    # 복사가 안 되면(시험 브라우저) 다른 복사 단추처럼 가운데 창(열 번째 써 보기 낮음)
+    fb = p.locator(".veil", has_text="자동으로 복사하지 못했습니다")
+    expect(card.locator("button", has_text="복사했습니다").or_(fb)).to_be_visible()
+    if fb.count():
+        expect(fb.locator("textarea")).to_have_value(msg)
+        fb.get_by_role("button", name="닫기").click()
     card.get_by_role("button", name="엑셀로 저장").click()
     expect(p.locator("#banner-wrap")).to_contain_text("자료요청_가나상사_")
     assert list((screen.base / "5_대행사조회" / "자료요청").glob("자료요청_가나상사_*.xlsx"))
@@ -857,7 +862,7 @@ def test_reply_by_text_message_fills_the_answer(screen):
     dlg.get_by_label("받은 문자 붙여넣기").fill(f"대표입니다\n{m}/{d} {abs(row['amount']):,}원 — 합성문구, 복사용지")
     dlg.get_by_role("button", name="붙여넣은 글로 칸 채우기").click()
     expect(dlg).to_contain_text("1건을 채웠습니다")
-    expect(dlg).to_contain_text("찾지 못한 줄 1개: 대표입니다")
+    expect(dlg).not_to_contain_text("찾지 못한 줄")                          # 날짜 · 금액이 없는 인사 줄은 세지 않는다(열 번째 써 보기 낮음)
     dlg.get_by_role("button", name="저장").click()
     expect(p.locator("#banner-wrap")).to_contain_text(f"1건({m}월 {d}일")          # 어느 건인지(여덟 번째 써 보기 낮음)
     expect(p.locator("#banner-wrap")).to_contain_text(f"{abs(row['amount']):,}원)에 수임처 답을 적었습니다.")
@@ -1344,7 +1349,7 @@ def test_client_detail_imports_wehago_basics(screen, tmp_path):
     p.locator(".cl-veil .cl-tabs [data-tab=general]").click()
     p.locator(".cl-veil [data-panel=general] input[type=file]").set_input_files(files)
     expect(p.locator("#banner-wrap")).to_contain_text("위하고 기초정보를 가져왔습니다")
-    expect(p.locator("#banner-wrap")).to_contain_text("카드 1장을 가져왔습니다(새로 1장)")   # 개발 기록 모양이 아니라 문장으로(네 번째 써 보기 낮음)
+    expect(p.locator("#banner-wrap")).to_contain_text("카드.xlsx에서 카드 1장을 새로 가져왔습니다")   # 문장으로(네 번째 써 보기 낮음), 파일 이름은 앞에(열 번째 써 보기 낮음)
     _settled(screen)
     expect(p.locator(".cl-veil [data-panel=general] table.wgrid tbody tr")).to_have_count(1)
     p.locator(".cl-veil .cl-tabs [data-tab=cards]").click()
@@ -1419,7 +1424,7 @@ def test_client_detail_top_buttons_show_grids(screen, tmp_path):
     expect(sec.locator("table.wgrid tbody tr")).to_have_count(1)
     sec.locator(".acc-legend").get_by_label("기본과 다른 것만").uncheck()
     mine.get_by_role("button", name="삭제").click()                                # 직접 추가한 계정은 하나씩 뺄 수 있다
-    p.locator(".veil").last.get_by_role("button", name="삭제").click()
+    p.locator(".veil").last.get_by_role("button", name="지우기").click()
     expect(p.locator(".cl-veil [data-panel=accounts] table.wgrid tbody tr", has_text="촬영비")).to_have_count(0)
 
     tabs.locator("[data-tab=people]").click()
@@ -1430,7 +1435,7 @@ def test_client_detail_top_buttons_show_grids(screen, tmp_path):
     dlg.get_by_label("급여 계정").fill("504")
     dlg.get_by_label("급여 계정").press("Enter")
     ask = p.locator(".veil", has_text="직원 있음으로 정할까요?")                 # 첫 사원 — 처리 기준의 직원을 정하지 않았으면 묻는다(네 번째 써 보기 낮음)
-    ask.get_by_role("button", name="취소").click()
+    ask.get_by_role("button", name="지금 정하지 않기").click()
     expect(p.locator(".veil")).to_have_count(1)
     _settled(screen)
     expect(tabs.locator("[data-tab=people]")).to_have_attribute("aria-pressed", "true")   # 다시 그려도 사원 표 그대로
@@ -1949,7 +1954,7 @@ def test_assistant_remembered_name_delete_can_be_undone(screen):
     box.get_by_role("button", name="지우기").click()
     expect(box).to_contain_text("'가나상'을 지웠습니다")
     box.get_by_role("button", name="되돌리기").click()
-    expect(box).to_contain_text("'가나상' — 수임처 아님")
+    expect(box).to_contain_text("'가나상' — 수임처가 아닌 말로 기억함")
     assert "가나상" in assistant.load_not_clients()
     assert not screen.errors, screen.errors
 
@@ -2163,7 +2168,7 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     dlg.get_by_label("사원코드").fill("1001")
     dlg.get_by_label("사원 이름").fill("가상직원")
     dlg.get_by_label("급여 계정").fill("806")                               # 계정표에 없는 코드 — 저장하지 않고 알림
-    dlg.get_by_role("button", name="저장").click()
+    dlg.get_by_role("button", name="추가").click()
     expect(dlg.locator(".warnbox")).to_contain_text("계정표에 없는")
     dlg.get_by_label("급여 계정").fill("504")
     dlg.get_by_label("급여 계정").press("Enter")
@@ -3803,7 +3808,7 @@ def test_walk7_upload_marks_stay_per_file(screen):
     expect(row_old.locator(".badge.b-ok")).to_have_text("올렸음")
     expect(row_new.get_by_role("button", name="올렸음 표시")).to_be_visible()
     expect(row_new).to_contain_text(f"{n}개 중 {n - (n - 1)}개 남음 — 이 파일을 올리세요")
-    expect(row_old).to_contain_text("올렸음 — 다시 올리지 마세요")              # 올린 줄에는 '남음 — 새 파일만'을 붙이지 않는다(여덟 번째 써 보기 중간)
+    expect(row_old).to_contain_text("위하고에 올림 — 다시 올리지 마세요")              # 올린 줄에는 '남음 — 새 파일만'을 붙이지 않는다(여덟 번째 써 보기 중간)
     row_new.get_by_role("button", name="올렸음 표시").click()
     ask = p.locator(".veil").last
     expect(ask).to_contain_text(f"이미 올린 {n - 1}개는 그대로")
@@ -4674,7 +4679,7 @@ def test_walk8_review_deleted_upload_partial_overlap_offers_both(screen):
     _partial_overlap_copy(trashed, up / "다른_upload.xls", keep=1)
     _open(screen, "trash")
     p = screen.page
-    p.locator("tr", has_text=made).get_by_role("button", name="되살리기").click()
+    p.locator("tr", has_text="가상상사 11월 업로드본").get_by_role("button", name="되살리기").click()   # 줄 이름은 '수임처 달 업로드본', 파일 이름은 풍선(열 번째 써 보기 낮음)
     veil = p.locator(".veil").last
     expect(veil).to_contain_text("3건 중 1건")
     veil.get_by_role("button", name="그래도 올릴 목록으로 되살리기").click()

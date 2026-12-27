@@ -140,7 +140,7 @@ _CORP = re.compile(r"\(주\)|㈜|주식회사|\(유\)|유한회사|\(사\)|사�
 
 
 def clean_note(text: str, client: str = "", *, names=(), people=None, config_dir: str | None = None) -> str:
-    """수임처 지시 → 클로드에게 보낼 글. 수임처 이름(법인 표기를 뗀 것도)은 '이 수임처'로, 번호 덩어리는 # 으로,
+    """수임처 지시 → 클로드에게 보낼 글. 수임처 이름(법인 표기를 뗀 것도)은 '이 수임처'로, 번호 덩어리는 '(번호)'로,
     names(그 수임처의 거래처 · 다른 수임처 이름 — known_names)는 '(상호)'로 가린다. 질문에는 거래처 이름이 없어서
     지시 속 상호는 클로드가 쓸 수도 없다(보안 제0원칙). 목록에 없는 이름도 모양으로 찾아 가린다(note_suspects)."""
     return clean_note_report(text, client, names=names, people=people, config_dir=config_dir)[0]
@@ -269,6 +269,9 @@ def note_suspects(text: str, config_dir: str | None = None) -> list[tuple[str, s
     return list(dict.fromkeys(out))
 
 
+NOTE_NUMBER_MASK = "(번호)"   # 지시 속 번호 자리 — '# 로 연락'이 어색했다(열 번째 써 보기 낮음). 화면 · AI 모두 이 말을 본다
+
+
 def clean_note_report(text: str, client: str = "", *, names=(), people=None, config_dir: str | None = None) -> tuple[str, list[str]]:
     """clean_note 과 같다 + 목록에 없어 모양으로 찾아 가린 낱말(화면이 '이름 없이 다시 적어 달라'고 보일 것 — 이 PC 에서만)."""
     from kafa.security import mask_secrets
@@ -294,7 +297,7 @@ def clean_note_report(text: str, client: str = "", *, names=(), people=None, con
         else:
             t = t.replace(w, role)                          # 찾은 낱말은 어디에 있든 통째로(자리 말이 붙어도 — '홍길동대표' 가 그대로 갔다, 검토 후속)
     t = _collapse_roles(t, {r for _, r in found} | {str(v) for v in (people or {}).values()}, g)
-    return mask_numbers(t)[:500], [w for w, _ in found]
+    return mask_numbers(t, mask=NOTE_NUMBER_MASK)[:500], [w for w, _ in found]
 
 
 def _employees(client: str = "") -> set[str]:

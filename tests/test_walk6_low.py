@@ -202,7 +202,7 @@ def test_compare_snapshot_file_moves_with_client_and_comes_back(tmp_path):
     r = a.remove_client(ctx, "가상상사")
     assert not snap.exists() and any("대조표" in x for x in r["removed"])
     it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
-    assert "대조표" in it["labels"]
+    assert "대조표 기록" in it["labels"]                    # 삭제 창 · 되살림 알림과 같은 말(열 번째 써 보기 낮음)
     a.trash_restore(ctx, it["id"])
     assert snap.exists() and snap.read_text(encoding="utf-8") == '{"x": 1}'
 

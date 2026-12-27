@@ -49,7 +49,7 @@ def test_restore_and_mark_lines_drop_file_names():
     got = _restore_line({"ok": True, "what": "업로드본 '김철수_11월_upload.xls'", "reference": True})
     assert "김철수" not in got and got.startswith("담당자가 업로드본을 참고용으로 되살렸습니다")
     one = _mark_line("가상상사", {"period": "2026-11", "on": True, "names": ["홍길동_11월_upload.xls", "b.xls"]}, {})
-    assert "홍길동" not in one and one == "담당자가 가상상사 2026년 11월분 업로드본 2개를 올렸음으로 표시했습니다"
+    assert "홍길동" not in one and one == "담당자가 가상상사 2026년 11월분 업로드본 2개를 '위하고에 올림'으로 표시했습니다"
 
 
 def test_every_journal_line_masks_number_runs(tmp_path):

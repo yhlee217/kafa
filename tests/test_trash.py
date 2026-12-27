@@ -66,7 +66,7 @@ def test_deleted_client_comes_back_with_its_info_and_folder(tmp_path):
     it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
     assert it["name"] == "가상상사" and {"폴더", "기록"} <= set(it["parts"])
     r = a.trash_restore(ctx, it["id"])
-    assert "받은자료 폴더" in r["what"] and "기본 정보" in r["what"]
+    assert "받은자료 1개" in r["what"] and "기본 정보" in r["what"]   # 삭제 창 · 휴지통 줄과 같은 '받은자료 N개'(열 번째 써 보기 낮음)
     assert (base / "1_받은자료" / "가상상사" / "11월.xlsx").exists()
     assert ci.load_all()["가상상사"]["tel"] == "02-111-1111"
     assert "가상상사" in {c["name"] for c in a.clients_overview(ctx)}         # 삭제 기록도 지웠다

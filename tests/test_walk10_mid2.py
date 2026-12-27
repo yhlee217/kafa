@@ -32,9 +32,9 @@ def test_mark_line_tells_done_from_uploaded_and_names_files():
     assert _mark_line("가상상사", {"period": "2026-08", "on": False}, {"month_uploads": 0}).endswith("2026년 8월분의 끝 표시를 풀었습니다")
     one = _mark_line("가상상사", {"period": "2026-11", "on": True, "names": ["가상상사_11월_upload.xls"]}, {})
     # 파일 이름은 비서에게 보내지 않는다 — 파일 수만(반박 검토 뒤 바꿈: tests/test_walk10_review3.py)
-    assert one == "담당자가 가상상사 2026년 11월분 업로드본 1개를 올렸음으로 표시했습니다"
+    assert one == "담당자가 가상상사 2026년 11월분 업로드본 1개를 '위하고에 올림'으로 표시했습니다"
     off = _mark_line("가상상사", {"period": "2026-11", "on": False, "names": ["a.xls"]}, {})
-    assert off.endswith("업로드본 1개의 올렸음 표시를 풀었습니다")
+    assert off.endswith("업로드본 1개의 '위하고에 올림' 표시를 풀었습니다")
 
 
 def test_progress_mark_says_how_many_uploads_the_month_has(tmp_path):
@@ -88,12 +88,12 @@ def test_schedule_phrases_and_remove_says_what(tmp_path):
     from kafa.screen import assistant_actions as AA
     ctx, base = _ctx(tmp_path)
     run = {"kind": "prepare", "when": {"repeat": "once", "date": "2027-01-05", "time": "14:00"}, "clients": ["가상상사"]}
-    assert schedule.run_phrase(run).endswith("1월 5일(화) 14:00 가상상사 처리하기")
-    assert schedule.run_phrase({**run, "when": {"repeat": "monthly", "day": 3, "time": "09:00"}, "clients": []}) == "매달 3일 09:00 모든 수임처 처리하기"
+    assert schedule.run_phrase(run).endswith("1월 5일(화) 14:00 한 번 · 가상상사 처리하기")
+    assert schedule.run_phrase({**run, "when": {"repeat": "monthly", "day": 3, "time": "09:00"}, "clients": []}) == "매달 3일 09:00 · 모든 수임처 처리하기"
     ev = {"date": "2027-01-05", "time": "15:00", "title": "세무서 방문", "client": "가상상사"}
     assert schedule.event_phrase(ev).endswith("1월 5일(화) 15:00 세무서 방문 · 가상상사")
     added = AA.add_run(ctx, {"kind": "prepare", "date": "2027-01-05", "time": "14:00", "clients": ["가상상사"]})
-    assert added["phrase"].endswith("14:00 가상상사 처리하기")
+    assert added["phrase"].endswith("14:00 한 번 · 가상상사 처리하기")
     got = AA.remove(ctx, "run", added["run"]["id"])
     assert got["text"] == added["phrase"]
 

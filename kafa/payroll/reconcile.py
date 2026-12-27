@@ -110,10 +110,13 @@ def check(values: dict, config_dir: str | None = None, coverage: dict | None = N
         else:
             diff = left - right
             status = "ok" if abs(diff) <= tol else "diff"
+            if status == "diff" and c.get("diff_note"):   # 무엇이 다른지 그 줄의 말로(config checks[].diff_note — 열 번째 써 보기 낮음)
+                note = str(c["diff_note"]).replace("{diff}", f"{abs(diff):,}")
         rows.append({"key": c.get("key"), "label": c.get("label", c.get("key")), "left": left, "right": right,
                      "diff": diff, "status": status, "note": note,
-                     # 어느 자료의 값인지 — 표 머리 '앞 · 뒤' 대신 칸마다(전체 써 보기 낮음)
-                     "left_from": _from(cfg, c.get("left") or {}), "right_from": _from(cfg, c.get("right") or {})})
+                     # 어느 자료의 값인지 — 표 머리 '앞 · 뒤' 대신 칸마다(전체 써 보기 낮음). 두 칸이 같은 자료면 config left_from 으로 가른다
+                     "left_from": str(c.get("left_from") or _from(cfg, c.get("left") or {})),
+                     "right_from": str(c.get("right_from") or _from(cfg, c.get("right") or {}))})
     done = [r for r in rows if r["status"] != "wait"]
     overall = ("empty" if not any(values.values()) else "wait" if not done else
                "diff" if any(r["status"] == "diff" for r in done) else "ok")
