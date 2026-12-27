@@ -4071,7 +4071,7 @@ def test_walk9_merge_of_different_places_asks_first(screen):
     expect(sure.locator("h2")).to_contain_text("수임처 합치기 — ")
     expect(sure).not_to_contain_text("정말 같은 사업자입니까?")                  # 이미 답했다 — 두 번 묻지 않는다
     bold = sure.locator("p").first
-    expect(bold).to_have_text("합치면 넣은 파일 · 처리 이력 · 카드는 되살려도 돌아오지 않습니다.")
+    expect(bold).to_have_text("합치면 넣은 파일 · 카드는 되살려도 돌아오지 않습니다.")   # 처리 이력은 되살리면 돌아온다(열한 번째 써 보기 높음)
     assert p.evaluate("getComputedStyle(document.querySelectorAll('.veil')[document.querySelectorAll('.veil').length - 1].querySelector('.box p')).fontWeight") == "700"
     expect(sure).to_contain_text("11월분 파일이 2개가 됩니다")
     expect(sure.get_by_role("button", name="취소")).to_be_focused()

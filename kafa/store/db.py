@@ -501,9 +501,15 @@ class VoucherStore:
             self._conn.execute("UPDATE clients SET client_id=? WHERE client_id=?", (new, old))
         return len(rows)
 
-    def merge_client(self, old: str, new: str) -> int:
+    @staticmethod
+    def row_fp(d, v, b, t, n) -> str:
+        """전표 한 줄의 지문(수임처 이름 없이) — 합치기로 옮긴 줄을 되살릴 때 다시 찾는다(값은 남기지 않고 해시만)."""
+        return hash_id("|".join([d or "", v or "", b or "", t or "", n or ""]), salt="voucher-fp", length=16)
+
+    def merge_client(self, old: str, new: str, moved_rows: dict | None = None) -> int:
         """같은 수임처가 두 이름으로 갈라진 것을 하나로 — old 의 전표를 new 로 옮기고 키를 new 이름으로 다시 계산한다.
-        new 에 이미 같은 전표(같은 키)가 있으면 old 쪽은 지운다(같은 거래가 두 번 쌓이지 않게). 옮긴 전표 수."""
+        new 에 이미 같은 전표(같은 키)가 있으면 old 쪽은 지운다(같은 거래가 두 번 쌓이지 않게). 옮긴 전표 수.
+        moved_rows: 주면 옮긴 줄을 {rowid: 지문}으로 적는다 — 합친 곳을 되살릴 때 그 줄만 돌려보낸다(split_client)."""
         rows = self._conn.execute(
             "SELECT rowid, 거래일자, 거래처, 사업자번호, 합계, 품명 FROM vouchers WHERE client_id=? ORDER BY rowid",
             (old,)).fetchall()
@@ -527,7 +533,32 @@ class VoucherStore:
                         continue
                 self._conn.execute("UPDATE vouchers SET voucher_key=?, client_id=? WHERE rowid=?", (key, new, rowid))
                 moved += 1
+                if moved_rows is not None:
+                    moved_rows[int(rowid)] = self.row_fp(d, v, b, t, n)
             self._conn.execute("DELETE FROM clients WHERE client_id=?", (old,))
+        return moved
+
+    def split_client(self, rows: dict, to: str) -> int:
+        """merge_client 로 옮긴 줄을 되살린 수임처(to)로 돌려보낸다 — rows {rowid: 지문}, 지문이 같은 줄만(그 사이 지웠거나
+        다른 줄이 그 자리를 쓰면 그대로 둔다). 키는 to 이름으로 다시 계산한다. 돌려보낸 전표 수."""
+        moved = 0
+        with self._conn:
+            for rowid, fp in sorted((int(k), str(v)) for k, v in (rows or {}).items()):
+                got = self._conn.execute("SELECT client_id, 거래일자, 거래처, 사업자번호, 합계, 품명 FROM vouchers WHERE rowid=?",
+                                         (rowid,)).fetchone()
+                if not got or got[0] == to or self.row_fp(*got[1:]) != fp:
+                    continue
+                base = "|".join([to, *(x or "" for x in got[1:])])
+                occ = 0
+                while True:
+                    key = hash_id(base + (f"|#{occ}" if occ else ""), salt="voucher", length=20)
+                    if not self._conn.execute("SELECT 1 FROM vouchers WHERE voucher_key=?", (key,)).fetchone():
+                        break
+                    occ += 1
+                self._conn.execute("UPDATE vouchers SET voucher_key=?, client_id=? WHERE rowid=?", (key, to, rowid))
+                moved += 1
+            if moved:
+                self._conn.execute("INSERT OR IGNORE INTO clients(client_id,name,created_at) VALUES(?,NULL,datetime('now'))", (to,))
         return moved
 
     def client_summary(self, client_id: str) -> dict:

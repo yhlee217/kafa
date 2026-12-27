@@ -1,4 +1,4 @@
-"""전체 시스템 열한 번째 써 보기 — 높음(화면): [확정] 막대가 상세 칸을 덮음 · 띠 걷힘(누른 단추 · 빈 자리) 화면 시험(2026-12-27).
+"""전체 시스템 열한 번째 써 보기 — 높음(화면 · 기능 · 숫자): [확정] 막대가 상세 칸을 덮음 · 띠 걷힘(누른 단추 · 빈 자리) 화면 시험(2026-12-27).
 합성 값만(tools/make_demo.py)."""
 from tests.test_screen_ui import _go, _open, _prepare, _settled, browser, expect, screen  # noqa: F401 — 같은 화면 시험 틀(browser · screen)
 
@@ -163,3 +163,64 @@ def test_walk11_ui_high_table_view_at_1280_has_no_leftover_gap(screen):
     p.wait_for_timeout(500)
     got = p.evaluate("[document.getElementById('banner-wrap').getBoundingClientRect().height, document.querySelector('#banner-wrap .banner').getBoundingClientRect().bottom - document.getElementById('banner-wrap').getBoundingClientRect().top]")
     assert got[0] <= got[1] + 1, got
+
+
+# ── [높음] 기능 · 숫자: 해지한 곳 합치기 · 해지 일자 ──
+def _focus_text(p):
+    return p.evaluate("(document.activeElement && document.activeElement.textContent || '').trim()")
+
+
+def test_walk11_high_merge_into_ended_client_warns_and_defaults_to_the_active_one(screen):
+    """해지한 곳을 남기려 하면 빨간 알림 · 기본 단추는 수임 중인 쪽 남기기 — 누르면 방향을 바꿔 묻는다."""
+    from kafa.screen import actions as a
+    a.client_info_save(screen.ctx, "가나상사", None, {"engaged": "해지", "terminated_on": "2026-10-31"})
+    _open(screen, "clients")
+    p = screen.page
+    p.evaluate("setTimeout(() => mergeClientsDialog('다온인쇄', '가나상사', true), 0)")
+    ask = p.locator(".veil").last
+    expect(ask.locator("h2")).to_have_text("해지한 곳을 남기려고 합니다")
+    warn = ask.locator(".ended-warn")
+    expect(warn).to_contain_text("'가나상사'는 해지한 곳입니다.")
+    expect(warn).to_contain_text("수임 중인 '다온인쇄'를 남기세요.")
+    assert p.evaluate("getComputedStyle(document.querySelector('.veil:last-of-type .ended-warn')).color") == "rgb(165, 40, 28)"
+    assert _focus_text(p) == "'다온인쇄' 남기기"
+    ask.get_by_role("button", name="'다온인쇄' 남기기").click()
+    sure = p.locator(".veil").last
+    expect(sure.locator("h2")).to_contain_text("수임처 합치기 — 가나상사를 다온인쇄로")
+    expect(sure.locator(".ended-warn")).to_have_count(0)
+    sure.get_by_role("button", name="취소").click()
+    assert not screen.errors, screen.errors
+
+
+def test_walk11_high_merge_pick_puts_the_active_side_first(screen):
+    """어느 이름을 남길까요 — 한쪽만 해지면 수임 중인 쪽이 기본(앞) 단추, 해지한 쪽은 '(해지)'."""
+    from kafa.screen import actions as a
+    a.client_info_save(screen.ctx, "다온인쇄", None, {"engaged": "해지"})
+    _open(screen, "clients")
+    p = screen.page
+    p.evaluate("setTimeout(() => mergePickDialog('가나상사', '다온인쇄', '합치기'), 0)")
+    v = p.locator(".veil").last
+    if "서로 다른 곳 같습니다" in v.locator("h2").inner_text():
+        v.get_by_role("button", name="같은 사업자 — 계속").click()
+        v = p.locator(".veil").last
+    expect(v).to_contain_text("어느 이름을 남길까요?")
+    expect(v.locator(".row .btn-pri")).to_have_text("'가나상사' 남기기")
+    expect(v).to_contain_text("다온인쇄(해지) — ")
+    v.get_by_role("button", name="취소").click()
+    assert not screen.errors, screen.errors
+
+
+def test_walk11_high_end_date_hint_under_the_field(screen):
+    """기본 정보 — '해지'로 두고 해지 일자를 비우면 칸 밑에 '비워 두면 올해 말까지 보드에 남깁니다'."""
+    _open(screen, "clients")
+    p = screen.page
+    p.evaluate("basicInfoDialog({ name: '가나상사', client_type: '' }, () => {})")
+    v = p.locator(".veil").last
+    hint = v.locator(".end-hint")
+    expect(hint).to_be_hidden()
+    v.locator('select[aria-label="수임 여부"]').select_option("해지")
+    expect(hint).to_be_visible()
+    expect(hint).to_have_text("해지 일자를 넣어 주세요 — 비워 두면 올해 말까지 보드에 남깁니다.")
+    v.locator('input[aria-label="해지 일자"]').fill("2026-11-30")
+    expect(hint).to_be_hidden()
+    assert not screen.errors, screen.errors

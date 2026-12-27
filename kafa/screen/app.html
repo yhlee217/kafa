@@ -7767,7 +7767,9 @@ async function mergePickDialog(a, b, title) {
   if (sure && !await strangersAsk(a, b)) return null;
   const sz = (n) => sizes[n] || { files: 0, history: 0 };
   const weight = (n) => sz(n).files * 1000 + sz(n).history;
-  const [first, second] = weight(b) > weight(a) ? [b, a] : [a, b];
+  // 한쪽만 해지 · 폐업이면 수임 중인 쪽을 먼저(기본) — 해지한 곳을 남기면 새 달 자료가 보드에 나오지 않는다(열한 번째 써 보기 높음)
+  const ended = pv.ended || {};
+  const [first, second] = !ended[a] !== !ended[b] ? (ended[a] ? [b, a] : [a, b]) : weight(b) > weight(a) ? [b, a] : [a, b];
   // 목록과 같은 말 — 업로드본 · 받은자료 · 보관함 · 전표 검토 · 처리 이력, 있는 것만(열 번째 써 보기 중간: 업로드본 수가 없고 '넣은 파일'이라 불렀다)
   const what = (n) => { const x = sz(n); const bits = [x.uploads ? `업로드본 ${x.uploads}개` : "", x.inbox ? `받은자료 ${x.inbox}개` : "", x.archive ? `보관함 ${x.archive}개` : "",
     x.sheet ? `전표 검토 ${x.sheet}건` : "", x.history ? `처리 이력 ${x.history}건` : ""].filter(Boolean);
@@ -7780,7 +7782,7 @@ async function mergePickDialog(a, b, title) {
     el("button", { class: "btn btn-sec btn-sm", type: "button", text: `${drop} 업로드본 만들기`, onclick: () => { w.remove(); openWork(drop); } })));
   const w = veil(el("h2", { text: title || "같은 수임처 합치기" }),
     el("p", { text: "어느 이름을 남길까요? 남기지 않는 쪽의 받은자료 · 보관함 · 업로드본 · 처리 이력을 남길 쪽으로 옮깁니다(다음 창에서 한 번 더 묻습니다)." }),
-    el("ul", { class: "note", style: "margin:0 0 8px;padding-left:1.2em" }, [first, second].map((n) => el("li", { text: `${n} — ${what(n)}` }))),
+    el("ul", { class: "note", style: "margin:0 0 8px;padding-left:1.2em" }, [first, second].map((n) => el("li", { text: `${n}${ended[n] ? `(${ended[n]})` : ""} — ${what(n)}` }))),
     ...pendLines,
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => w.remove() }),
       ...[[first, second], [second, first]].map(([keep, drop], i) => el("button", { class: "btn " + (i ? "btn-sec" : "btn-pri"), type: "button", text: `'${keep}' 남기기`,
@@ -7788,6 +7790,26 @@ async function mergePickDialog(a, b, title) {
         onclick: () => { w.remove(); mergeClientsDialog(drop, keep, sure); } }))));
   w.querySelector(".row .btn-sec").focus();                  // 커서는 [취소]에 — Enter 한 번에 합치기로 넘어가지 않게(아홉 번째 써 보기 높음)
   return w;
+}
+const ENDED_WARN_CSS = "background:var(--bad-bg);border-color:var(--bad-line);color:var(--bad)";
+function mergeEndedText(drop, keep, why, unup, swap) {
+  // 해지 · 폐업한 곳을 남길 때의 말 — 고르는 창과 마지막 확인 창이 같은 말
+  return `'${keep}'${josa(keep, "은/는")} ${why}한 곳입니다. 남기면 '${drop}'의 자료도 '${keep}'${josa(keep, "으로/로")} 옮겨 가서, ${why} 뒤 달에는 홈 보드에 나오지 않습니다.`
+    + (unup ? ` 올리지 않은 업로드본 ${unup}개는 다 올릴 때까지만 홈에 남습니다.` : "")
+    + (swap ? ` 수임 중인 '${drop}'${josa(drop, "을/를")} 남기세요.` : "");
+}
+function mergeEndedAsk(drop, keep, why, unup) {
+  // 'swap'(수임 중인 쪽을 남김 — 기본) · 'keep'(그래도 해지한 쪽) · null(취소)
+  return new Promise((done) => {
+    const close = (v) => { box.remove(); done(v); };
+    const box = veil(el("h2", { text: `${why}한 곳을 남기려고 합니다` }),
+      el("p", { class: "warnbox ended-warn", role: "alert", style: ENDED_WARN_CSS, text: mergeEndedText(drop, keep, why, unup, true) }),
+      el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => close(null) }),
+        el("button", { class: "btn btn-sec", type: "button", style: "color:var(--bad)", text: `그래도 '${keep}' 남기기`, onclick: () => close("keep") }),
+        el("button", { class: "btn btn-pri", type: "button", text: `'${drop}' 남기기`, onclick: () => close("swap") })));
+    box._close = () => close(null);
+    box.querySelector(".row .btn-pri").focus();
+  });
 }
 function mergePendingText(n, x) {
   // 서버 actions.merge_pending_text 와 같은 말
@@ -7801,15 +7823,21 @@ async function mergeClientsDialog(drop, keep, sure, beforeGo) {
   // sure: 앞 창에서 '같은 사업자'라고 이미 답함(이름도 사업자번호도 다른 두 곳)
   // beforeGo: 모두 묻고 합치기 직전에(이름 바꾸기에서 넘어온 때 — 그 창과 상세를 닫는다. 도중에 취소하면 두 창이 그대로 남는다 — 열 번째 써 보기 중간)
   // 바뀌는 처리 기준(구분 등)과 되돌릴 수 없다는 것을 먼저 알린다(세 번째 써 보기 중간: 구분이 말없이 법인으로 바뀌었고, 되돌리기가 없었다)
-  let changes = [], blocked = "", conflict = null, strangers = false, sameMonths = [], pending = null;
+  let changes = [], blocked = "", conflict = null, strangers = false, sameMonths = [], pending = null, ended = {}, unup = {};
   try {
     const pv = await api(`/api/client-merge-preview?drop=${encodeURIComponent(drop)}&keep=${encodeURIComponent(keep)}`);
     changes = pv.changes || []; blocked = pv.blocked || ""; conflict = pv.type_conflict || null; strangers = !!pv.strangers; sameMonths = pv.same_months || [];
-    pending = (pv.pending || {})[drop] || null;
+    pending = (pv.pending || {})[drop] || null; ended = pv.ended || {}; unup = pv.unuploaded || {};
   } catch (e) { /* 미리보기를 못 해도 묻기는 한다 */ }
   // 묻기 전에 막는다(아홉 번째 써 보기 중간). 단추로 작업 화면에 갈 때는 이름 바꾸기 창 · 상세를 먼저 닫는다(반박 검토: 그 창이 작업 화면 위에 남았다)
   if (pending) { banner("bad", mergePendingText(drop, pending), [], [{ label: `${drop} 업로드본 만들기`, run: () => { if (beforeGo) beforeGo(); openWork(drop); } }]); return; }
   if (blocked) { banner("bad", blocked, [`'${drop}' · '${keep}' 의 기본 정보에서 사업자등록번호를 확인해 주세요.`]); return; }   // 사업자번호가 서로 다르면 묻지 않고 막는다(여섯 번째 써 보기 중간)
+  // 남길 쪽만 해지 · 폐업 — 빨갛게 알리고 수임 중인 쪽을 남기는 단추가 기본(열한 번째 써 보기 높음: 합쳐 온 업로드본이 홈에서 사라졌다)
+  if (ended[keep] && !ended[drop]) {
+    const pick = await mergeEndedAsk(drop, keep, ended[keep], unup[drop] || 0);
+    if (!pick) return;
+    if (pick === "swap") return mergeClientsDialog(keep, drop, sure, beforeGo);
+  }
   // 사람이 정한 구분(개인 · 법인)이 서로 다르면 따로 먼저 묻는다(일곱 번째 써 보기 중간: 경고 없이 합쳐졌다)
   if (conflict && !await choose("같은 사업자가 맞나요?",
     `'${drop}'${josa(drop, "은/는")} ${conflict.drop}, '${keep}'${josa(keep, "은/는")} ${conflict.keep}으로 직접 정해 두었습니다. 개인 · 법인이 다르면 보통 다른 사업자입니다.\n`
@@ -7820,7 +7848,8 @@ async function mergeClientsDialog(drop, keep, sure, beforeGo) {
   const chg = changes.filter((x) => / → /.test(x)), know = changes.filter((x) => !/ → /.test(x));
   const ok = await choose(`수임처 합치기 — ${drop}${josa(drop, "을/를")} ${keep}${josa(keep, "으로/로")}`, [
     // 되돌릴 수 없는 것을 맨 앞에 굵게(아홉 번째 써 보기 높음: 맨 끝 괄호 한 줄에만 있었다)
-    el("p", { style: "font-weight:700;margin:0 0 8px", text: "합치면 넣은 파일 · 처리 이력 · 카드는 되살려도 돌아오지 않습니다." }),
+    el("p", { style: "font-weight:700;margin:0 0 8px", text: "합치면 넣은 파일 · 카드는 되살려도 돌아오지 않습니다." }),
+    ended[keep] ? el("p", { class: "warnbox ended-warn", style: ENDED_WARN_CSS + ";margin:0 0 8px", text: mergeEndedText(drop, keep, ended[keep], unup[drop] || 0, false) }) : null,
     sameMonths.length ? el("p", { class: "warnbox", style: "margin:0 0 8px", text: `두 곳 모두 ${sameMonths.map((x) => monthWord(x.month)).join(" · ")} 파일이 있어, 합치면 `
       + sameMonths.map((x) => `${monthWord(x.month)} 파일이 ${x.files}개가 됩니다`).join(" · ") + ". 업로드본에 남의 거래가 섞이지 않는지 확인하세요." }) : null,
     `· 옮기는 것: 넣은 파일 · 업로드본 · 처리 이력 · 카드(겹친 번호는 하나로) · 계정과목 · 위하고 바로가기\n` +
@@ -7829,7 +7858,7 @@ async function mergeClientsDialog(drop, keep, sure, beforeGo) {
     (chg.length ? `\n· '${keep}'에서 바뀌는 것:\n  - ${chg.join("\n  - ")}` : "") +
     // 하나면 같은 줄에 — '· 알아 둘 것:' 다음 줄 '- …'로 머리표가 섞였다(열 번째 써 보기 낮음)
     (know.length === 1 ? `\n· 알아 둘 것: ${know[0]}` : know.length ? `\n· 알아 둘 것:\n  - ${know.join("\n  - ")}` : "") +
-    `\n· 되살릴 때: '${drop}'의 처리 기준 · 기본 정보는 휴지통 '수임처'에 남깁니다 — 되살리면 '${drop}'${josa(drop, "이/가")} 따로 돌아오고, 옮긴 업로드본은 '${drop}'${josa(drop, "으로/로")} 돌려보내고, '${keep}'에 채운 칸은 되돌립니다(넣은 파일 · 처리 이력 · 카드는 '${keep}'에 그대로).`], "합치기", true);   // 위험 색(네 번째 써 보기 낮음). 커서는 [취소](choose)
+    `\n· 되살릴 때: '${drop}'의 처리 기준 · 기본 정보는 휴지통 '수임처'에 남깁니다 — 되살리면 '${drop}'${josa(drop, "이/가")} 따로 돌아오고, 옮긴 업로드본 · 처리 이력은 '${drop}'${josa(drop, "으로/로")} 돌려보내고, '${keep}'에 채운 칸은 되돌립니다(넣은 파일 · 카드는 '${keep}'에 그대로).`], "합치기", true);   // 위험 색(네 번째 써 보기 낮음). 커서는 [취소](choose)
   if (!ok) return;
   if (beforeGo) beforeGo();
   try {
@@ -7852,7 +7881,8 @@ function mergeUndoWords(drop, keep, r) {
   // 합친 뒤 알림 — 되살리면 무엇이 돌아오고 무엇이 남는지 그대로(열 번째 써 보기 높음: '되돌리려면 되살리세요'가 모두 되돌리는 것처럼 들렸다)
   // 돌아오는 것은 서버가 기록대로(계정과목 · 급여 · 예약 · 일정 — 반박 검토 낮음: '…만'이라 해 빠졌다). 업로드본은 같은 이름이 있으면 표시만
   const back = [...(r.undo_back || ["이름 · 기본 정보 · 처리 기준"]), r.upload_files ? `업로드본 ${r.upload_files}개` : ""].filter(Boolean).join(" · ");
-  const stay = [r.inbox_files ? `넣은 파일 ${r.inbox_files}개` : "", r.history ? `처리 이력 ${r.history}건` : "", r.cards ? `카드 ${r.cards}장` : ""].filter(Boolean);
+  const histBack = (r.undo_back || []).some((x) => /^처리 이력/.test(x));   // 처리 이력도 돌아온다(열한 번째 써 보기 높음)
+  const stay = [r.inbox_files ? `넣은 파일 ${r.inbox_files}개` : "", r.history && !histBack ? `처리 이력 ${r.history}건` : "", r.cards ? `카드 ${r.cards}장` : ""].filter(Boolean);
   return `합치기는 모두 되돌릴 수 없습니다 — 휴지통에서 '${drop}'${josa(drop, "을/를")} 되살리면 ${back}${josa(back, "이/가")} '${drop}'${josa(drop, "으로/로")} 돌아오고`
     + (stay.length ? `, ${stay.join(" · ")}${josa(stay[stay.length - 1], "은/는")} '${keep}'에 남습니다.` : ` '${keep}'에 채운 칸은 되돌립니다.`)
     + (r.upload_files ? ` 업로드본은 '${drop}'에 같은 이름 파일이 있으면 '${keep}'에 '올리지 마세요' 표시만 남깁니다.` : "");
@@ -9348,7 +9378,17 @@ function basicInfoDialog(d, after) {
       const bad = el("span", { class: "fbad", role: "alert", style: "display:none;color:var(--bad);font-size:.85em" });   // 틀린 칸 바로 아래 빨간 글(두 번째 써 보기 낮음)
       inp._bad = bad; inp._kind = fd.kind;
       inp.addEventListener("input", () => { bad.style.display = "none"; });
-      g.items.push(el("div", { class: "field" }, el("span", { text: fd.label }), inp, bad));
+      inp._field = el("div", { class: "field" }, el("span", { text: fd.label }), inp, bad);
+      g.items.push(inp._field);
+    }
+    // 해지로 두고 해지 일자를 비우면 — 비운 채로는 올해 말까지 보드에 남긴다고 칸 밑에(열한 번째 써 보기 높음: 묻지 않고 보드에서 빠졌다)
+    const endHint = el("span", { class: "note end-hint", style: "font-size:.85em;display:none", text: "해지 일자를 넣어 주세요 — 비워 두면 올해 말까지 보드에 남깁니다." });
+    if (inputs.engaged && inputs.terminated_on) {
+      inputs.terminated_on._field.append(endHint);
+      const showEnd = () => { endHint.style.display = inputs.engaged.value === "해지" && !inputs.terminated_on.value.trim() ? "" : "none"; };
+      inputs.engaged.addEventListener("change", showEnd);
+      inputs.terminated_on.addEventListener("input", showEnd);
+      showEnd();
     }
     const PHONE_KEYS = ["tel", "mobile", "fax", "tax_officer_tel"];
     const badDate = (t) => {                              // 서버(client_info._date)와 같은 읽기 — 없는 날짜만 막는다(모양이 다른 것은 서버가 경고)

@@ -75,8 +75,11 @@ def test_terminated_clients_are_left_out(tmp_path):
     from kafa import client_info as ci
     base = tmp_path / "kafa"
     MAKE_DEMO(base)
-    ci.save("다온인쇄", {"engaged": "해지"})
+    ci.save("다온인쇄", {"engaged": "해지", "terminated_on": "2025-12-31"})
     assert [c["client"] for c in a.progress(Ctx(base=base))["clients"]] == ["가나상사"]
+    # 해지 일자가 없으면 올해 말까지 보드에 남긴다(열한 번째 써 보기 높음 — 예전에는 뺐다)
+    ci.save("다온인쇄", {"engaged": "해지"})
+    assert "다온인쇄" in [c["client"] for c in a.progress(Ctx(base=base))["clients"]]
 
 
 class _Dec6(date):
