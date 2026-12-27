@@ -3880,10 +3880,15 @@ function scheduleDialog(done, opt) {
     ...names.map((n) => el("option", { value: n, text: n })));   // 수임처 고르기 — 전에는 수만 받아 목록이 비었다
   // 고르기에 담을 수 없는 수임처 목록(여러 곳 · 이름을 바꾼 · 해지한 곳 · 아직 목록을 못 읽음)은 그대로 둔다 — '모든 수임처'로 넓히지 않게(검토 후속)
   const keepWho = run && (run.clients || []).length && !((run.clients || []).length === 1 && names.includes(run.clients[0])) ? run.clients.slice() : null;
-  const goneWho = keepWho ? keepWho.filter((n) => !names.includes(n)) : [];   // 목록에 없는 이름 — 그대로 두면 그날 처리할 파일이 없다(아홉 번째 써 보기 중간)
+  // 목록에 없는 이름 — 그대로 두면 그날 처리할 파일이 없다(아홉 번째 써 보기 중간). 서버의 '없는 수임처' 표시와 같은 목록으로 —
+  // 해지한 곳은 고르기에만 없을 뿐 있는 곳이다(반박 검토: '목록에 없는 수임처'라 했다)
+  const everyName = (S.prog && Array.isArray(S.prog.clients) ? S.prog.clients : []).filter((c) => c && c.client).map((c) => c.client);
+  const goneWho = keepWho ? keepWho.filter((n) => Array.isArray(run.missing) ? run.missing.includes(n) : !everyName.includes(n)) : [];
+  const endedWho = keepWho ? keepWho.filter((n) => !names.includes(n) && !goneWho.includes(n) && everyName.includes(n)) : [];
   if (keepWho) { who.prepend(el("option", { value: "__keep", text: `(그대로: ${keepWho.join(", ")})` })); who.value = "__keep"; }
   else if (run && (run.clients || []).length === 1) who.value = run.clients[0];
-  const goneNote = goneWho.length && names.length ? el("p", { class: "warnbox", style: "margin:0", text: `목록에 없는 수임처: ${goneWho.join(", ")} — 그대로 두면 그날 처리할 파일이 없습니다. 수임처를 다시 고르세요.` }) : null;
+  const goneNote = goneWho.length && names.length ? el("p", { class: "warnbox", style: "margin:0", text: `목록에 없는 수임처: ${goneWho.join(", ")} — 그대로 두면 그날 처리할 파일이 없습니다. 수임처를 다시 고르세요.` })
+    : endedWho.length ? el("p", { class: "note", style: "margin:0", text: `해지한 수임처: ${endedWho.join(", ")} — 고르기 목록에는 없지만 그대로 두면 그날 함께 처리합니다.` }) : null;
   // '한 번'의 기본은 아직 오지 않은 때 — 오늘 9시가 지났으면 내일 09:00(여덟 번째 써 보기 낮음: 기본값이 이미 지난 때였다)
   const tomorrow = (() => { const t = new Date(); t.setDate(t.getDate() + 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; })();
   const rdate0 = rw.date || ((opt.date || today) === today && new Date().getHours() >= 9 ? tomorrow : opt.date || today);
@@ -4483,7 +4488,7 @@ function markAsk(period, c, onOk, onNo) {
     if (g) {
       gapNoteEl.style.display = "";
       gapNoteEl.textContent = `지운 업로드본의 ${g.rows}건(${won(g.total || 0)}원)이 이 달 업로드본에 없습니다 — 휴지통에서 되살려 올리시거나, 위하고에 직접 넣으셨을 때만 표시하세요.`;
-      okBtn.textContent = "그래도 올렸음 표시"; okBtn.style.background = "var(--warn)";
+      okBtn.textContent = fileOnly ? "그래도 이 파일만 표시" : "그래도 올렸음 표시"; okBtn.style.background = "var(--warn)";   // '이 파일만'은 그대로(반박 검토)
     }
   }).catch(() => {});
   const doneN = Math.min(c.uploads || 0, c.uploads_done || 0), leftN = (c.uploads || 0) - doneN;   // 이미 올린 파일은 그대로(일곱 번째 써 보기 높음)
@@ -7206,10 +7211,12 @@ async function mergePickDialog(a, b, title) {
   const weight = (n) => sz(n).files * 1000 + sz(n).history;
   const [first, second] = weight(b) > weight(a) ? [b, a] : [a, b];
   const what = (n) => `넣은 파일 ${sz(n).files}개 · 처리 이력 ${sz(n).history}건`;
-  // 전표 검토 건이 남은 쪽은 없앨 수 없다 — 합치기를 누른 뒤에야 막혔다(아홉 번째 써 보기 중간). 첫 창에서 바로 알리고 업로드본 만들 곳으로
+  // 전표 검토 건이 남은 쪽은 없앨 수 없다 — 합치기를 누른 뒤에야 막혔다(아홉 번째 써 보기 중간). 첫 창에서 바로 알리고 업로드본 만들 곳으로.
+  // 고르는 쪽마다 — 없어질 쪽만 말한다(반박 검토: 남길 쪽까지 '합칠 수 없습니다'라 해 다른 단추도 막힌 줄 알았다)
   const pend = pv.pending || {};
-  const pendLines = Object.entries(pend).map(([n, x]) => el("p", { class: "warnbox", style: "margin:0 0 8px" }, mergePendingText(n, x), " ",
-    el("button", { class: "btn btn-sec btn-sm", type: "button", text: `${n} 업로드본 만들기`, onclick: () => { w.remove(); openWork(n); } })));
+  const pendLines = [[first, second], [second, first]].filter(([, drop]) => pend[drop]).map(([keep, drop]) => el("p", { class: "warnbox", style: "margin:0 0 8px" },
+    `'${keep}'${josa(keep, "을/를")} 남기면 '${drop}'의 전표 검토 ${pend[drop].rows}건${pend[drop].done ? `(확정 ${pend[drop].done})` : ""}이 남아 있어 합칠 수 없습니다 — `,
+    el("button", { class: "btn btn-sec btn-sm", type: "button", text: `${drop} 업로드본 만들기`, onclick: () => { w.remove(); openWork(drop); } })));
   const w = veil(el("h2", { text: title || "같은 수임처 합치기" }),
     el("p", { text: "어느 이름을 남길까요? 남기지 않는 쪽의 넣은 파일 · 업로드본 · 처리 이력을 남길 쪽으로 옮깁니다(다음 창에서 한 번 더 묻습니다)." }),
     el("ul", { class: "note", style: "margin:0 0 8px;padding-left:1.2em" }, [first, second].map((n) => el("li", { text: `${n} — ${what(n)}` }))),
@@ -10050,6 +10057,10 @@ function answerSaid(r, items) {
   for (const x of (r.ambiguous || []).slice(0, 3))   // 같은 날 같은 금액이 여럿 — 어느 건인지 몰라 붙이지 않았다(아홉 번째 써 보기 중간)
     items.push(`${who}${krDay(x.date)} ${won(x.amount)}원 결제가 ${x.count}건이라 '${[x.merchant, x.product].filter(Boolean).join(" · ")}' 답이 어느 건인지 모릅니다 — [답 고르기]에서 골라 주세요`);
   if ((r.ambiguous || []).length > 3) items.push(`${who}어느 건인지 모르는 답 ${r.ambiguous.length - 3}건 더`);
+  // 요청서의 그 건이 지금 전표 검토에 없다 — 날짜 · 금액이 같은 다른 건에 붙이지 않았다(반박 검토)
+  for (const x of (r.gone || []).slice(0, 3))
+    items.push(`${who}${krDay(x.date)} ${won(x.amount)}원 '${[x.merchant, x.product].filter(Boolean).join(" · ")}' 답의 건은 지금 전표 검토에 없습니다(올리지 않기로 했거나 업로드본으로 간 건) — 다른 건에 붙이지 않았습니다`);
+  if ((r.gone || []).length > 3) items.push(`${who}전표 검토에 없는 건의 답 ${r.gone.length - 3}건 더`);
   return items;
 }
 function answerPickActs(rs) {
@@ -10278,7 +10289,7 @@ function askInline(r) {
       try {
         await saveNow();
         const res = await api("/api/pg-answers-import", { filename: f.name, data: await readB64(f), client: r.client });
-        banner("info", answerLine(res.filled, res.attached, res.memo, res.which), answerSaid({ ...res, client: "" }, []));
+        banner("info", answerLine(res.filled, res.attached, res.memo, res.which), answerSaid({ ...res, client: "" }, []), answerPickActs([res]));   // [답 고르기]를 말하면 그 단추도(반박 검토)
         await saveNow(); viewDapji();
       } catch (x) { banner("bad", x.message); } } });
     // 보낼 글은 접어 둔다 — 펼쳐 두면 계정 칸이 첫 화면 밖으로 밀렸다(다섯 번째 써 보기 중간). [글 복사]는 접힌 채로도 된다

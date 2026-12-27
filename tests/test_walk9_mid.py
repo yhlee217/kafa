@@ -255,3 +255,130 @@ def test_next_month_file_keeps_upload_column(tmp_path, nov):
     me = next(c for c in a.progress(ctx, "2026-11")["clients"] if c["client"] == "가상상사")
     assert me["stage"] == "upload", me                   # '업로드 대기' 그대로 — [위하고에 올렸어요]도 남는다
     assert me["waiting_late"] == {"2026-12": 1} and me["waiting_own"] == 0
+
+
+# ── 반박 검토 뒤 ①: 요청서 숨은 열쇠의 건이 지금 없으면 날짜 · 금액이 같은 다른 건에 잇지 않는다 ──
+
+def test_request_answer_for_gone_row_does_not_land_on_twin(tmp_path, nov):
+    import base64
+    ctx, base = _naver_two(tmp_path)
+    got = a.pg_request_export(ctx, "가상상회")
+    path = base / "5_대행사조회" / "자료요청" / got["file"]
+    naver = [r for r in sheet_state(ctx)["rows"] if r["vendor"].startswith("네이버")]
+    _fill_request(path, [("가상문구나라", "볼펜"), ("가상원두몰", "원두")])
+    save_changes(ctx, [{"file": naver[0]["file"], "row": naver[0]["row"], "exclude": True}])   # 한 건은 '올리지 않음'
+    res = a.pg_answers_import(ctx, path.name, base64.b64encode(path.read_bytes()).decode())
+    assert res["attached"] == 1, res
+    assert [x["merchant"] for x in res["gone"]] == ["가상문구나라"], res
+    assert res["unmatched"] == 0 and not res["ambiguous"]
+    left = next(r for r in sheet_state(ctx)["rows"] if r["key"] == naver[1]["key"])
+    assert "가상원두몰" in left["memo"] and "가상문구나라" not in left["memo"]
+
+
+def test_link_answers_tx_without_candidate_keeps_fallback_only_for_rows_without_tx():
+    from kafa.lookup.ask import gone_answers, link_answers
+    row = {"key": "가상/11월.xlsx#2", "client": "가상", "date": "2026-11-12", "total": "15000", "vendor": "네이버파이낸셜"}
+    ans = {"client": "가상", "date": "2026-11-12", "amount": 15000, "site": "네이버페이", "merchant": "가상문구나라", "tx": "T1"}
+    assert link_answers([{**row, "tx": "T2"}], [ans]) == {}
+    assert gone_answers([{**row, "tx": "T2"}], [ans], {})[0]["merchant"] == "가상문구나라"
+    assert list(link_answers([row], [ans])) == [row["key"]]          # 열쇠가 없는 전표 검토(예전 것) — 하나뿐이면 예전처럼 잇는다
+
+
+# ── 반박 검토 뒤 ②: 화면에서 한 건에 적은 답이 같은 날 같은 금액 다른 건의 답을 지우지 않는다 ──
+
+def test_screen_answer_does_not_replace_twin_request_answer(tmp_path, nov):
+    import base64
+    import json
+    ctx, base = _naver_two(tmp_path)
+    got = a.pg_request_export(ctx, "가상상회")
+    path = base / "5_대행사조회" / "자료요청" / got["file"]
+    _fill_request(path, [("가상문구나라", "볼펜"), ("가상원두몰", "원두")])
+    a.pg_answers_import(ctx, path.name, base64.b64encode(path.read_bytes()).decode())
+    naver = {r["key"]: r for r in sheet_state(ctx)["rows"] if r["vendor"].startswith("네이버")}
+    k1 = next(k for k, r in naver.items() if "가상문구나라" in r["memo"])
+    k2 = next(k for k in naver if k != k1)
+    res = a.pg_answer_add(ctx, "가상상회", [{"key": k1, "merchant": "가상문구나라", "product": "볼펜 · 공책"}])
+    assert res["memo"] == 1, res
+    stored = json.loads((a._paths(ctx).internal / a.ANSWERS_FILE).read_text(encoding="utf-8"))["answers"]
+    assert {x["merchant"] for x in stored} == {"가상문구나라", "가상원두몰"}
+    assert any(x.get("product") == "원두" for x in stored)
+    rows = {r["key"]: r for r in sheet_state(ctx)["rows"]}
+    assert "볼펜 · 공책" in rows[k1]["memo"] and "가상원두몰" in rows[k2]["memo"]
+    assert res["changed"] and "볼펜 · 공책" in res["changed"][0]
+
+
+# ── 반박 검토 뒤 ③: 이름을 바꾼 뒤에도 남은 질문을 AI에게 묻는다(질문 건 기록이 새 이름을 따라간다) ──
+
+def _questions(ctx, rows_of):
+    import json
+
+    from kafa.desk import QUESTION_FILE
+    from kafa.recommend.host_picks import KEY_DIR, QUESTION_ROWS
+    paths = a._paths(ctx)
+    (paths.claude / QUESTION_FILE).write_text(json.dumps({"questions": [{"id": q} for q in rows_of]}), encoding="utf-8")
+    (paths.internal / KEY_DIR).mkdir(parents=True, exist_ok=True)
+    (paths.internal / KEY_DIR / QUESTION_ROWS).write_text(json.dumps(rows_of), encoding="utf-8")
+    return paths.internal / KEY_DIR / QUESTION_ROWS
+
+
+def test_question_rows_follow_rename_and_stale_keys_still_ask(tmp_path, nov):
+    import json
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    _xlsx(base / "1_받은자료" / "가상상사" / "11월.xlsx",
+          [_row("가상정육", "333-33-33336", "11-03", 33000), _row("가상문구", "222-22-22227", "11-04", 11000)])
+    run_prepare(ctx)
+    rows = _rows(ctx)
+    qpath = _questions(ctx, {"q1": [rows["가상정육"]["key"]], "q2": [rows["가상문구"]["key"]]})
+    _confirm(ctx, [rows["가상정육"]])
+    assert a.claude_state(ctx)["questions"] == 1
+    a.rename_client(ctx, "가상상사", "가상물산")
+    keys = json.loads(qpath.read_text(encoding="utf-8"))
+    assert all(k.startswith("가상물산/") for ks in keys.values() for k in ks)
+    assert a.claude_state(ctx)["questions"] == 1                  # 확정한 건의 질문은 그대로 빠지고, 남은 건의 질문은 남는다
+    qpath.write_text(json.dumps({"q1": ["없는곳/11월.xlsx#2"], "q2": [_rows(ctx)["가상문구"]["key"]]}), encoding="utf-8")
+    assert a.claude_state(ctx)["questions"] == 2                  # 어느 건인지 모르게 된 기록 — 묻는 쪽으로
+
+
+def test_question_rows_follow_merge(tmp_path, nov):
+    import json
+    ctx, base = _ctx(tmp_path)
+    for n in ("가상푸른", "가상푸른상사"):
+        a.add_client_folder(ctx, n)
+    _xlsx(base / "1_받은자료" / "가상푸른" / "11월.xlsx", [_row("가상문구", "222-22-22227", "11-04", 11000)])
+    qpath = _questions(ctx, {"q1": ["가상푸른/11월.xlsx#2"]})
+    a.merge_clients(ctx, "가상푸른", "가상푸른상사", same_ok=True)
+    assert json.loads(qpath.read_text(encoding="utf-8")) == {"q1": ["가상푸른상사/11월.xlsx#2"]}
+
+
+# ── 반박 검토 뒤 ④: 합치기를 되돌리면 예약 · 일정의 이름도 합치기 전으로(그 뒤 고친 것은 그대로) ──
+
+def test_merge_undo_restores_schedule(tmp_path, nov):
+    from kafa import schedule
+    ctx, base = _ctx(tmp_path)
+    for n in ("가상인쇄", "가상물산", "가상상사"):
+        a.add_client_folder(ctx, n)
+    internal = a._paths(ctx).internal
+    r1 = schedule.add_run(internal, kind="prepare", when={"repeat": "monthly", "day": 16, "time": "09:00"}, clients=["가상인쇄", "가상물산"])
+    r2 = schedule.add_run(internal, kind="prepare", when={"repeat": "monthly", "day": 5, "time": "09:00"}, clients=["가상인쇄"])
+    r3 = schedule.add_run(internal, kind="prepare", when={"repeat": "monthly", "day": 7, "time": "09:00"}, clients=["가상상사"])
+    e1 = schedule.add_event(internal, date_="2027-01-06", title="가상 미팅", client="가상인쇄")
+    e2 = schedule.add_event(internal, date_="2027-01-08", title="가상 점검", client="가상인쇄")
+    a.merge_clients(ctx, "가상인쇄", "가상물산", same_ok=True)
+    data = schedule.load(internal)
+    assert [r["clients"] for r in data["runs"]] == [["가상물산"], ["가상물산"], ["가상상사"]]
+    ids = lambda x: x["id"] if isinstance(x, dict) else x   # noqa: E731
+    for r in data["runs"]:                                    # 합친 뒤 사람이 고친 예약 — 그대로 둔다
+        if r["id"] == ids(r2):
+            r["clients"] = ["가상상사"]
+    for e in data["events"]:
+        if e["id"] == ids(e2):
+            e["client"] = "가상상사"
+    schedule._save(internal, data)
+    group = next(it for it in a.trash_list(ctx)["items"] if it.get("merged_into") == "가상물산")
+    a.trash_restore(ctx, group["id"])
+    data = schedule.load(internal)
+    by = {r["id"]: r["clients"] for r in data["runs"]}
+    assert by[ids(r1)] == ["가상물산", "가상인쇄"] and by[ids(r2)] == ["가상상사"] and by[ids(r3)] == ["가상상사"]
+    ev = {e["id"]: e["client"] for e in data["events"]}
+    assert ev[ids(e1)] == "가상인쇄" and ev[ids(e2)] == "가상상사"

@@ -295,7 +295,8 @@ def link_answers(sheet_rows: list[dict], answers: list[dict], *, config_dir: str
     """받은 답을 전표 검토의 같은 건에 잇는다 → {전표 검토 행 키: 답}. 같은 수임처 · 날짜 · 금액(환불은 음수) · 결제수단(창구)인
     간편결제 건이 **딱 하나**일 때만(둘 이상이면 어느 건인지 몰라 두지 않는다). 올리지 않기로 한 건은 뺀다.
     요청서 숨은 칸의 거래열쇠(tx)가 있는 답은 날짜 · 금액 · 결제수단이 같은 건 가운데 그 열쇠의 건에 — 같은 날 같은 금액이
-    둘이어도 잇는다(아홉 번째 써 보기 중간). 금액을 고쳐 적은 답은 열쇠가 있어도 잇지 않는다."""
+    둘이어도 잇는다(아홉 번째 써 보기 중간). 금액을 고쳐 적은 답은 열쇠가 있어도 잇지 않는다.
+    열쇠의 건이 지금 없으면(올리지 않기로 했거나 업로드본으로 간 건) 날짜 · 금액이 같은 다른 건에 잇지 않는다 — gone_answers(반박 검토)."""
     by = _answer_index(sheet_rows, config_dir)
     out: dict[str, dict] = {}
     for a in answers:                     # 뒤의(새) 답이 앞의 답을 이긴다 — 쌓인 순서가 받은 순서
@@ -303,6 +304,8 @@ def link_answers(sheet_rows: list[dict], answers: list[dict], *, config_dir: str
         hit = [c for c in cands if not c["_pg"] and a.get("tx") and str(c.get("tx") or "") == str(a["tx"])] if not a.get("key") else []
         if hit:
             out[hit[0]["key"]] = a
+            continue
+        if _tx_gone(cands, a):
             continue
         mine = [c for c in cands if a.get("key") and c["key"] == a["key"]]   # 화면에서 그 건에 적은 답
         if mine:
@@ -314,6 +317,24 @@ def link_answers(sheet_rows: list[dict], answers: list[dict], *, config_dir: str
     return out
 
 
+def _tx_gone(cands: list[dict], a: dict) -> bool:
+    """요청서 숨은 열쇠가 있는 답인데 날짜 · 금액 · 결제수단이 같은 건 가운데 그 열쇠의 건이 없다 — 그 거래는 지금 전표 검토에 없다.
+    전표 검토 건에 열쇠가 하나도 없으면(예전 전표 검토 · 처리 전 미리 붙이기) 알 수 없으니 아니라고 본다."""
+    if a.get("key") or not a.get("tx"):
+        return False
+    apps = [c for c in cands if not c["_pg"]]
+    return any(c.get("tx") for c in apps) and not any(str(c.get("tx") or "") == str(a["tx"]) for c in apps)
+
+
+def gone_answers(sheet_rows: list[dict], answers: list[dict], linked: dict, *, config_dir: str | None = None) -> list[dict]:
+    """잇지 못한 답 가운데 요청서 숨은 열쇠의 건이 지금 전표 검토에 없는 것(올리지 않기로 했거나 업로드본으로 갔다) —
+    날짜 · 금액이 같은 다른 건에 붙이지 않았다고 따로 알린다 [{date, amount, site, merchant, product}]."""
+    by = _answer_index(sheet_rows, config_dir)
+    used = {id(v) for v in linked.values()}
+    return [{k: a.get(k) for k in ("date", "amount", "site", "merchant", "product")}
+            for a in answers if id(a) not in used and _tx_gone(_answer_cands(by, a, config_dir), a)]
+
+
 def ambiguous_answers(sheet_rows: list[dict], answers: list[dict], linked: dict, *, config_dir: str | None = None) -> list[dict]:
     """잇지 못한 답 가운데 같은 날 · 같은 금액 · 같은 결제수단 건이 둘 이상이라 어느 건인지 모르는 것 — 담당자가 골라 적게
     [{date, amount, site, merchant, product, count}]."""
@@ -323,8 +344,9 @@ def ambiguous_answers(sheet_rows: list[dict], answers: list[dict], linked: dict,
     for a in answers:
         if id(a) in used or a.get("key"):
             continue
-        apps = [c for c in _answer_cands(by, a, config_dir) if not c["_pg"]]
-        if len(apps) > 1:
+        cands = _answer_cands(by, a, config_dir)
+        apps = [c for c in cands if not c["_pg"]]
+        if len(apps) > 1 and not _tx_gone(cands, a):
             out.append({k: a.get(k) for k in ("date", "amount", "site", "merchant", "product")} | {"count": len(apps)})
     return out
 

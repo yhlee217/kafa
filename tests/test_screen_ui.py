@@ -4161,13 +4161,42 @@ def test_walk9_mid_merge_window_says_pending_review_first(screen):
     p.locator(".veil").last.get_by_role("button", name="같은 사업자 — 계속").click()
     pick = p.locator(".veil").last
     expect(pick.locator(".warnbox")).to_have_count(2)
-    expect(pick).to_contain_text("'가나상사' 전표 검토")
-    expect(pick).to_contain_text("업로드본을 먼저 만든 뒤 합쳐 주세요")
+    expect(pick).to_contain_text("'다온인쇄'를 남기면 '가나상사'의 전표 검토")
+    expect(pick).to_contain_text("남아 있어 합칠 수 없습니다")
     for name in ("가나상사", "다온인쇄"):
         expect(pick.get_by_role("button", name=f"'{name}' 남기기")).to_be_disabled()
     pick.get_by_role("button", name="가나상사 업로드본 만들기").click()
     _settled(screen)
     assert p.evaluate("S.route") == "work" and p.evaluate("S.cSel") == "가나상사"
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_rebuttal_merge_mark_schedule_words(screen):
+    """반박 검토 뒤 — 합치기 첫 창은 없어질 쪽만 알리고 다른 [남기기]는 눌린다 · 한 파일 올렸음 창의 경고 단추는 '이 파일만' 그대로 ·
+    해지한 수임처는 '목록에 없는 수임처'가 아니다."""
+    _open(screen, "clients")
+    p = screen.page
+    p.evaluate("""window._realApi = api; window.api = async (path, body, opts) => {
+        if (String(path).startsWith('/api/client-merge-preview')) return { sizes: {}, pending: { '가나상사': { rows: 3, done: 1 } } };
+        if (String(path).startsWith('/api/uploads')) return { uploads: [], gaps: [{ client: '가나상사', period: '2026-11', rows: 2, total: 1000 }] };
+        return window._realApi(path, body, opts); }; null""")
+    p.evaluate("setTimeout(() => mergePickDialog('가나상사', '다온인쇄', '고른 2곳 합치기'), 0)")
+    pick = p.locator(".veil").last
+    expect(pick.locator(".warnbox")).to_have_count(1)
+    expect(pick.locator(".warnbox")).to_contain_text("'다온인쇄'를 남기면 '가나상사'의 전표 검토 3건(확정 1)이 남아 있어 합칠 수 없습니다")
+    expect(pick.get_by_role("button", name="'다온인쇄' 남기기")).to_be_disabled()
+    expect(pick.get_by_role("button", name="'가나상사' 남기기")).to_be_enabled()
+    pick.get_by_role("button", name="취소").click()
+    p.evaluate("markAsk('2026-11', { client: '가나상사', file: '가나상사_11월_upload.xls', uploads: 2, uploads_done: 0 }, () => {})")
+    one = p.locator(".veil").last
+    expect(one.get_by_role("button", name="그래도 이 파일만 표시")).to_be_visible()
+    one.get_by_role("button", name="취소").click()
+    p.evaluate("window.api = window._realApi; null")
+    p.evaluate("""S.prog = { clients: [{ client: '가나상사', engaged: '해지' }, { client: '다온인쇄' }] };
+        scheduleDialog(null, { run: { id: 'r1', kind: 'prepare', when: { repeat: 'monthly', day: 3, time: '09:00' }, clients: ['가나상사', '다온인쇄'], missing: [] } })""")
+    box = p.locator(".veil").last
+    expect(box).to_contain_text("해지한 수임처: 가나상사")
+    expect(box).not_to_contain_text("목록에 없는 수임처")
     assert not screen.errors, screen.errors
 
 

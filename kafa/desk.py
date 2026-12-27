@@ -1163,8 +1163,10 @@ def _found_hook(paths: Paths, config_dir):
 
     def hook(file_rel: str, rows) -> None:
         client = file_rel.split("/")[0]
+        # 거래열쇠도 — 요청서 숨은 칸으로 되받은 답이 같은 날 같은 금액 다른 건에 붙지 않게(아홉 번째 써 보기 중간 반박 검토)
         pseudo = [{"key": f"{file_rel}#{r.raw_index}", "client": client, "date": f"{r.연도}-{r.일자}",
-                   "total": str(r.합계), "vendor": r.거래처 or ""} for r in rows if r.raw_index is not None]
+                   "total": str(r.합계), "vendor": r.거래처 or "", "tx": tk}
+                  for r, tk in zip(rows, tx_keys(rows)) if r.raw_index is not None]
         from kafa.lookup.pg_auto import _norm_date
         day = {p["key"]: _norm_date(p["date"]) for p in pseudo}
         found = {k: rec for k, rec in results.items() if k in day and rec.get("status") == FOUND and rec.get("date") == day[k]}

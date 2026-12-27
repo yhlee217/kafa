@@ -453,7 +453,7 @@ def overview(ctx) -> dict:
         "waiting_clients": sum(1 for c in clients if c["waiting"]),
         "sheet": sheet is not None, "sheet_rows": sheet_rows, "sheet_left": sheet_left,
         # 담당자가 이미 고른 건만 걸린 질문은 빼고(세 번째 써 보기 중간). 전표 검토가 없으면(모두 업로드본) 남은 건 없음 — 아홉 번째 써 보기 중간
-        "questions": _question_count(q, [] if sheet is None else rows, paths.internal),
+        "questions": _question_count(q, [] if sheet is None else rows, paths.internal, paths.inbox),
         "uploads": len(list_uploads(ctx)),
         "claude_auto": claude_auto_ready(ctx),
         "office": _office_name(),                       # 관리 › 설정의 사무실 이름(수임처에 보내는 글의 보내는 사람)
@@ -1236,6 +1236,7 @@ def split_waiting(ctx, client: str, filename: str, months=None, period: str = ""
         reviewed_store.move_keys(paths.internal, keys)        # '확정' 표시도 새 열쇠로(여섯 번째 써 보기 — 이제 이 PC 파일에 있다)
     except reviewed_store.StoreError:
         pass                                                  # 표시 파일을 못 읽으면 건드리지 않는다(지우지 않게 — 검토 뒤 고침)
+    _move_question_rows(paths, keys=keys)                     # AI 질문의 건 기록도 나눈 파일의 새 열쇠로
     try:
         from kafa.wehago_compare import move_rows
         move_rows(paths.internal, folder.name, target.name, {o: (nf.split("/", 1)[1], ni) for o, (nf, ni) in moved.items()})
@@ -1665,15 +1666,16 @@ def open_link(ctx, what: str, prefer_edge: bool = False) -> dict:
 
 # ── AI 질문 · 답 ──
 
-def _question_count(path: Path, sheet_rows: list | None = None, internal: Path | None = None) -> int:
+def _question_count(path: Path, sheet_rows: list | None = None, internal: Path | None = None, inbox: Path | None = None) -> int:
     """물을 것(가지). sheet_rows · internal 을 주면 담당자가 이미 계정을 고르거나 '올리지 않음'으로 한 건 · 확정한 건 · 업로드본에 들어가
     전표 검토에 없는 건만 걸린 질문은 뺀다(세 번째 써 보기 중간 · 아홉 번째 써 보기 중간: 모두 확정하고 업로드본까지 만들어 전표 검토가
     비었는데 'AI에게 물을 것 4가지'가 남았다). 건 기록이 없는 질문은 그대로 센다."""
-    got = _open_question_ids(path, sheet_rows, internal)
+    got = _open_question_ids(path, sheet_rows, internal, inbox)
     return len(got) if got is not None else 0
 
 
-def _open_question_ids(path: Path, sheet_rows: list | None = None, internal: Path | None = None) -> list | None:
+def _open_question_ids(path: Path, sheet_rows: list | None = None, internal: Path | None = None,
+                       inbox: Path | None = None) -> list | None:
     """아직 물을 것이 남은 질문 id(질문 파일 순서). 질문 파일이 없거나 못 읽으면 None.
     sheet_rows 가 None 이면(전표 검토를 못 읽음) 거르지 않는다 — 전표 검토가 없으면 [] 를 주면 된다(건 기록이 있는 질문은 다 끝났다)."""
     if not path.exists():
@@ -1698,10 +1700,21 @@ def _open_question_ids(path: Path, sheet_rows: list | None = None, internal: Pat
         marks = {}
     open_keys = {f"{r.get('file')}#{r.get('row')}" for r in sheet_rows
                  if not r.get("chosen") and not str(r.get("exclude") or "").strip() and not reviewed_done(marks, r)}
+    all_keys = {f"{r.get('file')}#{r.get('row')}" for r in sheet_rows}
+    folders = {str(r.get("file") or "").split("/", 1)[0] for r in sheet_rows}
+
+    def stale(k: str) -> bool:
+        # 어느 건인지 모르게 된 기록 — 그 수임처 건이 전표 검토에 있는데 이 건만 없거나, 받은자료에 그 수임처 폴더가 없다(이름을 바꿈).
+        # 그 수임처 건이 통째로 없고 폴더가 있으면 업로드본으로 갔다(끝난 건)
+        folder = k.split("/", 1)[0] if "/" in k else ""
+        if not folder:
+            return False
+        return folder in folders or (inbox is not None and not (Path(inbox) / folder).is_dir())
     out = []
     for qid in ids:
         keys = rows_of.get(qid)
-        if not keys or any(k in open_keys for k in keys):
+        # 기록한 건이 하나도 전표 검토에 없고 어느 건인지 모르게 됐으면 묻는 쪽으로(반박 검토: 이름을 바꾸면 '물을 것이 없습니다')
+        if not keys or any(k in open_keys for k in keys) or (not any(k in all_keys for k in keys) and any(stale(str(k)) for k in keys)):
             out.append(qid)
     return out
 
@@ -1731,7 +1744,7 @@ def claude_state(ctx) -> dict:
     # (2026-12-26 다섯 번째 써 보기 중간). 파일 전체 수는 따로 — 화면이 '파일에는 이미 정한 N가지도'로 밝힌다
     rows = _sheet_rows_or_empty(paths)                 # 전표 검토가 없으면 남은 건 없음(아홉 번째 써 보기 중간), 깨졌으면 파일 수로
     qpath = paths.claude / QUESTION_FILE
-    return {"questions": _question_count(qpath, rows, paths.internal) if rows is not None else _question_count(qpath),
+    return {"questions": _question_count(qpath, rows, paths.internal, paths.inbox) if rows is not None else _question_count(qpath),
             "questions_in_file": _question_count(qpath),
             "question_file": QUESTION_FILE,
             "prompt": prompt.read_text(encoding="utf-8") if prompt.exists() else "",
@@ -1802,7 +1815,7 @@ def claude_auto_ask(ctx) -> dict:
         return {"asked": 0, "answered": 0, "unknown": 0, "line": "물을 것이 없습니다"}
     # 이미 고르거나 확정한 건 · 업로드본으로 간 건만 걸린 질문은 묻지 않는다(요금이 나가지 않게 — 아홉 번째 써 보기 중간).
     # 질문 파일은 그대로 둔다(답 번호가 파일과 맞아야 한다)
-    only = _open_question_ids(qfile, _sheet_rows_or_empty(paths), paths.internal)
+    only = _open_question_ids(qfile, _sheet_rows_or_empty(paths), paths.internal, paths.inbox)
     if only is not None and not only:
         return {"asked": 0, "answered": 0, "unknown": 0, "line": "물을 것이 없습니다"}
     try:
@@ -4870,11 +4883,12 @@ def _assistant_follow(ctx, old: str, new: str = "", rename: bool = False) -> Non
         logging.getLogger(__name__).exception("업무 비서 이름 따라가기 실패")
 
 
-def _schedule_follow(ctx, old: str, new: str) -> int:
-    """자동 실행 예약 · 사무실 일정이 이름 바꾸기 · 합치기를 따라간다(아홉 번째 써 보기 중간). 실패해도 본 일은 그대로."""
+def _schedule_follow(ctx, old: str, new: str, changed: dict | None = None) -> int:
+    """자동 실행 예약 · 사무실 일정이 이름 바꾸기 · 합치기를 따라간다(아홉 번째 써 보기 중간). 실패해도 본 일은 그대로.
+    changed: 바꾼 것을 적을 곳(합치기 되돌리기 기록)."""
     try:
         from kafa import schedule
-        return schedule.rename_client(_paths(ctx).internal, old, new)
+        return schedule.rename_client(_paths(ctx).internal, old, new, changed)
     except Exception:  # noqa: BLE001
         import logging
         logging.getLogger(__name__).exception("예약 이름 따라가기 실패")
@@ -5037,6 +5051,7 @@ def rename_client(ctx, old: str, new: str) -> dict:
         _move_chart_records(ctx, old_dir, new_dir)
     except OSError:
         pass
+    _move_question_rows(paths, old_dir, new_dir)               # AI 질문의 건 기록도(반박 검토: 이름을 바꾸면 '물을 것이 없습니다')
     from kafa.progress import load_marks
     marks = load_marks(paths.internal)                          # 위하고 올림 표시도 새 이름으로(바꾼 뒤 빠진 건 알림이 다시 떴다 — 다섯 번째 써 보기 검토)
     if any(old in m for m in marks.values()):
@@ -5474,7 +5489,10 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False, same_ok: boo
     if undo is not None:                                      # 합치기를 되돌리면 이 기록도 합치기 전으로
         undo.record["renamed_before"] = renamed_before
     _assistant_follow(ctx, drop, keep)
-    _schedule_follow(ctx, drop, keep)                          # 예약 · 일정의 없어진 이름도 남기는 쪽으로(아홉 번째 써 보기 중간)
+    sched: dict = {}
+    _schedule_follow(ctx, drop, keep, sched)                   # 예약 · 일정의 없어진 이름도 남기는 쪽으로(아홉 번째 써 보기 중간)
+    if undo is not None and sched:                             # 되돌리면 바꾼 것만 합치기 전으로(반박 검토)
+        undo.record["schedule"] = sched
     note = _type_change_note(type_before, client_profile(keep, ctx.config_dir))
     if undo is not None:                                      # 되살릴 때 '옮긴 것'을 실제로 있던 것만 적게(여덟 번째 써 보기 낮음)
         undo.record["moved"] = {"inbox": inbox_n, "uploads": upload_n, "history": history, "cards": moved_cards}
@@ -5569,6 +5587,7 @@ def _move_client_traces(ctx, drop: str, keep: str, ddir: str, kdir: str, renamed
         _move_chart_records(ctx, ddir, kdir, renamed, merge=True)
     except OSError:
         pass
+    _move_question_rows(_paths(ctx), ddir, kdir, renamed)          # AI 질문의 건 기록도 합친 이름으로
     from kafa.lookup.pg_auto import store_path
     from kafa.progress import load_marks
     paths = _paths(ctx)
@@ -6464,29 +6483,46 @@ def _store_answers(ctx, who: str, got: list[dict], source: str) -> dict:
     화면에서 적은 답은 전표 검토 건(key)을 함께 남긴다 — 같은 날 · 같은 금액 결제가 둘이어도 그 건에 붙게."""
     from datetime import datetime as _dt
 
-    from kafa.lookup.ask import ambiguous_answers, answer_line, link_answers
+    from kafa.lookup.ask import ambiguous_answers, answer_line, gone_answers, link_answers
     from kafa.screen.server import sheet_state
     stamp = _dt.now().strftime("%Y-%m-%d %H:%M")
     new = [{**a, "client": who, "file": source, "at": stamp} for a in got]
     base = lambda a: (a.get("client"), a.get("date"), int(a.get("amount") or 0), a.get("site"))   # noqa: E731
-
-    def same(old, a):                                 # a 가 old 를 바꾸는가 — 건(key)을 아는 답은 그 건 것 · 건을 모르는 답만
-        if old.get("tx") and a.get("tx") and old["tx"] != a["tx"]:   # 요청서 숨은 칸으로 가른 다른 건(같은 날 같은 금액)
-            return False
-        return base(old) == base(a) and (old.get("key") or "") in ("", a.get("key") or "") \
-            and (a.get("key") or not old.get("key"))
     loaded = _load_answers(ctx)
     rows = sheet_state(ctx)["rows"]
     before = link_answers(rows, loaded, config_dir=ctx.config_dir)    # 지금 전표 검토 건에 실제로 붙어 있는 답
-    shown = {id(v) for v in before.values()}
+    hit = link_answers(rows, new, config_dir=ctx.config_dir)
+    old_row = {id(v): k for k, v in before.items()}
+    new_row = {id(v): k for k, v in hit.items()}
+
+    def same(old, a):
+        """a 가 old 를 바꾸는가 — 같은 건의 답일 때만(반박 검토: 화면에서 한 건에 적은 답이 같은 날 같은 금액 다른 건의
+        요청서 답을 지웠다). 둘 다 지금 건에 붙으면 그 건이 같은지로, 아니면 건(key) · 요청서 열쇠(tx)로 가른다."""
+        if base(old) != base(a):
+            return False
+        ro, ra = old_row.get(id(old)), new_row.get(id(a))
+        if ro and ra:
+            return ro == ra
+        if old.get("key") and a.get("key"):
+            return old["key"] == a["key"]
+        if old.get("tx") and a.get("tx"):
+            return old["tx"] == a["tx"]
+        if old.get("key"):                            # 건을 아는 옛 답은 건을 모르는 새 답이 지우지 않는다
+            return False
+        if a.get("key"):                              # 못 맞춰 남은 옛 답(열쇠 없음)을 화면에서 그 건에 고른 것
+            return not ro and not old.get("tx")
+        return not (ro and not ra)                    # 건을 모르는 새 답이 다른 건에 붙어 있는 옛 답을 지우지 않게
     unchanged, changed, prev_lines = 0, [], {}
     for a in new:
-        old = next((o for o in reversed(loaded) if same(o, a)), None)
-        if not old:
-            continue
-        prev_lines[id(a)] = answer_line(old)
+        ra = new_row.get(id(a))
+        on_row = before.get(ra) if ra else None       # 그 건에 지금 붙어 있는 답 — 메모에 적힌 줄은 이 답의 것
+        old = on_row if on_row is not None and same(on_row, a) else next((o for o in reversed(loaded) if same(o, a)), None)
+        if on_row is not None:
+            prev_lines[id(a)] = answer_line(on_row)
+        elif old:
+            prev_lines[id(a)] = answer_line(old)
         # 그 건에 붙어 있던 답과만 견준다 — 못 맞춰 남겨 둔 답을 처음 적은 답과 견줘 '바뀌었습니다'라고 했다(아홉 번째 써 보기 낮음)
-        if (before.get(a.get("key")) is not old) if a.get("key") else id(old) not in shown:
+        if not old or on_row is not old:
             continue
         if (old.get("merchant"), old.get("product")) == (a.get("merchant"), a.get("product")):
             unchanged += 1
@@ -6499,7 +6535,6 @@ def _store_answers(ctx, who: str, got: list[dict], source: str) -> dict:
     p = _paths(ctx).internal / ANSWERS_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps({"answers": kept + new}, ensure_ascii=False, indent=1), encoding="utf-8")
-    hit = link_answers(rows, new, config_dir=ctx.config_dir)
     memo = {r["key"]: str(r.get("memo") or "").strip() for r in rows}
     written = kept_memo = 0
     for k, a in hit.items():
@@ -6518,8 +6553,9 @@ def _store_answers(ctx, who: str, got: list[dict], source: str) -> dict:
              for a in list(hit.values())[:3]]
     # 같은 날 같은 금액이 둘 이상이라 어느 건인지 모르는 답 — '찾지 못함'과 따로 알리고 화면이 고르는 창(받은 답 적기)을 연다
     amb = ambiguous_answers(rows, new, hit, config_dir=ctx.config_dir)
+    gone = gone_answers(rows, new, hit, config_dir=ctx.config_dir)   # 요청서의 그 건이 지금 전표 검토에 없다 — 다른 건에 붙이지 않았다
     return {"ok": True, "client": who, "filled": len(new), "attached": len(hit), "memo": written,
-            "memo_kept": kept_memo, "unmatched": len(new) - len(hit) - len(amb), "ambiguous": amb,
+            "memo_kept": kept_memo, "unmatched": len(new) - len(hit) - len(amb) - len(gone), "ambiguous": amb, "gone": gone,
             "unchanged": unchanged, "changed": changed, "which": which}
 
 
@@ -7114,6 +7150,43 @@ def _move_chart_records(ctx, old_dir: str, new_dir: str | None, renamed: dict | 
         recs[nk] = v
     save_json(path, recs)
     return out
+
+
+def _move_question_rows(paths, old_dir: str = "", new_dir: str = "", renamed: dict | None = None, *, keys: dict | None = None) -> int:
+    """AI 질문마다 걸린 전표 검토 건 키(_내부/_exam/question_rows.json)를 이름 바꾸기 · 합치기 · 달별 나누기를 따라 옮긴다 —
+    옛 키 그대로면 남은 건도 '물을 것이 없습니다'가 됐다(아홉 번째 써 보기 중간 반박 검토). keys: 열쇠 대응표(나눈 파일). 바꾼 키 수."""
+    from kafa.recommend.host_picks import KEY_DIR, QUESTION_ROWS
+    from kafa.screen.reviewed_store import _new_key
+    path = Path(paths.internal) / KEY_DIR / QUESTION_ROWS
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(data, dict):
+        return 0
+    pre = old_dir + "/" if old_dir and old_dir != new_dir else ""
+
+    def move(k: str) -> str:
+        if keys and k in keys:
+            return str(keys[k])
+        if pre and k.startswith(pre):
+            return new_dir + "/" + _new_key(k[len(pre):], renamed)
+        return k
+    n, out = 0, {}
+    for qid, ks in data.items():
+        got = []
+        for k in ks if isinstance(ks, list) else []:
+            nk = move(str(k))
+            n += nk != k
+            if nk not in got:
+                got.append(nk)
+        out[qid] = got
+    if n:
+        try:
+            path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            return 0
+    return n
 
 
 def _restore_unconfirmed(ctx, name: str, marks: dict, fp_before: str, fp_after: str) -> dict:
@@ -8514,6 +8587,13 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
         _put_back_renamed(ctx, rec["renamed"])
     if rec.get("merged_into") and isinstance(rec.get("renamed_before"), dict):   # 합치기 되돌리기 — 예전 이름 기록을 합치기 전으로
         _undo_merge_renamed(ctx, name, rec["merged_into"], rec["renamed_before"])
+    if rec.get("merged_into") and isinstance(rec.get("schedule"), dict):   # 합치기 때 남기는 쪽으로 바꾼 예약 · 일정 — 그 뒤 고친 것은 그대로
+        try:
+            from kafa import schedule as _sch
+            if _sch.undo_rename(paths.internal, name, str(rec["merged_into"]), rec["schedule"]):
+                done.append("예약 · 일정")
+        except Exception:  # noqa: BLE001
+            pass
     if rec.get("marks"):
         marks = load_marks(paths.internal)
         for period, t in rec["marks"].items():
