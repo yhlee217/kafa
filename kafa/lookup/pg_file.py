@@ -214,10 +214,25 @@ def result_path(base: Path, name: str) -> Path:
     return Path(base) / FOLDER / f"{Path(name).stem}_조회결과.xlsx"
 
 
-def write_results(base: Path, name: str, targets: list, results: dict, live: dict | None = None) -> Path:
-    """조회 결과 엑셀 — 원래 줄 · 결제일 · 대행사 · 금액 · 상태 · 찾은 가게 · 상품 · 사업자번호 · 카드(가림)."""
+def _card_for(t, cards_masked: dict) -> str:
+    """조회 전 줄의 '카드' 칸 — 그 수임처에 등록한 카드가 하나면 그 카드, 여럿이면 카드 내역의 끝자리와 맞는 카드(가린 번호만).
+    모르면 빈칸(여덟 번째 써 보기 낮음: 카드 1장을 등록했는데 칸이 비었다)."""
+    have = list(cards_masked.get(str(getattr(t, "client", "") or ""), []) or [])
+    if len(have) == 1:
+        return have[0]
+    hint = "".join(ch for ch in str(getattr(t, "card_hint", "") or "") if ch.isdigit())[-4:]
+    hits = [m for m in have if hint and m.replace("-", "").endswith(hint)]
+    return hits[0] if len(hits) == 1 else ""
+
+
+def write_results(base: Path, name: str, targets: list, results: dict, live: dict | None = None,
+                  cards_masked: dict | None = None) -> Path:
+    """조회 결과 엑셀 — 원래 줄 · 결제일 · 대행사 · 금액 · 상태 · 찾은 가게 · 상품 · 사업자번호 · 카드(가림).
+    cards_masked: {수임처: [가린 카드번호]} — 아직 조회하지 않은 줄에도 쓸 카드를 적는다."""
     import openpyxl
     from openpyxl.styles import Font, PatternFill
+
+    from kafa.lookup.cards import mask_any
     live = live or {}
     try:                                         # 대행사 이름은 화면과 같은 모양(표시) — '케이지이니시스' 대신 'KG이니시스'(네 번째 써 보기 중간)
         from kafa.config_loader import load_pg_sites
@@ -241,7 +256,7 @@ def write_results(base: Path, name: str, targets: list, results: dict, live: dic
         rec.update({k: v for k, v in (live.get(t.key) or {}).items() if v and k != "skeleton"})
         ws.append([t.row, _as_date(t.date), t.vendor, shown.get(t.site, t.site), t.amount, rec.get("status") or "대기",
                    rec.get("merchant", ""), rec.get("product", ""), rec.get("bizno", ""),
-                   rec.get("card", ""), str(getattr(t, "approval", "") or ""), rec.get("note", "")])
+                   mask_any(rec.get("card", "") or _card_for(t, cards_masked or {})), str(getattr(t, "approval", "") or ""), rec.get("note", "")])
         ws.cell(ws.max_row, 5).number_format = "#,##0"
         if not isinstance(ws.cell(ws.max_row, 2).value, str):
             ws.cell(ws.max_row, 2).number_format = "yyyy-mm-dd"   # 날짜 칸으로(여섯 번째 써 보기 낮음: 글자였다)

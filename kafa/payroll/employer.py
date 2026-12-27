@@ -120,7 +120,9 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
             skipped.append({"kind": kind, "label": label, "why": f"판관 몫({off:,})이 회사분({company:,})보다 크거나 음수입니다"})
             continue
         if company - off and not site:
-            skipped.append({"kind": kind, "label": label, "why": "사원별 급여 계정표(수임처 상세 › 급여)가 비어 있어 회사분을 넣을 계정(판관 · 현장)을 정하지 못했습니다"})
+            # 메뉴 이름은 '사원'(여덟 번째 써 보기 낮음) — 화면은 같은 까닭을 한 줄로 묶고 [사원 넣기]를 붙인다(need_people)
+            skipped.append({"kind": kind, "label": label, "need_people": True,
+                            "why": "사원이 없어 회사분을 넣을 계정(판관 · 현장)을 정하지 못했습니다 — 수임처 상세 › 사원에서 넣어 주세요"})
             continue
         if site == "(판)":                             # 모두 판관 — 판관 몫 칸과 상관없이 회사분 전체를 (판) 한 줄로
             off = 0

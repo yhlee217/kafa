@@ -266,6 +266,8 @@ def save_snapshot(internal, client: str, file_name: str, classified, stage: str)
         p = _snap_path(internal, client)
         data = load_json(p, {})
         prev = data.get(str(file_name))
+        # 되돌린 업로드본의 원본(undo_upload — 'undone')을 다시 처리하면 같은 원본이다 — 앞 기록을 따로 남기지 않고 바꾼다
+        # (여덟 번째 써 보기 중간: 같은 원본이 대조표에 두 번 쌓여 '위하고에 없는 건 6건'이 나왔다)
         if prev and stage == "prepare" and prev.get("stage") == "finish":
             # 같은 이름의 새 파일(앞 파일은 업로드본을 만들고 보관함으로 갔다) — 앞 파일 기록은 다른 열쇠로 남긴다
             data[f"{file_name}@{prev.get('at', '')}"] = prev
@@ -278,6 +280,60 @@ def save_snapshot(internal, client: str, file_name: str, classified, stage: str)
                     r.update({k: old.get(k, r[k]) for k in ("w_acct", "w_type", "w_status")})
         data[str(file_name)] = {"stage": stage, "at": datetime.now().strftime("%Y-%m-%d %H:%M"), "rows": rows}
         _save(p, data)
+
+
+def mark_undone(internal, client: str, file_name: str) -> bool:
+    """업로드본 되돌리기 — 그 원본이 받은자료로 돌아갔다. 줄 기록은 지우지 않고(다시 처리하기 전에도 대조표에 위하고 줄이 보이게)
+    'undone' 으로 적어, 다시 처리하면 같은 열쇠의 새 기록으로 바뀌게 한다(save_snapshot). 바꿨으면 True."""
+    from kafa.jsonstore import load_json
+    with _LOCK:
+        p = _snap_path(internal, client)
+        data = load_json(p, {})
+        rec = data.get(str(file_name))
+        if not rec or rec.get("stage") == "undone":
+            return False
+        rec["stage"] = "undone"
+        _save(p, data)
+    return True
+
+
+def base_name(snap_key: str) -> str:
+    """줄 기록 열쇠 → 받은 파일 이름('파일.xlsx@2026-11-30 10:00' · '@되살림' · '@옛 수임처' → '파일.xlsx')."""
+    return str(snap_key).split("@", 1)[0]
+
+
+def _fingerprint(x: dict) -> tuple:
+    return (norm_date(x.get("date")), vendor_core(x.get("vendor") or ""), int(x.get("total") or 0),
+            _digits(x.get("bizno")), str(x.get("item") or "").strip())
+
+
+def snapshot_lines(snap: dict, keep=None):
+    """줄 기록의 (열쇠, 기록, 행, 줄) — 같은 받은 파일 이름의 기록끼리는 같은 거래(날짜 · 거래처 · 합계 · 사업자번호 · 품명)의
+    같은 차례(그 기록 안에서 몇 번째로 나온 것인지 — 거르기 전 차례)를 한 번만. 새 기록(열쇠에 '@'가 없는 것, 그다음 늦게 적힌 것)이 먼저 —
+    되돌리기 · 다시 처리로 앞 기록이 '파일@때'로 남았어도 같은 원본을 두 번 세지 않는다(여덟 번째 써 보기 중간).
+    keep(줄): 거를 것(다른 파일 몫으로 빠진 줄 · 다른 달). 거른 줄도 차례는 차지하지만 자리를 가져가지 않는다 — 같은 이름의 새 받은 파일에서
+    앞 파일과 같은 거래라 중복으로 빠진 첫째 줄의 자리는 앞 기록의 그 줄이 채운다(검토 뒤 고침: 새 파일의 진짜 둘째 줄이 앞 줄을 지워
+    위하고 두 줄이 대조표에 한 줄이었다)."""
+    order = sorted(snap.items(), key=lambda kv: (base_name(kv[0]), "@" in kv[0], _neg(str((kv[1] or {}).get("at") or "")), kv[0]))
+    taken: set[tuple] = set()
+    for key, rec in order:
+        nth: dict[tuple, int] = {}
+        base = base_name(key)
+        for ri, x in ((rec or {}).get("rows") or {}).items():
+            fp = (base, _fingerprint(x))
+            nth[fp] = nth.get(fp, 0) + 1
+            if keep is not None and not keep(x):
+                continue
+            slot = (fp, nth[fp])
+            if slot in taken:
+                continue                                    # 같은 파일의 다른(새) 기록에 이미 있는 줄
+            taken.add(slot)
+            yield key, rec, ri, x
+
+
+def _neg(text: str) -> tuple:
+    """늦은 때가 먼저 오게 — 글자 하나하나를 뒤집은 값."""
+    return tuple(-ord(ch) for ch in text)
 
 
 def load_snapshot(internal, client: str) -> dict:

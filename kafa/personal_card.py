@@ -217,6 +217,56 @@ def markers(config_dir: str | None = None) -> tuple[str, str]:
     return base, str((cfg.get("ocr") or {}).get("marker") or f"{base}(글자 읽기)")
 
 
+def is_generated(mark, config_dir: str | None = None) -> bool:
+    """관리 칸이 개인카드 표시인가 — 세액을 kafa 가 합계에서 나눠 만든 건(이용내역에는 세액이 없다)."""
+    return str(mark or "").strip() in markers(config_dir)
+
+
+def no_vat_types(config_dir: str | None = None) -> set[str]:
+    """세액이 없는 유형(config `personal_card.no_vat_types` — 카면). 개인카드 건을 이 유형으로 고르면 세액 0 · 공급가액 = 합계."""
+    return {str(t).strip() for t in (settings(config_dir).get("no_vat_types") or ["카면"]) if str(t).strip()}
+
+
+def amounts_for(total, service, type_label: str, config_dir: str | None = None) -> tuple[Decimal, Decimal]:
+    """개인카드 건의 (공급가액, 세액) — 세액 없는 유형(카면)이면 (합계 - 비과세, 0), 아니면 처음 넣을 때처럼 합계를 세율로 나눈 값.
+    세액이 없는 유형 → 세액 0 말고 다른 세금 규칙은 두지 않는다(docs/decisions.md 2026-12-26 여덟 번째 써 보기 — 높음)."""
+    def dec(v) -> Decimal:
+        try:
+            return Decimal(str(v).replace(",", "").strip() or 0)
+        except Exception:  # noqa: BLE001
+            return Decimal(0)
+    total, service = dec(total), dec(service)
+    if str(type_label or "").strip() in no_vat_types(config_dir):
+        return total - service, Decimal(0)
+    supply, tax = split_vat(total - service, Decimal(str(settings(config_dir).get("vat_rate", 10))))
+    return supply, tax
+
+
+def settled_amounts(src, type_label: str, config_dir: str | None = None) -> tuple[Decimal, Decimal] | None:
+    """개인카드 건(src.관리 표시 — 세액은 kafa 가 나눈 값)의 유형(type_label)에 맞는 (공급가액, 세액) — 받은 값과 다를 때만, 아니면 None.
+    세액 없는 유형(카면)이면 (합계 - 비과세, 0), 다른 유형이면 합계를 세율로 나눈 값 — 전표 검토(desk.settle_sheet_amounts ·
+    화면 저장)와 같은 셈(amounts_for). 받은 파일에 다른 값이 남아 있어도 업로드본은 전표 검토가 보이는 값으로(검토 뒤 고침)."""
+    if src is None or not str(type_label or "").strip() or not is_generated(getattr(src, "관리", ""), config_dir):
+        return None
+    supply, tax = amounts_for(src.합계, getattr(src, "비과세", 0), str(type_label).strip(), config_dir)
+    try:
+        if Decimal(str(src.세액 or 0)) == tax and Decimal(str(src.공급가액 or 0)) == supply:
+            return None
+    except Exception:  # noqa: BLE001
+        pass
+    return supply, tax
+
+
+def amounts_for_code(src, type_code, config_dir: str | None = None) -> tuple[Decimal, Decimal] | None:
+    """settled_amounts 를 유형 코드로 — 처리하기 · 업로드본 만들기(cli.settle_generated_vat)와 업로드본 쓰기
+    (io_wehago.writer.to_output_row)가 함께 쓴다. 모르는 코드면 None(받은 값 그대로)."""
+    if type_code in (None, ""):
+        return None
+    codes = load_rules(config_dir).get("vat_type_codes") or {}
+    label = next((str(k) for k, v in codes.items() if str(v) == str(type_code)), "")
+    return settled_amounts(src, label, config_dir)
+
+
 def convert(rows: list[StatementRow], dest: Path, *, config_dir: str | None = None, ocr: bool = False) -> Converted:
     """이용내역 → 위하고 다운로드본 모양 엑셀(받은자료에 둘 파일). ocr 이면 관리 칸에 글자 읽기 표시."""
     import openpyxl

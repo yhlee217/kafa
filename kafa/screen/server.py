@@ -169,6 +169,7 @@ def sheet_state(ctx: Ctx) -> dict:
         return _txt(row[i]) if i is not None and i < len(row) else ""
 
     from kafa.desk import _EXCLUDE_WORDS
+    from kafa.desk import generated_row as _gen
     for n, row in enumerate(cells[1:], start=2):           # n: 엑셀 행 번호(오류 문구의 'N행')
         f, r = get(row, "파일"), get(row, "행")
         if not f or not r:
@@ -190,7 +191,8 @@ def sheet_state(ctx: Ctx) -> dict:
             "type_suggested": get(row, "추천 유형") or get(row, "유형"),
             "type_chosen": get(row, "확정 유형"),
             "exclude": get(row, "올리지 않음").lower() in _EXCLUDE_WORDS,
-            "memo": get(row, "메모")})
+            "memo": get(row, "메모"),
+            "gen_vat": _gen(get(row, "만든 세액"), basis)})   # 개인카드 건 — 세액은 kafa 가 나눈 값(카면이면 0 으로 — 여덟 번째 써 보기 높음)
     # 오픈마켓 · 배달처럼 이력이 참고로만 쓰이는 갈래(config payment_agents.groups 의 history_reference) — 업로드본 확인 창이
     # '다음 달부터 자동으로 쓰입니다'에서 따로 말한다(일곱 번째 써 보기 중간)
     try:
@@ -198,14 +200,16 @@ def sheet_state(ctx: Ctx) -> dict:
         from kafa.rules.agents import agent_of
         _groups = (_lr(ctx.config_dir).get("payment_agents") or {}).get("groups") or {}
         _ref = {g for g, spec in _groups.items() if (spec or {}).get("history_reference")}
-        _hit: dict[tuple, bool] = {}
+        _hit: dict[tuple, tuple] = {}
         for r in out["rows"]:
             k = (r["vendor"], r["업태"], r["종목"])
             if k not in _hit:
-                got = agent_of(r["vendor"], 업태=r["업태"], 종목=r["종목"], config_dir=ctx.config_dir) if _ref else None
-                _hit[k] = bool(got and got[0] in _ref)
-            if _hit[k]:
+                got = agent_of(r["vendor"], 업태=r["업태"], 종목=r["종목"], config_dir=ctx.config_dir)
+                _hit[k] = (bool(got), bool(got and got[0] in _ref))
+            if _hit[k][1]:
                 r["seller_unknown"] = True
+            elif _hit[k][0]:
+                r["agent"] = True       # 결제대행사 · 간편결제 건 — 다음 달 이력으로 쓰지 않는다(확인 창이 따로 말한다 — 여덟 번째 써 보기 낮음)
     except Exception:  # noqa: BLE001 — 표시만 — 못 읽어도 화면은 그린다
         pass
     # 업로드본 만들기에서 막힐 계정(대변 쪽 · 코드표에 없음 …)은 화면을 열 때부터 빨갛게 — 미리 고치게
@@ -382,6 +386,8 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         _WB_CACHE.clear()
         raise ScreenError("전표 검토의 칸 이름이 바뀌었습니다. '처리하기'를 다시 눌러 주세요.")
     saved = 0
+    amounts: dict = {}
+    from kafa.desk import generated_row
     for r in range(2, ws.max_row + 1):
         f = _txt(ws.cell(r, head["파일"]).value)
         try:
@@ -394,6 +400,16 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         for name, value in item.items():
             if name in head:
                 ws.cell(r, head[name]).value = value or None
+        cell = lambda name, r=r: _txt(ws.cell(r, head[name]).value) if name in head else ""
+        if "확정 유형" in item and "세액" in head and "공급가액" in head and "합계" in head \
+                and generated_row(cell("만든 세액"), cell("근거"), ctx.config_dir):
+            # 개인카드 건 — 세액은 kafa 가 나눈 값이다. 카면이면 세액 0 · 공급가액 = 합계, 다시 카과면 10/110(여덟 번째 써 보기 높음)
+            # 바뀌지 않았어도 금액을 돌려준다(changed 로 가른다) — 화면이 앞 저장의 금액을 건너뛰었어도 저장된 값으로 맞춘다(검토 뒤 고침)
+            got = _settle_generated(cell, item["확정 유형"] or cell("추천 유형"), ctx.config_dir)
+            if got is not None:
+                if got["changed"]:
+                    ws.cell(r, head["공급가액"]).value, ws.cell(r, head["세액"]).value = got["supply"], got["vat"]
+                amounts[f"{f}#{ri}"] = got
         saved += 1
     try:
         wb.save(sheet)
@@ -401,7 +417,24 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         _WB_CACHE.clear()                                    # 메모리의 것은 저장하지 못한 채 바뀌었다 — 다음엔 파일에서 다시
         raise ScreenError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 저장해 주세요.") from e
     _remember_sheet(sheet, wb)
-    return {"ok": not errors, "errors": errors, "saved": saved, "names": names}
+    return {"ok": not errors, "errors": errors, "saved": saved, "names": names, "amounts": amounts}
+
+
+def _settle_generated(cell, vtype: str, config_dir=None) -> dict | None:
+    """개인카드 건의 확정 유형을 저장한다 — 그 유형에 맞는 공급가액 · 세액, 바뀌었는지(changed), 바뀌었으면 알림 말
+    (config personal_card.no_vat_note · vat_back_note). 합계가 없으면 None."""
+    from kafa.desk import _amount
+    from kafa.personal_card import amounts_for, no_vat_types, settings
+    total = cell("합계")
+    if not total:
+        return None
+    supply, tax = amounts_for(total, cell("비과세") or 0, vtype, config_dir)
+    changed = (str(_amount(cell("공급가액"))), str(_amount(cell("세액")))) != (str(supply), str(tax))
+    cfg = settings(config_dir)
+    free = str(vtype or "").strip() in no_vat_types(config_dir)
+    text = str(cfg.get("no_vat_note" if free else "vat_back_note") or "") if changed else ""
+    return {"supply": int(supply), "vat": int(tax), "free": free, "changed": changed,
+            "note": text.replace("{type}", str(vtype or "").strip() + _josa(str(vtype or "").strip(), "으로")) if text else ""}
 
 
 def _only(client) -> list | None:
@@ -684,6 +717,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/overview": lambda: a.overview(ctx),
             "/api/clients": lambda: (lambda rows: {"clients": rows, "undo": a.import_undo_state(),
                                                    "duplicates": a.duplicate_clients(ctx, rows)})(a.clients_overview(ctx)),
+            "/api/client-renamed": lambda: {"hit": a._renamed_to(ctx, [q.get("name", "").strip()]).get(q.get("name", "").strip())},
             "/api/wehago-clients-script": lambda: a.wehago_clients_script(ctx),
             "/api/files": lambda: {"files": a.waiting_files(ctx, q.get("client", ""))},
             "/api/claude": lambda: a.claude_state(ctx),
@@ -736,12 +770,15 @@ def _post_routes(ctx: Ctx, body: dict):
     from kafa.screen import assistant_actions as asst
     heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
              "/api/prepare": lambda: run_prepare(ctx, client=body.get("client", "")),
-             "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", ""), bool(body.get("replace")), merge=bool(body.get("merge"))),
+             "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", ""), bool(body.get("replace")), merge=bool(body.get("merge")),
+                                                          as_reference=bool(body.get("reference")), as_upload=bool(body.get("upload"))),
              "/api/finish": lambda: run_finish(ctx, client=body.get("client", ""), reviewed=body.get("reviewed"),
                                                period=body.get("period", "")),
              "/api/survey-template": lambda: a.survey_template(ctx),
              "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", ""), bool(body.get("preview")),
-                                                           restaurant=[str(x) for x in (body.get("restaurant") or []) if isinstance(x, str)]),
+                                                           restaurant=[str(x) for x in (body.get("restaurant") or []) if isinstance(x, str)],
+                                                           into=body.get("into") if isinstance(body.get("into"), dict) else None,
+                                                           separate=[str(x) for x in (body.get("separate") or []) if isinstance(x, str)]),
              "/api/personal-card": lambda: a.personal_card_add(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", ""),
                                                                preview=bool(body.get("preview")), force=bool(body.get("force"))),
              "/api/wehago-clients-preview": lambda: a.wehago_clients_preview(ctx, body.get("filename", ""), body.get("data", "")),
@@ -822,7 +859,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/open": lambda: a.open_folder(ctx, body.get("what", ""), body.get("client", ""), body.get("period", "")),
              "/api/open-link": lambda: a.open_link(ctx, body.get("what", "")),
              "/api/claude-answer": lambda: a.save_claude_answer(ctx, body.get("text", "")),
-             "/api/claude-key-save": lambda: a.claude_key_save(ctx, body.get("key", "")),
+             "/api/claude-key-save": lambda: a.claude_key_save(ctx, body.get("key", ""), bool(body.get("test"))),
              "/api/claude-key-remove": lambda: a.claude_key_remove(ctx),
              "/api/claude-key-test": lambda: a.claude_key_test(ctx),
              "/api/update-check": lambda: a.update_check(ctx),
@@ -915,13 +952,22 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
             "/api/remove-client": (f"담당자가 수임처 {client}{_josa(client, '을')} 지웠습니다(휴지통)" if data.get("ok") else ""),
             "/api/remove-clients": (_removed_clients_line(data.get("removed") if isinstance(data.get("removed"), list) else body.get("clients") or [])
                                     if data.get("ok") and path == "/api/remove-clients" else ""),
+            # 합치기 · 조사표 가져오기 되돌리기 · 업로드본 되돌리기도 같은 꼴로(여덟 번째 써 보기 낮음: 남지 않았다)
+            "/api/client-merge": (f"담당자가 {data.get('drop') or body.get('drop')}{_josa(str(data.get('drop') or body.get('drop') or ''), '을')} "
+                                  f"{data.get('keep') or body.get('keep')}{_josa(str(data.get('keep') or body.get('keep') or ''), '으로')} 합쳤습니다"
+                                  if data.get("ok") else ""),
+            "/api/import-undo": (f"담당자가 가져오기를 되돌렸습니다" + (f" — 새로 더했던 {data.get('removed')}곳을 휴지통으로" if data.get("removed") else "")
+                                 if data.get("ok") else ""),
+            "/api/undo-upload": (f"담당자가 {client} {_ym(str(body.get('period') or ''))} 업로드본을 되돌렸습니다(휴지통 — 전표 검토에서 다시 고릅니다)"
+                                 if data.get("ok") else ""),
             "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")
                             else f"담당자가 {client or '모든 수임처'} 업로드본 만들기를 눌렀지만 만들지 못했습니다(화면 알림의 까닭)")}.get(path)
     if line:
         try:
             # 줄에 들어간 수임처 이름(지운 것 · 휴지통에서 되살린 곳 포함)에 이 대화의 번호를 매겨 둔다 — 번호표에 있으면 목록에서
             # 빠진 뒤에도 옛 이름으로 가린다. 대화에는 이름 그대로 두고 보낼 때마다 가리는 틀은 그대로(여섯 번째 써 보기 검토 뒤)
-            for who in [client, str(data.get("client") or "")] + [str(x) for x in (body.get("clients") or [])] + [str(x) for x in (data.get("removed") if isinstance(data.get("removed"), list) else [])]:
+            for who in [client, str(data.get("client") or ""), str(body.get("drop") or ""), str(body.get("keep") or "")] \
+                    + [str(x) for x in (data.get("added") or [])] + [str(x) for x in (body.get("clients") or [])] + [str(x) for x in (data.get("removed") if isinstance(data.get("removed"), list) else [])]:
                 if who.strip():
                     conv.hold(who)
         except Exception:  # noqa: BLE001
@@ -945,9 +991,22 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
                                 if d.get("id") == p.id:
                                     d["done"], d["failed"] = p.done, False
             # 카드로 시작한 일이면 '직접 하신 일' 줄을 또 붙이지 않는다 — 카드 결과에 이미 있다(세 번째 써 보기). 비서에게는 남긴다
-            conv.turns.append({"role": "note", "text": line, "human": True, **({"card": True} if settled else {})})
+            # 같은 일은 한 번만 — 바로 앞 줄이 같은 '직접 하신 일'이고 몇 초 안이면(한 번 누른 것이 두 번 옴) 붙이지 않는다(여덟 번째 써 보기 낮음:
+            # '업로드본을 만들었습니다'가 두 번). 대화 어디든 같은 줄이면 버려 정말 다시 한 일이 빠졌다 — 바로 앞 줄 · 시간 창만(검토 뒤 고침)
+            from kafa.assistant import settings as assistant_settings
+            now = time.time()
+            prev = conv.turns[-1] if conv.turns else None
+            window = assistant_settings(ctx.config_dir)["note_repeat_seconds"]
+            repeat = (prev is not None and prev.get("role") == "note" and prev.get("human") and prev.get("text") == line
+                      and now - float(prev.get("at") or 0) <= window)
+            if not (repeat and not settled):
+                conv.turns.append({"role": "note", "text": line, "human": True, "at": now, **({"card": True} if settled else {})})
         except Exception:  # noqa: BLE001
             pass
+
+
+def _ym(period: str) -> str:
+    return f"{period[:4]}년 {int(period[5:])}월분" if len(period) == 7 and period[4] == "-" and period[5:].isdigit() else period
 
 
 def _josa(word: str, particle: str) -> str:
@@ -1091,7 +1150,10 @@ def _fail(ctx: Ctx, e: Exception) -> dict:
     if not _known(e) and _stale(ctx):
         return {"ok": False, "stale": True,
                 "error": "kafa 가 새 버전으로 바뀌었는데 켜져 있는 프로그램은 옛 버전입니다 — 다시 시작합니다."}
-    return {"ok": False, "error": _say(e)}
+    out = {"ok": False, "error": _say(e)}
+    if _known(e) and getattr(e, "why", None):              # 까닭 갈래(AI 키 등록 · 시험: key · permission · busy · network · server) — 화면이 제목 · 할 일을 고른다
+        out["why"] = str(e.why)
+    return out
 
 
 def _known(e: Exception) -> bool:
