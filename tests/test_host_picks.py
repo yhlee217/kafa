@@ -184,7 +184,8 @@ def test_pipeline_applies_answers(tmp_path):
         {"id": ids[("음식점", "커피")], "code": 811, "confidence": 0.3},   # 확신 낮음
     ])
     res = run_pipeline(inbox, out)          # 답지는 파이프라인이 먼저 합친다
-    assert res.ok and res.ai_note.startswith("Claude 답 반영: 계정 2건")
+    # 확신이 낮은 답은 넣지 않는다 — 그 질문은 다시 묻는다(2026-12-27 반박 검토)
+    assert res.ok and res.ai_note.startswith("Claude 답 반영: 계정 1건") and "확신 낮음 1건(다시 물음)" in res.ai_note
     assert res.outcomes[0].ai_applied == 2
 
     import sqlite3
@@ -197,7 +198,7 @@ def test_pipeline_applies_answers(tmp_path):
     assert all(g[3] == 0.7 and g[4] == BASIS_PREFIX + "인쇄물" for g in printing)   # 상한
     cafe = [g for g in got if g[0] == "음식점"][0]
     assert cafe[1] is None and cafe[2] == "unresolved"     # 확신 0.3 < 0.5 — 적용 안 함
-    assert cafe[4] == "추정 불가: (판)복리후생비(으)로 보았지만 확신이 낮아(0.3) 적용하지 않았습니다"   # 담당자 참고용
+    assert ids[("음식점", "커피")] not in load_picks(out)                  # 넣지 않았다 — 다음 처리에서 다시 묻는다
 
 
 def test_claude_guesses_do_not_become_history(tmp_path):

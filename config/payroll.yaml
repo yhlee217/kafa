@@ -162,6 +162,10 @@ checks:
     label: 급여 검산 — 지급총액 − 공제 = 차인지급액
     left: {payroll: [gross], minus: {payroll: [pension, health, care, employ, income_tax, local_tax, other]}}
     right: {payroll: [net]}
+    # 두 칸 모두 '급여자료'라 무엇이 다른지 몰랐다(열 번째 써 보기 낮음) — 화면 말만(맞춰 보는 셈은 그대로)
+    left_from: 계산한 차인지급액
+    right_from: 적은 차인지급액
+    diff_note: "지급총액에서 공제를 뺀 값과 적은 차인지급액이 {diff}원 다릅니다 — 급여자료 합계 줄을 다시 보세요"
   - key: pension
     label: 국민연금 — 급여 공제 ↔ 고지
     left: {payroll: [pension]}

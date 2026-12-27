@@ -39,12 +39,13 @@ _NUMBER_RUN = re.compile(r"(?<![A-Za-z])[0-9０-９*＊]+(?:" + _SEP + r"[0-9０
 NUMBER_MASK = "#"
 
 
-def mask_numbers(text: str, *, min_len: int = 6) -> str:
-    """글 속의 번호 덩어리(숫자 · * 가 min_len 자 이상)를 # 로 가린다. 짧은 숫자(수량 · 금액 · 연식)는 남긴다."""
+def mask_numbers(text: str, *, min_len: int = 6, mask: str = NUMBER_MASK) -> str:
+    """글 속의 번호 덩어리(숫자 · * 가 min_len 자 이상)를 # 로 가린다. 짧은 숫자(수량 · 금액 · 연식)는 남긴다.
+    mask: 가린 자리 말(사람이 읽는 AI 지시는 '(번호)' — 열 번째 써 보기 낮음)."""
     def _sub(m: re.Match) -> str:
         s = m.group(0)
         body = sum(1 for ch in s if ch.isdigit() or ch in "*＊")
-        return s if body < min_len else NUMBER_MASK
+        return s if body < min_len else mask
     return _NUMBER_RUN.sub(_sub, str(text or ""))
 
 

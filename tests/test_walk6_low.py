@@ -26,9 +26,9 @@ def test_screen_notes_for_removing_clients_and_all_files(tmp_path):
     _screen_note(ctx, "/api/remove-all-files", {"client": "가상상사"}, {"ok": True, "removed": 3})
     _screen_note(ctx, "/api/remove-all-files", {"client": "가상상사", "preview": True}, {"ok": True, "preview": True})
     notes = [t["text"] for t in conv.turns if t["role"] == "note"]
-    assert notes[0] == "담당자가 수임처 가상상사를 지웠습니다(휴지통)"
-    assert notes[1] == "담당자가 수임처 2곳(가상상사, 나라인쇄)을 지웠습니다(휴지통)"   # 이름도(일곱 번째 써 보기 낮음)
-    assert notes[2].startswith("담당자가 가상상사 넣은 파일 3개를 지웠습니다")
+    assert notes[0] == "담당자가 수임처 가상상사를 휴지통으로 옮겼습니다"   # 열 번째 써 보기 중간
+    assert notes[1] == "담당자가 수임처 2곳(가상상사, 나라인쇄)을 휴지통으로 옮겼습니다"   # 이름도(일곱 번째 써 보기 낮음)
+    assert notes[2].startswith("담당자가 가상상사 넣은 파일 3개를 휴지통으로 옮겼습니다")
     assert len(notes) == 3                                                   # 미리 보기는 적지 않는다
 
 
@@ -202,7 +202,7 @@ def test_compare_snapshot_file_moves_with_client_and_comes_back(tmp_path):
     r = a.remove_client(ctx, "가상상사")
     assert not snap.exists() and any("대조표" in x for x in r["removed"])
     it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
-    assert "대조표" in it["labels"]
+    assert "대조표 기록" in it["labels"]                    # 삭제 창 · 되살림 알림과 같은 말(열 번째 써 보기 낮음)
     a.trash_restore(ctx, it["id"])
     assert snap.exists() and snap.read_text(encoding="utf-8") == '{"x": 1}'
 

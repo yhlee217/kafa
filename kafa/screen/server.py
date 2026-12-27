@@ -250,6 +250,20 @@ def sheet_state(ctx: Ctx) -> dict:
                         "register": None if taken else register_hint(r["chosen"], got, ctx.config_dir)}
             if seen[k]:
                 r["problem"] = dict(seen[k])
+    # 가져온 수임처 계정표에 없는 기본표 계정 — 꼬리표 '수임처 표에 없음' · 업로드본 확인 창 한 줄(열 번째 써 보기 중간).
+    # 화면이 고칠 때마다 다시 볼 수 있게 수임처마다 표의 코드(client_own)도 준다
+    from kafa.payroll.people import outside_chart
+    out["client_own"] = {}
+    for c in sorted({r["client"] for r in out["rows"]}):
+        own = _client_own_codes(c)
+        if own is not None:
+            out["client_own"][c] = sorted(str(x) for x in own)
+    for r in out["rows"]:
+        if r["client"] in out["client_own"] and r["chosen"] and not r["exclude"] and not r.get("problem"):
+            with using_client(r["client"]):
+                code, _ = resolve_account_text(r["chosen"], ctx.config_dir)
+            if code is not None and outside_chart(r["client"], [code]):
+                r["outside"] = int(code)
     # 계정표를 따로 가진 수임처 — 그 수임처 건은 화면이 이 목록을 쓴다
     from kafa import client_accounts
     usage = _usage(ctx)
@@ -277,6 +291,15 @@ def sheet_state(ctx: Ctx) -> dict:
             type_restore["no_staff"].append(name)
     out["accounts"] = _accounts(ctx)
     return out
+
+
+def _client_own_codes(client: str):
+    """가져온 수임처 계정표(가져온 것 · 직접 추가)의 코드 — 표가 없으면 None(payroll.people.outside_chart 와 같은 기준)."""
+    from kafa import client_accounts
+    data = client_accounts.load(client)
+    if not data or not data.get("accounts"):
+        return None
+    return {int(c) for c in data["accounts"]} | {int(c) for c in (data.get("custom") or {}).values()}
 
 
 def register_hint(text: str, why: str, config_dir=None) -> dict | None:
@@ -588,6 +611,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     a.record_hidden(paths, read, rep.hidden_files)
     a.record_failed(paths, ok_read,
                     {k: _plain_why(v) for k, v in rep.failures.items()})
+    _open_questions(ctx, rep, only)
     asked = None
     if rep.questions and (a.claude_auto_ready(ctx) if auto is None else auto):
         asked = a.claude_auto_ask(ctx)
@@ -595,15 +619,79 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             first = rep
             rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)   # 답을 반영해 전표 검토를 다시 만든다
             rep.kept = max(rep.kept, first.kept)
+            _open_questions(ctx, rep, only)
     unmarked = a.release_marks_for_new_rows(ctx, known)     # '끝'으로 표시한 달에 새 건이 들어왔다 — 표시를 푼다(여섯 번째 써 보기 높음)
     return {"ok": not rep.failures, "unmarked": unmarked, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
             "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference, "settled": rep.settled, "settled_by": rep.settled_by, "settled_months": rep.settled_months,
             "new_files": new_files, "new_clients": sorted(fresh_dirs), "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
-            "by_month": _rows_by_month(ctx, only), "read_files": [f.name for f in ok_read][:5], "skipped": _skipped_clients(ctx, _only(client), read),
+            "by_month": _rows_by_month(ctx, only), "read_files": [f.name for f in ok_read][:5],
+            # 다시 읽은 파일을 수임처와 함께 · 모두 센 수(열 번째 써 보기 중간: '11월.xlsx'가 8곳에 있어 어느 것인지 몰랐다)
+            "read_paths": [str(f.relative_to(paths.inbox)).replace("\\", "/") for f in ok_read][:5], "read_count": len(ok_read),
+            "read_clients": len({str(f.relative_to(paths.inbox)).replace("\\", "/").split("/")[0] for f in ok_read}), "skipped": _skipped_clients(ctx, _only(client), read),
             "held_rows": rep.held_rows, "held_clients": rep.held_clients, "dup_of_held": rep.dup_of_held,
+            "confirmed": _confirmed_back(ctx, only),
             "failures": [{"file": k, "why": _plain_why(v)} for k, v in rep.failures.items()]
             + [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 이 수임처는 처리하지 않았습니다 — " + x["why"]} for x in split["failed"]]}
+
+
+def _confirmed_back(ctx: Ctx, only) -> dict:
+    """다시 처리한 뒤 전표 검토에 '확정'으로 남은 건 {n, picked(직접 고름), asis(추천 그대로), blank(계정 비운 확정)} —
+    알림이 '이미 고친 4건'이라 했는데 실제 확정은 5건이었다(열 번째 써 보기 중간). 화면의 확정 셈(표시 · 묶은 표시)과 같은 기준.
+    open_edits: 확정하지 않았지만 고친 칸(계정 · 유형 · 올리지 않음 · 메모)이 남은 건 — 화면이 처리 결과의 kept 에서 빼 셌다(반박 검토)."""
+    from kafa.screen import actions as a
+    from kafa.screen import reviewed_store
+    out = {"n": 0, "picked": 0, "asis": 0, "blank": 0, "open_edits": 0}
+    try:
+        rows = sheet_state(ctx)["rows"]
+        marks = reviewed_store.load(a._paths(ctx).internal)
+    except Exception:  # noqa: BLE001 — 세지 못하면 알림에서 뺀다
+        return out
+    dirs = {a._client_dir_name(c) for c in only} | set(only) if only else None
+    for r in rows:
+        if dirs is not None and r["client"] not in dirs:
+            continue
+        if not a.reviewed_done(marks, r):
+            typed = r.get("type_chosen") and r["type_chosen"] != (r.get("type_suggested") or "")
+            if r["exclude"] or r["memo"] or (r["chosen"] or "") != (r["suggested"] or "") or typed:
+                out["open_edits"] += 1
+            continue
+        out["n"] += 1
+        if not r["chosen"] and not r["exclude"]:
+            out["blank"] += 1
+        elif r["source"] == "없음" or (r["chosen"] or "") != (r["suggested"] or ""):
+            out["picked"] += 1
+        else:
+            out["asis"] += 1
+    return out
+
+
+def _open_questions(ctx: Ctx, rep, only) -> None:
+    """처리 결과의 '물을 것'을 전표 검토와 맞춰 다시 센다 — 이미 고르거나 확정한 건(다시 처리해 살아난 것) · 업로드본으로 간 건만 걸린
+    질문은 뺀다(열 번째 써 보기 중간: 다시 처리하면 확정한 간편결제 건까지 'AI에게 물을 것 5가지'로 셌다). 홈 · 설정과 같은 셈."""
+    from kafa.desk import QUESTION_FILE
+    from kafa.recommend.host_picks import KEY_DIR, QUESTION_ROWS
+    from kafa.screen import actions as a
+    paths = a._paths(ctx)
+    rows = a._sheet_rows_or_empty(paths)
+    if rows is None:
+        return
+    ids = a._open_question_ids(paths.claude / QUESTION_FILE, rows, paths.internal, paths.inbox)
+    if ids is None:
+        rep.questions = rep.own_questions = 0
+        return
+    rep.questions = len(ids)
+    if not only:
+        rep.own_questions = rep.questions
+        return
+    try:
+        rows_of = json.loads((paths.internal / KEY_DIR / QUESTION_ROWS).read_text(encoding="utf-8"))
+        rows_of = rows_of if isinstance(rows_of, dict) else {}
+    except (OSError, ValueError):
+        rows_of = {}
+    dirs = {a._client_dir_name(c) for c in only} | set(only)
+    mine = [q for q in ids if not rows_of.get(q) or any(str(k).split("/", 1)[0] in dirs for k in rows_of.get(q) or [])]
+    rep.own_questions = min(rep.own_questions, len(mine))
 
 
 def _plain_why(v) -> str:
@@ -781,7 +869,7 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
     if made:
         new_names = {p.name for p in rep.copied}
         for u in a.list_uploads(ctx):
-            if (u["client"], u["period"]) in made:
+            if (u["client"], u["period"]) in made and not u.get("foreign"):
                 mf = month_files.setdefault((u["client"], u["period"]), {"client": u["display"], "period": u["period"], "files": 0, "new": 0})
                 mf["files"] += 1
                 mf["new"] += 1 if u["name"] in new_names else 0
@@ -883,13 +971,15 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", ""), bool(body.get("preview")),
                                                            restaurant=[str(x) for x in (body.get("restaurant") or []) if isinstance(x, str)],
                                                            into=body.get("into") if isinstance(body.get("into"), dict) else None,
-                                                           separate=[str(x) for x in (body.get("separate") or []) if isinstance(x, str)]),
+                                                           separate=[str(x) for x in (body.get("separate") or []) if isinstance(x, str)],
+                                                           trash=body.get("trash") if isinstance(body.get("trash"), dict) else None),
              "/api/personal-card": lambda: a.personal_card_add(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", ""),
                                                                preview=bool(body.get("preview")), force=bool(body.get("force"))),
              "/api/wehago-clients-preview": lambda: a.wehago_clients_preview(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/wehago-clients-import": lambda: a.wehago_clients_import(ctx, body.get("filename", ""), body.get("data", ""),
                                                                          add_new=bool(body.get("add_new", True)),
-                                                                         include_closed=bool(body.get("include_closed"))),
+                                                                         include_closed=bool(body.get("include_closed")),
+                                                                         same_ok=body.get("same_ok") or []),
              "/api/discard-sheet": lambda: a.discard_sheet(ctx, body.get("client", "")),
              "/api/client-rename": lambda: a.rename_client(ctx, body.get("client", ""), body.get("new", "")),
              "/api/client-merge": lambda: a.merge_clients(ctx, body.get("drop", ""), body.get("keep", ""), type_ok=body.get("type_ok") is True,
@@ -1027,14 +1117,14 @@ def _post_routes(ctx: Ctx, body: dict):
 
 
 def _removed_clients_line(names) -> str:
-    """'담당자가 수임처 다온인쇄를 지웠습니다(휴지통)' — 여러 곳이면 이름을 셋까지(이름은 보낼 때 이 대화 번호로 가린다)."""
+    """'담당자가 수임처 다온인쇄를 휴지통으로 옮겼습니다' — 여러 곳이면 이름을 셋까지(이름은 보낼 때 이 대화 번호로 가린다)."""
     names = [str(n) for n in (names if isinstance(names, (list, tuple)) else []) if str(n).strip()]
     if not names:
         return ""
     if len(names) == 1:
-        return f"담당자가 수임처 {names[0]}{_josa(names[0], '을')} 지웠습니다(휴지통)"
+        return f"담당자가 수임처 {names[0]}{_josa(names[0], '을')} 휴지통으로 옮겼습니다"
     head = ", ".join(names[:3]) + (f" 외 {len(names) - 3}곳" if len(names) > 3 else "")
-    return f"담당자가 수임처 {len(names)}곳({head})을 지웠습니다(휴지통)"
+    return f"담당자가 수임처 {len(names)}곳({head})을 휴지통으로 옮겼습니다"
 
 
 def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
@@ -1046,16 +1136,17 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
     client = str(body.get("client") or "")
     line = {"/api/discard-sheet": (f"담당자가 {client} 전표 검토 건을 지웠습니다(다른 수임처는 그대로 · 받은 파일도 그대로)" if client
                                    else "담당자가 전표 검토를 지웠습니다(받은 파일은 그대로 — 처리하기를 하면 다시 만듭니다)"),
-            "/api/trash-restore": ("담당자가 휴지통에서 되살렸습니다" + (f" — {data.get('what')}" if data.get("what") else "")
-                                   if data.get("ok") else ""),       # 같은 이름을 묻고 멈춘 것(ask_merge)은 되살린 것이 아니다(검토 후속)
-            # 말투를 하나로 — '넣은 파일 1개' · 지운 수임처 이름(일곱 번째 써 보기 낮음: '파일 하나를' · '수임처 1곳을'이 섞였다)
-            "/api/remove-file": "" if data.get("preview") else f"담당자가 {client + ' ' if client else ''}넣은 파일 1개를 지웠습니다(휴지통)",
-            "/api/remove-upload": f"담당자가 {client or ''} 업로드본을 지웠습니다(휴지통)",
+            "/api/trash-restore": _restore_line(data) if data.get("ok") else "",   # 같은 이름을 묻고 멈춘 것(ask_merge)은 되살린 것이 아니다(검토 후속)
+            # 말투를 하나로 — '넣은 파일 1개' · 지운 수임처 이름(일곱 번째 써 보기 낮음). 파일 이름은 적지 않는다 — 이 줄은 비서에게 가고
+            # 알려진 이름만 가린다. 파일 이름에 사람 이름 · 카드 번호가 들 수 있다(열 번째 써 보기 중간 반박 검토). 함께 옮긴 전표 검토 건 수만
+            "/api/remove-file": "" if data.get("preview") else (f"담당자가 {client + ' ' if client else ''}넣은 파일 1개를 휴지통으로 옮겼습니다"
+                                                               + (f"(전표 검토 {data.get('sheet_rows')}건도 함께)" if data.get("sheet_rows") else "")),
+            "/api/remove-upload": f"담당자가 {client + ' ' if client else ''}업로드본을 휴지통으로 옮겼습니다",
             # 수임처 삭제 · 넣은 파일 전체 삭제도 남긴다 — 되살리기만 세 번 남아 무엇을 지웠는지 몰랐다(여섯 번째 써 보기 낮음)
             "/api/remove-all-files": ("" if data.get("preview") or not data.get("ok")
-                                      else f"담당자가 {client or '받은'} 넣은 파일 {data.get('removed', 0)}개를 지웠습니다(휴지통)"),
+                                      else f"담당자가 {client or '받은'} 넣은 파일 {data.get('removed', 0)}개를 휴지통으로 옮겼습니다"),
             # 지운 수임처 이름은 지금 목록에 없어 보낼 때 가리지 못한다 — 아래에서 이 대화의 번호를 먼저 매겨 둔다(검토 뒤: 높음)
-            "/api/remove-client": (f"담당자가 수임처 {client}{_josa(client, '을')} 지웠습니다(휴지통)" if data.get("ok") else ""),
+            "/api/remove-client": (f"담당자가 수임처 {client}{_josa(client, '을')} 휴지통으로 옮겼습니다" if data.get("ok") else ""),
             "/api/remove-clients": (_removed_clients_line(data.get("removed") if isinstance(data.get("removed"), list) else body.get("clients") or [])
                                     if data.get("ok") and path == "/api/remove-clients" else ""),
             # 합치기 · 조사표 가져오기 되돌리기 · 업로드본 되돌리기도 같은 꼴로(여덟 번째 써 보기 낮음: 남지 않았다)
@@ -1068,22 +1159,25 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
                                                                if data.get("removed") else "")
                                   if data.get("ok") else "")),
             # 올림 표시 · 이름 바꾸기 · 새 수임처도 같은 꼴로(아홉 번째 써 보기 낮음: 남지 않았다)
-            "/api/progress-mark": ((f"담당자가 {client} {_ym(str(body.get('period') or ''))}{_josa(_ym(str(body.get('period') or '')), '을')} 위하고에 올림으로 표시했습니다"
-                                    if body.get("on") else f"담당자가 {client} {_ym(str(body.get('period') or ''))}의 '위하고에 올림' 표시를 풀었습니다")
-                                   if data.get("ok") and client and not body.get("names") and not body.get("all") else ""),
+            "/api/progress-mark": _mark_line(client, body, data) if data.get("ok") and client else "",
             "/api/client-rename": (f"담당자가 '{client}'{_josa(client, '을')} '{body.get('new')}'{_josa(str(body.get('new') or ''), '으로')} 바꿨습니다"
                                    if data.get("ok") and body.get("new") else ""),
             "/api/client-add": (f"담당자가 새 수임처 {client}{_josa(client, '을')} 넣었습니다" if data.get("ok") and client else ""),
             "/api/undo-upload": (f"담당자가 {client} {_ym(str(body.get('period') or ''))} 업로드본을 되돌렸습니다(휴지통 — 전표 검토에서 다시 고릅니다)"
                                  if data.get("ok") else ""),
             "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")
-                            else f"담당자가 {client or '모든 수임처'} 업로드본 만들기를 눌렀지만 만들지 못했습니다(화면 알림의 까닭)")}.get(path)
+                            else f"담당자가 {client or '모든 수임처'} 업로드본 만들기를 눌렀지만 만들지 못했습니다(화면 알림의 까닭)"),
+            **_more_lines(client, body, data)}.get(path)
+    if line:
+        line = _safe_line(line)
     if line:
         try:
             # 줄에 들어간 수임처 이름(지운 것 · 휴지통에서 되살린 곳 포함)에 이 대화의 번호를 매겨 둔다 — 번호표에 있으면 목록에서
-            # 빠진 뒤에도 옛 이름으로 가린다. 대화에는 이름 그대로 두고 보낼 때마다 가리는 틀은 그대로(여섯 번째 써 보기 검토 뒤)
+            # 빠진 뒤에도 옛 이름으로 가린다. 대화에는 이름 그대로 두고 보낼 때마다 가리는 틀은 그대로(여섯 번째 써 보기 검토 뒤).
+            # 카드 등록의 added 는 가린 카드번호 목록이다 — 수임처 번호를 매기지 않는다(열 번째 써 보기 중간 반박 검토)
+            added = [] if path in _CARD_ROUTES else [str(x) for x in (data.get("added") if isinstance(data.get("added"), list) else [])]
             for who in [client, str(data.get("client") or ""), str(body.get("drop") or ""), str(body.get("keep") or ""), str(body.get("new") or "")] \
-                    + [str(x) for x in (data.get("added") or [])] + [str(x) for x in (body.get("clients") or [])] + [str(x) for x in (data.get("removed") if isinstance(data.get("removed"), list) else [])]:
+                    + added + [str(x) for x in (body.get("clients") or [])] + [str(x) for x in (data.get("removed") if isinstance(data.get("removed"), list) else [])]:
                 if who.strip():
                     conv.hold(who)
         except Exception:  # noqa: BLE001
@@ -1119,6 +1213,92 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
                 conv.turns.append({"role": "note", "text": line, "human": True, "at": now, **({"card": True} if settled else {})})
         except Exception:  # noqa: BLE001
             pass
+
+
+_CARD_ROUTES = ("/api/card-add-many", "/api/card-import")
+# 직접 하신 일 줄에서 뺄 파일 이름 — '…xls' 처럼 따옴표 안 파일 이름(받은 파일 · 업로드본 · 자료요청서). 이름에 사람 · 상호가 들 수 있다
+_FILE_NAME_IN_LINE = re.compile(r"\s*'[^'\n]{1,200}\.(?:xlsx|xlsm|xls|csv|pdf|png|jpe?g|gif|bmp|tiff?|heic|webp|txt|json|zip|hwp|docx?)'", re.IGNORECASE)
+
+
+def _safe_line(line: str) -> str:
+    """직접 하신 일 한 줄을 비서에게 보내도 되게 — 따옴표 안 파일 이름은 빼고, 번호 덩어리(카드 · 사업자번호)는 # 로.
+    수임처 · 거래처 이름은 보낼 때 이 대화 번호 · (상호)로 따로 가린다(열 번째 써 보기 중간 반박 검토)."""
+    from kafa.security import mask_numbers
+    return mask_numbers(_FILE_NAME_IN_LINE.sub("", str(line or "")))
+
+
+def _mark_line(client: str, body: dict, data: dict) -> str:
+    """'위하고에 올림' · '끝(위하고에서 처리)' 표시를 가려 적는다(열 번째 써 보기 중간: 끝 표시도 '올림'으로, 풀 때도 늘 '올림'으로 적었다).
+    한 파일만 표시 · 풀기는 파일 수만 — 파일 이름은 비서에게 보내지 않는다(반박 검토)."""
+    period = _ym(str(body.get("period") or ""))
+    names = [str(n) for n in (body.get("names") or []) if str(n).strip()]
+    ups = int(data.get("month_uploads") or 0)
+    if names:
+        # 파일 이름은 비서에게 보내지 않는다(반박 검토) — 수만, 상태 이름은 '위하고에 올림' 하나로(열 번째 써 보기 낮음)
+        what = f"업로드본 {len(names)}개"
+        return (f"담당자가 {client} {period} {what}{_josa(what, '을')} '위하고에 올림'으로 표시했습니다" if body.get("on")
+                else f"담당자가 {client} {period} {what}의 '위하고에 올림' 표시를 풀었습니다")
+    if body.get("on"):
+        return (f"담당자가 {client} {period}{_josa(period, '을')} 위하고에 올림으로 표시했습니다" + (f"(업로드본 {ups}개)" if ups > 1 else "")
+                if ups else f"담당자가 {client} {period}{_josa(period, '을')} '끝(위하고에서 처리)'으로 표시했습니다")
+    return (f"담당자가 {client} {period}의 '위하고에 올림' 표시를 풀었습니다" if ups
+            else f"담당자가 {client} {period}의 끝 표시를 풀었습니다")
+
+
+def _restore_line(data: dict) -> str:
+    """휴지통 되살리기 — 합쳐 되살림 · 참고용 되살림을 가려서(열 번째 써 보기 중간: 모두 '되살렸습니다')."""
+    what = _FILE_NAME_IN_LINE.sub("", str(data.get("what") or "")).strip()   # 파일 이름은 빼고 무엇인지만(반박 검토)
+    who = str(data.get("client") or "")
+    if data.get("merged") and who:
+        return f"담당자가 휴지통의 {who}{_josa(who, '을')} 지금 {who}에 합쳐 되살렸습니다"
+    if data.get("reference"):
+        return f"담당자가 {what or '업로드본'}{_josa(what or '업로드본', '을')} 참고용으로 되살렸습니다(올리지 않을 파일)"
+    return f"담당자가 휴지통에서 {what}{_josa(what, '을')} 되살렸습니다" if what else "담당자가 휴지통에서 되살렸습니다"
+
+
+def _more_lines(client: str, body: dict, data: dict) -> dict:
+    """빠져 있던 직접 하신 일(열 번째 써 보기 중간) — 같은 꼴 '담당자가 …했습니다'. 카드번호 · 키 · 사람 이름 같은 값은 적지 않는다."""
+    ok = bool(data.get("ok"))
+    def n(k):
+        try:
+            return int(data.get(k) or 0)
+        except (TypeError, ValueError):
+            return len(data.get(k) or []) if isinstance(data.get(k), list) else 0
+    new_n, chg_n = len(data.get("new_names") or []), len(data.get("changed_names") or [])
+    survey = (f"담당자가 조사표에서 {new_n}곳을 새로 넣고 {chg_n}곳을 바꿨습니다" if new_n and chg_n
+              else f"담당자가 조사표에서 {new_n}곳을 새로 넣었습니다" if new_n
+              else f"담당자가 조사표에서 {chg_n}곳을 바꿨습니다" if chg_n else "담당자가 조사표를 가져왔습니다(바뀐 곳 없음)")
+    acc = data.get("name") or body.get("name") or ""
+    code = data.get("code") or body.get("code") or ""
+    sch = str(data.get("phrase") or data.get("text") or "")
+    return {
+        "/api/import-survey": survey if ok and not data.get("preview") else "",
+        "/api/client-accounts-add": (f"담당자가 {client}에 '{acc}({code})' 계정을 추가했습니다" if ok and acc else ""),
+        "/api/client-accounts-import": (f"담당자가 {client} 계정표를 가져왔습니다(계정 {n('count')}개)" if ok and client else ""),
+        "/api/client-accounts-remove": (f"담당자가 {client} 계정표에서 '{body.get('name')}' 계정을 지웠습니다" if ok and body.get("name") else ""),
+        "/api/payroll-person-save": (f"담당자가 {client} 사원 급여 계정을 저장했습니다" if ok and client else ""),
+        "/api/payroll-person-remove": (f"담당자가 {client} 사원 한 명을 지웠습니다" if ok and client else ""),
+        "/api/client-info-save": (f"담당자가 {client} 기본 정보를 저장했습니다" if ok and client else ""),
+        "/api/card-add": (f"담당자가 {client}에 카드 1장을 등록했습니다" if ok and client else ""),
+        "/api/card-add-many": (f"담당자가 {client}에 카드 {n('added')}장을 등록했습니다" if ok and client and n("added") else ""),
+        "/api/card-import": (f"담당자가 {client}에 카드 {n('added')}장을 등록했습니다" if ok and client and n("added") else ""),
+        "/api/card-remove": (f"담당자가 {client} 카드 1장을 지웠습니다" if ok and client else ""),
+        "/api/payroll-recon-save": (f"담당자가 {client} {_ym(str(body.get('month') or ''))} 급여 맞추기를 저장했습니다" if ok and client else ""),
+        "/api/payroll-period-save": (f"담당자가 {client} 반기 급여 맞추기를 저장했습니다" if ok and client else ""),
+        "/api/payroll-employer": (f"담당자가 {client} 4대보험 회사분 전표 엑셀을 만들었습니다" if ok and client else ""),
+        "/api/claude-key-save": ("담당자가 AI 키를 이 PC에 등록했습니다" if ok else ""),
+        "/api/claude-key-remove": ("담당자가 AI 키를 이 PC에서 지웠습니다" if ok else ""),
+        # 빈 이름은 지우기다(office.save_name('') — 반박 검토: 지웠는데 '저장했습니다')
+        "/api/office": (("담당자가 사무실 이름을 저장했습니다" if str(body.get("name") or "").strip() else "담당자가 사무실 이름을 지웠습니다") if ok else ""),
+        # 기억한 이름(별칭) 자체는 적지 않는다 — 지운 뒤에는 보낼 때 가리지 못한다
+        "/api/assistant-alias-remove": ("담당자가 기억한 이름 하나를 지웠습니다" if ok else ""),
+        "/api/assistant-alias": ("담당자가 기억한 이름 하나를 되돌렸습니다" if ok and body.get("undo") else ""),
+        "/api/schedule-add-event": (f"담당자가 {sch} 일정을 넣었습니다" if ok and sch else ""),
+        "/api/schedule-update-event": (f"담당자가 일정을 {sch}{_josa(sch, '으로')} 고쳤습니다" if ok and sch else ""),
+        "/api/schedule-add-run": (f"담당자가 {sch} 예약을 넣었습니다" if ok and sch else ""),
+        "/api/schedule-update-run": (f"담당자가 예약을 {sch}{_josa(sch, '으로')} 고쳤습니다" if ok and sch else ""),
+        "/api/schedule-remove": (f"담당자가 {sch} {'예약' if body.get('kind') == 'run' else '일정'}을 지웠습니다" if ok and sch else ""),
+    }
 
 
 def _ym(period: str) -> str:

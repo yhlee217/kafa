@@ -158,8 +158,9 @@ def rename_client(internal, old: str, new: str, changed: dict | None = None) -> 
     return n
 
 
-def undo_rename(internal, old: str, new: str, changed: dict) -> int:
-    """rename_client 가 적은 것만 되돌린다(합치기 되돌리기) — 그 뒤 사람이 수임처를 고친 예약 · 일정, 지운 것은 그대로. 되돌린 수."""
+def undo_rename(internal, old: str, new: str, changed: dict, counts: dict | None = None) -> int:
+    """rename_client 가 적은 것만 되돌린다(합치기 되돌리기) — 그 뒤 사람이 수임처를 고친 예약 · 일정, 지운 것은 그대로. 되돌린 수.
+    counts 를 주면 {runs, events} 로 나눠 적는다 — 돌아온 것만 말하게(열 번째 써 보기 낮음: 일정은 그대로인데 '예약 · 일정')."""
     old, new = str(old or "").strip(), str(new or "").strip()
     runs, events = (changed or {}).get("runs") or {}, set((changed or {}).get("events") or [])
     if not old or not (runs or events):
@@ -167,15 +168,19 @@ def undo_rename(internal, old: str, new: str, changed: dict) -> int:
     with _LOCK:
         data = load(internal)
         n = 0
+        nr = ne = 0
         for r in data["runs"]:
             was = runs.get(r.get("id"))
             if isinstance(was, list) and len(was) == 2 and list(r.get("clients") or []) == list(was[1]):
                 r["clients"] = list(was[0])
-                n += 1
+                nr += 1
         for e in data["events"]:
             if e.get("id") in events and e.get("client") == new:
                 e["client"] = old
-                n += 1
+                ne += 1
+        n = nr + ne
+        if counts is not None:
+            counts.update(runs=nr, events=ne)
         if n:
             _save(internal, data)
     return n
@@ -432,6 +437,25 @@ def describe_when(w: dict) -> str:
             day = str(w.get("date") or "")
         return f"한 번 {day} {w.get('time')}"
     return ""
+
+
+def run_phrase(run: dict) -> str:
+    """'2027년 1월 5일(화) 14:00 한 번 · 가나상사 처리하기' / '매달 31일 09:00 · 가나상사 처리하기' — 지우기 확인 · 알림 · 고치기 창 ·
+    직접 하신 일 기록이 같은 말(열 번째 써 보기 중간 · 낮음: 넣을 때 · 지울 때 · 고치기 창이 서로 다른 꼴이었다)."""
+    from kafa.progress import kr_day
+    w = run.get("when") or {}
+    who = ", ".join(run.get("clients") or []) or "모든 수임처"
+    what = KINDS.get(run.get("kind"), run.get("kind") or "")
+    when = (f"매달 {w.get('day')}일 {w.get('time')}" if w.get("repeat") == "monthly"
+            else f"{kr_day(w.get('date'))} {w.get('time') or ''}".strip() + " 한 번")
+    return f"{when} · {who} {what}".strip()
+
+
+def event_phrase(ev: dict) -> str:
+    """'2027년 1월 5일(화) 15:00 세무서 방문' (수임처가 제목에 없으면 ' · 가나상사')."""
+    from kafa.progress import kr_day
+    title, client = str(ev.get("title") or ""), str(ev.get("client") or "")
+    return f"{kr_day(ev.get('date'))}{' ' + ev['time'] if ev.get('time') else ''} {title}".strip() + (f" · {client}" if client and client not in title else "")
 
 
 def describe_run(run: dict) -> str:

@@ -39,12 +39,17 @@ def state(ctx) -> dict:
                       "moved": d["moved"], "was": d.get("was", "")})
     items.sort(key=lambda x: (x["date"], x["time"] or "99:99", x["kind"] != "event"))
     known = None
-    if any(r.get("clients") for r in view["runs"]):     # 목록에 없는 수임처를 쓰는 예약 — 화면이 빨갛게(아홉 번째 써 보기 중간)
+    # 목록에 없는 수임처를 쓰는 예약 — 화면이 빨갛게(아홉 번째 써 보기 중간). 일정 줄에도 같은 표시(열 번째 써 보기 중간)
+    if any(r.get("clients") for r in view["runs"]) or any(x.get("client") for x in items if x["kind"] == "event"):
         try:
             from kafa.screen.actions import clients_overview
             known = {c["name"] for c in clients_overview(ctx)}
         except Exception:  # noqa: BLE001 — 못 읽으면 표시만 빠진다
             known = None
+    if known is not None:
+        for x in items:
+            if x["kind"] == "event" and x.get("client") and x["client"] not in known:
+                x["missing"] = [x["client"]]
     runs = [{"id": r["id"], "text": r["text"], "next": r["next"], "enabled": r.get("enabled", True),
              "missing": [c for c in r.get("clients") or [] if known is not None and c not in known],
              "kind": r.get("kind"), "last_run": r.get("last_run", ""), "last_result": r.get("last_result", ""),
@@ -418,7 +423,7 @@ def add_event(ctx, fields: dict) -> dict:
                                 title=fields.get("title"), client=fields.get("client") or "", memo=fields.get("memo") or "")
     except schedule.ScheduleError as e:
         raise ActionError(str(e)) from e
-    return {"ok": True, "event": ev}
+    return {"ok": True, "event": ev, "phrase": schedule.event_phrase(ev)}
 
 
 def update_event(ctx, id_: str, fields: dict) -> dict:
@@ -429,7 +434,7 @@ def update_event(ctx, id_: str, fields: dict) -> dict:
                                    title=fields.get("title"), client=fields.get("client") or "")
     except schedule.ScheduleError as e:
         raise ActionError(str(e)) from e
-    return {"ok": True, "event": ev}
+    return {"ok": True, "event": ev, "phrase": schedule.event_phrase(ev)}
 
 
 def add_run(ctx, fields: dict) -> dict:
@@ -447,7 +452,8 @@ def add_run(ctx, fields: dict) -> dict:
     except (KeyError, TypeError, ValueError):
         nxt = None
     # 화면이 방금 넣은 줄을 칠하게(네 번째 확인) · 다음 때가 주말이면 알리게(세 번째 써 보기 낮음)
-    return {"ok": True, "run": run, "text": schedule.describe_run(run), "next": nxt.strftime("%Y-%m-%d %H:%M") if nxt else ""}
+    return {"ok": True, "run": run, "text": schedule.describe_run(run), "phrase": schedule.run_phrase(run),
+            "next": nxt.strftime("%Y-%m-%d %H:%M") if nxt else ""}
 
 
 def update_run(ctx, id_: str, fields: dict) -> dict:
@@ -465,7 +471,8 @@ def update_run(ctx, id_: str, fields: dict) -> dict:
         nxt = schedule.next_due(run, datetime.now())
     except (KeyError, TypeError, ValueError):
         nxt = None
-    return {"ok": True, "run": run, "text": schedule.describe_run(run), "next": nxt.strftime("%Y-%m-%d %H:%M") if nxt else ""}
+    return {"ok": True, "run": run, "text": schedule.describe_run(run), "phrase": schedule.run_phrase(run),
+            "next": nxt.strftime("%Y-%m-%d %H:%M") if nxt else ""}
 
 
 def remove(ctx, kind: str, id_: str) -> dict:
@@ -473,14 +480,14 @@ def remove(ctx, kind: str, id_: str) -> dict:
     from kafa.screen.actions import ActionError
     try:
         if kind == "event":
-            schedule.remove_event(_internal(ctx), id_)
+            text = schedule.event_phrase(schedule.remove_event(_internal(ctx), id_))
         elif kind == "run":
-            schedule.remove_run(_internal(ctx), id_)
+            text = schedule.run_phrase(schedule.remove_run(_internal(ctx), id_))
         else:
             raise ActionError("지울 것을 골라 주세요.")
     except schedule.ScheduleError as e:
         raise ActionError(str(e)) from e
-    return {"ok": True}
+    return {"ok": True, "text": text}      # 무엇을 지웠는지 — 알림 · 직접 하신 일 기록(열 번째 써 보기 중간)
 
 
 def toggle_run(ctx, id_: str, enabled: bool) -> dict:

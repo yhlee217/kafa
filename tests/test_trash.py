@@ -66,7 +66,7 @@ def test_deleted_client_comes_back_with_its_info_and_folder(tmp_path):
     it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
     assert it["name"] == "가상상사" and {"폴더", "기록"} <= set(it["parts"])
     r = a.trash_restore(ctx, it["id"])
-    assert "받은자료 폴더" in r["what"] and "기본 정보" in r["what"]
+    assert "받은자료 1개" in r["what"] and "기본 정보" in r["what"]   # 삭제 창 · 휴지통 줄과 같은 '받은자료 N개'(열 번째 써 보기 낮음)
     assert (base / "1_받은자료" / "가상상사" / "11월.xlsx").exists()
     assert ci.load_all()["가상상사"]["tel"] == "02-111-1111"
     assert "가상상사" in {c["name"] for c in a.clients_overview(ctx)}         # 삭제 기록도 지웠다
@@ -225,13 +225,13 @@ def test_chart_restore_swaps_with_the_current_chart_in_one_step(tmp_path):
     assert a._backup_chart(ctx, "가상인쇄소", client_accounts.load("가상인쇄소"))
     client_accounts.save("가상인쇄소", new)
     it = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "계정과목")
-    assert it["client"] == "가상인쇄소" and it["name"].startswith("계정 3개(계정3.csv)") and it["busy"]
+    assert it["client"] == "가상인쇄소" and it["name"].startswith("계정표(가져온 3) · 계정3.csv") and it["busy"]   # 수는 어디서나 '가져온 N · 직접 추가 N'(열 번째 써 보기 낮음)
     with pytest.raises(a.ActionError):
         a.trash_restore(ctx, it["id"])                                   # 묻지 않고 덮지 않는다
     r = a.trash_restore(ctx, it["id"], replace=True)
     assert r["note"] and set(client_accounts.load("가상인쇄소")["accounts"]) == {101, 850, 856}
     back = [x for x in a.trash_list(ctx)["items"] if x["sub"] == "계정과목"]
-    assert len(back) == 1 and back[0]["name"].startswith("계정 1개(새표.csv)")   # 바꾸기 전 표도 휴지통에
+    assert len(back) == 1 and back[0]["name"].startswith("계정표(가져온 1) · 새표.csv")   # 바꾸기 전 표도 휴지통에
 
 
 def test_card_copy_gives_full_number_only(tmp_path, monkeypatch):

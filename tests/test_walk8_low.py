@@ -325,12 +325,17 @@ def test_key_save_returns_test_result_with_why(monkeypatch, tmp_path):
     req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
     key = "sk-ant-" + "a" * 60
     for cls, code, why, ok in ((anthropic.PermissionDeniedError, 403, "permission", False),
-                               (anthropic.AuthenticationError, 401, "key", False),
                                (anthropic.RateLimitError, 429, "busy", None)):
         e = cls("x", response=httpx.Response(code, request=req), body=None)
         ctx.claude_client = SimpleNamespace(messages=SimpleNamespace(create=lambda e=e, **k: (_ for _ in ()).throw(e)))
         r = a.claude_key_save(ctx, key, test=True)
         assert r["tested"]["why"] == why and r["tested"]["ok"] is ok, why
+    # 틀린 키(401)는 저장하지 않고 막는다(열 번째 써 보기 중간 — tests/test_walk10_mid.py)
+    e = anthropic.AuthenticationError("x", response=httpx.Response(401, request=req), body=None)
+    ctx.claude_client = SimpleNamespace(messages=SimpleNamespace(create=lambda **k: (_ for _ in ()).throw(e)))
+    with pytest.raises(a.ActionError) as got:
+        a.claude_key_save(ctx, key, test=True)
+    assert got.value.why == "key"
     ctx.claude_client = SimpleNamespace(messages=SimpleNamespace(create=lambda **k: SimpleNamespace(model="m")))
     assert a.claude_key_save(ctx, key, test=True)["tested"] == {"ok": True, "model": "m"}
     with pytest.raises(a.ActionError) as got:
@@ -377,4 +382,6 @@ def test_merge_undo_counts_only_inbox_and_upload_files(tmp_path, nov):
     assert r["inbox_files"] == 1 and r["upload_files"] == 1
     group = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
     note = a.trash_restore(ctx, group["id"]).get("note", "")
-    assert "합칠 때 푸른상사로 옮긴 넣은 파일 1개 · 업로드본 1개는 푸른상사에 그대로 둡니다." in note
+    # 업로드본은 되살린 곳으로 돌려보낸다(열 번째 써 보기 높음) — 남는 것은 넣은 파일뿐
+    assert "합칠 때 푸른상사로 옮긴 넣은 파일 1개는 푸른상사에 그대로 둡니다." in note
+    assert (up / "가상상점_upload.xls").exists() and (up / "가상상점_review.txt").exists()

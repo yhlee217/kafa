@@ -77,7 +77,8 @@ def test_export_writes_one_file_per_client_without_others_rows(tmp_path):
 def test_no_sheet_yet(tmp_path):
     b = tmp_path / "kafa"
     Paths(b).ensure()
-    assert a.pg_requests(Ctx(base=b)) == {"sheet": False, "uploaded": False, "clients": [], "answered": 0, "answered_by": {}, "office": ""}
+    assert a.pg_requests(Ctx(base=b)) == {"sheet": False, "uploaded": False, "clients": [], "answered": 0, "answered_by": {}, "office": "",
+                                           "uploaded_by": {}}                  # 업로드본을 만든 달(빈 화면의 까닭 — 열 번째 써 보기 낮음)
 
 
 # ── 수임처가 채워 보낸 자료요청서 되받기 ──
@@ -206,7 +207,7 @@ def test_reply_pasted_from_a_text_message_is_matched_by_date_and_amount(tmp_path
     got = a.pg_answer_parse(ctx, "고객A", "안녕하세요\n3/3 32,000원 — 합성마트, 사무용품\n3월 9일 8,800원 합성카페 / 음료 환불\n3/20 1,000 모름")
     assert [(m["date"], m["amount"], m["merchant"], m["product"]) for m in got["matched"]] == [
         ("2026-03-03", 32000, "합성마트", "사무용품"), ("2026-03-09", -8800, "합성카페", "음료 환불")]   # 환불은 부호 없이 써도
-    assert got["unmatched"] == ["안녕하세요", "3/20 1,000 모름"]
+    assert got["unmatched"] == ["3/20 1,000 모름"]                     # 날짜 · 금액이 없는 줄(인사 · 시각만)은 세지 않는다(열 번째 써 보기 낮음)
     r = a.pg_answer_add(ctx, "고객A", [{"key": m["key"], "merchant": m["merchant"], "product": m["product"]} for m in got["matched"]])
     assert (r["filled"], r["attached"], r["memo"]) == (2, 2, 2)
     assert json_answers(b)[0]["file"] == "직접 적음"

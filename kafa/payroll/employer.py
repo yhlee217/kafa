@@ -196,7 +196,7 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
         notes.append("사원이 모두 판관(8xx)이라 회사분을 모두 (판) 계정으로 넣었습니다.")
     if used_payroll:
         notes.append(f"{' · '.join(used_payroll)}: 근로자분을 급여자료 공제로 계산했습니다 — 급여 전표의 예수금과 다르면 예수금 잔액이 남습니다"
-                     "(일반전표 칸을 채우면 그것으로).")
+                     "(일반전표 칸을 채우면 그 금액으로 계산합니다).")
     return {"month": key, "day": month_end(key), "vouchers": vouchers, "skipped": skipped, "notes": notes,
             "employee_from": "payroll" if used_payroll else ("journal" if vouchers else "")}
 

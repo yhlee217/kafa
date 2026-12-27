@@ -95,8 +95,12 @@ def order_cards(cards: list[dict], t) -> list[dict]:
 
 
 def targets_from_sheet(rows: list[dict], *, config_dir: str | None = None,
-                       min_amount: int | None = None, top_n: int | None = None) -> list[Target]:
-    """전표 검토의 행 중 조회기가 있는 결제대행사 건 — 금액 큰 것부터."""
+                       min_amount: int | None = None, top_n: int | None = None,
+                       approvals: dict | None = None) -> list[Target]:
+    """전표 검토의 행 중 조회기가 있는 결제대행사 건 — 금액 큰 것부터.
+
+    approvals: {행 키: 승인번호} — 승인번호가 꼭 필요한 곳(KCP · 웰컴)은 담당자가 적은 승인번호가 있는 건만 넣는다
+    (열 번째 써 보기 낮음: 적어도 화면마다 들어갔다 빠졌다 했다)."""
     from kafa.config_loader import load_pg_sites
     from kafa.lookup.stage2 import PG_PAGE, route_for
     pr = (load_pg_sites(config_dir) or {}).get("priority") or {}
@@ -105,15 +109,18 @@ def targets_from_sheet(rows: list[dict], *, config_dir: str | None = None,
     out = []
     for r in rows:
         route, site = route_for(r.get("vendor", ""), config_dir=config_dir)
-        if route != PG_PAGE or not site.get("driver") or needs_approval(site):
-            continue                      # 승인번호가 꼭 필요한 곳(KCP · 웰컴)은 위하고 자료로는 못 한다
+        if route != PG_PAGE or not site.get("driver"):
+            continue
+        approval = str((approvals or {}).get(r.get("key")) or "")
+        if needs_approval(site) and not approval:
+            continue                      # 승인번호가 꼭 필요한 곳(KCP · 웰컴)은 승인번호를 적은 건만(위하고 자료에는 없다)
         amt = _amount(r.get("total"))
         if abs(amt) < floor or amt <= 0:
             continue                      # 작은 건·환불은 조회하지 않는다
         out.append(Target(key=r["key"], file=r["file"], row=int(r["row"]), client=r.get("client", ""),
                           date=_norm_date(r.get("date")), amount=amt, vendor=r.get("vendor", ""),
                           site=site["창구"], driver=str(site["driver"]), auto=bool(site.get("자동")),
-                          memo=r.get("memo", "")))
+                          memo=r.get("memo", ""), approval=approval if needs_approval(site) else ""))
     out.sort(key=lambda t: -t.amount)
     return out[:limit] if limit > 0 else out
 

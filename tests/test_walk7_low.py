@@ -189,7 +189,7 @@ def test_screen_notes_name_removed_clients(tmp_path):
     _screen_note(ctx, "/api/remove-clients", {"clients": ["가상상사"]}, {"ok": True, "removed": ["가상상사"]})
     _screen_note(ctx, "/api/remove-file", {"client": "가상상사"}, {"ok": True})
     notes = [t["text"] for t in conv.turns if t["role"] == "note"]
-    assert notes == ["담당자가 수임처 가상상사를 지웠습니다(휴지통)", "담당자가 가상상사 넣은 파일 1개를 지웠습니다(휴지통)"]
+    assert notes == ["담당자가 수임처 가상상사를 휴지통으로 옮겼습니다", "담당자가 가상상사 넣은 파일 1개를 휴지통으로 옮겼습니다"]   # 열 번째 써 보기 중간
 
 
 # ── 업로드본을 만든 뒤: 보관함으로 옮긴 파일 수 · 확정한 내용 폴더 ──

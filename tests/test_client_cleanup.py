@@ -104,6 +104,7 @@ def test_new_client_type_guessed_from_name_stays_a_guess(tmp_path):
     a.client_save(ctx, "가나상사", {"has_employees": True}, new=True)
     ch = a.merge_preview(ctx, "주식회사 가나 상사", "가나상사")["changes"]
     # 옛 이름으로 짐작한 '법인'은 따라가지 않는다 — 남길 이름으로 다시 짐작하고 정해 달라고 한다(2026-12-26 다섯 번째 써 보기 높음)
-    assert not any("법인" in x for x in ch) and any("이름으로 짐작: 개인" in x for x in ch), ch
+    # 알림 문장에 '개인 · 법인'이라는 말이 들어가게 됐다(열 번째 써 보기 낮음) — 법인으로 바꿨다는 말만 없으면 된다
+    assert not any("→ 법인" in x or "짐작: 법인" in x for x in ch) and any("이름으로 짐작: 개인" in x for x in ch), ch
     a.client_save(ctx, "주식회사 가나 상사", {"client_type": "corporate"})       # 사람이 고르면 짐작 표시를 뗀다
     assert "client_type_by" not in a._client_store()[2]["주식회사 가나 상사"]

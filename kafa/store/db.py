@@ -540,13 +540,20 @@ class VoucherStore:
                 "father": int(row[3] or 0)}
 
     def client_periods(self, client_id: str, limit: int = 36) -> list[dict]:
-        """수임처 한 곳의 달별 처리 이력(수치만) — 수임처 상세 › 처리 이력 표. 최근 달부터. 건수 · 담당자가 정함은 빠진 건(중복 등 skipped) 빼고."""
-        sql = ("SELECT period, COALESCE(SUM(skipped=0),0), COALESCE(SUM(확정출처 IN (?,?) AND skipped=0),0), "
-               "COALESCE(SUM(공제여부='공제'),0), COALESCE(SUM(공제여부='불공제'),0), "
-               "COALESCE(SUM(판정유형='recommended'),0), COALESCE(SUM(판정유형='unresolved'),0), datetime(MAX(ingested_at),'localtime') "
+        """수임처 한 곳의 달별 처리 이력(수치만) — 수임처 상세 › 처리 이력 표. 최근 달부터. 빠진 건(중복 등 skipped)은 세지 않는다.
+        누가 계정을 정했나는 넷으로 나눠 합이 건수와 같게(열 번째 써 보기 중간: '건수 7 · 못 정함 5'에 위하고가 채운 1건 칸이 없었다) —
+        계정 없음(차변계정 비움) · 담당자가 정함 · 추천 그대로 · 위하고가 채움(위하고 · 규칙 · 그 밖)."""
+        has = "(차변계정코드 IS NOT NULL AND 차변계정코드<>0)"
+        sql = ("SELECT period, COALESCE(SUM(skipped=0),0), "
+               f"COALESCE(SUM(skipped=0 AND {has} AND 확정출처 IN (?,?)),0), "
+               "COALESCE(SUM(skipped=0 AND 공제여부='공제'),0), COALESCE(SUM(skipped=0 AND 공제여부='불공제'),0), "
+               f"COALESCE(SUM(skipped=0 AND {has} AND 확정출처=?),0), "
+               f"COALESCE(SUM(skipped=0 AND {has} AND COALESCE(확정출처,'') NOT IN (?,?,?)),0), "
+               f"COALESCE(SUM(skipped=0 AND NOT {has}),0), datetime(MAX(ingested_at),'localtime') "
                "FROM vouchers WHERE client_id=? GROUP BY period ORDER BY period DESC LIMIT ?")
-        cols = ["period", "vouchers", "father", "deduct", "nondeduct", "recommended", "unresolved", "ingested"]
-        return [dict(zip(cols, r)) for r in self._conn.execute(sql, (*FATHER_SOURCES, client_id, int(limit)))]
+        cols = ["period", "vouchers", "father", "deduct", "nondeduct", "recommended", "wehago", "unresolved", "ingested"]
+        args = (*FATHER_SOURCES, SOURCE_RECO, *FATHER_SOURCES, SOURCE_RECO, client_id, int(limit))
+        return [dict(zip(cols, r)) for r in self._conn.execute(sql, args)]
 
     def written_in(self, client_id: str, period: str, keys: list[str], *, source_file: str = "",
                    skip_reason: str | None = None) -> set:

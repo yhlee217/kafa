@@ -84,7 +84,7 @@ def test_assistant_alias_comes_back_with_the_client(tmp_path):
     it = next(x for x in a.trash_list(ctx)["items"] if x["kind"] == "수임처")
     r = a.trash_restore(ctx, it["id"])
     assert assistant.load_aliases().get("가상") == "가상상사"
-    assert "업무 비서가 기억한 이름" in str(r)
+    assert "기억한 이름" in str(r)                          # 곳마다 같은 말로 '기억한 이름'(열 번째 써 보기 낮음)
 
 
 def test_withdrawal_and_suspense_can_be_chosen_but_not_recommended():

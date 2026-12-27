@@ -320,9 +320,72 @@ def file_mark(p: Path, period: str, fmarks: dict, month_stamp: str = "", builds:
     return ""
 
 
-def month_files(uploads: Path, folder: str, period: str) -> list[Path]:
+# 합쳤다가 휴지통에서 되살린 곳의 업로드본을 돌려보내지 못했다 — 남긴 쪽 위하고에 올리면 안 된다(열 번째 써 보기 높음).
+# {"기간/파일": {"from": 원래 수임처, "size": 크기, "sha": 내용 지문}} — 지문이 맞는 그 파일에만 붙는다(반박 검토: 이름으로만 적어 같은 이름의
+# 다른 파일이 '올리지 마세요'로 빠졌다). 지문 없는 예전 기록은 이름으로
+FOREIGN_UPLOADS = "upload_foreign.json"
+_SIG_CACHE: dict[tuple, dict] = {}
+
+
+def load_foreign(internal: Path, folder: str) -> dict:
+    p = Path(internal) / str(folder) / "_state" / FOREIGN_UPLOADS
+    try:
+        data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except (OSError, ValueError):
+        return {}
+    return {str(k): v for k, v in data.items() if isinstance(v, dict) and v.get("from")} if isinstance(data, dict) else {}
+
+
+def save_foreign(internal: Path, folder: str, data: dict) -> None:
+    p = Path(internal) / str(folder) / "_state" / FOREIGN_UPLOADS
+    if not data and not p.exists():
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(dict(sorted(data.items())), ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def file_sig(p: Path) -> dict:
+    """파일 내용 지문 {size, sha} — 옮기거나 이름이 바뀌어도 같은 파일인지 본다. 못 읽으면 빈 것."""
+    import hashlib
+    try:
+        st = Path(p).stat()
+        key = (str(p), st.st_mtime_ns, st.st_size)
+        if key not in _SIG_CACHE:
+            _SIG_CACHE[key] = {"size": st.st_size, "sha": hashlib.sha256(Path(p).read_bytes()).hexdigest()[:24]}
+        return dict(_SIG_CACHE[key])
+    except OSError:
+        return {}
+
+
+def same_file(p: Path, entry: dict) -> bool:
+    """기록(size · sha)이 그 파일인가 — 기록에 지문이 없으면(예전) 판단하지 않고 True."""
+    if not isinstance(entry, dict) or "sha" not in entry:
+        return True
+    sig = file_sig(p)
+    return bool(sig) and sig.get("size") == entry.get("size") and sig.get("sha") == entry.get("sha")
+
+
+def foreign_entry(p: Path, frm: str) -> dict:
+    return {"from": str(frm), **file_sig(p)}
+
+
+def foreign_from(p: Path, period: str, data: dict) -> str:
+    """그 업로드본이 남의 것으로 표시됐으면 원래 수임처 — 아니면 ''."""
+    entry = (data or {}).get(f"{period}/{Path(p).name}")
+    if not isinstance(entry, dict) or not entry.get("from") or not Path(p).is_file():
+        return ""
+    return str(entry["from"]) if same_file(p, entry) else ""
+
+
+def month_files(uploads: Path, folder: str, period: str, internal: Path | None = None) -> list[Path]:
+    """그 달 업로드본. internal 을 주면 남의 업로드본(합쳐 왔다가 돌려보내지 못한 것)은 뺀다 — 올릴 것 · 올렸음 표시에 세지 않게."""
     d = Path(uploads) / str(folder) / str(period)
-    return sorted(f for f in d.glob("*.xls") if f.is_file()) if d.is_dir() else []
+    got = sorted(f for f in d.glob("*.xls") if f.is_file()) if d.is_dir() else []
+    if internal is not None and got:
+        foreign = load_foreign(internal, folder)
+        if foreign:
+            got = [f for f in got if not foreign_from(f, period, foreign)]
+    return got
 
 
 def freeze_file_marks(internal: Path, uploads: Path, folder: str, period: str, month_stamp: str) -> None:
@@ -333,7 +396,7 @@ def freeze_file_marks(internal: Path, uploads: Path, folder: str, period: str, m
         return
     builds = load_file_builds(internal, folder)
     got = {f"{period}/{f.name}": (month_stamp if len(month_stamp) > 16 else f"{month_stamp[:16]}:59")
-           for f in month_files(uploads, folder, period) if file_mark(f, period, fm, month_stamp, builds)}
+           for f in month_files(uploads, folder, period, internal) if file_mark(f, period, fm, month_stamp, builds)}
     if got:
         save_file_marks(internal, folder, {**fm, **got})
 
@@ -350,7 +413,7 @@ def mark_files(internal: Path, uploads: Path, folder: str, period: str, on: bool
     done = []
     if on:
         pick = None if names is None else {Path(str(n)).name for n in names}   # 그 파일만(업로드본 목록의 한 줄 — 아홉 번째 써 보기 중간)
-        for f in month_files(uploads, folder, period):
+        for f in month_files(uploads, folder, period, internal):     # 남의 업로드본은 '올렸음'으로 찍지 않는다(반박 검토)
             k = f"{period}/{f.name}"
             if (pick is None or f.name in pick) and not file_mark(f, period, fm, "", builds):
                 fm[k] = now

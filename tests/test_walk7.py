@@ -85,7 +85,7 @@ def test_new_upload_keeps_uploaded_marks_per_file(tmp_path, nov):
     assert me["stage"] == "upload" and me["uploads"] == 4 and me["uploads_done"] == 3
     assert "4개 중 1개 남음" in me["label"]
     st = a.upload_month_state(ctx, "2026-11")["clients"]["가상상사"]
-    assert st == {"marked": "", "files": 4, "done": 3}
+    assert st == {"marked": "", "files": 4, "done": 3, "rows": 4}   # 건수도(열 번째 써 보기 낮음)
     # 새 파일만 지워도 앞 3개는 그대로
     a.remove_upload(ctx, "가상상사", "2026-11", new[0])
     assert sum(1 for v in _ups(ctx).values() if v) == 3
