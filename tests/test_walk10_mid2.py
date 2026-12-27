@@ -31,9 +31,10 @@ def test_mark_line_tells_done_from_uploaded_and_names_files():
     assert _mark_line("가상상사", on, {"month_uploads": 1}) == "담당자가 가상상사 2026년 8월분을 위하고에 올림으로 표시했습니다"
     assert _mark_line("가상상사", {"period": "2026-08", "on": False}, {"month_uploads": 0}).endswith("2026년 8월분의 끝 표시를 풀었습니다")
     one = _mark_line("가상상사", {"period": "2026-11", "on": True, "names": ["가상상사_11월_upload.xls"]}, {})
-    assert one == "담당자가 가상상사 2026년 11월분 업로드본 '가상상사_11월_upload.xls'을 올렸음으로 표시했습니다"
+    # 파일 이름은 비서에게 보내지 않는다 — 파일 수만(반박 검토 뒤 바꿈: tests/test_walk10_review3.py)
+    assert one == "담당자가 가상상사 2026년 11월분 업로드본 1개를 올렸음으로 표시했습니다"
     off = _mark_line("가상상사", {"period": "2026-11", "on": False, "names": ["a.xls"]}, {})
-    assert off.endswith("업로드본 'a.xls'의 올렸음 표시를 풀었습니다")
+    assert off.endswith("업로드본 1개의 올렸음 표시를 풀었습니다")
 
 
 def test_progress_mark_says_how_many_uploads_the_month_has(tmp_path):
@@ -67,7 +68,7 @@ def test_missing_screen_notes_are_kept_in_one_shape(tmp_path):
     assert notes[2] == "담당자가 가상상사에 카드 1장을 등록했습니다"                  # 카드번호는 적지 않는다
     assert notes[3] == "담당자가 AI 키를 이 PC에서 지웠습니다"
     assert notes[4] == "담당자가 2027년 1월 5일(화) 14:00 가상상사 처리하기 예약을 지웠습니다"
-    assert notes[5] == "담당자가 가상상사 넣은 파일 '11월.xlsx'를 휴지통으로 옮겼습니다"
+    assert notes[5] == "담당자가 가상상사 넣은 파일 1개를 휴지통으로 옮겼습니다"      # 파일 이름은 적지 않는다(반박 검토 뒤 바꿈)
     assert notes[6] == "담당자가 기억한 이름 하나를 지웠습니다" and "가상" not in notes[6].replace("가상상사", "")
 
 

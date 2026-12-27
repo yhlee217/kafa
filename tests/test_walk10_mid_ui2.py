@@ -93,7 +93,8 @@ def test_walk10_midui_same_ceo_words_and_upload_tags(screen):
     assert p.evaluate("sameCeoSay({ group: ['가'], group_ended: [], group_ceo: true })") == "대표 이름만 같습니다 — 같은 사업자인지 확인해 주세요"
     assert "주사업자" in p.evaluate("sameCeoSay({ group: ['가'], group_ended: [], group_ceo: true, group_same_biz: true })")
     assert p.evaluate("upTag({ merged_from: '가나물산', old_name: true })") == "가나물산에서 합쳐 옴"
-    assert p.evaluate("upTag({ old_name: true, old_prefix: '가나프린팅', client: '가나상사' })") == "예전 이름(가나프린팅)으로 만든 파일 — 지금 이름 가나상사"
+    # '예전 이름'은 이 수임처의 예전 이름으로 알려진 것만(old_known — 반박 검토 뒤 바꿈: tests/test_walk10_review3_ui.py)
+    assert p.evaluate("upTag({ old_name: true, old_known: true, old_prefix: '가나프린팅', client: '가나상사' })") == "예전 이름(가나프린팅)으로 만든 파일 — 지금 이름 가나상사"
 
 
 def test_walk10_midui_reread_head_and_months_span(screen):

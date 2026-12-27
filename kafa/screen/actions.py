@@ -410,6 +410,8 @@ def clients_overview(ctx) -> list[dict]:
         # 묶음 안의 해지 · 폐업한 곳 — 안내 · 칩 셈에서 뺀다(열 번째 써 보기 중간: 해지한 곳과 '내년에도 한꺼번에 신고'를 권했다)
         c["group_ended"] = [n for n in c["group"] if (infos.get(n) or {}).get("engaged") == "해지"
                             or next((x.get("final") for x in out if x["name"] == n), None)]
+        # 까닭을 가른다 — 폐업만 하고 수임 중인 곳까지 '(해지)'라 했다(반박 검토)
+        c["group_ended_why"] = {n: ("해지" if (infos.get(n) or {}).get("engaged") == "해지" else "폐업") for n in c["group_ended"]}
         c["similar"] = alike.get(c["name"], [])
     return out
 
@@ -2071,6 +2073,7 @@ def list_uploads(ctx) -> list[dict]:
     builds: dict[str, dict] = {}
     foreign: dict[str, dict] = {}
     origin: dict[str, dict] = {}
+    former: dict[str, set] = {}
     out = []
     for p in sorted(paths.uploads.rglob("*.xls")):
         rel = p.relative_to(paths.uploads).parts
@@ -2094,11 +2097,38 @@ def list_uploads(ctx) -> list[dict]:
                     # 합쳐 온 파일은 '○○에서 합쳐 옴', 이름을 바꾸기 전 파일은 '예전 이름(○○)'(열 번째 써 보기 중간: 둘 다 '예전 이름'이었다)
                     "merged_from": str((origin[client].get(f"{period}/{p.name}") or {}).get("from") or "") if period else "",
                     "old_prefix": p.name.split("_")[0] if client and not p.name.startswith(client + "_") else "",
+                    # 그 앞 이름이 이 수임처의 예전 이름으로 알려진 것인가(이름 바꾸기 기록 · 위하고 이름) — 아니면 '다른 이름'으로만
+                    # (반박 검토: 합치기 기록이 없던 때 합쳐 온 남의 파일을 '예전 이름'이라 했다)
+                    "old_known": bool(client) and not p.name.startswith(client + "_")
+                                 and p.name.split("_")[0] in former.setdefault(client, _former_names(ctx, names.get(client, client))),
                     # 합쳤다가 휴지통에서 되살린 곳의 업로드본을 돌려보내지 못했다 — 이 수임처 위하고에 올리면 안 된다(열 번째 써 보기 높음)
                     "foreign": foreign_from(p, period, foreign[client]) if period else "",
                     **_upload_stats(p)})
     out.sort(key=lambda u: u["mtime"], reverse=True)    # 최근 것부터(비서 '업로드본' 묻기가 최근 60묶음을 쓴다) — 화면은 수임처 › 달로 다시 묶는다
     return out
+
+
+def _former_names(ctx, name: str) -> set:
+    """그 수임처의 예전 이름으로 알려진 것 — 이름 바꾸기 기록(합치기를 거치지 않은 것만, 이어 바꾼 것까지)과
+    위하고 수임처관리에서 가져올 때 남긴 위하고 이름. 업로드본 꼬리표 '예전 이름(○○)'에만 쓴다."""
+    from kafa.jsonstore import load_json
+    out: set = set()
+    try:
+        data = load_json(_paths(ctx).internal / RENAMED_FILE, {}) or {}
+    except Exception:  # noqa: BLE001
+        data = {}
+    for k, v in (data.items() if isinstance(data, dict) else []):
+        if isinstance(v, dict) and v.get("to") == name and v.get("how") == "rename":
+            out.add(str(k))
+    try:
+        from kafa.clients import strip_code_prefix
+        from kafa.screen import wehago_clients
+        w = strip_code_prefix(str((wehago_clients.load_links().get(name) or {}).get("name") or "")).strip()
+        if w and w != name:
+            out.add(w)
+    except Exception:  # noqa: BLE001
+        pass
+    return {_client_dir_name(n) for n in out} | out
 
 
 UPLOAD_FOREIGN = "upload_foreign.json"   # _내부/<수임처>/_state/ — 합쳐 왔다가 돌려보내지 못한 업로드본(progress.FOREIGN_UPLOADS)
@@ -2670,10 +2700,12 @@ def ym_text(period: str) -> str:
 RENAMED_FILE = "renamed_clients.json"     # _내부 — 이름 바꾸기 · 합치기의 옛 이름 {옛 이름: {to: 새 이름, bizno: 그때 사업자번호}}
 
 
-def _note_renamed(ctx, old: str, new: str, bizno: str | None = None) -> dict:
+def _note_renamed(ctx, old: str, new: str, bizno: str | None = None, how: str = "rename") -> dict:
     """옛 이름 → 새 이름을 기억한다(여덟 번째 써 보기 중간: 이름을 바꾼 뒤 예전 조사표를 넣으면 같은 사업자가 두 수임처로 갈라졌다).
     그때 사업자번호도 적어 둔다 — 그 뒤 또 바꾸거나 합쳐도 사업자번호로 지금 수임처를 찾는다. 같은 이름으로 되돌리면 그 기록은 지운다.
     bizno: 합치기 — 없어지는 쪽 자신의 사업자번호(없으면 ''). 합친 뒤 남기는 쪽 번호를 적으면 '사업자번호가 같은 곳'이 틀릴 수 있다(검토 뒤 고침).
+    how: 'rename'(이름 바꾸기) · 'merge'(합치기) — 업로드본 꼬리표가 '예전 이름'을 이름 바꾸기 기록에만 쓴다(열 번째 써 보기 중간 반박 검토).
+    합치기를 거친 기록은 'merge' 로 바꾼다(그 옛 이름은 남긴 쪽의 예전 이름이 아니다).
     돌려주는 것: 바꾸기 전 그 기록들 {열쇠: 앞 값 또는 None} — 합치기 되돌리기가 이것으로 되돌린다."""
     from kafa.jsonstore import load_json, save_json
     path = _paths(ctx).internal / RENAMED_FILE
@@ -2689,10 +2721,10 @@ def _note_renamed(ctx, old: str, new: str, bizno: str | None = None) -> dict:
     for k, v in list(data.items()):
         if isinstance(v, dict) and v.get("to") == old:
             prev[k] = dict(v)
-            data[k] = {**v, "to": new}
+            data[k] = {**v, "to": new, **({"how": "merge"} if how == "merge" else {})}
     prev[old] = data.get(old) if isinstance(data.get(old), dict) else None
     prev[new] = data.get(new) if isinstance(data.get(new), dict) else None
-    data[old] = {"to": new, **({"bizno": bizno} if bizno else {})}
+    data[old] = {"to": new, "how": how, **({"bizno": bizno} if bizno else {})}
     data.pop(new, None)
     try:
         save_json(path, data)
@@ -6111,7 +6143,7 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False, same_ok: boo
     _move_client_traces(ctx, drop, keep, ddir, kdir, renamed)
     _set_removed(ctx, drop, True)                             # 이력만으로 drop 이름이 되살아나지 않게
     load_clients.cache_clear()
-    renamed_before = _note_renamed(ctx, drop, keep, bizno=b)   # 합친 이름으로 조사표를 넣으면 keep 으로 넣을지 묻는다 — 사업자번호는 없어진 쪽 것(없으면 비움)
+    renamed_before = _note_renamed(ctx, drop, keep, bizno=b, how="merge")   # 합친 이름으로 조사표를 넣으면 keep 으로 넣을지 묻는다 — 사업자번호는 없어진 쪽 것(없으면 비움)
     if undo is not None:                                      # 합치기를 되돌리면 이 기록도 합치기 전으로
         undo.record["renamed_before"] = renamed_before
     _assistant_follow(ctx, drop, keep)
@@ -6325,7 +6357,7 @@ def client_detail(ctx, name: str) -> dict:
     return {"name": name, "registered": name in registered, "surveyed": bool(mine.get("surveyed")), "info": mask_info(get_info(name)),
             "final": final_filing(get_info(name), (prof.get("client_type") or "corporate") == "corporate", config_dir=ctx.config_dir),
             "group": mine.get("group", []), "group_ceo": bool(mine.get("group_ceo")), "group_corp": bool(mine.get("group_corp")), "similar": mine.get("similar", []),
-            "group_ended": mine.get("group_ended", []), "group_same_biz": bool(mine.get("group_same_biz")),
+            "group_ended": mine.get("group_ended", []), "group_ended_why": mine.get("group_ended_why", {}),
             "group_same_biz": bool(mine.get("group_same_biz")),
             "info_fields": [[k, label, g] for k, label, g, _ in INFO_FIELDS],
             "prompt": str(prof.get("prompt") or ""), **_prompt_view(ctx, name, prof),
@@ -6930,6 +6962,9 @@ def progress(ctx, period: str = "") -> dict:
         g["skip_kinds"] = sorted(set(g["skip_kinds"]) | {m.get("skip_why", "before") for m in v["months"] if m["state"] == "skip"},
                                  key=["before", "after"].index)
         g["skip_months"] = mine if g["clients"] == 1 else []
+        # 한 곳이면 달마다 까닭도 — 쓰기 전 · 해지 뒤가 함께면 모두 'kafa 쓰기 전'이라 했다(반박 검토)
+        g["skip_split"] = ({w: [m["period"] for m in v["months"] if m["state"] == "skip" and m.get("skip_why", "before") == w]
+                            for w in ("before", "after")} if g["clients"] == 1 else {})
         g["future_months"] = sorted(set(g["future_months"]) | {m["period"] for m in v["months"] if m["state"] == "future"})
     return {"period": period, "current": current, "sheet_months": len({p for _n, p in sheet_months}),   # 전표 검토가 몇 달에 걸쳤나 — 홈 '(모든 달)' 표시(다섯 번째 써 보기)
             "vat": sorted(vat_due.values(), key=lambda g: (g["due"], g["name"])),

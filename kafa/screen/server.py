@@ -1137,9 +1137,10 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
     line = {"/api/discard-sheet": (f"담당자가 {client} 전표 검토 건을 지웠습니다(다른 수임처는 그대로 · 받은 파일도 그대로)" if client
                                    else "담당자가 전표 검토를 지웠습니다(받은 파일은 그대로 — 처리하기를 하면 다시 만듭니다)"),
             "/api/trash-restore": _restore_line(data) if data.get("ok") else "",   # 같은 이름을 묻고 멈춘 것(ask_merge)은 되살린 것이 아니다(검토 후속)
-            # 말투를 하나로 — '넣은 파일 1개' · 지운 수임처 이름(일곱 번째 써 보기 낮음). 무슨 파일인지 이름도(열 번째 써 보기 중간)
-            "/api/remove-file": "" if data.get("preview") else (f"담당자가 {client + ' ' if client else ''}넣은 파일"
-                                                               + (f" '{body.get('filename')}'" if body.get("filename") else " 1개") + "를 휴지통으로 옮겼습니다"),
+            # 말투를 하나로 — '넣은 파일 1개' · 지운 수임처 이름(일곱 번째 써 보기 낮음). 파일 이름은 적지 않는다 — 이 줄은 비서에게 가고
+            # 알려진 이름만 가린다. 파일 이름에 사람 이름 · 카드 번호가 들 수 있다(열 번째 써 보기 중간 반박 검토). 함께 옮긴 전표 검토 건 수만
+            "/api/remove-file": "" if data.get("preview") else (f"담당자가 {client + ' ' if client else ''}넣은 파일 1개를 휴지통으로 옮겼습니다"
+                                                               + (f"(전표 검토 {data.get('sheet_rows')}건도 함께)" if data.get("sheet_rows") else "")),
             "/api/remove-upload": f"담당자가 {client + ' ' if client else ''}업로드본을 휴지통으로 옮겼습니다",
             # 수임처 삭제 · 넣은 파일 전체 삭제도 남긴다 — 되살리기만 세 번 남아 무엇을 지웠는지 몰랐다(여섯 번째 써 보기 낮음)
             "/api/remove-all-files": ("" if data.get("preview") or not data.get("ok")
@@ -1168,11 +1169,15 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
                             else f"담당자가 {client or '모든 수임처'} 업로드본 만들기를 눌렀지만 만들지 못했습니다(화면 알림의 까닭)"),
             **_more_lines(client, body, data)}.get(path)
     if line:
+        line = _safe_line(line)
+    if line:
         try:
             # 줄에 들어간 수임처 이름(지운 것 · 휴지통에서 되살린 곳 포함)에 이 대화의 번호를 매겨 둔다 — 번호표에 있으면 목록에서
-            # 빠진 뒤에도 옛 이름으로 가린다. 대화에는 이름 그대로 두고 보낼 때마다 가리는 틀은 그대로(여섯 번째 써 보기 검토 뒤)
+            # 빠진 뒤에도 옛 이름으로 가린다. 대화에는 이름 그대로 두고 보낼 때마다 가리는 틀은 그대로(여섯 번째 써 보기 검토 뒤).
+            # 카드 등록의 added 는 가린 카드번호 목록이다 — 수임처 번호를 매기지 않는다(열 번째 써 보기 중간 반박 검토)
+            added = [] if path in _CARD_ROUTES else [str(x) for x in (data.get("added") if isinstance(data.get("added"), list) else [])]
             for who in [client, str(data.get("client") or ""), str(body.get("drop") or ""), str(body.get("keep") or ""), str(body.get("new") or "")] \
-                    + [str(x) for x in (data.get("added") or [])] + [str(x) for x in (body.get("clients") or [])] + [str(x) for x in (data.get("removed") if isinstance(data.get("removed"), list) else [])]:
+                    + added + [str(x) for x in (body.get("clients") or [])] + [str(x) for x in (data.get("removed") if isinstance(data.get("removed"), list) else [])]:
                 if who.strip():
                     conv.hold(who)
         except Exception:  # noqa: BLE001
@@ -1210,14 +1215,26 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
             pass
 
 
+_CARD_ROUTES = ("/api/card-add-many", "/api/card-import")
+# 직접 하신 일 줄에서 뺄 파일 이름 — '…xls' 처럼 따옴표 안 파일 이름(받은 파일 · 업로드본 · 자료요청서). 이름에 사람 · 상호가 들 수 있다
+_FILE_NAME_IN_LINE = re.compile(r"\s*'[^'\n]{1,200}\.(?:xlsx|xlsm|xls|csv|pdf|png|jpe?g|gif|bmp|tiff?|heic|webp|txt|json|zip|hwp|docx?)'", re.IGNORECASE)
+
+
+def _safe_line(line: str) -> str:
+    """직접 하신 일 한 줄을 비서에게 보내도 되게 — 따옴표 안 파일 이름은 빼고, 번호 덩어리(카드 · 사업자번호)는 # 로.
+    수임처 · 거래처 이름은 보낼 때 이 대화 번호 · (상호)로 따로 가린다(열 번째 써 보기 중간 반박 검토)."""
+    from kafa.security import mask_numbers
+    return mask_numbers(_FILE_NAME_IN_LINE.sub("", str(line or "")))
+
+
 def _mark_line(client: str, body: dict, data: dict) -> str:
     """'위하고에 올림' · '끝(위하고에서 처리)' 표시를 가려 적는다(열 번째 써 보기 중간: 끝 표시도 '올림'으로, 풀 때도 늘 '올림'으로 적었다).
-    한 파일만 표시 · 풀기는 파일 이름도."""
+    한 파일만 표시 · 풀기는 파일 수만 — 파일 이름은 비서에게 보내지 않는다(반박 검토)."""
     period = _ym(str(body.get("period") or ""))
     names = [str(n) for n in (body.get("names") or []) if str(n).strip()]
     ups = int(data.get("month_uploads") or 0)
     if names:
-        what = f"업로드본 '{names[0]}'" + (f" 외 {len(names) - 1}개" if len(names) > 1 else "")
+        what = f"업로드본 {len(names)}개"
         return (f"담당자가 {client} {period} {what}{_josa(what, '을')} 올렸음으로 표시했습니다" if body.get("on")
                 else f"담당자가 {client} {period} {what}의 올렸음 표시를 풀었습니다")
     if body.get("on"):
@@ -1229,7 +1246,7 @@ def _mark_line(client: str, body: dict, data: dict) -> str:
 
 def _restore_line(data: dict) -> str:
     """휴지통 되살리기 — 합쳐 되살림 · 참고용 되살림을 가려서(열 번째 써 보기 중간: 모두 '되살렸습니다')."""
-    what = str(data.get("what") or "").strip()
+    what = _FILE_NAME_IN_LINE.sub("", str(data.get("what") or "")).strip()   # 파일 이름은 빼고 무엇인지만(반박 검토)
     who = str(data.get("client") or "")
     if data.get("merged") and who:
         return f"담당자가 휴지통의 {who}{_josa(who, '을')} 지금 {who}에 합쳐 되살렸습니다"
@@ -1270,7 +1287,8 @@ def _more_lines(client: str, body: dict, data: dict) -> dict:
         "/api/payroll-employer": (f"담당자가 {client} 4대보험 회사분 전표 엑셀을 만들었습니다" if ok and client else ""),
         "/api/claude-key-save": ("담당자가 AI 키를 이 PC에 등록했습니다" if ok else ""),
         "/api/claude-key-remove": ("담당자가 AI 키를 이 PC에서 지웠습니다" if ok else ""),
-        "/api/office": ("담당자가 사무실 이름을 저장했습니다" if ok else ""),
+        # 빈 이름은 지우기다(office.save_name('') — 반박 검토: 지웠는데 '저장했습니다')
+        "/api/office": (("담당자가 사무실 이름을 저장했습니다" if str(body.get("name") or "").strip() else "담당자가 사무실 이름을 지웠습니다") if ok else ""),
         # 기억한 이름(별칭) 자체는 적지 않는다 — 지운 뒤에는 보낼 때 가리지 못한다
         "/api/assistant-alias-remove": ("담당자가 기억한 이름 하나를 지웠습니다" if ok else ""),
         "/api/assistant-alias": ("담당자가 기억한 이름 하나를 되돌렸습니다" if ok and body.get("undo") else ""),
