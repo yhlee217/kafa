@@ -95,8 +95,10 @@ def _res(k):
 def _wait_done(k, ms=60000):
     """수집이 끝날 때까지 — 다 넣으면 진행 창이 닫히고 결과는 알림에(2026-12-20 사용자: 반영분이 바로 보이게), 실패가 있으면 진행 창에 남는다."""
     k.wait_for_function("() => /수집 — /.test(((document.querySelector('.basics-veil') || {}).innerText || '')"
-                        " + ((document.querySelector('#banner-wrap') || {}).innerText || ''))", timeout=ms)
-    return _veil(k) or k.locator("#banner-wrap").inner_text()
+                        " + ((document.querySelector('#banner-wrap') || {}).innerText || '')"
+                        " + ((document.querySelector('#float-note.on') || {}).innerText || ''))", timeout=ms)
+    # 수임처 상세가 열려 있으면 짧은 알림은 띠가 아니라 떠 있는 알림으로 간다(열한 번째 써 보기 중간)
+    return _veil(k) or k.locator("#banner-wrap").inner_text() or k.evaluate("() => (document.querySelector('#float-note') || {}).textContent || ''")
 
 
 def test_helper_reads_vendor_tabs_and_accounts_into_kafa(helper, monkeypatch):  # noqa: F811

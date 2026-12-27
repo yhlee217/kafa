@@ -421,7 +421,7 @@ def clients_overview(ctx) -> list[dict]:
         done, bad = _done_inbox(ctx, paths), failed_files(paths)
         for c in out:
             f = c.get("final")
-            if f and f.get("past") and (c["waiting"] or open_ups.get(c["name"])):
+            if f and f.get("past") and (c.get("waiting") or open_ups.get(c["name"])):
                 # 받은자료의 파일을 처리한 것 · 안 한 것으로 나눈다 — 처리해 전표 검토에 있는 파일까지 '처리하지 않은 파일'이라 했다
                 # (열한 번째 중간 반박 검토: 상세의 넣은 파일은 '처리함'). 처리한 파일은 업로드본을 아직 만들지 않은 것
                 folder = _client_dir_name(c["name"])
@@ -514,8 +514,8 @@ def overview(ctx) -> dict:
         "base": str(paths.base),
         "clients": len(clients), "registered": sum(1 for c in clients if c.get("surveyed")),   # 조사표로 구분 · 직원을 정한 곳(두 번째 써 보기 낮음)
         "helper_version": helper_info(ctx).get("version", ""),     # 이 PC 의 도우미 파일 판 — Edge 가 쓰는 판이 낮으면 홈에 '다시 로드'(Edge 는 저절로 다시 읽지 않는다)
-        "waiting_files": sum(c["waiting"] for c in clients),
-        "waiting_clients": sum(1 for c in clients if c["waiting"]),
+        "waiting_files": sum(c.get("waiting", 0) for c in clients),
+        "waiting_clients": sum(1 for c in clients if c.get("waiting")),
         "sheet": sheet is not None, "sheet_rows": sheet_rows, "sheet_left": sheet_left,
         # 담당자가 이미 고른 건만 걸린 질문은 빼고(세 번째 써 보기 중간). 전표 검토가 없으면(모두 업로드본) 남은 건 없음 — 아홉 번째 써 보기 중간
         "questions": _question_count(q, [] if sheet is None else rows, paths.internal, paths.inbox),
