@@ -303,6 +303,7 @@ def classify_rows(rows: list[InputRow], *,
             if dup.is_duplicate(key):
                 c.skipped = True
                 c.skip_reason = SKIP_REASON
+                c.dup_before = dup.was_stored(key)
                 skipped += 1
                 classified.append(c)
                 continue

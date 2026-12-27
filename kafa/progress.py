@@ -472,7 +472,7 @@ def stage_of(*, waiting: int, sheet_rows: int, sheet_pick: int, uploads: int, pr
     if uploads and uploads_done:                  # 이미 올린 파일이 있다 — 새 파일만(일곱 번째 써 보기 높음: 모두 '올리세요'로 돌아갔다)
         left = max(0, uploads - uploads_done)
         return "upload", (f"업로드본 {uploads}개 중 {left}개 남음 — 새 파일만 위하고에 올리기" if left
-                          else f"업로드본 {uploads}개 모두 올림 — '올렸음 표시'만 남음")
+                          else f"업로드본 {uploads}개 모두 올림 — '위하고에 올렸음 표시'만 남음")
     if uploads:
         # 둘 이상이면 수를 밝힌다 — 목록은 '2개 — 모두 올리세요'인데 보드는 '업로드본 있음'뿐이었다(여섯 번째 써 보기 낮음)
         return "upload", (f"업로드본 {uploads}개 — 모두 위하고에 올리기" if uploads > 1 else "업로드본 있음 — 위하고에 올리기")

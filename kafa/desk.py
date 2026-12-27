@@ -822,6 +822,7 @@ class PrepareReport:
     claude_notes: list = field(default_factory=list)
     sheet: Path | None = None
     dup_skipped: int = 0       # 이미 업로드본을 만들었거나 다른 파일과 겹쳐서 전표 검토에서 뺀 행
+    dup_before: int = 0        # 그 가운데 이미 업로드본을 만든 거래(나머지는 다른 파일과 겹쳐 한 번만 넣은 거래)
     reference: int = 0         # 이미 위하고에서 전표확정한 행 — 참고로만 읽고 전표 검토 · 업로드본에서 뺐다
     settled: int = 0           # 위하고가 이미 계정을 정해 검토할 것이 없는 행 — 전표 검토에는 없고 업로드본에는 그대로 들어간다(다섯 번째 써 보기 중간)
     settled_by: dict = field(default_factory=dict)   # 수임처마다 그 수
@@ -940,6 +941,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None, keep=None
     def on_file(file_rel, ctx, classified):
         from kafa.dup_guard import SKIP_REASON
         rep.dup_skipped += sum(1 for c in classified if c.skip_reason == SKIP_REASON)
+        rep.dup_before += sum(1 for c in classified if c.skip_reason == SKIP_REASON and c.dup_before)
         rep.reference += sum(1 for c in classified if c.reference)
         # 계정 이름은 그 수임처 계정표로(처리하기가 그 수임처를 처리 중일 때 불린다)
         names = names_of.setdefault(ctx.client, _names(config_dir))

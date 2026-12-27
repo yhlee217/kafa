@@ -173,5 +173,5 @@ def test_walk11_mid3_unmark_has_one_name(screen):
     p = screen.page
     text = p.evaluate("unmarkAllText('가나상사', '2026-11', 2)")
     assert "[올림 표시 풀기]" in text and "'풀기'" not in text
-    assert p.evaluate("FOCUS_SWAP['올렸음 표시']") == "올림 표시 풀기"
+    assert p.evaluate("FOCUS_SWAP['위하고에 올렸음 표시']") == "올림 표시 풀기"
     assert not screen.errors, screen.errors

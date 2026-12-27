@@ -632,7 +632,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
                      if fresh_dirs and not only else rep.settled)
     return {"ok": not rep.failures, "unmarked": unmarked, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
-            "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference, "settled": settled_fresh, "settled_by": rep.settled_by, "settled_months": rep.settled_months,
+            "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "dup_before": rep.dup_before, "reference": rep.reference, "settled": settled_fresh, "settled_by": rep.settled_by, "settled_months": rep.settled_months,
             "new_files": new_files, "new_clients": sorted(fresh_dirs), "new_by_client": fresh_by, "personal_rows": _personal_rows(ctx, fresh_paths), "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
             "by_month": _rows_by_month(ctx, only), "read_files": [f.name for f in ok_read][:5],
             # 다시 읽은 파일을 수임처와 함께 · 모두 센 수(열 번째 써 보기 중간: '11월.xlsx'가 8곳에 있어 어느 것인지 몰랐다)

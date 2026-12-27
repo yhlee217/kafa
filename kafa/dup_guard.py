@@ -58,9 +58,14 @@ class DupGuard:
         self.store_path = Path(store_path)
         loaded = load_json(self.store_path, [])
         self._seen: set[str] = set(loaded) if isinstance(loaded, list) else set()
+        self._stored: frozenset[str] = frozenset(self._seen)   # 앞서 업로드본을 만든 거래(파일에 있던 키) — 이번에 본 키와 따로 센다
 
     def is_duplicate(self, key: str) -> bool:
         return key in self._seen
+
+    def was_stored(self, key: str) -> bool:
+        """앞서 업로드본을 만든 거래인가(이번 처리에서 다른 파일로 본 거래가 아니라)."""
+        return key in self._stored
 
     def record(self, key: str) -> None:
         self._seen.add(key)

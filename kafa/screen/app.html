@@ -1586,15 +1586,18 @@ async function putFile(client, f) {
       return 0;
     }
     force = true;
-    // 일부만 겹친 파일 — 넣은 뒤 알림이 새 거래 수 · 가게 이름을 말하게(열한 번째 써 보기 낮음: '파일 1개를 넣었습니다'뿐이었다)
+    // 일부만 겹친 파일 — 넣은 뒤 알림이 새 거래 수 · 가게 이름을 말하게(열한 번째 써 보기 낮음: '파일 1개를 넣었습니다'뿐이었다).
+    // 처리할 때 빠지는 것은 이 수임처 것과 겹친 건(own)뿐 — 다른 수임처와만 겹친 건은 이 수임처에도 들어간다(반박 검토)
     const dd = r.duplicate;
-    f._partial = dd.new ? { new: dd.new, dup: Math.max(0, (dd.rows || 0) - dd.new), names: (dd.new_names || []).slice(0, 3) } : null;
+    const own = dd.own == null ? null : Math.max(0, dd.own);
+    f._partial = dd.new && own != null ? { new: dd.new, own, other: Math.max(0, (dd.rows || 0) - dd.new - own), names: (dd.new_names || []).slice(0, 3) } : null;
     r = await api("/api/upload", { client, filename: f.name, data, period, force: true });
   }
   if (r.split) {                                         // 여러 달이 든 파일 — 달별로 나눠 고른 달만(사용자 2026-12-17)
     const many = (r.split.months || []).length > 1;
     const months = await monthSplitDialog(client, r.split);
     if (!months) return null;
+    f._partial = null;                                   // 고른 달만 넣었다 — 나누기 전에 센 수는 맞지 않는다(달마다 건수는 아래 줄에)
     r = await api("/api/upload", { client, filename: f.name, data, period, months, force });
     f._months = Object.fromEntries((r.put || []).filter((p) => p.new).map((p) => [p.month, p.new]));   // 다음 할 일의 달(실제로 넣은 달)
     const got = (r.put || []).map((p) => `${ym(p.month)} ${p.new}건${p.dup ? `(이미 있는 ${p.dup}건 뺌)` : ""}`);
@@ -1608,6 +1611,14 @@ async function putFile(client, f) {
   if (r.replaced) (S.monthNotes = S.monthNotes || []).push(`'${f.name}' — 읽지 못한 파일을 새로 받은 것으로 바꿨습니다. 처리하기를 누르면 고친 칸이 그대로 이어집니다.`);   // 덮어 넣음(검토 후속)
   f._months = r.months || {};
   return 1;
+}
+function prepDupLines(r) {
+  // 처리하기에서 겹쳐 뺀 거래 — 앞서 업로드본을 만든 거래(한 번도 넣지 않음)와 다른 파일과 겹친 거래(한 번만 넣음)를 따로(열한 번째 반박 검토)
+  const all = r.dup_skipped || 0;
+  if (!all) return [];
+  if (r.dup_before == null) return [`이미 업로드본을 만들었거나 다른 파일과 겹친 거래 ${all}건은 뺐습니다(같은 거래는 한 번만 둡니다).`];
+  const before = Math.min(all, r.dup_before || 0), cross = all - before;
+  return [before ? `이미 업로드본을 만든 거래 ${before}건은 뺐습니다.` : "", cross ? `다른 파일과 겹친 거래 ${cross}건은 한 번만 넣었습니다.` : ""].filter(Boolean);
 }
 function markedNote(client, marked) {
   // 이미 '위하고에 올림'으로 표시한 달에 넣었으면 넣을 때 알린다(아홉 번째 써 보기 낮음: 처리한 뒤에야 끝 표시를 풀었다고 했다)
@@ -1656,7 +1667,8 @@ function putBanner(who, got, bad, client) {
     // 파일 하나가 일부만 겹쳤으면 몇 건이 새로 들어갔는지(열한 번째 써 보기 낮음)
     const pt = t.ok === 1 && (t.parts || []).length === 1 ? t.parts[0] : null;
     if (pt && !late) return `${who || cl ? `${who || cl}에 ` : ""}새 거래 ${pt.new}건${pt.names.length ? `(${pt.names.join(" · ")}${pt.new > pt.names.length ? " 외" : ""})` : ""}을 넣었습니다.`
-      + (pt.dup ? ` 겹친 ${pt.dup}건은 처리할 때 뺍니다.` : "") + (t.skip ? ` 파일 ${t.skip}개는 넣지 않았습니다.` : "");
+      + (pt.own ? ` 이미 있는 ${pt.own}건은 처리할 때 뺍니다.` : "") + (pt.other ? ` 다른 수임처와 겹친 ${pt.other}건은 이 수임처에도 들어갑니다.` : "")
+      + (t.skip ? ` 파일 ${t.skip}개는 넣지 않았습니다.` : "");
     return `${who ? `${who}에 ` : ""}파일 ${t.ok}개를 넣었습니다` + (late ? `(${t.months.map((m) => mon(m) + "분").join(" · ")})` : "")
       + (t.skip ? ` · ${t.skip}개는 넣지 않음` : "") + "."
       + (late ? ` 지금 처리해 두면 전표 검토에서 ${t.months.map(mon).join(" · ")}을 고를 수 있습니다(${mon(want)}분은 그대로) — 그 달에 처리해도 됩니다.`
@@ -2831,7 +2843,7 @@ async function doPrepare(btn, client, say) {
       if (cb.n) items.push(`확정 ${cb.n}건은 그대로 돌아왔습니다(${[cb.picked ? `직접 고름 ${cb.picked}` : "", cb.asis ? `추천 그대로 ${cb.asis}` : "", cb.blank ? `계정 비움 ${cb.blank}` : ""].filter(Boolean).join(" · ")})`
         + (openEdits ? ` · 확정 전 고친 ${openEdits}건도 그대로 두었습니다` : ""));
       else if (openEdits) items.push(`이미 고친 ${openEdits}건은 그대로 두었습니다`);
-      if (r.dup_skipped) items.push(`다른 파일과 겹친 거래 ${r.dup_skipped}건은 한 번만 넣었습니다.`);
+      items.push(...prepDupLines(r));
       if (r.reference) items.push(`위하고에서 이미 전표확정한 ${r.reference}건은 참고로만 읽었습니다(전표 검토 · 업로드본에서 빼고, 계정 · 유형 추천에는 씁니다)`);
       // 위하고가 이미 계정을 정한 건 — 받은 거래보다 전표 검토가 적은 까닭(다섯 번째 써 보기 중간: 10건 받았는데 9건이고 설명이 없었다)
       if (r.settled) items.push(`위하고가 이미 계정을 정한 ${r.settled}건은 검토할 것이 없어 전표 검토에서 뺐습니다(업로드본에는 그대로 들어갑니다).`);
@@ -4819,7 +4831,8 @@ function todoList(ov, d) {
       smallBtn("수임처별로 보기", () => progressDialog(d.period)));
     (g.days <= 14 && g.unfinished ? urgent : vatItems).push(item);
   }
-  for (const x of d.deadlines.filter((x) => x.days <= 7 && !((d.vat || []).length && x.name.startsWith("부가가치세")))) {
+  // 부가세 기한은 위 '부가세' 줄이 말한다 — 이름이 '부가세 2기 확정신고'로 바뀌어 같은 기한이 두 번 나왔다(열한 번째 반박 검토)
+  for (const x of d.deadlines.filter((x) => x.days <= 7 && !((d.vat || []).length && /^부가(가치)?세/.test(x.name)))) {
     urgent.push(todoItem("신고", x.days <= 3 ? "b-bad" : "b-warn", `${x.name} — ${x.days === 0 ? "오늘" : "D-" + x.days} (${krDay(x.date)})`, x.note));
   }
   for (const r of (S.asst && S.asst.pending) || []) urgent.push(todoItem("예약", "b-warn", `${r.text} — 예약한 때(${krWhen(r.pending)})가 지났습니다`,
@@ -4837,7 +4850,7 @@ function todoList(ov, d) {
   const up = by("upload");
   const upLeft = up.reduce((k, c) => k + Math.max(0, c.uploads - (c.uploads_done || 0)), 0), upAll = up.reduce((k, c) => k + c.uploads, 0);
   const upload = up.length ? [todoItem("업로드본", "b-hist", `${names(up)} — 업로드본 ${upAll}개` + (upLeft < upAll ? ` 중 ${upLeft}개 남음(새 파일만)` : ""),
-    "위하고 '신용카드 매입 엑셀 업로드'에서 올리고 전송한 뒤 표시하세요", wehagoBtn("btn-sec btn-sm"), smallBtn("올렸음 표시", () => markDialog(d.period, up)))] : [];
+    "위하고 '신용카드 매입 엑셀 업로드'에서 올리고 전송한 뒤 표시하세요", wehagoBtn("btn-sec btn-sm"), smallBtn("위하고에 올렸음 표시", () => markDialog(d.period, up)))] : [];
   const none = by("none").filter((c) => openMonth(d, c));
   const early = new Date().getDate() < 15;               // 카드 자료는 보통 매월 15일경 나온다(domain_notes 6)
   const many = none.length > 4;
@@ -8166,7 +8179,9 @@ async function viewClients() {
     const kindF = (KINDS.find(([id]) => id === (S.ckind || "all")) || KINDS[0])[2];
     const nk = (t) => String(t || "").replace(/\s+|\(주\)|㈜|주식회사/g, "").toLowerCase();   // 띄어쓰기 · 법인 표기는 무시('가나 상사' → 가나상사, 세 번째 써 보기 낮음)
     const hitName = (n) => n.includes(qq) || (nk(qq) && nk(n).includes(nk(qq)));
-    const oldHit = (c) => qq && !hitName(c.name) ? (c.former || []).find(hitName) : "";   // 예전 이름으로 찾음(열한 번째 써 보기 낮음)
+    const oldHit = (c) => qq && !hitName(c.name) ? (c.former || []).find(hitName) || (c.merged_from || []).find(hitName) || "" : "";   // 예전 이름 · 합쳐 온 이름으로 찾음(열한 번째 써 보기 낮음)
+    // 합쳐 온 곳은 남긴 쪽의 예전 이름이 아니다(반박 검토) — 꼬리 말을 가른다
+    const oldWord = (c) => (c.former || []).includes(oldHit(c)) ? `(예전 이름: ${oldHit(c)})` : `(합쳐 온 곳: ${oldHit(c)})`;
     const hitQ = (c) => !qq || hitName(c.name) || !!oldHit(c) || (qd.length >= 3 && (c.bizno || "").replace(/\D/g, "").includes(qd));
     let shown = clients.filter((c) => kindF(c) && hitQ(c));
     // 칩 때문에 비었으면 전체에서 몇 곳인지 · [전체에서 보기] — '맞는 수임처가 없습니다'만 나왔다(일곱 번째 써 보기 낮음)
@@ -8194,7 +8209,7 @@ async function viewClients() {
       el("td", { class: "c", onclick: (e) => e.stopPropagation() }, el("input", { type: "checkbox", "aria-label": `${c.name} 고르기`, checked: picked.has(c.name),
         onchange: (e) => { e.target.checked ? picked.add(c.name) : picked.delete(c.name); drawList(); } })),
       grouped ? el("td", { class: "vend", style: "font-weight:600", title: c.ceo ? "" : "대표자 이름이 없어 이름이 비슷한 지점끼리 묶었습니다", text: ceoOf(c) || "—" }) : null,
-      el("td", { class: "vend" }, c.name, oldHit(c) ? el("span", { class: "note old-name", style: "margin-left:6px", text: `(예전 이름: ${oldHit(c)})` }) : null, grouped ? null : groupBadge(c), finalBadge(c), c.engaged === "해지" && !c.final ? el("span", { class: "badge b-mute", style: "margin-left:8px", text: "해지" }) : null, c.folder === false ? el("span", { class: "badge b-warn", style: "margin-left:8px", title: "받은자료 폴더가 없습니다(탐색기에서 지웠거나 옮긴 것 같습니다). 상세에서 다시 만들 수 있습니다.", text: "폴더 없음" }) : null),
+      el("td", { class: "vend" }, c.name, oldHit(c) ? el("span", { class: "note old-name", style: "margin-left:6px", text: oldWord(c) }) : null, grouped ? null : groupBadge(c), finalBadge(c), c.engaged === "해지" && !c.final ? el("span", { class: "badge b-mute", style: "margin-left:8px", text: "해지" }) : null, c.folder === false ? el("span", { class: "badge b-warn", style: "margin-left:8px", title: "받은자료 폴더가 없습니다(탐색기에서 지웠거나 옮긴 것 같습니다). 상세에서 다시 만들 수 있습니다.", text: "폴더 없음" }) : null),
       // 검증 숫자가 맞지 않는 번호 — 저장할 때만 알렸다. 목록에도 노란 '확인'(열 번째 써 보기 낮음)
       el("td", { class: "num" }, c.bizno || "—", c.bizno_bad ? el("span", { class: "badge b-warn biz-check", style: "margin-left:6px", title: "사업자등록번호의 검증 숫자가 맞지 않습니다 — 숫자를 한 번 더 확인해 주세요(위하고 가져오기 · 겹침 검사가 이 번호로 맞춥니다)", text: "확인" }) : null),
       // 좁은 화면에서는 짧게, 자세한 말은 풍선으로(열 번째 써 보기 낮음: 1280 에서 3~4줄로 꺾였다)
@@ -13599,7 +13614,8 @@ document.addEventListener("keydown", (e) => {
 // 같은 일을 하는 단추(같은 이름 · 접기 ↔ 펼치기)로 돌린다. 사람이 바탕을 눌러 커서를 뺀 때는 건드리지 않는다. 전표 검토는 따로(줄을 누르면 바탕이 듣는다)
 // 사라진 단추 → 같은 일을 이어 하는 칸
 var FOCUS_NEXT = [[/^이번 차례/, 'select[aria-label="처리할 달"]'], [/^위하고에서 끝냄 표시/, ".prog-t input[type=checkbox], .prog-t button"]];
-var FOCUS_SWAP = { "접기": "펼치기", "펼치기": "접기", "설정 접기": "설정 펼치기", "올렸음 표시": "올림 표시 풀기", "올림 표시 풀기": "올렸음 표시" };
+// 올림 표시 단추는 어디서나 [위하고에 올렸음 표시](열한 번째 써 보기 낮음) — 옛 이름 '올렸음 표시'로 두어 풀기 뒤 커서를 잃었다(반박 검토)
+var FOCUS_SWAP = { "접기": "펼치기", "펼치기": "접기", "설정 접기": "설정 펼치기", "위하고에 올렸음 표시": "올림 표시 풀기", "올림 표시 풀기": "위하고에 올렸음 표시" };
 function focusSig(x) {
   if (!x || !x.tagName || x === document.body) return null;
   const words = (x.getAttribute("aria-label") || (/^(INPUT|SELECT|TEXTAREA)$/.test(x.tagName) ? x.placeholder || x.name || "" : x.textContent) || "").trim().replace(/\s+/g, " ").slice(0, 60);

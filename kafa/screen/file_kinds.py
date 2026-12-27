@@ -17,7 +17,7 @@ TARGETS = {
     "compare_after": {"label": "대조표 '고친 뒤' 파일로", "client": True},
     "personal_card": {"label": "개인카드 넣기", "client": True},
     "pg_file": {"label": "대행사 조회 › 파일로 한꺼번에", "client": False},
-    "pg_answers": {"label": "수임처 답 넣기", "client": False},
+    "pg_answers": {"label": "채운 요청서 파일 넣기", "client": False},
     "survey": {"label": "수임처 조사표 가져오기", "client": False},
     "basics": {"label": "위하고 기초정보 가져오기", "client": True},
 }

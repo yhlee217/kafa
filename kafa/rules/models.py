@@ -96,6 +96,7 @@ class ClassifiedRow:
 
     skipped: bool = False             # 중복전표 등 스킵
     skip_reason: str = ""
+    dup_before: bool = False          # 중복으로 뺀 행 가운데 앞서 업로드본을 만든 거래(아니면 이번에 다른 파일과 겹친 거래)
     reference: bool = False           # 이미 위하고에서 전표확정한 행 — 올리지 않고 참고로만(skipped 와 함께 켜진다)
     is_reversal: bool = False         # 환불/취소(음수)로 방향 반전 대상
     reversal_applied: bool = False    # 실제 차·대변 swap 적용 완료 여부(중복 방지)
