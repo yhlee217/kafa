@@ -387,13 +387,17 @@ def clients_overview(ctx) -> list[dict]:
                     "kind_guessed": prof.get("client_type_by") == "name" or (not (isinstance(own, dict) and "client_type" in own) and prof.get("matched_by") != "name_variant"),
                     "kind": kind, "employees": emp.replace("직원 ", "") if emp_known else f"모름 — {'있는' if prof.get('has_employees', True) else '없는'} 것으로 처리", "note": str(prof.get("note") or ""),
                     "bizno": (infos.get(name) or {}).get("bizno", ""), "ceo": str((infos.get(name) or {}).get("ceo") or ""), "engaged": (infos.get(name) or {}).get("engaged", ""),
+                    # 검증 숫자가 맞지 않는 사업자번호 — 저장할 때만 알렸다. 목록에 '확인' 꼬리표(열 번째 써 보기 낮음)
+                    "bizno_bad": _bizno_bad((infos.get(name) or {}).get("bizno", "")),
                     "terminated_on": str((infos.get(name) or {}).get("terminated_on") or ""),
                     "waiting": len(_waiting(paths.inbox / name)), "waiting_months": _waiting_months(paths, paths.inbox / name), "cards": cards.get(name, 0),
                     "unreadable": sum(1 for k in bad_now if k.split("/", 1)[0] == name),   # 읽지 못한 파일 — 자료 넣기 배지 빨강(다섯 번째 써 보기)
                     "archived": _archived_count(paths, name),   # 처리해 보관함으로 옮긴 원본 — '넣은 파일 —/없음'으로만 보였다(아홉 번째 써 보기 낮음)
                     "folder": name in folders,
                     "basics": {"일반": (basics.get(name) or {}).get("일반", 0), "금융": (basics.get(name) or {}).get("금융", 0),
-                               "계정": len(((client_accounts.load(name) or {}).get("accounts")) or {})},
+                               "계정": len(((client_accounts.load(name) or {}).get("accounts")) or {}),
+                               # 직접 추가가 있을 때만 — 어디서나 '가져온 4 · 직접 추가 1'(열 번째 써 보기 낮음)
+                               **({"계정_직접": n} if (n := len(((client_accounts.load(name) or {}).get("custom")) or {})) else {})},
                     "final": final_filing(infos.get(name) or {}, prof.get("client_type") == "corporate", config_dir=ctx.config_dir)})
     together = cleanup_groups(out, infos, config_dir=ctx.config_dir)    # 같은 대표 · 같은 이름 줄기(1호점 · 2호점)
     from kafa.screen.cleanup import same_ceo, similar_names
@@ -905,6 +909,21 @@ def _to_trash(ctx, src: Path, sub: str = "", stamp: str | None = None) -> Path:
     dest = _stamped(_trash(ctx, sub), src.name, stamp)
     _move(src, dest)
     return dest
+
+
+def _bizno_bad(bizno) -> bool:
+    """사업자등록번호가 적혀 있는데 10자리 검증 숫자가 맞지 않으면 True(비었으면 False)."""
+    from kafa.validate import valid_bizno
+    digits = re.sub(r"\D", "", str(bizno or ""))
+    return bool(digits) and not valid_bizno(digits)
+
+
+def chart_count_words(chart) -> str:
+    """'가져온 4 · 직접 추가 1' — 계정표의 수를 화면마다 같은 말로(열 번째 써 보기 낮음: 4 · 4개 · 5개로 달랐다)."""
+    if not isinstance(chart, dict):
+        return ""
+    got, custom = len(chart.get("accounts") or {}), len(chart.get("custom") or {})
+    return " · ".join(x for x in [f"가져온 {got}" if got else "", f"직접 추가 {custom}" if custom else ""] if x)
 
 
 def chart_words(chart) -> str:
@@ -3329,13 +3348,22 @@ def _card_counts() -> dict:
     return {k: len(v) for k, v in load_cards().items()}
 
 
+def _sheet_approvals(ctx, rows) -> dict:
+    """전표 검토 건에 적어 둔 승인번호 {키: 번호}(결제일 · 금액이 맞는 것만) — 대행사 조회 대상을 어느 화면에서나 같게(열 번째 써 보기 낮음)."""
+    from kafa.lookup import approvals as _ap
+    try:
+        return _ap.for_rows(_paths(ctx).internal, rows)
+    except Exception:  # noqa: BLE001 — 승인번호 파일을 못 읽으면 승인번호 없이(예전처럼)
+        return {}
+
+
 def _pg_targets(ctx, every: bool = False):
     """전표 검토의 대행사 조회 대상. every=True 면 금액 하한 · 건수 상한 없이(전표 검토에서 고른 한 건)."""
     from kafa.lookup.pg_auto import targets_from_sheet
     from kafa.screen.server import sheet_state
     st = sheet_state(ctx)
     extra = {"min_amount": 0, "top_n": 0} if every else {}
-    return targets_from_sheet(st["rows"], config_dir=ctx.config_dir, **extra), st
+    return targets_from_sheet(st["rows"], config_dir=ctx.config_dir, approvals=_sheet_approvals(ctx, st["rows"]), **extra), st
 
 
 def _fill_pay(ctx, targets) -> None:
@@ -3519,8 +3547,9 @@ def pg_state(ctx) -> dict:
     asks = _asks_from_rows(ctx, st["rows"])
     from kafa.lookup.pg_auto import targets_from_sheet
     live = [r for r in st["rows"] if not r.get("exclude")]   # 올리지 않기로 한 건은 빼고(검토 후속)
-    every = targets_from_sheet(live, config_dir=ctx.config_dir, min_amount=0, top_n=0)
-    big = {t.key for t in targets_from_sheet(live, config_dir=ctx.config_dir, top_n=0)}
+    apv = _sheet_approvals(ctx, live)
+    every = targets_from_sheet(live, config_dir=ctx.config_dir, min_amount=0, top_n=0, approvals=apv)
+    big = {t.key for t in targets_from_sheet(live, config_dir=ctx.config_dir, top_n=0, approvals=apv)}
     answered = set(linked_answers)                       # 수임처 답 · 파일로 찾은 것도 찾은 것으로
     small: dict[str, int] = {}                          # 3만원 미만 — 목록에서 뺀 건(수임처마다, 네 번째 써 보기)
     small_month: dict[str, str] = {}                    # 그 수임처의 첫 달 — 단추가 그 달 전표 검토로 연다(검토 후속)
@@ -3535,7 +3564,7 @@ def pg_state(ctx) -> dict:
             "asks": {"clients": len(asks), "count": sum(c.건수 for c in asks)},
             "asks_by": {c.수임처: c.건수 for c in asks},    # 수임처로 연 화면이 그 수임처 몫만 세게
             "below_min": small, "below_min_month": small_month,
-            "manual": pg_manual_counts(ctx, st["rows"]),
+            "manual": pg_manual_counts(ctx, st["rows"], apv),
             "missing_cards": sorted({t.client for t in targets if not counts.get(t.client)}),
             "running": bool(job and job.running), "message": _pg_message(ctx, "sheet"),
             "labels": pg_labels(ctx), "ready": _browser_ready(), "automation": _automation()}
@@ -3564,17 +3593,23 @@ def _is_manual(site: dict) -> bool:
     return bool(site.get("주소")) and (not site.get("driver") or needs_approval(site))
 
 
-def pg_manual_counts(ctx, sheet_rows) -> list[dict]:
-    """조회기가 없는 대행사(KCP · 모빌리언스 …)별 건수 · 금액 — 어느 대행사부터 조회기를 붙일지 정하는 데 쓴다."""
-    from kafa.lookup.pg_auto import _amount
+def pg_manual_counts(ctx, sheet_rows, approvals: dict | None = None) -> list[dict]:
+    """조회기가 없는 대행사(KCP · 모빌리언스 …)별 건수 · 금액 — 어느 대행사부터 조회기를 붙일지 정하는 데 쓴다.
+    승인번호가 꼭 필요한 곳(KCP · 웰컴)은 승인번호를 적은 건은 표에 들어가므로 세지 않는다(approval=True — '승인번호가 없어 표 밖에 둔 건')."""
+    from kafa.lookup.pg_auto import _amount, needs_approval
     from kafa.lookup.stage2 import PG_PAGE, route_for
+    if approvals is None:
+        approvals = _sheet_approvals(ctx, sheet_rows)
     by: dict[str, dict] = {}
     for r in sheet_rows:
         if r.get("exclude"):
             continue
         route, site = route_for(r.get("vendor", ""), config_dir=ctx.config_dir)
         if route == PG_PAGE and _is_manual(site):
-            x = by.setdefault(site.get("창구", ""), {"site": site.get("창구", ""), "count": 0, "amount": 0, "clients": {}, "keys": {}})
+            if site.get("driver") and needs_approval(site) and approvals.get(r.get("key")):
+                continue                                      # 승인번호를 적은 건 — 조회 표에 있다
+            x = by.setdefault(site.get("창구", ""), {"site": site.get("창구", ""), "count": 0, "amount": 0, "clients": {}, "keys": {},
+                                                    "approval": bool(site.get("driver") and needs_approval(site))})
             x["count"] += 1
             c = str(r.get("client") or "")
             x["keys"].setdefault(c, r.get("key"))           # 수임처마다 첫 건 — 띠의 [그 건 보기](여덟 번째 써 보기 낮음)
@@ -3699,7 +3734,8 @@ def pg_results(ctx) -> dict:
         one = [{**g, "key": k}]
         _found_by_answer(one, linked_answers)
         g.update({x: v for x, v in one[0].items() if x != "key"})
-    todo = [t for t in targets_from_sheet(st["rows"], config_dir=ctx.config_dir)
+    apv_all = _sheet_approvals(ctx, st["rows"])
+    todo = [t for t in targets_from_sheet(st["rows"], config_dir=ctx.config_dir, approvals=apv_all)
             if rows.get(t.key, {}).get("status") != FOUND]
     asks, manual = [], {}
     ask_kind: dict[str, str] = {}                              # 간편결제 건 → 결제수단 이름('네이버페이') — 홈 띠에 그 달 건에 있는 것만(세 번째 써 보기 낮음)
@@ -3734,13 +3770,18 @@ def pg_results(ctx) -> dict:
     asks_open = [k for k in asks if k not in answers and k not in chosen and k not in paired and k not in memo_ans]   # 답을 받았거나 계정을 고른 건은 빼고(전체 써 보기)
     todo_set = {t.key for t in todo}
     manual_open = [k for k in manual if k not in answers and rows.get(k, {}).get("status") != FOUND and k not in chosen and k not in todo_set]   # 조회할 건과 겹쳐 세지 않게
+    # 홈 '여러 수임처 한꺼번에' 줄은 둘 다 같은 기준 — 확정하지 않았고 답 · 메모가 없는 것만(열 번째 써 보기 낮음: '조회'는 확정한 건도 셌다).
+    # 확정했지만 가게를 적지 않은 건은 따로(chosen_open)
+    todo_open = [t.key for t in todo if t.key not in chosen and t.key not in answers and t.key not in memo_ans]
+    chosen_open = [k for k in todo_set | set(manual) if k in chosen and k not in answers and k not in memo_ans
+                   and rows.get(k, {}).get("status") != FOUND]
     return {"results": results, "rows": rows, "asks": asks, "asks_open": asks_open, "manual_open": len(manual_open),
             "asks_kinds": sorted({ask_kind[k] for k in asks_open if ask_kind.get(k)}),
             "manual": manual, "answers": answers, "hints": hints, "labels": pg_labels(ctx),
             "approvals": approvals,
-            "todo": len(todo),
+            "todo": len(todo), "todo_open": len(todo_open), "chosen_open": len(chosen_open),
             # 화면이 지금 보이는 수임처 · 달 건만 셀 때(세 번째 써 보기) — 건수 상한(top_n) 없이: 다른 수임처 큰 건이 자리를 채워 0으로 보이지 않게(검토 후속)
-            "todo_keys": [t.key for t in targets_from_sheet(st["rows"], config_dir=ctx.config_dir, top_n=0)
+            "todo_keys": [t.key for t in targets_from_sheet(st["rows"], config_dir=ctx.config_dir, top_n=0, approvals=apv_all)
                           if rows.get(t.key, {}).get("status") != FOUND],
             "todo_missing_cards": sorted({t.client for t in todo if not counts.get(t.client)}),
             "running": bool(job and job.running), "kind": ctx.pg_kind if job else "",
@@ -4413,13 +4454,31 @@ def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index
     return {"ok": True, "key": t.key, "auto": t.auto}
 
 
+def _known_approvals(ctx) -> list[dict]:
+    """전표 검토에 적어 둔 승인번호 — 한 건 조회가 결제일 · 금액이 같은 건의 번호를 미리 채운다(열 번째 써 보기 낮음). 화면에만(이 PC)."""
+    from kafa.lookup.pg_auto import _amount, _norm_date
+    try:
+        from kafa.screen.server import sheet_state
+        rows = sheet_state(ctx)["rows"]
+    except Exception:  # noqa: BLE001 — 전표 검토가 없거나 깨지면 채우지 않는다
+        return []
+    nos = _sheet_approvals(ctx, rows)
+    out = []
+    for r in rows:
+        no = nos.get(r.get("key"))
+        if no:
+            out.append({"date": _norm_date(r.get("date")), "amount": abs(_amount(r.get("total"))), "no": no})
+    return out
+
+
 def pg_one_state(ctx) -> dict:
     job, key = ctx.pg_job, getattr(ctx, "pg_one_key", "")
     ready, auto = _browser_ready(), _automation()
+    known = _known_approvals(ctx)
     if not key or not job or key not in job.state:
-        return {"key": "", "running": bool(job and job.running), "ready": ready, "automation": auto}
+        return {"key": "", "running": bool(job and job.running), "ready": ready, "automation": auto, "approvals": known}
     return {"key": key, "running": job.running, "message": _pg_message(ctx, "one"), "ready": ready, "automation": auto,
-            **job.snapshot()[key]}
+            "approvals": known, **job.snapshot()[key]}
 
 
 def _pg_message(ctx, kind: str) -> str:
@@ -6392,6 +6451,7 @@ def client_detail(ctx, name: str) -> dict:
             "waiting": len(_waiting(folder)), "folder_missing": not folder.is_dir(),
             "vat_cycle": str(prof.get("vat_cycle") or ""), "vat_cycle_now": _vat_cycle_now(prof, ctx),
             "accounts": client_accounts_summary(ctx, name), "basics": _basics_summary(name),
+            "bizno_bad": _bizno_bad((get_info(name) or {}).get("bizno", "")),
             "payroll": _payroll_summary(ctx, name)}
 
 
@@ -6757,7 +6817,7 @@ def progress(ctx, period: str = "") -> dict:
         sheet_months.add((str(r.get("client") or ""), p))
         if p == period:
             sheet_by.setdefault(str(r.get("client") or ""), []).append(r)
-        elif p >= current and not r.get("exclude"):
+        elif p and not r.get("exclude"):                    # 지난 달도 — 보드 카드의 'N월분 3건 남음'(열 번째 써 보기 낮음). '끝' 표시한 달은 내보낼 때 뺀다
             k = (str(r.get("client") or ""), p)
             got = other_left.setdefault(k, [0, 0, [], []])
             got[0] += 1
@@ -6926,7 +6986,8 @@ def progress(ctx, period: str = "") -> dict:
         if vat:
             months = [{"period": p, "state": month_state(name, folder, p, own_n.get((folder, p), 0) if p == current else wm.get(p, 0)),
                        # 그 달 kafa 기록(전표 검토 · 업로드본 · 처리)이 있나 — 끝낸 달이 '위하고에 올림'인지 '위하고에서 처리(직접 표시)'인지(세 번째 써 보기 낮음)
-                       "kafa": bool((name, p) in sheet_months or (folder, p) in upload_months or processed_in(p).get(name))}
+                       "kafa": bool((name, p) in sheet_months or (folder, p) in upload_months or processed_in(p).get(name)),
+                       "uploads": (folder, p) in upload_months}      # 그 달 업로드본이 있나 — 끝 표시 풀기 창의 '올렸음' 문장(열 번째 써 보기 낮음)
                       for p in vat["months"]]
             # kafa 를 쓰기 전 달 — 그 수임처의 첫 기록(진행 · 끝)보다 앞선 '없음'은 '확인 안 함'(덜 끝남으로 세지 않는다 — 전체 써 보기:
             # 위하고에서 이미 끝낸 7~10월이 신고일까지 '덜 끝남'으로 남았다)
@@ -6946,7 +7007,15 @@ def progress(ctx, period: str = "") -> dict:
             vat = {**vat, "cycle": cycle, "auto": auto, "months": months,
                    "left": sum(1 for m in months if m["state"] in ("none", "doing")),
                    "future": sum(1 for m in months if m["state"] == "future")}
-        out.append({"client": name, "stage": stage, "label": label, "waiting": waiting, "sheet_rows": len(mine),
+        # 다른 달에 남은 일 — 처리 전 파일(그 달로 세는 것)과 전표 검토 남은 건. 보드 카드 배지 'N월분 3건 남음' · 'N월분 새 파일 1개 — 처리 전',
+        # 누르면 그 달 보드로(열 번째 써 보기 낮음: 처리 전후 · 지난 달 · 다음 달에 따라 배지가 보였다 안 보였다 했다). '끝' 표시한 달은 빼고
+        other_work = []
+        for p in sorted({m for m in wm if m != period} | {q for (n, q) in other_left if n == name and q != period}):
+            if (all_marks.get(p) or {}).get(name):
+                continue
+            n = other_left.get((name, p)) or [0, 0, [], []]
+            other_work.append({"period": p, "files": wm.get(p, 0), "rows": n[0], "sheet_pick": n[1], "sheet_reco": n[2], "sheet_blank": n[3]})
+        out.append({"client": name, "stage": stage, "label": label, "waiting": waiting, "sheet_rows": len(mine), "other_work": other_work,
                     "waiting_late": dict(sorted(late.items())) if waiting else {},   # 다른 달 거래 파일 {거래 달: 수} — 카드 '10월분 새 파일 1개'(일곱 번째 써 보기 낮음)
                     "waiting_own": own_n.get((folder, period), 0),       # 이 달 거래 파일 — 칸은 이것으로(아홉 번째 써 보기 중간)
                     "sheet_pick": pick, "sheet_reco": reco, "sheet_blank": blank, "problems": problems, "uploads": uploads.get(folder, 0),
@@ -6999,7 +7068,7 @@ def progress(ctx, period: str = "") -> dict:
             # 지금 보는 달 밖(이번 차례 · 앞 달)의 전표 검토에 남은 건 — 넣고 처리한 다른 달 일이 홈에 보이지 않았다(여덟 번째 써 보기 낮음)
             "other_months": [{"client": c, "period": p, "rows": n[0], "pick": n[1], "sheet_pick": n[1], "sheet_reco": n[2], "sheet_blank": n[3]}
                              for (c, p), n in sorted(other_left.items(), key=lambda x: (x[0][1], x[0][0]))
-                             if c in {x["client"] for x in out}],
+                             if c in {x["client"] for x in out} and not (all_marks.get(p) or {}).get(c)],
             "behind": [{"period": p, "clients": sorted(n), "why": {c: behind_why.get((p, c), "") for c in n}}
                        for p, n in sorted(behind.items(), reverse=True)]}
 
@@ -7798,6 +7867,11 @@ def client_accounts_preview(ctx, name: str, filename: str, data_b64: str) -> dic
             "backup": chart_words({"accounts": old.get("accounts") or {}, "source": old.get("source") or ""}) if had else "",
             "custom_n": len(old.get("custom") or {}),
             "unused_n": int((chart.get("skipped") or {}).get("unused") or 0), "unused": chart.get("unused") or [],
+            # 코드는 있는데 이름이 빈 자리('회사설정계정과목') — 말없이 빠졌다(열 번째 써 보기 낮음)
+            "blank_n": len(chart.get("blank") or []), "blank": chart.get("blank") or [],
+            # 직접 추가한 계정이 가져온 표의 같은 코드를 가린다 — 직접 추가가 이긴다(overlay_codes). 미리 알리고 지울지 묻는다(열 번째 써 보기 낮음)
+            "custom_over": [{"name": n, "code": c, "imported": accounts[c]} for n, c in sorted((old.get("custom") or {}).items(), key=lambda kv: kv[1])
+                            if c in accounts and client_accounts._norm(accounts[c]) != client_accounts._norm(n)],
             "same_name": [{"name": n, "codes": cs, "labels": [labels[c] for c in cs]} for n, cs in same.items()][:5]}
 
 
@@ -8827,12 +8901,13 @@ def trash_list(ctx) -> dict:
                         data = {}
                     who = next(iter(data), "") if isinstance(data, dict) else ""
                     chart = (data.get(who) if who else None) or {}
-                    n = len((chart.get("accounts") or {})) + len((chart.get("custom") or {})) if isinstance(chart, dict) else 0
+                    words = chart_count_words(chart) or "계정 0"
                     src = str(chart.get("source") or "") if isinstance(chart, dict) else ""
                     from kafa import client_accounts as _ca
                     add(p, sub, client=str(who or orig[:-5]), restorable=True,
                         busy=bool(who and _ca.load(str(who))))          # 지금 계정표가 있다 — 되살리면 바꿔 끼운다(묻고)
-                    items[-1]["name"] = f"계정 {n}개" + (f"({Path(src).name})" if src else "") + (" · 바꾸기 전 표" if orig.endswith("_바꾸기전.yaml") else "")
+                    # 수는 어디서나 '가져온 4 · 직접 추가 1'(열 번째 써 보기 낮음: 휴지통만 둘을 더해 '계정 5개')
+                    items[-1]["name"] = f"계정표({words})" + (f" · {Path(src).name}" if src else "") + (" · 바꾸기 전 표" if orig.endswith("_바꾸기전.yaml") else "")
         elif sub == "대행사조회":
             for p in sorted(top.iterdir()):
                 if p.is_file() and _STAMP.match(p.name) and p.suffix.lower() != ".json":

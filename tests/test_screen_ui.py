@@ -318,10 +318,10 @@ def test_account_box_finds_by_code_prefix_and_name(screen):
     box.fill("52")
     codes = p.locator("#acpop .ao .ac").all_inner_texts()
     assert codes and all(c.startswith("52") for c in codes)
-    # 줄 사이 구분선 · 작은 글씨 — 기본 목록처럼 크지 않게
+    # 줄 사이 구분선 · 본문 크기(열 번째 써 보기 낮음: 목록 글자가 작았다) — 줄은 낮게
     look = p.evaluate("(() => { const o = document.querySelector('#acpop .ao'); const cs = getComputedStyle(o);"
-                      " return [cs.borderBottomStyle, parseFloat(cs.fontSize), o.getBoundingClientRect().height]; })()")
-    assert look[0] == "solid" and look[1] <= 14 and look[2] <= 32
+                      " return [cs.borderBottomStyle, parseFloat(cs.fontSize), o.getBoundingClientRect().height, parseFloat(getComputedStyle(document.body).fontSize)]; })()")
+    assert look[0] == "solid" and look[1] == look[3] and look[2] <= 34, look
     box.fill("복리후생")
     names = p.locator("#acpop .ao .an").all_inner_texts()
     assert names and all("복리후생" in n for n in names)
@@ -3115,10 +3115,13 @@ def test_review_table_shows_item_name_short_with_hover(screen):
     _review(screen, "가나상사")
     p = screen.page
     expect(p.locator(".grid thead")).to_contain_text("품명")
-    cell = p.locator(".grid tbody td.item").first
-    expect(cell).to_be_visible()
-    assert cell.get_attribute("title") in ("품명 없음",) or cell.get_attribute("title").startswith("품명: ")
+    # 품명이 모두 비면 칸을 숨긴다(열 번째 써 보기 낮음: 줄마다 '—'뿐이었다) — 하나라도 있으면 칸이 보이고 빈 줄은 흐린 '—'
+    if p.evaluate("S.rows.every((r) => !String(r['품명'] || '').trim())"):
+        expect(p.locator("#view section.grid.no-item")).to_have_count(1)
     p.evaluate("S.rows[0]['품명'] = '아주 긴 합성 품명 사무용품 묶음 상자 열두 개'; renderDapji()")
+    cell = p.locator(".grid tbody td.item.none").first
+    expect(cell).to_be_visible()
+    assert cell.get_attribute("title") == "품명 없음"
     long = p.locator(".grid tbody td.item:not(.none)").first
     expect(long).to_have_attribute("title", "품명: 아주 긴 합성 품명 사무용품 묶음 상자 열두 개")
     assert not screen.errors, screen.errors
@@ -3419,7 +3422,8 @@ def test_update_button_tells_a_pause_from_a_failure(screen):
     _open(screen, "home")
     p.locator('.rail-b[data-rail="u"]').click()
     expect(p.locator(".upd button")).to_have_text("업데이트 확인")                  # 쉬는 까닭은 작은 창에 한 줄로(2026-12-23)
-    expect(p.locator(".rail-pop .upd-why")).to_contain_text("지금은 업데이트를 쉬고 있습니다")
+    expect(p.locator(".rail-pop .upd-why")).to_contain_text("이 PC는 자동 업데이트를 꺼 두었습니다")   # 열 번째 써 보기 낮음 — 까닭은 풍선으로
+    assert "개발 브랜치" in p.locator(".rail-pop .upd-why").get_attribute("title")
     assert "개발 브랜치" in p.locator(".upd button").get_attribute("title")
     screen.ctx.updater.check = lambda root=None, **kw: up.UpdateInfo(state="skip", reason="인터넷이 느려 업데이트를 확인하지 못했습니다", offline=True)
     p.locator(".upd button").click()
