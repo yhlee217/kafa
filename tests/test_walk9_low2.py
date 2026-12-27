@@ -136,8 +136,8 @@ def test_progress_other_months_carry_rows_to_count_left(demo):
 def test_merchant_hint_uses_confirmed_row_even_when_it_kept_the_suggestion(demo):
     from kafa.screen import reviewed_store
     ctx, base = demo
-    rows = [{"key": "a.xlsx#2", "client": "다온인쇄", "vendor": "토스페이먼츠(주)", "chosen": "", "suggested": "", "date": "2026-11-24", "total": "55000"},
-            {"key": "a.xlsx#3", "client": "다온인쇄", "vendor": "가짜철물", "chosen": "(판)소모품비", "suggested": "(판)소모품비",
+    rows = [{"key": "a.xlsx#2", "file": "a.xlsx", "row": 2, "client": "다온인쇄", "vendor": "토스페이먼츠(주)", "chosen": "", "suggested": "", "date": "2026-11-24", "total": "55000"},
+            {"key": "a.xlsx#3", "file": "a.xlsx", "row": 3, "client": "다온인쇄", "vendor": "가짜철물", "chosen": "(판)소모품비", "suggested": "(판)소모품비",
              "date": "2026-11-20", "total": "32000"}]
     found = {"a.xlsx#2": {"merchant": "가짜철물", "bizno": ""}}
     assert a._merchant_hints(ctx, rows, found) == {}                     # 확정 전 추천은 담당자 판단인지 몰라 쓰지 않는다
