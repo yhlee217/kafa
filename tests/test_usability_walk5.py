@@ -348,7 +348,7 @@ def test_upload_gap_follows_rename_merge_and_delete(tmp_path):
     assert [(g["client"], g["rows"]) for g in a.upload_gaps(ctx)] == [("가상본점", 1)]
     a.remove_client(ctx, "가상본점")
     assert a.upload_gaps(ctx) == []
-    gid = next(x["id"] for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
+    gid = next(x["id"] for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음" and x["client"] == "가상본점")   # 합칠 때 남긴 묶음과 같은 초일 수 있다
     a.trash_restore(ctx, gid)
     assert [(g["client"], g["rows"]) for g in a.upload_gaps(ctx)] == [("가상본점", 1)]
 
