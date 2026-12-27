@@ -5159,7 +5159,7 @@ async function progressDialog(period) {
         } catch (x) { e.target.checked = true; said.textContent = x.message; }
       } });
     // 방금 표시한 줄 — '방금 표시함 · 풀기'(잘못 눌렀을 때 그 자리에서). 풀기는 이번에 '올렸음'이 된 파일만(앞서 올린 파일은 그대로)
-    const undo = c.marked && just.has(c.client) ? el("span", { class: "note just-mark", style: "white-space:nowrap" }, "방금 표시함 · ",
+    const undo = c.marked && just.has(c.client) ? el("span", { class: "note just-mark", style: "display:inline-block;white-space:normal" }, "방금 표시함 · ",   // 칸 폭이 고정이라 한 줄로 두면 단추가 옆 칸 밑으로 들어갔다(열한 번째 합친 뒤)
       el("button", { class: "link", type: "button", text: "올림 표시 풀기", title: "방금 한 '위하고에 올림' 표시를 풉니다", onclick: async (ev) => {
         ev.currentTarget.disabled = true;
         try {
