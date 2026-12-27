@@ -316,6 +316,27 @@ def _won(v: Decimal) -> str:
     return f"{int(v):,}"
 
 
+STAFF_TAXED_EXEMPT = "카면인데 세액이 있습니다 — 면세 물품만이면 전표 검토에서 '세액 0으로 올리기'를, 과세 물품이 섞였으면 위하고에서 나눠 주세요"
+
+
+def flag_staff_taxed_exempt(c, *, config_dir: str | None = None) -> bool:
+    """담당자가 카면으로 고른 건(전표 검토 · 전표확정)에 세액이 남아 있으면 확인 표시만 — 금액은 바꾸지 않는다(섞인 결제일 수 있다).
+    담당자가 [세액 0으로 올리기]를 누른 건은 업로드본 만들기가 세액을 0 으로 넘기므로 걸리지 않는다(아홉 번째 써 보기 높음).
+    담당자가 정하지 않은 행은 apply_restaurant_checks(VAT-058)가 본다. 표시했으면 True."""
+    from kafa.config_loader import as_shown_statuses
+    from kafa.rules.deemed_credit import CODE_카면
+
+    if c.skipped or c.source is None or c.유형코드 != CODE_카면 or _dec(c.source.세액) == 0:
+        return False
+    if (c.source.전표상태 or "").strip() not in as_shown_statuses(config_dir):
+        return False
+    c.needs_review = True
+    if STAFF_TAXED_EXEMPT not in c.review_reasons:
+        c.review_reasons.append(STAFF_TAXED_EXEMPT)
+    c.add_rule(RULE_TAXED_EXEMPT)
+    return True
+
+
 def apply_restaurant_checks(c, profile: dict | None = None, *, config_dir: str | None = None) -> None:
     """유형이 다 정해진 뒤 — 의제매입 · 섞임 표시(config `restaurant_deemed_credit`). 금액 · 유형은 바꾸지 않는다.
 

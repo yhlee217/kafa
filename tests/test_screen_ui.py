@@ -632,7 +632,7 @@ def test_pg_client_request_bundle(screen):
     card.get_by_role("button", name="엑셀로 저장").click()
     expect(p.locator("#banner-wrap")).to_contain_text("자료요청_가나상사_")
     assert list((screen.base / "5_대행사조회" / "자료요청").glob("자료요청_가나상사_*.xlsx"))
-    p.get_by_label("계정을 이미 고른 건도 포함").check()
+    p.get_by_label("계정을 정한 건도 포함(확정했거나 직접 고른 건)").check()
     _settled(screen)
     expect(p.locator("section[data-ask='가나상사']")).to_be_visible()
     assert not screen.errors, screen.errors
@@ -4687,4 +4687,56 @@ def test_walk8_low_fix_upload_name_link_keeps_month_after_reload_and_says_so(scr
     assert p.evaluate("S.progPeriod") == "2026-01"
     p.evaluate(f"progMonthSet({cur!r}, false)")
     assert p.evaluate("sess.get('kafa-prog-period', null)") == ""            # 이번 차례 달은 ''(차례를 따라간다)
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_high_entertainment_then_welfare_restores_type(screen):
+    """접대비(813)를 골라 유형이 '일반'이 된 건을 복리후생비로 다시 고르면 바꾸기 전 유형으로 돌아오고 알린다. 직접 고른 일반은 그대로."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='all'")
+    p = screen.page
+    names = p.evaluate("""(() => { const all = S.accounts.map((a) => a.name || a);
+      return [all.find((n) => String(n).includes('접대비') && String(n).startsWith('(판)')), all.find((n) => String(n).includes('복리후생비') && String(n).startsWith('(판)'))]; })()""")
+    k = p.evaluate("visible().find((r) => !r.exclude).key")
+    p.evaluate(f"""(() => {{ S.sel = {k!r}; const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'type_chosen', '카과');
+      setField(r, 'chosen', {names[0]!r}); renderDapji(); }})()""")
+    p.wait_for_function("(k) => S.rows.find((r) => r.key === k).type_chosen === '일반'", arg=k)
+    p.evaluate(f"(() => {{ const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'chosen', {names[1]!r}); }})()")
+    p.wait_for_function("(k) => S.rows.find((r) => r.key === k).type_chosen === '카과'", arg=k)
+    expect(p.locator("#banner-wrap")).to_contain_text("공제 계정이라 유형을 카과로 되돌렸습니다")
+    expect(p.locator('.detail .seg button[data-t="카과"]')).to_have_attribute("aria-pressed", "true")
+    # 담당자가 직접 일반을 고른 건은 그대로
+    p.evaluate(f"""(() => {{ const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'chosen', {names[0]!r});
+      setField(r, 'type_chosen', '일반'); setField(r, 'chosen', {names[1]!r}); }})()""")
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k) == "일반"
+    p.evaluate("saveNow()")
+    p.wait_for_function("() => !S.dirty.size && !S.saving")
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_high_exempt_with_tax_asks_and_zeroes_only_on_click(screen):
+    """세액 있는 건을 카면으로 — 띠가 묻고, [세액 0으로 올리기]를 눌러야 세액 0. 업로드본 확인 창은 남은 건을 센다."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='all'")
+    p = screen.page
+    k = p.evaluate("(S.rows.find((r) => r.client === '가나상사' && !r.exclude && !r.gen_vat && amountNum(r.vat) > 0) || {}).key")
+    assert k
+    vat = p.evaluate("(k) => S.rows.find((r) => r.key === k).vat", k)
+    p.evaluate(f"(() => {{ S.sel = {k!r}; renderDapji(); }})()")
+    p.locator('.detail .seg button[data-t="카면"]').click()
+    expect(p.locator("#banner-wrap")).to_contain_text("면세 물품만이면")
+    p.evaluate("saveNow()")
+    p.wait_for_function("() => !S.dirty.size && !S.saving")
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).vat", k) == vat      # 저절로 바꾸지 않는다
+    p.evaluate("setTimeout(() => doFinish(null, '가나상사'), 0)")
+    expect(p.locator(".veil [data-taxedex]")).to_contain_text("카면인데 세액이 있는 건 1건")
+    p.locator(".veil").last.get_by_role("button", name="취소").click()
+    p.locator("#d-zero").get_by_role("button", name="세액 0으로 올리기").click()
+    p.wait_for_function("(k) => S.rows.find((r) => r.key === k).vat === '0'", arg=k)
+    expect(p.locator("#d-zero")).to_contain_text("세액 0원으로 올립니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("세액을 0원으로 했습니다")
+    p.locator("#d-zero").get_by_role("button", name="세액 되돌리기").click()
+    p.wait_for_function("([k, v]) => S.rows.find((r) => r.key === k).vat === v", arg=[k, vat])
     assert not screen.errors, screen.errors

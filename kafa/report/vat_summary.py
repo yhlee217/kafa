@@ -37,6 +37,10 @@ class VatSummary:
     검토_건수: int = 0
     검토_공급가액: Decimal = Decimal(0)
     검토_세액: Decimal = Decimal(0)
+    # 그중 세액이 있는 카면(섞인 결제일 수 있다 — 위하고 원본 금액은 kafa 가 바꾸지 않는다). 세액이 어느 합계에서도 사라지지 않게
+    # 확인 칸에 넣고 따로 센다(아홉 번째 써 보기 높음)
+    카면세액_건수: int = 0
+    카면세액_세액: Decimal = Decimal(0)
 
     @property
     def 공제_매입세액(self) -> Decimal:
@@ -52,17 +56,23 @@ def build_vat_summary(rows: list[ClassifiedRow]) -> VatSummary:
         supply = Decimal(r.source.공급가액 or 0)
         tax = Decimal(r.source.세액 or 0)
 
-        if r.공제여부 == Deduct.REVIEW:
+        exempt = r.유형코드 == CODE_면세
+        if r.공제여부 == Deduct.REVIEW or (exempt and tax != 0):
+            # 공제여부 미확정 · 세액 있는 카면(면세인데 세액이 있다 — 담당자가 세액 0 으로 올리거나 나눌 건)
             s.검토_건수 += 1
             s.검토_공급가액 += supply
             s.검토_세액 += tax
+            if exempt and tax != 0:
+                s.카면세액_건수 += 1
+                s.카면세액_세액 += tax
+        elif exempt:
+            # 카면 — 공제여부 칸(국세청)과 상관없이 면세 매입(담당자가 고른 카면은 업로드본에도 58 — 아홉 번째 써 보기 높음)
+            s.면세_건수 += 1
+            s.면세_금액 += supply
         elif r.공제여부 == Deduct.NON_DEDUCTIBLE:
             s.불공제_건수 += 1
             s.불공제_공급가액 += supply
             s.불공제_세액 += tax
-        elif r.유형코드 == CODE_면세:
-            s.면세_건수 += 1
-            s.면세_금액 += supply
         else:  # 과세 공제(카과 등)
             s.과세공제_건수 += 1
             s.과세공제_공급가액 += supply
@@ -89,6 +99,9 @@ def render_vat_summary(s: VatSummary) -> str:
     if s.검토_건수:
         lines.append(f"[확인 필요] {s.검토_건수}건 / 공급가액 {s.검토_공급가액:,} "
                      f"— 공제여부 미확정, 담당자 확정 후 반영")
+        if s.카면세액_건수:
+            lines.append(f"            그중 카면인데 세액이 있는 건 {s.카면세액_건수}건 / 세액 {s.카면세액_세액:,} "
+                         f"— 면세 물품만이면 세액 0으로, 과세 물품이 섞였으면 나눠야 합니다")
     return "\n".join(lines)
 
 

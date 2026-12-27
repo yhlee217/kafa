@@ -49,12 +49,18 @@ ACCOUNT_SHEET = "계정목록"
 HOWTO_SHEET = "작성방법"
 COLUMNS = ["수임처", "거래일자", "거래처", "공급가액", "세액", "비과세", "합계", "업태", "종목", "품명",
            "추천 계정", "근거", "확신", "확정 계정", "추천 유형", "확정 유형", "올리지 않음", "메모",
-           "파일", "행", "거래열쇠", "만든 세액"]
+           "파일", "행", "거래열쇠", "만든 세액", "세액 0 전 금액", "일반 전 유형"]
 # 거래열쇠 — 중복 가드와 같은 열쇠(날짜 · 가맹점 · 사업자번호 · 합계 · 품명의 해시, 원문 없음). 줄 번호가 밀리거나 같은 거래가 다른 파일로
 # 들어와도 고친 칸을 그 거래에 잇는다(2026-12-22 반박 검토 — 줄 번호 · 화면용 거래처 이름으로 맞추다 엉뚱한 거래에 붙었다). 숨김 칸
 # 만든 세액 — 개인카드 건(세액을 kafa 가 합계에서 나눈 건)이면 '예'. 확정 유형을 카면으로 고르면 세액 0 · 공급가액 = 합계로 고쳐 적는다
 # (여덟 번째 써 보기 높음 — personal_card.amounts_for). 숨김 칸. 예전 전표 검토에는 없어 근거의 개인카드 문구로 안다(generated_row)
 GEN_MARK = "예"
+# 세액 0 전 금액 — 위하고에서 받은 세액 있는 건을 담당자가 카면으로 고르고 [세액 0으로 올리기]를 누른 건의 원래 '공급가액/세액'(숨김 칸).
+# 칸이 차 있으면 공급가액 = 합계 - 비과세 · 세액 0 으로 적고 업로드본에도 그렇게(아홉 번째 써 보기 높음). 카면이 아니게 되면 원래 금액으로 되돌리고 비운다
+ZERO_COL = "세액 0 전 금액"
+# 일반 전 유형 — 불공제 계정(접대비 …)을 골라 프로그램이 유형을 '일반'으로 바꾼 건의 바꾸기 전 유형(숨김 칸). 공제 계정으로 다시 고르면
+# 이 유형으로 돌린다(아홉 번째 써 보기 높음). 담당자가 유형을 직접 고르면 비운다
+PREV_COL = "일반 전 유형"
 MINE = ("확정 계정", "확정 유형", "올리지 않음", "메모")   # 아버님이 고치는 칸
 AMOUNTS = ("공급가액", "세액", "비과세", "합계")              # 숫자 칸(보이기만 — 금액은 원본 그대로 올라간다)
 TYPE_CHOICES = ("카과", "일반", "카면")                     # 전표 검토 목록(그 밖의 유형 이름도 받는다)
@@ -306,6 +312,8 @@ class SheetRow:
     service: str = ""
     tx: str = ""            # 거래열쇠(위 COLUMNS 설명) — 예전 전표 검토에는 없다
     gen: str = ""           # 만든 세액(위 COLUMNS 설명) — 개인카드 건이면 GEN_MARK
+    zero: str = ""          # 세액 0 전 금액(위 ZERO_COL) — '공급가액/세액'
+    type_prev: str = ""     # 일반 전 유형(위 PREV_COL)
 
     @property
     def key(self) -> tuple[str, int]:
@@ -359,6 +367,11 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
         parts.append("추천 없음")
     conf = f"{c.신뢰도:.0%}" if c.신뢰도 is not None and c.판정유형 == Verdict.RECOMMENDED else ""
     vat = _type_labels().get(c.유형코드, r.유형 or "") if c.유형코드 is not None else (r.유형 or "")
+    # 불공제 계정(접대비 …)이 유형을 '일반'으로 바꾼 건 — 바꾸기 전 유형을 남겨 공제 계정으로 다시 고르면 돌린다(아홉 번째 써 보기 높음)
+    from kafa.rules.deductibility import RULE_BY_ACCOUNT
+    before = (r.유형 or "").strip()
+    prev = before if (RULE_BY_ACCOUNT in c.판정근거 and vat == "일반" and before and before != "일반"
+                      and before in set(_type_labels().values())) else ""
     # 거래처 이름이 없는 행(위하고에 등록 안 된 가맹점 등) — 사업자번호로 알아보게(이 PC 화면 · 엑셀에만, AI로는 가지 않는다)
     vendor = vendor_label(client, r)
     return SheetRow(
@@ -368,7 +381,7 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
         chosen=suggested, exclude="", memo="", file=file_rel, row=int(r.raw_index),
         type_chosen=vat, supply=str(getattr(r, "공급가액", "")), vat=str(getattr(r, "세액", "")),
         service=str(getattr(r, "비과세", "")), tx=tx_key(r),
-        gen=GEN_MARK if _is_generated(r) else "")   # 순번은 처리하기가 파일 전체를 보고 다시 매긴다
+        gen=GEN_MARK if _is_generated(r) else "", type_prev=prev)   # 순번은 처리하기가 파일 전체를 보고 다시 매긴다
 
 
 def _is_generated(r) -> bool:
@@ -391,6 +404,46 @@ def settle_sheet_amounts(r: SheetRow, config_dir=None) -> bool:
     from kafa.personal_card import amounts_for
     supply, tax = amounts_for(r.total, r.service or 0, r.type_chosen or r.유형, config_dir)
     new = (str(supply), str(tax))
+    if (str(_amount(r.supply)), str(_amount(r.vat))) == new:
+        return False
+    r.supply, r.vat = new
+    return True
+
+
+def zero_amounts(zero: str) -> tuple[str, str] | None:
+    """세액 0 전 금액 칸('공급가액/세액') → (공급가액, 세액). 비었거나 모양이 틀리면 None."""
+    parts = str(zero or "").replace(",", "").split("/")
+    if len(parts) != 2:
+        return None
+    try:
+        return str(_amount(Decimal(parts[0].strip()))), str(_amount(Decimal(parts[1].strip())))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def no_vat_type(vtype: str, config_dir=None) -> bool:
+    """세액 없는 유형(카면 — config personal_card.no_vat_types)인가."""
+    from kafa.personal_card import no_vat_types
+    return str(vtype or "").strip() in no_vat_types(config_dir)
+
+
+def settle_zero(r: SheetRow, config_dir=None) -> bool:
+    """[세액 0으로 올리기]를 누른 건(세액 0 전 금액 칸) — 확정 유형이 카면이면 공급가액 = 합계 - 비과세 · 세액 0,
+    카면이 아니게 됐으면 원래 금액으로 되돌리고 칸을 비운다. 바꿨으면 True."""
+    orig = zero_amounts(r.zero)
+    if orig is None or not str(r.total or "").strip():
+        if r.zero and orig is None:
+            r.zero = ""
+        return False
+    if no_vat_type(r.type_chosen or r.유형, config_dir):
+        try:
+            total = Decimal(str(r.total).replace(",", "")) - Decimal(str(r.service or 0).replace(",", "") or 0)
+        except (InvalidOperation, ValueError):
+            return False
+        new = (str(_amount(total)), "0")
+    else:
+        new = orig
+        r.zero = ""
     if (str(_amount(r.supply)), str(_amount(r.vat))) == new:
         return False
     r.supply, r.vat = new
@@ -502,7 +555,7 @@ def read_sheet(path: Path) -> list[dict]:
                     "memo": get(row, "메모"),
                     # 예전 전표 검토에는 이 두 칸이 없다 — 비어 있으면 유형은 손대지 않는다
                     "type_suggested": get(row, "추천 유형"), "type_chosen": get(row, "확정 유형"), "tx": get(row, "거래열쇠"),
-                    "gen": get(row, "만든 세액")})
+                    "gen": get(row, "만든 세액"), "zero": get(row, ZERO_COL), "type_prev": get(row, PREV_COL)})
     return out
 
 
@@ -555,7 +608,7 @@ def read_sheet_rows(path: Path) -> list[SheetRow]:
                             conf=get(row, "확신"), chosen=get(row, "확정 계정"), exclude=get(row, "올리지 않음"),
                             memo=get(row, "메모"), file=f, row=ri, type_chosen=get(row, "확정 유형"),
                             supply=get(row, "공급가액"), vat=get(row, "세액"), service=get(row, "비과세"), tx=get(row, "거래열쇠"),
-                            gen=get(row, "만든 세액")))
+                            gen=get(row, "만든 세액"), zero=get(row, ZERO_COL), type_prev=get(row, PREV_COL)))
     return out
 
 
@@ -635,6 +688,10 @@ def _keep_father_edits(new: list[SheetRow], existing: list[dict], used: set | No
         if e.get("type_chosen") and e["type_chosen"] != e.get("type_suggested"):
             r.type_chosen = e["type_chosen"]
             changed = True
+        if e.get("zero"):                          # [세액 0으로 올리기] — 유형이 그대로 카면일 때만 살아남는다(settle_zero)
+            r.zero = e["zero"]
+        if e.get("type_prev") and (r.type_chosen or r.유형) == "일반":
+            r.type_prev = e["type_prev"]
         if e["exclude"] or e["memo"]:
             r.exclude, r.memo = e["exclude"], e["memo"]
             changed = True
@@ -660,10 +717,12 @@ def write_sheet(path: Path, rows: list[SheetRow], accounts: list[str]) -> Path:
         cell.alignment = Alignment(horizontal="center")
     for r in rows:
         settle_sheet_amounts(r)                    # 개인카드 건 — 확정 유형(카면이면 세액 0)에 맞춘 금액으로
+        if not generated_row(r.gen, r.basis):
+            settle_zero(r)                         # [세액 0으로 올리기]를 누른 카면 건 — 세액 0(카면이 아니게 됐으면 원래대로)
         ws.append([r.client, r.date, r.vendor, _amount(r.supply), _amount(r.vat), _amount(r.service),
                    _amount(r.total), r.업태, r.종목, r.품명,
                    r.suggested, r.basis, r.conf, r.chosen, r.유형, r.type_chosen or r.유형,
-                   r.exclude, r.memo, r.file, r.row, r.tx, r.gen or None])
+                   r.exclude, r.memo, r.file, r.row, r.tx, r.gen or None, r.zero or None, r.type_prev or None])
     last = max(len(rows) + 1, 2)
     col = {name: openpyxl.utils.get_column_letter(i + 1) for i, name in enumerate(COLUMNS)}
     for row in ws.iter_rows(min_row=2, max_row=last):
@@ -674,6 +733,8 @@ def write_sheet(path: Path, rows: list[SheetRow], accounts: list[str]) -> Path:
 
     ws.column_dimensions[col["거래열쇠"]].hidden = True   # 사람이 볼 칸이 아니다
     ws.column_dimensions[col["만든 세액"]].hidden = True
+    ws.column_dimensions[col[ZERO_COL]].hidden = True
+    ws.column_dimensions[col[PREV_COL]].hidden = True
     lists = wb.create_sheet(ACCOUNT_SHEET)
     lists.append(["계정"])
     for a in accounts:
@@ -798,11 +859,13 @@ def remember_decisions(paths, rows) -> dict:
         typ = str(get("type_chosen") or "")
         typ_sug = str((get("유형") if isinstance(r, SheetRow) else get("type_suggested")) or "")
         memo = str(get("memo") or "")
+        zero = str(get("zero") or "")
         folder = _decision_folder(r)
         box = mem.setdefault(folder, {})
-        if excl or memo or chosen != sug or (typ and typ != typ_sug):
+        if excl or memo or chosen != sug or (typ and typ != typ_sug) or zero:
             box[tx] = {"exclude": "예" if excl else "", "chosen": chosen if chosen != sug else "", "blank": chosen == "" and sug != "",
-                       "type": typ if typ and typ != typ_sug else "", "memo": memo, "at": now.strftime("%Y-%m-%d")}
+                       "type": typ if typ and typ != typ_sug else "", "memo": memo, "at": now.strftime("%Y-%m-%d"),
+                       **({"zero": zero} if zero else {})}
         else:
             box.pop(tx, None)                          # 되돌렸다
     cut = (now - timedelta(days=400)).strftime("%Y-%m-%d")
@@ -920,6 +983,8 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
                     twin.chosen, twin.exclude, twin.memo = r.chosen, r.exclude, r.memo
                     if r.type_chosen and r.type_chosen != r.유형:
                         twin.type_chosen = r.type_chosen
+                    if r.zero:
+                        twin.zero = r.zero
                     for lst in by_tx.values():
                         if twin in lst:
                             lst.remove(twin)
@@ -983,6 +1048,8 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
             r.chosen = ""
         if d.get("type"):
             r.type_chosen = d["type"]
+        if d.get("zero") and not r.zero:
+            r.zero = d["zero"]
         if d.get("memo"):
             r.memo = d["memo"]
         rep.kept += 1
@@ -1105,11 +1172,19 @@ def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
             problems.append({"file": r["file"], "row": r["row"], "field": "type_chosen",
                              "message": f"'{vat}': {'·'.join(TYPE_CHOICES)} 중에서 고르세요"})
             continue
+        # 불공제 계정(접대비 …) 때문에 프로그램이 '일반'으로 바꾼 유형이 계정을 공제 계정으로 바꾼 뒤에도 남았으면 바꾸기 전 유형으로
+        # (아홉 번째 써 보기 높음 — 화면을 거치지 않은 옛 전표 검토 · 엑셀에서 고친 계정). 담당자가 일반을 직접 고르면 그 칸은 비어 있다
+        prev = (r.get("type_prev") or "").strip()
+        if vat == "일반" and prev and prev in labels and not exclude and not nondeduct_account(name or r["chosen"], config_dir):
+            vat = prev
         # 손대지 않았나 — 처리하기가 미리 채운 계정 · 유형 그대로(화면의 '확정' 표시는 finish 의 reviewed 로 따로 본다)
         untouched = (r["chosen"] == r.get("suggested", "")
                      and (not vat or vat == (r.get("type_suggested") or "").strip()))
+        # [세액 0으로 올리기]를 누른 카면 건 — 업로드본에도 공급가액 = 합계 - 비과세 · 세액 0(아홉 번째 써 보기 높음)
+        zero = bool(zero_amounts(r.get("zero") or "")) and no_vat_type(vat or r.get("type_suggested"), config_dir) \
+            and not generated_row(r.get("gen"), "", config_dir)
         answers[(r["file"], r["row"])] = {"name": name, "exclude": exclude, "blank": not (exclude or name),
-                                          "untouched": untouched, "total": r["total"], "type": vat,
+                                          "untouched": untouched, "total": r["total"], "type": vat, "zero": zero,
                                           "key": f"{r['file']}#{r['row']}", "tx": r.get("tx") or ""}
     if errors:
         raise DeskError("전표 검토에서 고칠 곳이 있습니다(업로드본을 만들지 않았습니다):\n  "
@@ -1117,6 +1192,15 @@ def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
                         + (f"\n  … 외 {len(errors) - 15}건" if len(errors) > 15 else ""),
                         problems=problems)
     return answers
+
+
+def nondeduct_account(name: str, config_dir=None) -> bool:
+    """매입세액 불공제를 정하는 계정인가 — 이름에 config non_deductible.by_account 의 '불공제' 말(접대비 · 인출금 · 가수금)이 들어 있나.
+    화면의 nondedAcct 와 같은 기준."""
+    from kafa.config_loader import load_rules
+    words = (load_rules(config_dir).get("non_deductible") or {}).get("by_account") or {}
+    text = str(name or "")
+    return bool(text) and any(str(w) in text for w, d in words.items() if str(d).strip() in ("불공제", "불공", "0"))
 
 
 def _same_amount(a: str, b) -> bool:
@@ -1287,6 +1371,12 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                 # 같은 가맹점의 계정·유형을 정하는 데 쓰인다. 확정 유형이 있으면 그 유형으로.
                 rows[i] = replace(row, 차변계정=a["name"], 전표상태=desk_status,
                                   유형=a.get("type") or row.유형)
+            if a.get("zero"):
+                # 담당자가 [세액 0으로 올리기]를 누른 카면 건 — 원본 세액 대신 0(공급가액 = 합계 - 비과세)
+                try:
+                    rows[i] = replace(rows[i], 공급가액=Decimal(str(rows[i].합계)) - Decimal(str(rows[i].비과세 or 0)), 세액=Decimal(0))
+                except (InvalidOperation, ValueError):
+                    pass
             if not (rows[i].차변계정 or "").strip():
                 rep.blank += 1
             elif seen is not None and a["untouched"] and a["key"] not in seen:
