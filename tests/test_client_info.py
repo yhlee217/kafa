@@ -65,7 +65,7 @@ def test_screen_basic_info_flow(tmp_path):
         got = {c["name"]: c for c in _call(url + "/api/clients")[1]["clients"]}
         assert got["가나상사"]["bizno"] == "222-22-22227" and got["가나상사"]["engaged"] == "수임"
         code, r = _call(url + "/api/client-info-save", {"client": "가나상사", "fields": {"bizno": "1234567890"}})
-        assert r["warnings"] and "검증" in r["warnings"][0]
+        assert r["warnings"] and "맞지 않는 번호" in r["warnings"][0]
         assert _call(url + "/api/client-info-save", {"client": "없는곳", "fields": {}})[0] == 400
         code, r = _call(url + "/api/client-rename", {"client": "가나상사", "new": "가나상사(주)"})
         assert code == 200 and ci.get("가나상사(주)")["bizno"] == "123-45-67890"

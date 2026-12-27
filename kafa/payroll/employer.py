@@ -95,6 +95,7 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
     liab = _code(client, names.get("payable") or ["미지급금"], "", config_dir)
     wh = _code(client, names.get("withheld") or ["예수금"], "", config_dir)
     vouchers, skipped, notes, used_payroll = [], [], [], []
+    no_trade: list[str] = []                           # 거래처 코드를 못 찾은 곳 — 보험마다 같은 줄이 네 번 나왔다(아홉 번째 써 보기 낮음)
     for kind in KINDS:
         spec = (cfg.get("kinds") or {}).get(kind) or {}
         label = str(spec.get("label") or kind)
@@ -153,9 +154,12 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
             skipped.append({"kind": kind, "label": label, "why": f"차변 {dr:,} · 대변 {cr:,} 이 다릅니다"})
             continue
         if not tcode:
-            notes.append(f"{label}: 거래처 '{tname}'의 코드를 기초정보에서 찾지 못했습니다 — 위하고에서 넣을 때 고르세요.")
+            if tname not in no_trade:
+                no_trade.append(tname)
         vouchers.append({"kind": kind, "label": label, "total": total, "worker": worker, "company": company,
                          "office": off, "lines": lines})
+    if no_trade:
+        notes.append(f"거래처 코드를 찾지 못한 곳: {' · '.join(no_trade)} — 위하고에서 넣을 때 고르세요.")
     from kafa.payroll.people import outside_chart
     outside = outside_chart(client, [x["code"] for v in vouchers for x in v["lines"]])
     if outside:                                        # 가져온 계정표에 없는 기본표 계정(여섯 번째 써 보기 낮음: 821 · 817 을 말없이 썼다)

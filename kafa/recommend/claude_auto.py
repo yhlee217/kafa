@@ -72,6 +72,8 @@ def load_key() -> str | None:
 def save_key(key: str) -> str:
     k = re.sub(r"\s+", "", str(key or ""))
     # 까닭을 나눠 알린다 — 시작 글자 · 쓸 수 없는 글자 · 길이(전체 써 보기 낮음: 짧은 키에 '시작합니다'가 나왔다). 낱말은 'AI 키'
+    if not k:                                            # 빈 칸이면 할 일만(아홉 번째 써 보기 낮음)
+        raise ClaudeKeyError("AI 키를 붙여넣어 주세요.")
     if not k.startswith("sk-ant-"):
         raise ClaudeKeyError("AI 키는 'sk-ant-'로 시작합니다. 받은 키 전체를 그대로 붙여넣어 주세요.")
     if not re.fullmatch(r"[A-Za-z0-9_\-]+", k):           # 키는 영문 · 숫자 · '-' · '_'만 — 한글 · 빈칸이 섞이면 받지 않는다(전체 써 보기)

@@ -1067,6 +1067,13 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
                                                                + (f"({', '.join(data.get('removed_names') or [])})" if data.get("removed_names") else "")
                                                                if data.get("removed") else "")
                                   if data.get("ok") else "")),
+            # 올림 표시 · 이름 바꾸기 · 새 수임처도 같은 꼴로(아홉 번째 써 보기 낮음: 남지 않았다)
+            "/api/progress-mark": ((f"담당자가 {client} {_ym(str(body.get('period') or ''))}{_josa(_ym(str(body.get('period') or '')), '을')} 위하고에 올림으로 표시했습니다"
+                                    if body.get("on") else f"담당자가 {client} {_ym(str(body.get('period') or ''))}의 '위하고에 올림' 표시를 풀었습니다")
+                                   if data.get("ok") and client and not body.get("names") and not body.get("all") else ""),
+            "/api/client-rename": (f"담당자가 '{client}'{_josa(client, '을')} '{body.get('new')}'{_josa(str(body.get('new') or ''), '으로')} 바꿨습니다"
+                                   if data.get("ok") and body.get("new") else ""),
+            "/api/client-add": (f"담당자가 새 수임처 {client}{_josa(client, '을')} 넣었습니다" if data.get("ok") and client else ""),
             "/api/undo-upload": (f"담당자가 {client} {_ym(str(body.get('period') or ''))} 업로드본을 되돌렸습니다(휴지통 — 전표 검토에서 다시 고릅니다)"
                                  if data.get("ok") else ""),
             "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")
@@ -1075,7 +1082,7 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
         try:
             # 줄에 들어간 수임처 이름(지운 것 · 휴지통에서 되살린 곳 포함)에 이 대화의 번호를 매겨 둔다 — 번호표에 있으면 목록에서
             # 빠진 뒤에도 옛 이름으로 가린다. 대화에는 이름 그대로 두고 보낼 때마다 가리는 틀은 그대로(여섯 번째 써 보기 검토 뒤)
-            for who in [client, str(data.get("client") or ""), str(body.get("drop") or ""), str(body.get("keep") or "")] \
+            for who in [client, str(data.get("client") or ""), str(body.get("drop") or ""), str(body.get("keep") or ""), str(body.get("new") or "")] \
                     + [str(x) for x in (data.get("added") or [])] + [str(x) for x in (body.get("clients") or [])] + [str(x) for x in (data.get("removed") if isinstance(data.get("removed"), list) else [])]:
                 if who.strip():
                     conv.hold(who)

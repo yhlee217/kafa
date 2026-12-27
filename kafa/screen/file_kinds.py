@@ -256,7 +256,7 @@ def _wehago_clients(path: Path) -> dict | None:
     except Exception:  # noqa: BLE001 — 위하고에서 내려받은 수임처 파일이 아니다
         return None
     return {"kind": "wehago_clients", "label": "위하고 수임처관리 내보내기", "rows": len(items), "lines": [f"{len(items)}곳"],
-            "targets": [], "guide": "관리 › 수임처 › '위하고에서 가져오기'에서 넣어 주세요(무엇이 바뀌는지 먼저 보여 줍니다)."}
+            "targets": [], "guide": "관리 › 수임처 › '위하고 수임처 목록 가져오기'로 넣어 주세요(무엇이 바뀌는지 먼저 보여 줍니다)."}
 
 
 def _kafa_own(path: Path, head) -> dict | None:

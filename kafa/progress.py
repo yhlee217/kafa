@@ -88,7 +88,7 @@ def upcoming(today: date | None = None, *, days: int | None = None, config_dir: 
             moved = _next_open_day(due, holidays)
             if today <= moved <= end:
                 out.append({"name": str(item.get("name") or ""), "date": moved.isoformat(), "days": (moved - today).days,
-                            "moved": moved != due, "note": str(item.get("note") or "")})
+                            "moved": moved != due, "was": due.isoformat(), "note": str(item.get("note") or "")})
     return sorted(out, key=lambda x: (x["date"], x["name"]))
 
 
@@ -112,7 +112,7 @@ def month_deadlines(year: int, month: int, today: date | None = None, *, config_
             moved = _next_open_day(due, holidays)
             if first <= moved <= last:
                 out.append({"name": str(item.get("name") or ""), "date": moved.isoformat(), "days": (moved - today).days,
-                            "moved": moved != due, "note": str(item.get("note") or "")})
+                            "moved": moved != due, "was": due.isoformat(), "note": str(item.get("note") or "")})
     return sorted(out, key=lambda x: (x["date"], x["name"]))
 
 

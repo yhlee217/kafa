@@ -36,7 +36,7 @@ def state(ctx) -> dict:
                       "title": e["title"], "client": e.get("client", ""), "memo": e.get("memo", "")})
     for d in pg.upcoming(today, days=45, config_dir=ctx.config_dir):
         items.append({"kind": "deadline", "date": d["date"], "time": "", "days": d["days"], "title": d["name"],
-                      "moved": d["moved"]})
+                      "moved": d["moved"], "was": d.get("was", "")})
     items.sort(key=lambda x: (x["date"], x["time"] or "99:99", x["kind"] != "event"))
     known = None
     if any(r.get("clients") for r in view["runs"]):     # 목록에 없는 수임처를 쓰는 예약 — 화면이 빨갛게(아홉 번째 써 보기 중간)

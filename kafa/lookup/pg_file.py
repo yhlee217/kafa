@@ -79,6 +79,19 @@ def no_approval(rows: list[FileRow], *, config_dir: str | None = None) -> dict[s
     return _split(rows, "", config_dir=config_dir)[1]
 
 
+def app_orders(rows: list[FileRow], *, config_dir: str | None = None) -> dict[str, int]:
+    """카드번호로 조회할 수 없는 간편결제 건 {앱 이름: 건수} — '파일로 한꺼번에'가 '조회할 건 0건'만 말했다(아홉 번째 써 보기 낮음)."""
+    from kafa.lookup.ask import display_name
+    from kafa.lookup.stage2 import APP_ORDER, route_for
+    out: dict[str, int] = {}
+    for r in rows:
+        route, site = route_for(r.vendor, config_dir=config_dir)
+        if route == APP_ORDER and r.amount > 0:
+            k = display_name(site.get("창구", ""), config_dir=config_dir)
+            out[k] = out.get(k, 0) + 1
+    return out
+
+
 def _split(rows, name, *, client="", config_dir=None):
     from kafa.lookup.pg_auto import DRIVERS, Target
     from kafa.lookup.stage2 import PG_PAGE, route_for

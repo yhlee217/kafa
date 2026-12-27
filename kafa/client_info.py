@@ -112,7 +112,7 @@ def clean(fields: dict) -> tuple[dict, list[str]]:
             if len(d) == 10:
                 v = f"{d[:3]}-{d[3:5]}-{d[5:]}"
                 if not valid_bizno(d):
-                    warn.append(f"{label}: 검증 숫자가 맞지 않습니다(한 번 더 확인)")
+                    warn.append(f"{label}가 맞지 않는 번호 같습니다 — 숫자를 한 번 더 확인해 주세요")
             else:
                 warn.append(f"{label}: 10자리가 아닙니다")
         elif kind in ("rrn", "corpno"):
