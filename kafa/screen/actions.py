@@ -407,6 +407,9 @@ def clients_overview(ctx) -> list[dict]:
         # 같은 사업자의 지점(사업자번호 앞 10자리가 모두 같음)일 때만 '사업장 N곳' — 사업자번호가 다른 두 법인도 '사업장 2곳'이었다(아홉 번째 써 보기 중간)
         biz = [re.sub(r"\D", "", str((infos.get(n) or {}).get("bizno") or ""))[:10] for n in [c["name"], *c["group"]]]
         c["group_same_biz"] = bool(c["group"]) and all(len(b) == 10 for b in biz) and len(set(biz)) == 1
+        # 묶음 안의 해지 · 폐업한 곳 — 안내 · 칩 셈에서 뺀다(열 번째 써 보기 중간: 해지한 곳과 '내년에도 한꺼번에 신고'를 권했다)
+        c["group_ended"] = [n for n in c["group"] if (infos.get(n) or {}).get("engaged") == "해지"
+                            or next((x.get("final") for x in out if x["name"] == n), None)]
         c["similar"] = alike.get(c["name"], [])
     return out
 
@@ -902,11 +905,22 @@ def _to_trash(ctx, src: Path, sub: str = "", stamp: str | None = None) -> Path:
     return dest
 
 
+def chart_words(chart) -> str:
+    """'가져온 계정 4개(푸른_계정과목.xlsx) · 직접 추가 1개' — 수임처 계정표가 무엇으로 되어 있는지(열 번째 써 보기 중간)."""
+    if not isinstance(chart, dict):
+        return ""
+    got, custom = len(chart.get("accounts") or {}), len(chart.get("custom") or {})
+    src = Path(str(chart.get("source") or "")).name
+    return " · ".join(x for x in [f"가져온 계정 {got}개" + (f"({src})" if src else "") if got else "", f"직접 추가 {custom}개" if custom else ""] if x)
+
+
 def _backup_chart(ctx, name: str, before: dict | None = None) -> str:
     """그 수임처 계정표를 바꾼 뒤 앞 표를 휴지통에 한 벌(전체 써 보기 높음 — 가져오기가 묻지 않고 바꾸고 앞 표는 남지 않았다).
     '기본으로'와 같은 모양(휴지통 계정과목 yaml) — 되살리기가 그대로 읽는다. before 는 바꾸기 전에 읽어 둔 표(없으면 '')."""
     import yaml
-    if not before:
+    # 직접 추가한 계정만 있던 표는 남기지 않는다 — 직접 추가는 새 표에도 그대로 남는다(열 번째 써 보기 중간: 말없이 '바꾸기 전 표'가 생겼고,
+    # 그것을 되살리면 가져온 표가 빠졌다)
+    if not before or not (before.get("accounts") or {}):
         return ""
     keep = _trash(ctx, "계정과목") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{_client_dir_name(name)}_바꾸기전.yaml"
     keep.write_text(yaml.safe_dump({name: before}, allow_unicode=True), encoding="utf-8")
@@ -2056,6 +2070,7 @@ def list_uploads(ctx) -> list[dict]:
     fmarks: dict[str, dict] = {}
     builds: dict[str, dict] = {}
     foreign: dict[str, dict] = {}
+    origin: dict[str, dict] = {}
     out = []
     for p in sorted(paths.uploads.rglob("*.xls")):
         rel = p.relative_to(paths.uploads).parts
@@ -2066,6 +2081,7 @@ def list_uploads(ctx) -> list[dict]:
             fmarks[client] = load_file_marks(paths.internal, client) if client else {}
             builds[client] = load_file_builds(paths.internal, client) if client else {}
             foreign[client] = load_foreign_uploads(paths, client) if client else {}
+            origin[client] = _load_origin(paths, client) if client else {}
         month = marks.get(period) or {}
         # '올렸음'은 파일마다 — 달 표시가 풀려도 이미 올린 파일은 남고, 달 표시 뒤에 만든 새 파일은 '올렸음'이 아니다(일곱 번째 써 보기 높음 · 중간)
         out.append({"client": client, "period": period, "name": p.name, "display": names.get(client, client),
@@ -2075,6 +2091,9 @@ def list_uploads(ctx) -> list[dict]:
                     "month_marked": str(month.get(names.get(client, client)) or month.get(client) or ""),
                     # 이름 바꾸기 · 합치기 전에 만든 파일 — 이름 앞이 지금 수임처가 아니다(아홉 번째 써 보기 낮음: 옛 이름 그대로라 헷갈렸다)
                     "old_name": bool(client) and not p.name.startswith(client + "_"),
+                    # 합쳐 온 파일은 '○○에서 합쳐 옴', 이름을 바꾸기 전 파일은 '예전 이름(○○)'(열 번째 써 보기 중간: 둘 다 '예전 이름'이었다)
+                    "merged_from": str((origin[client].get(f"{period}/{p.name}") or {}).get("from") or "") if period else "",
+                    "old_prefix": p.name.split("_")[0] if client and not p.name.startswith(client + "_") else "",
                     # 합쳤다가 휴지통에서 되살린 곳의 업로드본을 돌려보내지 못했다 — 이 수임처 위하고에 올리면 안 된다(열 번째 써 보기 높음)
                     "foreign": foreign_from(p, period, foreign[client]) if period else "",
                     **_upload_stats(p)})
@@ -2085,6 +2104,13 @@ def list_uploads(ctx) -> list[dict]:
 UPLOAD_FOREIGN = "upload_foreign.json"   # _내부/<수임처>/_state/ — 합쳐 왔다가 돌려보내지 못한 업로드본(progress.FOREIGN_UPLOADS)
 FOREIGN_TRASH = "_합쳐온업로드본.json"   # 휴지통 업로드본 달 폴더 — {지운 시각: {파일: 표시}} 되살리면 '올리지 마세요'도 함께(반박 검토)
 MERGE_JOURNAL = "merge_moving.json"      # _내부/ — 합치기가 옮기는 업로드본 목록(옮기다 멈춘 뒤 다시 합쳐도 되돌릴 기록에 남게 — 반박 검토)
+UPLOAD_ORIGIN = "upload_origin.json"     # _내부/<수임처>/_state/ — {"기간/파일": {"from": 합친 수임처}} 합치기로 옮겨 온 업로드본(열 번째 써 보기 중간: '예전 이름'과 구별)
+
+
+def _load_origin(paths, folder: str) -> dict:
+    from kafa.jsonstore import load_json
+    data = load_json(paths.internal / folder / "_state" / UPLOAD_ORIGIN, {}) or {}
+    return {str(k): v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
 
 
 def load_foreign_uploads(paths, folder: str) -> dict:
@@ -5582,7 +5608,7 @@ def _merge_tree(src: Path, dst: Path, renamed: dict | None = None, _rel: str = "
         if target.exists():
             # 업로드본마다의 '올렸음' 표시 · 만든 때(일곱 번째 써 보기 높음), 휴지통의 '되돌린 업로드본' 기록(열쇠 = 지운 시각 — 파일 이름 앞에
             # 그대로 남아 옮긴 뒤에도 맞는다. 검토 뒤 고침: '(합침)'으로 이름이 바뀌어 되돌린 업로드본이 '올리세요'로 되살아났다) — 둘을 합친다
-            if item.name in ("upload_marks.json", "upload_builds.json", UPLOAD_FOREIGN, UNDONE_UPLOADS, FOREIGN_TRASH):
+            if item.name in ("upload_marks.json", "upload_builds.json", UPLOAD_FOREIGN, UNDONE_UPLOADS, FOREIGN_TRASH, UPLOAD_ORIGIN):
                 try:
                     a = _json.loads(target.read_text(encoding="utf-8")) or {}
                     b = _json.loads(item.read_text(encoding="utf-8")) or {}
@@ -5795,16 +5821,23 @@ def _client_size(ctx, name: str) -> dict:
     paths = _paths(ctx)
     d = _client_dir_name(name)
     files = 0
-    for root in (paths.inbox / d, paths.internal / "_archive" / d):
+    parts = {"inbox": 0, "archive": 0}                       # 목록과 같은 말로 나눠 — 받은자료 · 보관함(열 번째 써 보기 중간)
+    for key, root in (("inbox", paths.inbox / d), ("archive", paths.internal / "_archive" / d)):
         if root.is_dir():
-            files += sum(1 for f in root.iterdir() if f.is_file() and f.suffix.lower() in DATA_EXT)
+            parts[key] = sum(1 for f in root.iterdir() if f.is_file() and f.suffix.lower() in DATA_EXT)
+            files += parts[key]
+    uploads = len(list((paths.uploads / d).glob("*/*.xls"))) if (paths.uploads / d).is_dir() else 0
+    try:
+        sheet = _client_sheet_stats(ctx, name).get("rows", 0)
+    except Exception:  # noqa: BLE001
+        sheet = 0
     history = 0
     dbp = paths.internal / "kafa.db"
     if dbp.exists():
         from kafa.store.db import VoucherStore
         with VoucherStore(dbp) as store:
             history = store.count(d)
-    return {"files": files, "history": history}
+    return {"files": files, "history": history, "inbox": parts["inbox"], "archive": parts["archive"], "uploads": uploads, "sheet": sheet}
 
 
 _FILL_WORD = {"client_type": "구분", "has_employees": "직원", "prompt": "AI 지시", "prompt_summary": "AI 지시"}   # 합쳐 되살리기 알림에 쓰는 말
@@ -6035,6 +6068,20 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False, same_ok: boo
     if undo is not None and sched:                             # 되돌리면 바꾼 것만 합치기 전으로(반박 검토)
         undo.record["schedule"] = sched
     note = _type_change_note(type_before, client_profile(keep, ctx.config_dir))
+    if up_files and ddir != kdir:                             # 합쳐 온 업로드본 — 목록 · 상세의 꼬리표 '○○에서 합쳐 옴'(열 번째 써 보기 중간)
+        try:
+            from kafa.jsonstore import load_json
+            op = paths.internal / kdir / "_state" / UPLOAD_ORIGIN
+            got = load_json(op, {}) or {}
+            got = got if isinstance(got, dict) else {}
+            for rel in up_files:
+                to = up_renamed.get(rel, rel)
+                if to.endswith(".xls") and to.count("/") == 1:
+                    got[to] = {"from": drop}
+            op.parent.mkdir(parents=True, exist_ok=True)
+            op.write_text(json.dumps(dict(sorted(got.items())), ensure_ascii=False, indent=1), encoding="utf-8")
+        except (OSError, ValueError, TypeError):
+            pass
     if undo is not None:                                      # 되살릴 때 '옮긴 것'을 실제로 있던 것만 적게(여덟 번째 써 보기 낮음)
         undo.record["moved"] = {"inbox": inbox_n, "uploads": upload_n, "history": history, "cards": moved_cards}
         undo.record["uploads_moved"] = [{"from": rel, "to": up_renamed.get(rel, rel), **sig} for rel, sig in sorted(up_files.items())]
@@ -6226,6 +6273,7 @@ def client_detail(ctx, name: str) -> dict:
     return {"name": name, "registered": name in registered, "surveyed": bool(mine.get("surveyed")), "info": mask_info(get_info(name)),
             "final": final_filing(get_info(name), (prof.get("client_type") or "corporate") == "corporate", config_dir=ctx.config_dir),
             "group": mine.get("group", []), "group_ceo": bool(mine.get("group_ceo")), "group_corp": bool(mine.get("group_corp")), "similar": mine.get("similar", []),
+            "group_ended": mine.get("group_ended", []), "group_same_biz": bool(mine.get("group_same_biz")),
             "group_same_biz": bool(mine.get("group_same_biz")),
             "info_fields": [[k, label, g] for k, label, g, _ in INFO_FIELDS],
             "prompt": str(prof.get("prompt") or ""), **_prompt_view(ctx, name, prof),
@@ -6611,6 +6659,7 @@ def progress(ctx, period: str = "") -> dict:
     uploads_done: dict[str, int] = {}                     # 그 달 업로드본 중 '올렸음' 표시한 파일(일곱 번째 써 보기 높음)
     upload_months: set[tuple] = set()                     # (수임처 폴더, 달)
     upload_blank: dict[str, int] = {}                      # 그 달 업로드본의 계정 빈 건 — 끝난 카드에도 보이게(세 번째 써 보기 낮음)
+    upload_blank_left: dict[str, int] = {}
     upload_foreign: dict[str, list] = {}                   # 그 달 '○○에서 합쳐 옴 — 올리지 마세요' 업로드본의 원래 수임처
     for u in list_uploads(ctx):
         periods.add(u["period"])
@@ -6623,6 +6672,8 @@ def progress(ctx, period: str = "") -> dict:
             uploads[u["client"]] = uploads.get(u["client"], 0) + 1
             uploads_done[u["client"]] = uploads_done.get(u["client"], 0) + (1 if u.get("marked") else 0)
             upload_blank[u["client"]] = upload_blank.get(u["client"], 0) + int(u.get("blank") or 0)
+            if not u.get("marked"):                       # 아직 올리지 않은 파일의 빈 건만 따로(열 번째 써 보기 중간: 다른 파일의 빈 건을 물었다)
+                upload_blank_left[u["client"]] = upload_blank_left.get(u["client"], 0) + int(u.get("blank") or 0)
     gaps = {g["client"]: g for g in upload_gaps(ctx) if g["period"] == period}   # 지운 업로드본에서 빠진 건(다섯 번째 써 보기 높음)
     db = paths.internal / "kafa.db"
     counts: dict[str, dict] = {}                          # 달 → {수임처: 처리한 전표 수}
@@ -6748,7 +6799,10 @@ def progress(ctx, period: str = "") -> dict:
         if stage == "done" and upload_blank.get(folder):
             label = f"{label} · 계정 빈 {upload_blank[folder]}건은 위하고에서"
         elif stage == "upload" and upload_blank.get(folder):     # 올리기 전에도 계정 빈 건을 보인다(네 번째 써 보기 중간 — 마감 카드에만 있었다)
-            label = f"{label} · 계정 빈 {upload_blank[folder]}건"
+            left_b = upload_blank_left.get(folder, 0)
+            done_b = upload_blank[folder] - left_b
+            # 올릴 파일의 빈 건과 이미 올린 파일의 빈 건을 나눠 적는다(열 번째 써 보기 중간)
+            label = f"{label}" + (f" · 계정 빈 {left_b}건" if left_b else "") + (f" · 올린 파일에 계정 빈 {done_b}건 — 위하고에서 채우세요" if done_b else "")
         foreign_up = upload_foreign.get(folder) or []
         foreign_txt = (f"{' · '.join(dict.fromkeys(foreign_up))}에서 합쳐 온 업로드본 {len(foreign_up)}개 — 올리지 마세요" if foreign_up else "")
         if end:
@@ -6807,12 +6861,15 @@ def progress(ctx, period: str = "") -> dict:
                 (periods if m["state"] != "skip" else quiet_periods).add(m["period"])
         g = vat_due.setdefault((v["due"], v["name"]), {"name": v["name"], "due": v["due"], "days": v["days"],
                                                        "clients": 0, "unfinished": 0, "future": 0, "future_only": 0,
-                                                       "skip_months": [], "skip_kinds": [], "skip_by": {}, "future_months": []})
+                                                       "skip_months": [], "skip_kinds": [], "skip_by": {}, "future_months": [],
+                                                       "future_only_names": []})
         g["clients"] += 1
         g["unfinished"] += 1 if v["left"] else 0
         g["future"] += 1 if v["future"] else 0
         # 무엇으로 셌는지 — 나온 달만 세고 확인 안 함(kafa 쓰기 전) 달은 뺀다 · 나온 달은 다 끝나고 안 나온 달만 남은 곳(아홉 번째 써 보기 낮음)
         g["future_only"] += 1 if v["future"] and not v["left"] else 0
+        if v["future"] and not v["left"]:                   # 어느 곳인지(열 번째 써 보기 중간: '1곳은 12월분만'이 어디인지 몰랐다)
+            g.setdefault("future_only_names", []).append(c["client"])
         # 확인 안 함 달은 수임처마다 다르다(kafa 쓰기 전 · 해지 뒤) — 여러 곳을 합친 달을 모두의 것처럼 적었다(반박 검토 뒤 낮음).
         # 달 목록은 그 신고에 수임처가 한 곳일 때만, 여러 곳이면 까닭만(skip_kinds)
         mine = sorted(m["period"] for m in v["months"] if m["state"] == "skip")
@@ -6901,7 +6958,10 @@ def progress_mark(ctx, client: str, period: str, on: bool, names=None, all_files
     except (TypeError, ValueError):
         left = 0
     pg.set_mark_note(paths.internal, period, client, f"대조표 다름 {left}줄 — 그래도 끝으로 함" if on and left else "")
-    return {"ok": True, "files": files, "left_files": left_files}
+    # 그 달 업로드본 수(남의 것 빼고) — 0이면 '끝(위하고에서 처리)', 있으면 '위하고에 올림'(직접 하신 일 기록이 둘을 가리지 않았다 — 열 번째 써 보기 중간)
+    foreign = load_foreign_uploads(paths, folder)
+    month_uploads = len([f for f in pg.month_files(paths.uploads, folder, period) if f"{period}/{f.name}" not in foreign])
+    return {"ok": True, "files": files, "left_files": left_files, "month_uploads": month_uploads}
 
 
 def upload_month_state(ctx, period: str) -> dict:
@@ -7605,6 +7665,9 @@ def client_accounts_preview(ctx, name: str, filename: str, data_b64: str) -> dic
     return {"chart": True, "count": len(accounts), "affected": _chart_impact(ctx, name, after, new_chart), "renamed": renamed[:5], "renamed_n": len(renamed),
             "moved": moved[:5], "moved_n": len(moved),
             "new_n": len(new), "gone_n": gone, "had": had, "kind_word": "CSV 파일" if suffix == ".csv" else "",
+            # 가져오면 지금 표를 휴지통에 두는지 · 직접 추가는 남는지(열 번째 써 보기 중간: 미리보기에 휴지통 이야기가 없었다)
+            "backup": chart_words({"accounts": old.get("accounts") or {}, "source": old.get("source") or ""}) if had else "",
+            "custom_n": len(old.get("custom") or {}),
             "unused_n": int((chart.get("skipped") or {}).get("unused") or 0), "unused": chart.get("unused") or [],
             "same_name": [{"name": n, "codes": cs, "labels": [labels[c] for c in cs]} for n, cs in same.items()][:5]}
 
@@ -8001,10 +8064,12 @@ def _client_sheet_stats(ctx, name: str) -> dict:
         marks = reviewed_store.load(_paths(ctx).internal)
     except reviewed_store.StoreError:
         marks = {}                                       # 표시 파일을 못 읽으면 확정 전으로 센다(상세 화면은 그린다)
+    out["months_left"] = {}                              # 달마다 남은 건(확정 · 제외 빼고) — 다 끝낸 달 띠를 바꾸게(열 번째 써 보기 중간)
     for r in rows:
         out["rows"] += 1
         m = str(r.get("date") or "")[:7]
-        if re.fullmatch(r"\d{4}-\d{2}", m):
+        ok_m = bool(re.fullmatch(r"\d{4}-\d{2}", m))
+        if ok_m:
             out["months"][m] = out["months"].get(m, 0) + 1
         if str(r.get("exclude") or "").strip():
             out["excl"] += 1
@@ -8012,8 +8077,12 @@ def _client_sheet_stats(ctx, name: str) -> dict:
             out["done"] += 1
         elif r.get("chosen"):
             out["reco"] += 1
+            if ok_m:
+                out["months_left"][m] = out["months_left"].get(m, 0) + 1
         else:
             out["pick"] += 1
+            if ok_m:
+                out["months_left"][m] = out["months_left"].get(m, 0) + 1
     return out
 
 
@@ -8914,12 +8983,15 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False,
             if client_accounts.load(name) and not replace:
                 raise ActionError(f"{name}에 지금 계정표가 있어 되살리지 않았습니다. 지금 표를 휴지통으로 보내고 바꾸려면 '바꿔 되살리기'를 누르세요.")
         befores = {}
+        swapped_charts: list = []
         for name, chart in data.items():
             try:
                 befores[name] = _ok_keys(ctx, name)       # 거둔 확정 기록은 이 바꾸기에서 되살리거나 지운다(검토 뒤 고침)
             except Exception:  # noqa: BLE001
                 befores[name] = {}
             now = client_accounts.load(name)
+            if now:
+                swapped_charts.append(now)
             if now:                                       # 지금 표는 먼저 휴지통에(되살릴 수 있게) — 그다음 바꾼다
                 keep = _trash(ctx, "계정과목") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{_client_dir_name(name)}_바꾸기전.yaml"
                 keep = _free(keep)
@@ -8940,17 +9012,14 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False,
                 pass
             changed += res.get("changed_keys") or []
             back.update(res.get("reviewed_back") or {})
-        inside = []
-        for name, chart in data.items():
-            custom = len((chart or {}).get("custom") or {}) if isinstance(chart, dict) else 0
-            total = len((chart or {}).get("accounts") or {}) if isinstance(chart, dict) else 0
-            inside.append(f"직접 추가한 계정 {custom}개" if custom else f"계정 {total}개" if total else "")
-        inside = [x for x in inside if x]
+        # 되살린 표가 무엇인지 그대로 — 가져온 계정과 직접 추가를 나눠(열 번째 써 보기 중간: 가져온 4개 + 직접 추가 1개를 '직접 추가 1개'라 했다)
+        inside = [x for x in (chart_words(chart) for chart in data.values()) if x]
+        before_words = [x for x in (chart_words(_bk) for _bk in swapped_charts) if x]
         return {"ok": True, "what": f"{', '.join(data)} 계정과목", "where": "수임처 계정표", "changed_keys": sorted(set(changed)),
                 **({"reviewed_back": back} if back else {}),
                 "client": next(iter(data), ""),
                 "say": f"{', '.join(data)} 계정표를 되살렸습니다" + (f" — {' · '.join(inside)}" if inside else ""),
-                **({"note": "바꾸기 전 지금 표는 휴지통에 두었습니다."} if swapped else {})}
+                **({"note": "바꾸기 전 표" + (f"({' · '.join(before_words)})" if before_words else "") + "는 휴지통에 두었습니다."} if swapped else {})}
     if sub == "대행사조회":
         return _restore_pg_file(ctx, src, orig)
     if sub == CLIENT_GROUP:
@@ -9101,7 +9170,9 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
     for n, info in (rec.get("info") or {}).items():
         if info and not have.get(n):
             save_info(n, info)
-            done.append("기본 정보")
+            # 돌아온 칸을 몇 가지 밝힌다(열 번째 써 보기 중간: 가져온 뒤 적은 대표 · 해지 일자도 돌아왔는데 '가져올 때 넣은 것만'이라 했다)
+            shown = [INFO_LABEL.get(k, k).replace(" 이름", "") for k in ("ceo", "bizno", "terminated_on") if info.get(k) not in (None, "")]
+            done.append("기본 정보" + (f"({' · '.join(shown)} 포함)" if shown else ""))
         elif info and isinstance(have.get(n), dict):            # 지금 기본 정보의 빈 칸만(사업자번호 · 대표자 …)
             # 수임 여부 · 해지 일자 · 폐업 같은 상태는 옮기지 않는다 — 다시 등록한 수임처가 옛 '해지'를 물려받았다(다섯 번째 써 보기 검토)
             more = {k: v for k, v in info.items() if v not in (None, "") and have[n].get(k) in (None, "") and k not in LIFECYCLE}
@@ -9284,16 +9355,16 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
     lost = [str(x) for x in rec.get("lost") or []] if "lost" in rec else ["카드번호", "대표자 주민등록번호", "적어 둔 승인번호", "위하고 기초정보"]
     if rec.get("why") == "import_undo":                       # 가져오기 되돌리기로 지운 곳 — 아래 안내('전표 검토 건 · 올림 표시도 돌아옴')와 다르다(아홉 번째 써 보기 중간)
         # 돌아온 것을 그대로 — '받은자료 폴더만'이라 했는데 조사표 속성도 돌아왔고, 기본 정보가 없던 곳에도 '다시 적어 주세요'였다(반박 검토 뒤 낮음)
-        back = list(dict.fromkeys(done))
+        # 돌아온 것은 머리 줄이 이미 말한다 — 돌아오지 않은 것만(열 번째 써 보기 중간: 같은 목록을 두 번, 실제와 반대로 말했다)
         now_info = info_all()
         no_info = [n for n, info in (rec.get("info") or {}).items() if info and not now_info.get(n)]
-        notes.insert(0, "가져오기 되돌리기로 지운 곳이라 가져올 때 넣은 것만 돌아옵니다" + (f": {' · '.join(back)}." if back else ".")
-                     + (" 기본 정보는 돌아오지 않았습니다 — 다시 적어 주세요." if no_info else ""))
+        if no_info:
+            notes.insert(0, "돌아오지 않은 것: 기본 정보 — 다시 적어 주세요.")
     if lost:                                                   # 실제로 있던 것만(예전 묶음은 기록이 없어 넷 다) — 다섯 번째 써 보기 낮음
         when = "합칠 때" if rec.get("merged_into") else "지울 때"
         notes.append(f"{' · '.join(lost)}{'은' if _has_jong(lost[-1]) else '는'} {when} 남기지 않아 되살아나지 않습니다 — 다시 넣어 주세요.")
     # 합쳐 되살렸으면 '지금 ○○에 합쳤습니다'(다섯 번째 써 보기 낮음: 합쳤는데 '수임처 목록에 되살렸습니다'라 했다)
-    return {"ok": True, "what": f"수임처 {name} ({' · '.join(dict.fromkeys(done)) or '목록'})", "where": "수임처 목록",
+    return {"ok": True, "what": f"수임처 {name}" + (f"({' · '.join(dict.fromkeys(done))})" if done else ""), "where": "수임처 목록",   # 괄호 앞 빈칸 · '(목록)'을 뺐다(열 번째 써 보기 중간)
             "parts": " · ".join(dict.fromkeys(done)) or "수임처 목록",   # 화면 알림 '다온인쇄를 되살렸습니다 — …'(이름이 두 번 나왔다, 일곱 번째 써 보기 낮음)
             "merged": bool(merge), "client": name, "sheet_back": any(str(x).startswith("전표 검토") for x in done),
             "note": " ".join(notes), "reviewed_back": reviewed}
@@ -9435,7 +9506,7 @@ def _restore_client(ctx, src: Path, when: str) -> dict:
     load_clients.cache_clear()
     if not done and rec is None:
         raise ActionError("되살릴 것을 찾지 못했습니다.")
-    return {"ok": True, "what": f"수임처 {dirname} ({' · '.join(dict.fromkeys(done)) or '목록'})", "where": "수임처 목록", "client": dirname,
+    return {"ok": True, "what": f"수임처 {dirname}" + (f"({' · '.join(dict.fromkeys(done))})" if done else ""), "where": "수임처 목록", "client": dirname,
             "parts": " · ".join(dict.fromkeys(done)) or "수임처 목록",
             "note": "예전 방식으로 지운 곳이라 카드번호 · 주민등록번호 · 그때 전표 검토의 건 · 위하고 올림 표시는 돌아오지 않습니다 — 다시 넣어 주세요."}
 

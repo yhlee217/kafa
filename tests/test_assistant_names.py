@@ -264,7 +264,7 @@ def test_screen_notes_tell_failures_and_light_routes(ctx):
     _screen_note(ctx, "/api/finish", {"client": "나라상사"}, {"ok": False, "failures": ["x"]})
     _screen_note(ctx, "/api/remove-file", {"client": "나라상사"}, {"ok": True})
     notes = [t["text"] for t in conv.turns if t["role"] == "note"]
-    assert "만들지 못했습니다" in notes[0] and "넣은 파일 1개를 지웠습니다" in notes[1]
+    assert "만들지 못했습니다" in notes[0] and "넣은 파일 1개를 휴지통으로 옮겼습니다" in notes[1]   # 열 번째 써 보기 중간: '휴지통으로 옮겼습니다'로 맞춤
 
 
 def test_restore_that_stopped_to_ask_is_not_noted_as_restored(ctx):
@@ -275,7 +275,7 @@ def test_restore_that_stopped_to_ask_is_not_noted_as_restored(ctx):
     _screen_note(ctx, "/api/trash-restore", {"id": "x"}, {"ok": False, "ask_merge": "나라상사"})
     assert not [t for t in conv.turns if t["role"] == "note"]
     _screen_note(ctx, "/api/trash-restore", {"id": "x"}, {"ok": True, "what": "합성 파일"})
-    assert [t["text"] for t in conv.turns if t["role"] == "note"] == ["담당자가 휴지통에서 되살렸습니다 — 합성 파일"]
+    assert [t["text"] for t in conv.turns if t["role"] == "note"] == ["담당자가 휴지통에서 합성 파일을 되살렸습니다"]   # 열 번째 써 보기 중간: 무엇을 되살렸는지 앞에
 
 
 def test_held_prepare_result_is_not_shown_as_success(ctx):

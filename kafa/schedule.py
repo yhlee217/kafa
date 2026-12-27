@@ -434,6 +434,24 @@ def describe_when(w: dict) -> str:
     return ""
 
 
+def run_phrase(run: dict) -> str:
+    """'2027년 1월 5일(화) 14:00 가나상사 처리하기' — 지우기 확인 · 알림 · 직접 하신 일 기록이 같은 말(열 번째 써 보기 중간)."""
+    from kafa.progress import kr_day
+    w = run.get("when") or {}
+    who = ", ".join(run.get("clients") or []) or "모든 수임처"
+    what = KINDS.get(run.get("kind"), run.get("kind") or "")
+    when = (f"매달 {w.get('day')}일 {w.get('time')}" if w.get("repeat") == "monthly"
+            else f"{kr_day(w.get('date'))} {w.get('time') or ''}".strip())
+    return f"{when} {who} {what}".strip()
+
+
+def event_phrase(ev: dict) -> str:
+    """'2027년 1월 5일(화) 15:00 세무서 방문' (수임처가 제목에 없으면 ' · 가나상사')."""
+    from kafa.progress import kr_day
+    title, client = str(ev.get("title") or ""), str(ev.get("client") or "")
+    return f"{kr_day(ev.get('date'))}{' ' + ev['time'] if ev.get('time') else ''} {title}".strip() + (f" · {client}" if client and client not in title else "")
+
+
 def describe_run(run: dict) -> str:
     who = ", ".join(run.get("clients") or []) or "모든 수임처"
     what = KINDS.get(run.get("kind"), run.get("kind"))

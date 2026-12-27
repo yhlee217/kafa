@@ -109,7 +109,8 @@ def test_restore_of_import_undo_removal_says_why(tmp_path):
     a.import_undo(ctx)
     grp = next(i for i in a.trash_list(ctx)["items"] if i.get("kind") == "수임처")
     r = a.trash_restore(ctx, grp["id"])
-    assert r["note"].startswith("가져오기 되돌리기로 지운 곳이라")
+    # 열 번째 써 보기 중간: 돌아온 것은 머리 줄(parts)이 말하고 알림 줄은 돌아오지 않은 것만 — '가져올 때 넣은 것만'은 실제와 반대였다
+    assert "가져올 때 넣은 것만" not in r["note"] and "조사표 속성" in r["parts"]
     assert "지울 때 남기지 않아" not in r["note"]
 
 

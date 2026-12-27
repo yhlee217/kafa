@@ -141,9 +141,11 @@ def test_restore_after_import_undo_lists_what_came_back(tmp_path, home):
     a.import_survey(ctx, "s.xlsx", base64.b64encode(p.read_bytes()).decode())
     a.import_undo(ctx)
     grp = next(i for i in a.trash_list(ctx)["items"] if i.get("kind") == "수임처")
-    note = a.trash_restore(ctx, grp["id"])["note"]
-    assert note.startswith("가져오기 되돌리기로 지운 곳이라 가져올 때 넣은 것만 돌아옵니다")
-    assert "조사표 속성" in note and "받은자료 폴더만" not in note
+    r = a.trash_restore(ctx, grp["id"])
+    note = r["note"]
+    # 열 번째 써 보기 중간: 돌아온 것은 머리 줄(parts)에만, 알림 줄은 돌아오지 않은 것만 — '가져올 때 넣은 것만'은 실제와 반대였다
+    assert "가져올 때 넣은 것만" not in note
+    assert "조사표 속성" in r["parts"] and "받은자료 폴더만" not in note
     assert "기본 정보" not in note                                          # 기본 정보가 없던 곳 — 다시 적으라 하지 않는다
 
 
