@@ -504,24 +504,36 @@ def save_picks(out_dir, picks: dict[str, dict]) -> Path:
 
 @dataclass
 class MergeResult:
-    accepted: int = 0                    # 계정을 고른 답
+    accepted: int = 0                    # 계정을 고른 답(채우는 답 — 확신이 낮은 답은 넣지 않는다)
     unknown: int = 0                     # '모름' — 다시 묻지 않고 담당자에게 남긴다
     rejected: list[tuple[str, str]] = field(default_factory=list)
     archived: Path | None = None      # 처리한 답지를 옮겨 둔 곳
-    low: int = 0                         # 계정은 골랐지만 확신이 기준(min_confidence)보다 낮아 채우지 않는 답(accepted 에 들어 있다)
+    low: int = 0                         # 계정은 골랐지만 확신이 기준(min_confidence)보다 낮아 넣지 않은 답 — 그 질문은 다시 묻는다
 
     def line(self) -> str:
         s = f"Claude 답 반영: 계정 {self.accepted}건 · 판단 불가 {self.unknown}건"
+        if self.low:
+            s += f" · 확신 낮음 {self.low}건(다시 물음)"
         if self.rejected:
             s += f" · 받지 않음 {len(self.rejected)}건"
         return s
 
     def short(self) -> str:
-        """화면 · 처리 결과에 — 채우는 답만 '계정'으로 세고, 확신이 낮거나 받지 않은 답은 '안 씀'으로(열 번째 써 보기 중간: 같은 답을 4 · 3 · 2로 셌다)."""
+        """화면 · 처리 결과에 — 채우는 답만 '계정'으로 세고, 확신이 낮거나 받지 않은 답은 '안 씀'으로(열 번째 써 보기 중간: 같은 답을 4 · 3 · 2로 셌다).
+        확신이 낮은 답은 까닭을 붙인다 — 그 질문은 물을 것에 남는다(반박 검토)."""
         unused = len(self.rejected) + self.low
-        return (f"AI 답 반영: 계정 {self.accepted - self.low}건"
+        return (f"AI 답 반영: 계정 {self.accepted}건"
                 + (f" · 판단 불가 {self.unknown}건" if self.unknown else "")
-                + (f" · 안 씀 {unused}건" if unused else ""))
+                + (f" · 안 씀 {unused}건" if unused else "")
+                + (f" — 확신이 낮아 안 쓴 {self.low}건은 물을 것에 남겨 다시 묻습니다" if self.low else ""))
+
+
+def _low_pick(p: dict, config_dir: str | None = None) -> bool:
+    """계정을 골랐지만 확신이 기준보다 낮은 답 — 예전에 넣어 둔 것(지금은 넣지 않는다). 그 질문은 다시 묻는다."""
+    try:
+        return p.get("code") is not None and float(p.get("confidence") or 0) < settings(config_dir)["min_confidence"]
+    except (TypeError, ValueError, AttributeError):
+        return False
 
 
 def merge_answers(out_dir, *, config_dir: str | None = None) -> MergeResult | None:
@@ -556,12 +568,20 @@ def merge_answers(out_dir, *, config_dir: str | None = None) -> MergeResult | No
         if err:
             res.rejected.append((qid, err))
             continue
+        conf = _confidence(a.get("confidence"), 0.6 if code is not None else 0.0)
+        if code is not None and conf < min_conf:
+            # 확신이 낮은 답은 넣지 않는다 — 넣으면 질문이 물을 것에서 사라지고 아무것도 채우지 않았다(반박 검토).
+            # 붙여넣기(save_claude_answer) · 자동 묻기 · 2_AI 에 넣은 답 파일 · kafa-ask 가 모두 이 길로 같은 기준
+            res.low += 1
+            if qid in picks and picks[qid].get("code") is not None and float(picks[qid].get("confidence") or 0) < min_conf:
+                picks.pop(qid)                   # 전에 넣어 둔 확신 낮은 답도 걷는다 — 다시 묻게
+            continue
         picks[qid] = {
             **{k: q.get(k, "") for k in FEATURE_KEYS},
             "rows": q.get("rows", 0),
             "code": code,
             "name": names.get(code) if code is not None else None,
-            "confidence": _confidence(a.get("confidence"), 0.6 if code is not None else 0.0),
+            "confidence": conf,
             "why": _clean_why(a.get("why") or a.get("rationale")),
             "answered": _today(),
         }
@@ -569,7 +589,6 @@ def merge_answers(out_dir, *, config_dir: str | None = None) -> MergeResult | No
             res.unknown += 1
         else:
             res.accepted += 1
-            res.low += int(picks[qid]["confidence"] < min_conf)
     save_picks(out_dir, picks)
     res.archived = path.with_name(f"answers.{datetime.now():%Y%m%d-%H%M%S}.json")
     path.rename(res.archived)
@@ -699,7 +718,7 @@ class QuestionSet:
                 self.no_info_rows += 1
                 continue
             sig = scoped_key(pick_signature(feats, config_dir=config_dir), scope)
-            if sig in picks:
+            if sig in picks and not _low_pick(picks[sig], config_dir):
                 self.asked_rows += 1
                 continue
             q = self.questions.get(sig)

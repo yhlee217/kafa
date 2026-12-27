@@ -2594,10 +2594,12 @@ async function doPrepare(btn, client, say) {
       if (r.unsupported) items.push(`옛 엑셀 형식(.xls) 파일 ${r.unsupported}개는 처리하지 못했습니다 — 위하고에서 엑셀(.xlsx)로 다시 받아 넣어 주세요.`);
       if (r.ai_filled) items.push(`AI 답으로 채운 건 ${r.ai_filled}건`);
       // 확정이 살아난 건은 확정 수로 — '이미 고친 4건'인데 실제 확정은 5건이었다(열 번째 써 보기 중간)
+      // 확정 전 고친 건은 서버가 센 수(open_edits) — kept 에서 빼 세면 계정을 비운 확정 · 메모만 고친 확정이 끼었다(반박 검토)
       const cb = r.confirmed || {};
+      const openEdits = r.kept ? (cb.open_edits != null ? cb.open_edits : (cb.n ? 0 : r.kept)) : 0;
       if (cb.n) items.push(`확정 ${cb.n}건은 그대로 돌아왔습니다(${[cb.picked ? `직접 고름 ${cb.picked}` : "", cb.asis ? `추천 그대로 ${cb.asis}` : "", cb.blank ? `계정 비움 ${cb.blank}` : ""].filter(Boolean).join(" · ")})`
-        + (r.kept > cb.picked ? ` · 확정 전 고친 ${r.kept - cb.picked}건도 그대로 두었습니다` : ""));
-      else if (r.kept) items.push(`이미 고친 ${r.kept}건은 그대로 두었습니다`);
+        + (openEdits ? ` · 확정 전 고친 ${openEdits}건도 그대로 두었습니다` : ""));
+      else if (openEdits) items.push(`이미 고친 ${openEdits}건은 그대로 두었습니다`);
       if (r.dup_skipped) items.push(`이미 업로드본을 만들었거나 다른 파일과 겹치는 거래 ${r.dup_skipped}건은 한 번만 두고 뺐습니다`);
       if (r.reference) items.push(`위하고에서 이미 전표확정한 ${r.reference}건은 참고로만 읽었습니다(전표 검토 · 업로드본에서 빼고, 계정 · 유형 추천에는 씁니다)`);
       // 위하고가 이미 계정을 정한 건 — 받은 거래보다 전표 검토가 적은 까닭(다섯 번째 써 보기 중간: 10건 받았는데 9건이고 설명이 없었다)
@@ -7268,9 +7270,9 @@ async function viewClients() {
           if (!how) return;
           if (how !== "skip") trash[x.name] = how;
         }
-        const trashSep = Object.values(trash).filter((h) => h === "separate").length;
+        const trashSep = (pv.trashed || []).filter((x) => trash[x.name] === "separate").reduce((k, x) => k + 1 + (x.also || []).length, 0);
         const trashLine = (pv.trashed || []).length ? `
-휴지통에 있는 곳: ${pv.trashed.map((x) => `${x.name} → ${trash[x.name] === "restore" ? `'${x.trash}' 되살려 넣음` : trash[x.name] === "separate" ? "따로 새로 더함" : "이 줄은 뺌"}`).join(", ")}` : "";
+휴지통에 있는 곳: ${pv.trashed.map((x) => `${[x.name, ...(x.also || [])].join(" · ")} → ${trash[x.name] === "restore" ? `'${x.trash}' 되살려 넣음` : trash[x.name] === "separate" ? "따로 새로 더함" : "이 줄은 뺌"}`).join(", ")}` : "";
         const wasLine = (pv.renamed || []).length ? `\n예전 이름: ${pv.renamed.map((x) => `${x.name} → ${into[x.name] ? `${x.to}에 넣음` : separate.includes(x.name) ? "따로 새로 더함" : "이 줄은 뺌"}`).join(", ")}` : "";
         // 셈은 실제로 일어나는 대로 — 지금 이름 줄로 이미 센 곳 · 넣어도 바뀌는 값이 없는 곳은 다시 세지 않는다(검토 뒤 고침)
         const intoMore = (pv.renamed || []).filter((x) => into[x.name] && !x.counted && x.diff).length;
@@ -7753,8 +7755,10 @@ function surveyTrashAsk(x) {
       el("p", { text: x.old ? `조사표의 '${x.name}'${josa(x.name, "은/는")} 휴지통에 있는 '${x.trash}'의 예전 이름입니다. 같은 곳이면 새로 만들지 말고 되살려 넣으세요.`
         : `조사표의 '${x.name}'${josa(x.name, "은/는")} 휴지통에 있습니다(지운 수임처). 같은 곳이면 새로 만들지 말고 되살려 넣으세요.` }),
       el("p", { class: "note", text: `되살리면 '${x.trash}'의 기본 정보 · 계정과목 · 처리 이력이 함께 돌아오고, 조사표 값을 그곳에 넣습니다.` }),
+      // 같은 곳의 예전 이름 줄도 조사표에 있으면 한 번만 묻는다 — 고른 대로 함께(반박 검토: 두 번 물었다)
+      (x.also || []).length ? el("p", { class: "note", text: `조사표의 ${x.also.map((n) => `'${n}'`).join(", ")} 줄도 같은 곳(예전 이름)이라 함께 처리합니다. 값이 다르면 '${x.name}' 줄 값을 씁니다.` }) : null,
       el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "가져오기 멈추기", title: "조사표를 가져오지 않습니다(아무것도 바뀌지 않음)", onclick: () => { w.remove(); done(""); } }),
-        el("button", { class: "btn btn-sec", type: "button", text: "이 줄만 빼기", title: `조사표의 '${x.name}' 줄만 빼고 나머지는 가져옵니다`, onclick: () => { w.remove(); done("skip"); } }),
+        el("button", { class: "btn btn-sec", type: "button", text: (x.also || []).length ? "이 줄들만 빼기" : "이 줄만 빼기", title: `조사표의 '${[x.name, ...(x.also || [])].join("', '")}' 줄만 빼고 나머지는 가져옵니다`, onclick: () => { w.remove(); done("skip"); } }),
         el("button", { class: "btn btn-sec", type: "button", text: "따로 새로 더하기", onclick: () => { w.remove(); done("separate"); } }),
         el("button", { class: "btn btn-pri", type: "button", text: "휴지통에서 되살려 넣기", onclick: () => { w.remove(); done("restore"); } })));
     w._close = () => { w.remove(); done(""); };
@@ -9087,7 +9091,8 @@ function cardsDialog(d, after) {
   const PICK_FIRST = "카드를 넣을 수임처를 먼저 고르세요";
   // 카드 목록 · 수임처 고르기 모두 표 + 찾기(2026-12-16 사용자: 모달 목록은 표로, 검색도)
   const list = modalGrid({ placeholder: "카드 찾기 — 번호 끝자리 · 카드 이름", height: "32vh", unit: "장",   // 머리 '1건' · 알림 '1장'이 달랐다(일곱 번째 써 보기 낮음)
-    empty: d.name || !choices ? "등록된 카드가 없습니다" : choices.length ? PICK_FIRST : "수임처가 없습니다. 관리 › 수임처에서 먼저 넣으세요.",
+    // 그때 상태로 — 수임처를 고른 뒤에도 '먼저 고르세요'로 남았다(반박 검토)
+    empty: () => d.name || !choices ? "등록된 카드가 없습니다" : choices.length ? PICK_FIRST : "수임처가 없습니다. 관리 › 수임처에서 먼저 넣으세요.",
     cols: [
       { h: "카드번호", text: (c) => c.masked, cls: "num", w: "180px" },
       { h: "카드 이름", text: (c) => c.label || "", cls: "l" },
@@ -9102,6 +9107,10 @@ function cardsDialog(d, after) {
   async function draw() {
     title.textContent = d.name ? `사업용 카드 — ${d.name}` : "사업용 카드";
     num.disabled = lab.disabled = !d.name;
+    // 여러 장 한꺼번에도 — 고르기 전에는 눌러도 아무 일이 없었다(반박 검토). 같은 안내를 칸에
+    many.disabled = manyAddBtn.disabled = manyFileBtn.disabled = !d.name;
+    many.placeholder = d.name ? MANY_HINT : PICK_FIRST;
+    manyAddBtn.title = manyFileBtn.title = d.name ? "" : PICK_FIRST;
     if (!d.name) { list.set([]); return; }
     if (list.dataset.client !== d.name) list.set([]);     // 다른 수임처를 고르면 앞 수임처 카드가 남아 보이지 않게(같은 수임처를 다시 읽을 땐 그대로)
     const stop = areaWait(list, `${d.name} 카드 읽는 중…`);
@@ -9133,8 +9142,8 @@ function cardsDialog(d, after) {
   num.addEventListener("input", () => { if (msg.style.color) { msg.textContent = ""; msg.style.color = ""; } });   // 고치면 앞 오류를 걷는다
   // 여러 장 한꺼번에 — 붙여넣기(한 줄에 한 장) · 위하고 거래처등록 › 카드 목록 등 엑셀/CSV 파일
   const msg = el("p", { class: "note", role: "status", style: "margin:0" });
-  const many = el("textarea", { rows: 5, "aria-label": "여러 장 붙여넣기", style: "width:100%;font-size:.95em",
-    placeholder: "한 줄에 한 장씩 — 번호 뒤에 카드 이름을 써도 됩니다\n9410-1234-5678-1111 신한 법인\n9410-1234-5678-2222 국민 체크" });
+  const MANY_HINT = "한 줄에 한 장씩 — 번호 뒤에 카드 이름을 써도 됩니다\n9410-1234-5678-1111 신한 법인\n9410-1234-5678-2222 국민 체크";
+  const many = el("textarea", { rows: 5, "aria-label": "여러 장 붙여넣기", style: "width:100%;font-size:.95em", placeholder: MANY_HINT });
   const report = (r) => {
     const tail = [r.duplicates ? `이미 있는 ${r.duplicates}장은 건너뜀` : "", r.unusable ? `앞 6 · 뒤 4자리가 가려진 번호 ${r.unusable}개는 못 넣음` : ""].filter(Boolean);
     msg.style.color = ""; msg.textContent = `카드 ${r.added.length}장을 등록했습니다${tail.length ? " — " + tail.join(" · ") : ""}.`;
@@ -9143,15 +9152,18 @@ function cardsDialog(d, after) {
     const f = e.target.files[0]; e.target.value = ""; if (!f || !d.name) return;
     try { report(await api("/api/card-import", { client: d.name, filename: f.name, data: await readB64(f) })); await draw(); }
     catch (x) { msg.textContent = x.message; } } });
+  const manyAddBtn = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "붙여넣은 번호 등록", onclick: async () => {
+    if (!d.name) { msg.style.color = "var(--bad)"; msg.textContent = PICK_FIRST + "."; return; }
+    try { report(await api("/api/card-add-many", { client: d.name, text: many.value })); many.value = ""; await draw(); }
+    catch (x) { msg.textContent = x.message; } } });
+  const manyFileBtn = el("button", { class: "btn btn-sec btn-sm", type: "button", text: "파일에서 가져오기", onclick: () => {
+    if (!d.name) { msg.style.color = "var(--bad)"; msg.textContent = PICK_FIRST + "."; return; }
+    pickTable.click(); } });
   const bulk = el("details", {}, el("summary", { class: "note", style: "cursor:pointer", text: "여러 장 한꺼번에 (붙여넣기 · 엑셀 파일)" }),
     el("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:8px" },
       many,
       el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
-        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "붙여넣은 번호 등록", onclick: async () => {
-          if (!d.name) return;
-          try { report(await api("/api/card-add-many", { client: d.name, text: many.value })); many.value = ""; await draw(); }
-          catch (x) { msg.textContent = x.message; } } }),
-        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "파일에서 가져오기", onclick: () => pickTable.click() }), pickTable),
+        manyAddBtn, manyFileBtn, pickTable),
       el("p", { class: "note", style: "margin:0", text: "위하고에서 그 회사의 거래처등록 › 카드 목록을 엑셀로 받아 넣으면 카드번호(15~16자리)를 찾아 넣고, 같은 줄의 카드사 · 이름을 카드 이름으로 붙입니다. 이미 있는 번호는 건너뜁니다." })));
   const v = veil(title,
     el("p", { class: "note", text: "위하고 · 홈택스에 등록한 사업용 카드번호를 입력하세요. 대행사 조회(카드번호 + 결제일 + 금액으로 실제 가게 찾기)에만 쓰고 이 PC에만 저장됩니다. 여러 장이면 모두 넣으세요." }),

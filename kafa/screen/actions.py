@@ -2897,12 +2897,30 @@ def _emp_conflict(ctx, profiles: dict) -> list[str]:
     return out[:30]
 
 
+def _live_names(ctx, names) -> set[str]:
+    """지금 있는 수임처 이름 — 지웠다가 같은 이름으로 다시 만든 곳(삭제 기록이 남아 있어도). `_client_now` 와 같은 기준."""
+    from kafa import client_accounts
+    from kafa.client_info import load_all as info_all
+    _, _, profiles = _client_store()
+    infos = info_all() or {}
+    inbox = _paths(ctx).inbox
+    out = set()
+    for n in {str(x) for x in names}:
+        folder = inbox / _client_dir_name(n)
+        if (n in profiles or bool(infos.get(n)) or bool(client_accounts.load(n))
+                or (folder.is_dir() and any(folder.iterdir()))):
+            out.add(n)
+    return out
+
+
 def _trash_names(ctx, names) -> dict:
     """휴지통(지운 수임처 묶음)에 있는 이름 · 예전 이름 {조사표 이름: {trash: 묶음의 수임처 이름, id, old: 예전 이름인가}}.
-    합치기로 생긴 묶음은 빼고, 같은 이름이 여러 묶음이면 가장 나중 것(열 번째 써 보기 중간: 조사표의 예전 이름으로 같은 사업자를 하나 더 만들었다)."""
+    합치기로 생긴 묶음은 빼고, 같은 이름이 여러 묶음이면 가장 나중 것(열 번째 써 보기 중간: 조사표의 예전 이름으로 같은 사업자를 하나 더 만들었다).
+    지금 있는 수임처 이름(지웠다가 다시 만든 곳)은 빼고 — 그 줄은 지금 수임처에 넣는다(반박 검토)."""
     import yaml
     root = _trash_root(ctx) / CLIENT_GROUP
     want = {str(n) for n in names}
+    want -= _live_names(ctx, want)
     out: dict = {}
     if not want or not root.is_dir():
         return out
@@ -2962,28 +2980,40 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
     into = {str(k): str(v) for k, v in (into or {}).items() if str(k) in renamed and str(v) == renamed[str(k)]["to"]}
     separate = {str(x) for x in (separate or []) if str(x) in renamed}
     held_renamed = []
+    # 지금 있는 수임처(지웠다가 같은 이름으로 다시 만든 곳)는 삭제 기록이 남아 있어도 지운 곳이 아니다(반박 검토)
     gone = _removed_clients(ctx)
-    # 휴지통에 있는 이름 · 예전 이름 — 묻는다(trash: {이름: restore · separate}). 고르지 않으면 넣지 않는다
+    gone -= _live_names(ctx, gone & set(profiles))
+    # 휴지통에 있는 이름 · 예전 이름 — 묻는다(trash: {이름: restore · separate}). 고르지 않으면 넣지 않는다.
+    # 같은 묶음의 지금 이름 · 예전 이름이 함께 있으면 한 번만 묻고 한 번만 되살린다(반박 검토: 두 번 물어 두 번째 되살리기가 멈췄다)
     in_trash = _trash_names(ctx, [n for n in profiles if n not in renamed])
     trash = {str(k): str(v) for k, v in (trash or {}).items() if str(k) in in_trash and str(v) in ("restore", "separate")}
     trash_rows = {n: profiles.pop(n) for n in in_trash}
+    groups: dict[str, list] = {}
+    for n in in_trash:
+        groups.setdefault(in_trash[n]["id"], []).append(n)
+    for gid, ns in groups.items():                      # 지금 이름(묶음 이름) 줄을 앞에 — 묻는 줄 · 이기는 줄
+        ns.sort(key=lambda n: (in_trash[n]["old"], n))
     held_trash, restored = [], []
+    will_restore: dict[str, str] = {}                   # 되살릴 수임처 이름 → 휴지통 묶음 id — 되살리기는 아래 검사를 모두 지난 뒤에
     if not preview:
-        for n, prof in trash_rows.items():
-            how = trash.get(n)
+        for gid, ns in groups.items():
+            how = next((trash[n] for n in ns if n in trash), None)
             if how == "separate":
-                profiles[n] = prof
-                separate.add(n)
+                for n in ns:
+                    profiles[n] = trash_rows[n]
+                    separate.add(n)
             elif how == "restore":
-                got = trash_restore(ctx, in_trash[n]["id"])
-                if not got.get("ok"):
-                    held_trash.append(n)
+                to = str(in_trash[ns[0]]["trash"])
+                if to in profiles or _live_names(ctx, [to]):     # 같은 이름이 지금 있다 — 되살리기가 합칠지 묻는 곳이라 넣지 않는다
+                    held_trash += ns
                     continue
-                to = str(got.get("client") or in_trash[n]["trash"])
-                profiles[to] = {**prof, **profiles.get(to, {})}       # 지금 이름 줄이 같은 조사표에 있으면 그 줄이 이긴다
-                restored.append(to)
+                merged: dict = {}
+                for n in reversed(ns):                   # 지금 이름 줄이 이긴다
+                    merged.update(trash_rows[n])
+                profiles[to] = merged
+                will_restore[to] = gid
             else:
-                held_trash.append(n)
+                held_trash += ns
         if not profiles:
             return {"ok": True, "clients": 0, "individual": 0, "corporate": 0, "employees": 0, "no_employees": 0, "issues": len(issues),
                     "skipped_removed": [], "name_only": len(name_only), "industry_filled": 0, "restaurant_on": [], "held_renamed": held_renamed,
@@ -3006,12 +3036,32 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
                     "held_trash": held_trash, "restored": restored}
     # kafa 에서 지운 수임처 — 조사표에 남아 있어도 다시 더하지 않는다. 예전 이름 줄을 '따로 새로 더하기'로 고른 것은 담당자가 고른 대로 다시 만든다
     # (검토 뒤 고침: 합쳐서 없어진 이름은 고른 뒤에도 말없이 빠졌다). 합쳐서 없어진 이름은 미리보기에서 '예전 이름'으로
+    gone -= set(will_restore)                             # 되살려 넣기로 고른 곳은 지운 곳으로 세지 않는다(반박 검토: 되살리고도 값을 버렸다)
     skipped = sorted(n for n in profiles if n in gone and n not in separate and not (preview and n in renamed))
     profiles = {n: v for n, v in profiles.items() if n not in gone or n in separate or (preview and n in renamed)}
     if not profiles and preview and in_trash:
         profiles = {}
     elif not profiles:
+        if held_trash or held_renamed:                     # 고르지 않아 넣지 않은 줄뿐 — 바꾼 것 없이 결과로
+            return {"ok": True, "clients": 0, "individual": 0, "corporate": 0, "employees": 0, "no_employees": 0, "issues": len(issues),
+                    "skipped_removed": skipped, "name_only": len(name_only), "industry_filled": 0, "restaurant_on": [],
+                    "held_renamed": held_renamed, "held_trash": held_trash, "restored": restored}
         raise ActionError("조사표의 수임처가 모두 kafa 에서 지운 곳입니다. 다시 쓰려면 '새 수임처'로 더하세요.")
+    # 휴지통에서 되살리기 — 검사를 모두 지난 뒤, 속성 파일을 읽기 전에(되살린 속성 위에 조사표 값을 넣는다). 되살리지 못하면 그 줄만 뺀다
+    for to, gid in will_restore.items():
+        try:
+            got = trash_restore(ctx, gid)
+        except ActionError:
+            got = {"ok": False}
+        if got.get("ok"):
+            restored.append(to)
+        else:
+            held_trash += groups.get(gid) or [to]
+            profiles.pop(to, None)
+    if not profiles:
+        return {"ok": True, "clients": 0, "individual": 0, "corporate": 0, "employees": 0, "no_employees": 0, "issues": len(issues),
+                "skipped_removed": skipped, "name_only": len(name_only), "industry_filled": 0, "restaurant_on": [],
+                "held_renamed": held_renamed, "held_trash": held_trash, "restored": restored}
     industries = pop_industry(profiles)                    # 업종은 속성이 아니라 기본 정보 업종(종목) 빈 칸에(다섯 번째 써 보기 낮음)
     try:
         from kafa.client_info import load_all as _infos
@@ -3062,7 +3112,9 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
                 "changed_detail": [f"{n}({detail(n)})" for n in changed[:30]],   # 무엇이 바뀌나(두 번째 써 보기 낮음)
                 "issues": [f"{_ordinal(r)} 줄 {c} 칸 '{v}'" for r, c, v in issues[:10]],
                 "skipped_removed": skipped, "restaurant_ask": eatery[:30], "name_only": len(name_only),
-                "emp_conflict": _emp_conflict(ctx, profiles), "trashed": list(in_trash.values())[:30]}
+                "emp_conflict": _emp_conflict(ctx, profiles),
+                # 휴지통 묶음 하나에 한 번 — 지금 이름 줄이 있으면 그 이름으로 묻고, 같은 묶음의 다른 이름은 also 로
+                "trashed": [{**in_trash[ns[0]], "also": ns[1:]} for ns in groups.values()][:30]}
     restaurant = list(dict.fromkeys(into.get(str(n), str(n)) for n in restaurant or []))   # 미리보기는 예전 이름으로 물었다 — 넣은 곳 이름으로(검토 뒤 고침)
     for n in restaurant:                                   # 미리보기에서 [켜기]를 누른 곳만
         if n in eatery:

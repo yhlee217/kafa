@@ -637,10 +637,11 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
 
 def _confirmed_back(ctx: Ctx, only) -> dict:
     """다시 처리한 뒤 전표 검토에 '확정'으로 남은 건 {n, picked(직접 고름), asis(추천 그대로), blank(계정 비운 확정)} —
-    알림이 '이미 고친 4건'이라 했는데 실제 확정은 5건이었다(열 번째 써 보기 중간). 화면의 확정 셈(표시 · 묶은 표시)과 같은 기준."""
+    알림이 '이미 고친 4건'이라 했는데 실제 확정은 5건이었다(열 번째 써 보기 중간). 화면의 확정 셈(표시 · 묶은 표시)과 같은 기준.
+    open_edits: 확정하지 않았지만 고친 칸(계정 · 유형 · 올리지 않음 · 메모)이 남은 건 — 화면이 처리 결과의 kept 에서 빼 셌다(반박 검토)."""
     from kafa.screen import actions as a
     from kafa.screen import reviewed_store
-    out = {"n": 0, "picked": 0, "asis": 0, "blank": 0}
+    out = {"n": 0, "picked": 0, "asis": 0, "blank": 0, "open_edits": 0}
     try:
         rows = sheet_state(ctx)["rows"]
         marks = reviewed_store.load(a._paths(ctx).internal)
@@ -651,6 +652,9 @@ def _confirmed_back(ctx: Ctx, only) -> dict:
         if dirs is not None and r["client"] not in dirs:
             continue
         if not a.reviewed_done(marks, r):
+            typed = r.get("type_chosen") and r["type_chosen"] != (r.get("type_suggested") or "")
+            if r["exclude"] or r["memo"] or (r["chosen"] or "") != (r["suggested"] or "") or typed:
+                out["open_edits"] += 1
             continue
         out["n"] += 1
         if not r["chosen"] and not r["exclude"]:
