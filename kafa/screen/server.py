@@ -169,6 +169,7 @@ def sheet_state(ctx: Ctx) -> dict:
         return _txt(row[i]) if i is not None and i < len(row) else ""
 
     from kafa.desk import _EXCLUDE_WORDS
+    from kafa.desk import generated_row as _gen
     for n, row in enumerate(cells[1:], start=2):           # n: 엑셀 행 번호(오류 문구의 'N행')
         f, r = get(row, "파일"), get(row, "행")
         if not f or not r:
@@ -190,7 +191,8 @@ def sheet_state(ctx: Ctx) -> dict:
             "type_suggested": get(row, "추천 유형") or get(row, "유형"),
             "type_chosen": get(row, "확정 유형"),
             "exclude": get(row, "올리지 않음").lower() in _EXCLUDE_WORDS,
-            "memo": get(row, "메모")})
+            "memo": get(row, "메모"),
+            "gen_vat": _gen(get(row, "만든 세액"), basis)})   # 개인카드 건 — 세액은 kafa 가 나눈 값(카면이면 0 으로 — 여덟 번째 써 보기 높음)
     # 오픈마켓 · 배달처럼 이력이 참고로만 쓰이는 갈래(config payment_agents.groups 의 history_reference) — 업로드본 확인 창이
     # '다음 달부터 자동으로 쓰입니다'에서 따로 말한다(일곱 번째 써 보기 중간)
     try:
@@ -382,6 +384,8 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         _WB_CACHE.clear()
         raise ScreenError("전표 검토의 칸 이름이 바뀌었습니다. '처리하기'를 다시 눌러 주세요.")
     saved = 0
+    amounts: dict = {}
+    from kafa.desk import generated_row
     for r in range(2, ws.max_row + 1):
         f = _txt(ws.cell(r, head["파일"]).value)
         try:
@@ -394,6 +398,14 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         for name, value in item.items():
             if name in head:
                 ws.cell(r, head[name]).value = value or None
+        cell = lambda name, r=r: _txt(ws.cell(r, head[name]).value) if name in head else ""
+        if "확정 유형" in item and "세액" in head and "공급가액" in head and "합계" in head \
+                and generated_row(cell("만든 세액"), cell("근거"), ctx.config_dir):
+            # 개인카드 건 — 세액은 kafa 가 나눈 값이다. 카면이면 세액 0 · 공급가액 = 합계, 다시 카과면 10/110(여덟 번째 써 보기 높음)
+            got = _settle_generated(cell, item["확정 유형"] or cell("추천 유형"), ctx.config_dir)
+            if got is not None:
+                ws.cell(r, head["공급가액"]).value, ws.cell(r, head["세액"]).value = got["supply"], got["vat"]
+                amounts[f"{f}#{ri}"] = got
         saved += 1
     try:
         wb.save(sheet)
@@ -401,7 +413,25 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         _WB_CACHE.clear()                                    # 메모리의 것은 저장하지 못한 채 바뀌었다 — 다음엔 파일에서 다시
         raise ScreenError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 저장해 주세요.") from e
     _remember_sheet(sheet, wb)
-    return {"ok": not errors, "errors": errors, "saved": saved, "names": names}
+    return {"ok": not errors, "errors": errors, "saved": saved, "names": names, "amounts": amounts}
+
+
+def _settle_generated(cell, vtype: str, config_dir=None) -> dict | None:
+    """개인카드 건의 확정 유형이 바뀌었다 — 새 공급가액 · 세액과 알림 말(config personal_card.no_vat_note · vat_back_note).
+    금액이 그대로면 None."""
+    from kafa.desk import _amount
+    from kafa.personal_card import amounts_for, no_vat_types, settings
+    total = cell("합계")
+    if not total:
+        return None
+    supply, tax = amounts_for(total, cell("비과세") or 0, vtype, config_dir)
+    if (str(_amount(cell("공급가액"))), str(_amount(cell("세액")))) == (str(supply), str(tax)):
+        return None
+    cfg = settings(config_dir)
+    free = str(vtype or "").strip() in no_vat_types(config_dir)
+    text = str(cfg.get("no_vat_note" if free else "vat_back_note") or "")
+    return {"supply": int(supply), "vat": int(tax), "free": free,
+            "note": text.replace("{type}", str(vtype or "").strip() + _josa(str(vtype or "").strip(), "으로")) if text else ""}
 
 
 def _only(client) -> list | None:
@@ -736,7 +766,8 @@ def _post_routes(ctx: Ctx, body: dict):
     from kafa.screen import assistant_actions as asst
     heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
              "/api/prepare": lambda: run_prepare(ctx, client=body.get("client", "")),
-             "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", ""), bool(body.get("replace")), merge=bool(body.get("merge"))),
+             "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", ""), bool(body.get("replace")), merge=bool(body.get("merge")),
+                                                          as_reference=bool(body.get("reference"))),
              "/api/finish": lambda: run_finish(ctx, client=body.get("client", ""), reviewed=body.get("reviewed"),
                                                period=body.get("period", "")),
              "/api/survey-template": lambda: a.survey_template(ctx),

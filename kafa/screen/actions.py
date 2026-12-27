@@ -1822,6 +1822,8 @@ def list_uploads(ctx) -> list[dict]:
     out = []
     for p in sorted(paths.uploads.rglob("*.xls")):
         rel = p.relative_to(paths.uploads).parts
+        if len(rel) > 3:                                 # 참고용 폴더(되돌린 · 겹친 업로드본을 되살린 것 — REF_UPLOAD_DIR)는 올릴 파일이 아니다
+            continue
         client, period = (rel[0], rel[1]) if len(rel) > 2 else ("", "")
         if client not in fmarks:
             fmarks[client] = load_file_marks(paths.internal, client) if client else {}
@@ -1957,7 +1959,87 @@ def remove_upload(ctx, client: str, period: str, name: str, *, note: bool = True
     while folder != paths.uploads and folder.is_dir() and not any(folder.iterdir()):
         folder.rmdir()                                   # 빈 달 · 수임처 폴더는 치운다
         folder = folder.parent
-    return {"ok": True, "removed": len(group), "rows": stats["rows"], "total": stats["total"]}
+    return {"ok": True, "removed": len(group), "rows": stats["rows"], "total": stats["total"], "stamp": stamp}
+
+
+# 되돌린 업로드본 — '되돌려 kafa에서 고르기'(undo_upload)로 휴지통에 간 묶음. 그 휴지통 달 폴더에 {시각: {이름 · 건수 · 합계}}로 적어 둔다
+# (_STAMP 모양이 아니라 휴지통 목록 · 되살리기가 줍지 않는다). 되살리면 새 업로드본으로 두지 않고 참고용 폴더로(여덟 번째 써 보기 높음:
+# 이미 다시 만들어 올린 같은 7건이 '새 파일 — 올리세요'로 돌아와 두 번 올라갈 뻔했다)
+UNDONE_UPLOADS = "_되돌린업로드본.json"
+REF_UPLOAD_DIR = "참고용_올리지마세요"     # 4_업로드본/<수임처>/<달>/ 아래 — 업로드본 목록 · 진행표에 세지 않는다
+
+
+def _note_undone_upload(ctx, folder: str, period: str, stamp: str, name: str, rows: int, total: int) -> None:
+    from kafa.jsonstore import load_json, save_json
+    p = _trash(ctx, "/".join(x for x in ("업로드본", folder, period) if x)) / UNDONE_UPLOADS
+    data = load_json(p, {}) or {}
+    data[str(stamp)] = {"name": name, "rows": int(rows or 0), "total": int(total or 0),
+                        "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+    save_json(p, data)
+
+
+def _undone_record(trash_dir: Path, stamp: str) -> dict | None:
+    from kafa.jsonstore import load_json
+    try:
+        got = (load_json(trash_dir / UNDONE_UPLOADS, {}) or {}).get(str(stamp))
+    except Exception:  # noqa: BLE001
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def _upload_fingerprints(p: Path) -> list[tuple]:
+    """업로드본 한 장의 거래(날짜 · 사업자번호 · 거래처 · 합계 · 품명) — 같은 거래가 다른 업로드본에도 있는지 볼 때."""
+    from kafa.wehago_compare import vendor_core
+    try:
+        import xlrd
+        ws = xlrd.open_workbook(str(p)).sheet_by_index(0)
+    except Exception:  # noqa: BLE001
+        return []
+    head = {str(ws.cell_value(0, c)).strip(): c for c in range(ws.ncols)} if ws.nrows else {}
+    col = lambda vals, *names: next((vals[head[n]] for n in names if n in head), "")
+    out = []
+    for r in range(1, ws.nrows):
+        vals = ws.row_values(r)
+        if not any(str(v).strip() for v in vals):
+            continue
+        try:
+            amt = int(round(float(str(col(vals, "합계")).replace(",", "") or 0)))
+        except ValueError:
+            amt = 0
+        out.append((re.sub(r"\D", "", str(col(vals, "거래일자")))[:8], re.sub(r"\D", "", str(col(vals, "사업자번호"))),
+                    vendor_core(str(col(vals, "거래처(가맹점명)", "거래처"))), amt, str(col(vals, "품명")).strip()))
+    return out
+
+
+def _upload_overlap(ctx, folder: str, files) -> dict:
+    """휴지통의 업로드본(files)의 거래 중 지금 그 수임처 업로드본(모든 달 — 되돌린 뒤 달별로 다시 만들 수 있다)에 있는 것.
+    {rows: 겹친 건수, names: 겹친 업로드본 이름, marked: 그중 '올렸음' 표시한 것}."""
+    from collections import Counter
+
+    from kafa.progress import file_mark, load_file_builds, load_file_marks, load_marks
+    paths = _paths(ctx)
+    mine = Counter(fp for f in files for fp in _upload_fingerprints(f))
+    out = {"rows": 0, "names": [], "marked": []}
+    root = paths.uploads / folder
+    if not mine or not root.is_dir():
+        return out
+    marks = load_marks(paths.internal)
+    names = {_client_dir_name(c["name"]): c["name"] for c in clients_overview(ctx)}
+    fm, builds = load_file_marks(paths.internal, folder), load_file_builds(paths.internal, folder)
+    left = Counter(mine)
+    for p in sorted(root.glob("*/*.xls")):
+        hit = 0
+        for fp in _upload_fingerprints(p):
+            if left[fp] > 0:
+                left[fp] -= 1
+                hit += 1
+        if hit:
+            out["rows"] += hit
+            out["names"].append(p.name)
+            month = marks.get(p.parent.name) or {}
+            if file_mark(p, p.parent.name, fm, str(month.get(names.get(folder, folder)) or month.get(folder) or ""), builds):
+                out["marked"].append(p.name)
+    return out
 
 
 def _row_keys(client: str, rows) -> list[tuple]:
@@ -2063,10 +2145,19 @@ def undo_upload(ctx, client: str, period: str, name: str) -> dict:
     inbox.mkdir(parents=True, exist_ok=True)
     _move(src, dest)                                    # 2) 원본을 받은자료로 먼저
     try:
-        remove_upload(ctx, folder_name, period, name, note=False)   #    그다음 업로드본(같이 만든 리포트도) 휴지통으로 — 원본이 돌아오니 '빠진 건'이 아니다
+        gone = remove_upload(ctx, folder_name, period, name, note=False)   #    그다음 업로드본(같이 만든 리포트도) 휴지통으로 — 원본이 돌아오니 '빠진 건'이 아니다
     except Exception:
         _move(dest, src)
         raise
+    try:                                                # 휴지통에서 '되돌린 업로드본'으로 알아보게 — 되살려도 새 업로드본이 되지 않는다(여덟 번째 써 보기 높음)
+        _note_undone_upload(ctx, folder_name, period, gone.get("stamp") or "", name, gone.get("rows") or 0, gone.get("total") or 0)
+    except OSError:
+        pass
+    try:                                                # 대조표 줄 기록 — 다시 처리하면 같은 원본의 기록을 바꾼다(쌓지 않는다 — 여덟 번째 써 보기 중간)
+        from kafa.wehago_compare import mark_undone
+        mark_undone(paths.internal, folder_name, orig)
+    except Exception:  # noqa: BLE001
+        pass
     try:                                                # 되돌린 원본은 다시 '처리 전'(예전 처리 기록이 남아 처리함으로 보이지 않게)
         from kafa.jsonstore import load_json
         pstore = paths.internal / PROCESSED_FILE
@@ -6810,6 +6901,9 @@ def trash_list(ctx) -> dict:
                 rel = parent.relative_to(top).parts
                 add(fs[0], sub, client=rel[0] if rel else "", period=rel[1] if len(rel) > 1 else "",
                     restorable=True, together=len(fs) - 1)
+                undone = _undone_record(parent, _stamp)
+                if undone is not None:                        # '되돌려 kafa에서 고르기'로 간 것 — 원본은 받은자료로 돌아갔다(여덟 번째 써 보기 높음)
+                    items[-1].update({"kind": "되돌린 업로드본", "undone": True, "rows": int(undone.get("rows") or 0)})
         elif sub == "받은자료":
             for p in sorted(top.rglob("*")):
                 if p.is_file() and _STAMP.match(p.name) and not p.name.endswith((SHEET_SIDE, SHEET_SIDE_INFO)):   # 파일 옆 전표 검토는 파일과 한 줄
@@ -6990,9 +7084,10 @@ def _listed(rel: tuple) -> bool:
     return False
 
 
-def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False) -> dict:
+def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False, as_reference: bool = False) -> dict:
     """휴지통의 하나를 원래 자리로. 같은 이름이 있으면 '(되살림)'을 붙인다. 지금 전표 검토가 있으면 옛 전표 검토는 되살리지 않는다.
-    replace: 계정과목 — 지금 계정표가 있으면 그 표를 휴지통으로 보내고 이 표로 바꾼다(한 번에 — 두 번째 써 보기: '먼저 기본으로'를 거쳐야 했다)."""
+    replace: 계정과목 — 지금 계정표가 있으면 그 표를 휴지통으로 보내고 이 표로 바꾼다(한 번에 — 두 번째 써 보기: '먼저 기본으로'를 거쳐야 했다).
+    as_reference: 업로드본 — 같은 거래가 지금 다른 업로드본에 있다고 물은 뒤(ask_overlap) 그래도 되살린다(참고용 폴더로)."""
     import yaml
     root = _trash_root(ctx)
     src = root / str(item_id or "")
@@ -7033,16 +7128,52 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False)
         stamp = src.name.split("_", 1)[0]
         fs = sorted((f for f in src.parent.iterdir() if f.is_file() and _STAMP.match(f.name) and f.name.split("_", 1)[0] == stamp),
                     key=lambda f: (f != src, f.name))
+        # 되돌린 업로드본이거나 그 거래가 지금 다른 업로드본에 있으면 — 새 업로드본으로 두지 않는다(여덟 번째 써 보기 높음: 이미 다시 만들어
+        # 올린 같은 7건이 '새 파일 — 올리세요'로 돌아와 위하고에 두 번 올라갈 뻔했다). 겹치면 먼저 묻고, 되살리면 참고용 폴더로
+        undone = _undone_record(src.parent, stamp)
+        over = _upload_overlap(ctx, rel[1], [f for f in fs if f.name.lower().endswith(".xls")]) if len(rel) >= 3 else {"rows": 0}
+        if over["rows"] and not as_reference:
+            shown = ", ".join(f"'{n}'" for n in over["names"][:3]) + (f" 외 {len(over['names']) - 3}개" if len(over["names"]) > 3 else "")
+            where = "이미 올린 업로드본" if over["marked"] else "지금 있는 업로드본"
+            return {"ok": False, "ask_overlap": {
+                "rows": over["rows"], "names": over["names"], "marked": over["marked"], "undone": bool(undone),
+                "message": f"같은 {over['rows']}건이 {where}({shown})에 있습니다 — 되살려 올리면 위하고에 두 번 들어갑니다."
+                           + (" 이 파일은 '되돌려 kafa에서 고르기'로 바뀐 업로드본입니다." if undone else "")
+                           + " 되살리면 올릴 목록에 넣지 않고 참고용 폴더에 둡니다."}}
+        ref = bool(undone) or bool(over["rows"])
         main = ""
         for f in fs:
-            dest = _free(paths.uploads.joinpath(*rel[1:-1]) / _split_stamp(f.name)[1])
+            home = paths.uploads.joinpath(*rel[1:-1])
+            dest = _free((home / REF_UPLOAD_DIR if ref else home) / _split_stamp(f.name)[1])
             dest.parent.mkdir(parents=True, exist_ok=True)
             _move(f, dest)
             main = main or dest.name
         more = len(fs) - 1
         if len(rel) >= 3:
             _drop_upload_gap(paths, rel[1], rel[2] if len(rel) >= 4 else "", stamp=stamp)
-        return {"ok": True, "what": f"업로드본 '{main}'" + (f"(함께 지운 {more}개 포함)" if more else ""), "where": "4_업로드본"}
+        if undone is not None:                             # 휴지통 기록에서 뺀다(다 되살렸다)
+            try:
+                from kafa.jsonstore import load_json, save_json
+                rp = src.parent / UNDONE_UPLOADS
+                data = load_json(rp, {}) or {}
+                data.pop(stamp, None)
+                if data:
+                    save_json(rp, data)
+                else:
+                    rp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        res = {"ok": True, "what": f"업로드본 '{main}'" + (f"(함께 지운 {more}개 포함)" if more else ""),
+               "where": "4_업로드본" + ("/" + "/".join(rel[1:-1]) + "/" + REF_UPLOAD_DIR if ref else "")}
+        if ref:
+            res["reference"] = True
+            res["note"] = ("올릴 목록에는 넣지 않았습니다 — "
+                           + ("되돌린 업로드본이라 그 거래는 받은자료로 돌아간 원본으로 다시 만듭니다. " if undone else "")
+                           + (f"같은 {over['rows']}건이 다른 업로드본에 있습니다. " if over["rows"] else "")
+                           + f"'{REF_UPLOAD_DIR}' 폴더에서 보기만 하고 위하고에 올리지 마세요.")
+            if len(rel) >= 3:
+                res["client"] = rel[1]
+        return res
     if sub == "전표검토":
         from kafa.desk import find_sheet
         m = re.search(r"_(.+)삭제전\.xlsx$", orig)
@@ -8446,27 +8577,27 @@ def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, 
         before: list[Line] = []
         personal: set[int] = set()                          # 대표자 개인카드 줄 — 위하고 원본에 없다(네 번째 써 보기 낮음: '미추천'으로 섞였다)
         files: set[str] = set()                             # 그 달 줄이 든 받은 파일 — 대조표 머리 '받은 파일 N개'(수집 기록 수가 아니라 — 검토 후속)
-        for fname, rec in sorted(snap.items()):
-            for ri, x in (rec.get("rows") or {}).items():
-                if norm_date(x.get("date"))[:7] != period:
-                    continue
-                if x.get("skip_reason") == SKIP_REASON or str(x.get("w_status") or "").startswith("중복"):
-                    continue                                # 다른 파일에 이미 있는 거래 · 위하고 중복전표 — 고치기 전에 두 번 넣지 않는다
-                k_acct = names.get(x.get("k_acct")) or (str(x.get("k_acct")) if x.get("k_acct") is not None else None)
-                k_type = types.get(x.get("k_type")) if x.get("k_type") is not None else None
-                skip = bool(x.get("skip"))
-                sr = sheet_rows.get((fname, str(ri))) if rec.get("stage") == "prepare" else None
-                if sr is not None:                          # 아직 업로드본 전 — 전표 검토에서 정한 값
-                    k_acct = str(sr.get("chosen") or "").strip() or None
-                    k_type = str(sr.get("type_chosen") or "").strip() or k_type
-                    skip = skip or str(sr.get("exclude") or "").strip().lower() in _EXCLUDE_WORDS   # 업로드본 만들기와 같은 뜻만
-                before.append(Line(idx=len(before), date=norm_date(x.get("date")), vendor=x.get("vendor") or "", total=int(x.get("total") or 0),
-                                   acct=x.get("w_acct") or "", vtype=x.get("w_type") or "", bizno=x.get("bizno") or "", item=x.get("item") or "",
-                                   supply=x.get("supply") or "", tax=x.get("tax") or "", status=x.get("w_status") or "",
-                                   kafa_acct=k_acct, kafa_type=k_type, skip=skip))
-                files.add(str(fname))
-                if str(fname).startswith("개인카드_"):
-                    personal.add(id(before[-1]))
+        from kafa.wehago_compare import base_name, snapshot_lines
+        # 그 달 줄만 — 다른 파일에 이미 있는 거래 · 위하고 중복전표는 고치기 전에 두 번 넣지 않는다
+        def mine(x) -> bool:
+            return (norm_date(x.get("date"))[:7] == period and x.get("skip_reason") != SKIP_REASON
+                    and not str(x.get("w_status") or "").startswith("중복"))
+        for fname, rec, ri, x in snapshot_lines(snap, mine):   # 같은 원본의 앞 기록(되돌리기 · 다시 처리)은 한 번만(여덟 번째 써 보기 중간)
+            k_acct = names.get(x.get("k_acct")) or (str(x.get("k_acct")) if x.get("k_acct") is not None else None)
+            k_type = types.get(x.get("k_type")) if x.get("k_type") is not None else None
+            skip = bool(x.get("skip"))
+            sr = sheet_rows.get((fname, str(ri))) if rec.get("stage") == "prepare" else None
+            if sr is not None:                          # 아직 업로드본 전 — 전표 검토에서 정한 값
+                k_acct = str(sr.get("chosen") or "").strip() or None
+                k_type = str(sr.get("type_chosen") or "").strip() or k_type
+                skip = skip or str(sr.get("exclude") or "").strip().lower() in _EXCLUDE_WORDS   # 업로드본 만들기와 같은 뜻만
+            before.append(Line(idx=len(before), date=norm_date(x.get("date")), vendor=x.get("vendor") or "", total=int(x.get("total") or 0),
+                               acct=x.get("w_acct") or "", vtype=x.get("w_type") or "", bizno=x.get("bizno") or "", item=x.get("item") or "",
+                               supply=x.get("supply") or "", tax=x.get("tax") or "", status=x.get("w_status") or "",
+                               kafa_acct=k_acct, kafa_type=k_type, skip=skip))
+            files.add(base_name(fname))
+            if str(fname).startswith("개인카드_"):
+                personal.add(id(before[-1]))
         before.sort(key=lambda b: (b.date, b.idx))
         for i, b in enumerate(before):
             b.idx = i

@@ -559,6 +559,10 @@ def run(tool: str, a: dict, ctx, *, level: str = "confirm") -> tuple[str, dict]:
         r = A.trash_restore(ctx, a["id"])
         if r.get("ask_merge"):                                # 같은 이름 수임처가 있다 — 합칠지는 휴지통 화면에서 묻는다(말없이 합치지 않게)
             raise TaskError(f"지금 같은 이름의 수임처({r['ask_merge']})가 있어 되살리지 않았습니다 — 관리 › 휴지통에서 [되살리기]를 누르면 합칠지 묻습니다")
+        if r.get("ask_overlap"):                              # 같은 거래가 지금 다른 업로드본에 있다 — 두 번 올라갈 수 있어 휴지통 화면에서 묻는다
+            raise TaskError(f"{r['ask_overlap']['message']} 관리 › 휴지통에서 [되살리기]를 누르면 참고용으로 되살릴지 묻습니다")
+        if r.get("reference"):
+            return f"참고용으로 되살렸습니다 — {r.get('what') or ''} · {r.get('note') or ''}".rstrip(" ·—"), {}
         return f"되살렸습니다 — {r.get('what') or ''}".rstrip(" —"), {"reviewed_back": r.get("reviewed_back") or {}}
     if tool == "propose_payroll_entries":
         r = A.payroll_employer(ctx, a["client"], a["from"], a["to"])

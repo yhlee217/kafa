@@ -53,14 +53,18 @@ def to_output_row(cls: ClassifiedRow, *, config_dir: str | None = None) -> Outpu
     src = cls.source
     out_cfg = load_rules(config_dir).get("output", {}) or {}
     거래일자 = f"{src.연도}-{src.일자}".strip("-") if src else ""
+    # 개인카드 건(세액을 kafa 가 나눈 건)이 세액 없는 유형(카면)이면 세액 0 — 처리 길이 놓쳐도 만든 세액이 업로드본에 나가지 않게(여덟 번째 써 보기 높음)
+    from kafa.personal_card import free_amounts
+    fixed = free_amounts(src, cls.유형코드, config_dir)
+    공급가액, 세액 = fixed if fixed is not None else ((src.공급가액, src.세액) if src else ("", ""))
     return OutputRow(
         거래일자=거래일자,
         거래처=src.거래처 if src and not blank_word(src.거래처) else "",
         사업자번호=src.사업자등록번호 if src else "",
         품명=src.품명 if src else "",
         유형=cls.유형코드 if cls.유형코드 is not None else "",
-        공급가액=src.공급가액 if src else "",
-        세액=src.세액 if src else "",
+        공급가액=공급가액,
+        세액=세액,
         봉사료=src.비과세 if src else "",
         합계=src.합계 if src else "",
         차변계정코드=cls.차변계정코드 if cls.차변계정코드 is not None else "",

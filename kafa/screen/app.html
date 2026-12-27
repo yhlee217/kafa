@@ -949,7 +949,7 @@ function amountLine(r) {
   // 옛 전표 검토(합계만)이거나, 수임처 하나만 다시 처리해 옛 칸에서 옮겨 온 행(금액 칸이 빈칸) — '세액 없음'이 아니라 아직 모름
   if (!S.hasAmounts || amountBlank(r)) return el("span", { class: "meta", text: "공급가액 · 세액은 '처리하기'를 다시 하면 보입니다" });
   const nb = (t) => t.replace(/ /g, "\u00a0");          // 이름과 숫자는 같은 줄에('비과세 0'의 0만 떨어지지 않게 — 전체 써 보기 낮음)
-  return el("span", { class: "meta amounts", text: [nb(`공급가액 ${won(r.supply || 0)}`), nb(`세액 ${amountNum(r.vat) ? won(r.vat) : "없음"}`), nb(`비과세 ${won(r.service || 0)}`)].join(" · ") });
+  return el("span", { class: "meta amounts", "data-amt": r.key, text: [nb(`공급가액 ${won(r.supply || 0)}`), nb(`세액 ${amountNum(r.vat) ? won(r.vat) : "없음"}`), nb(`비과세 ${won(r.service || 0)}`)].join(" · ") });
 }
 // 받침에 맞춘 조사 — josa("갈비왕", "을/를") → "을", josa("세무회계", "으로/로") → "로"(ㄹ 받침도 '로'). 숫자는 읽는 소리로(811 → 은). 한글 · 숫자가 아니면 예전처럼 '을(를)'
 function krDay(iso, noYear) {
@@ -4513,6 +4513,11 @@ async function viewTrash() {
               if (!(await choose("같은 이름의 수임처가 있습니다", `지금 목록에 '${r.ask_merge}'${josa(r.ask_merge, "이/가")} 있습니다 — 휴지통의 ${r.ask_merge}${josa(r.ask_merge, "을/를")} 지금 수임처에 합쳐 되살릴까요?\n지금 값(속성 · 기본 정보 · 계정과목)은 그대로 두고 비어 있는 것만 채우며, 합친 뒤에는 다시 나눌 수 없습니다. 따로 두려면 취소하고 지금 수임처의 이름을 먼저 바꾼 뒤 되살리세요.`, "합쳐 되살리기"))) return null;
               r = await api("/api/trash-restore", { id, ...(extra || {}), merge: true });
             }
+            // 같은 거래가 지금 다른 업로드본에 있다 — 되살려 올리면 위하고에 두 번 들어간다(여덟 번째 써 보기 높음). 되살리면 참고용 폴더로
+            if (r.ask_overlap) {
+              if (!(await choose("같은 거래가 이미 업로드본에 있습니다", r.ask_overlap.message, "참고용으로 되살리기"))) return null;
+              r = await api("/api/trash-restore", { id, ...(extra || {}), reference: true });
+            }
             return r;
           };
           if (withGroup && !(await restore(grp.id))) { await viewTrash(); return; }
@@ -4526,10 +4531,12 @@ async function viewTrash() {
           if (r.sheet_back || /전표 검토/.test(place)) next.push({ label: "전표 검토 열기", run: () => { if (who) S.client = who; go("dapji"); } });
           else if (it.kind !== "수임처" && it.sub !== "계정과목" && who && r.client) next.push({ label: `${who} 작업 화면`, run: () => openWork(who) });   // 파일 되살림에도 갈 곳(일곱 번째 써 보기 낮음)
           if (it.sub === "계정과목" && who) next.push({ label: "계정과목 보기", run: () => { S.clOpenTab = { client: who, tab: "accounts" }; openClient(who); } });
+          if (r.reference) next.unshift({ label: "참고용 폴더 열기", run: () => openFolder("upload_dir", it.client, it.period) });   // 올릴 목록에 없는 곳 — 어디 있는지(여덟 번째 써 보기 높음)
           // [○○로 가기]는 관리 › 수임처로 옮긴 뒤 상세를 연다 — 휴지통 위에 열려 닫으면 빈 휴지통이었다(일곱 번째 써 보기 낮음)
           if ((it.kind === "수임처" || withGroup) && who) next.push({ label: `${who}${josa(who, "으로/로")} 가기`, run: async () => { await go("clients"); openClient(who); } });
           // 이름은 한 번만 — '다온인쇄 … 수임처 다온인쇄'(일곱 번째 써 보기 낮음)
-          banner("info", withGroup ? `${it.client}${josa(it.client, "과/와")} ${r.what}${josa(r.what, "을/를")} 되살렸습니다`
+          banner(r.reference ? "warn" : "info", r.reference ? `${place ? place + "에 " : ""}참고용으로 되살렸습니다 — ${r.what}`
+            : withGroup ? `${it.client}${josa(it.client, "과/와")} ${r.what}${josa(r.what, "을/를")} 되살렸습니다`
             : r.merged ? `지금 ${who}에 합쳤습니다 — ${r.parts || r.what}`
             : it.kind === "수임처" && who ? `${who}${josa(who, "을/를")} 되살렸습니다 — ${r.parts || r.what}`
             : `${place ? place + "에 " : ""}되살렸습니다 — ${r.what}`, r.note ? [r.note] : [], next);   // 함께 되살린 수임처도 말한다(세 번째 써 보기 중간)
@@ -8974,7 +8981,7 @@ function rowEl(r, idx) {
     itemCell(r["품명"]),
     el("td", { class: "num r", text: won(r.total) }),
     S.hasAmounts ? (amountBlank(r) ? el("td", { class: "num r", style: "color:var(--fg3)", title: "옛 전표 검토에서 옮겨 온 건 — 처리하기를 다시 하면 보입니다", text: "?" })
-      : el("td", { class: "num r", style: amountNum(r.vat) ? "" : "color:var(--fg3)", text: amountNum(r.vat) ? won(r.vat) : "—" })) : null,
+      : el("td", { class: "num r vatc", style: amountNum(r.vat) ? "" : "color:var(--fg3)", text: amountNum(r.vat) ? won(r.vat) : "—" })) : null,
     el("td", { class: "ind col-ind", text: [r["업태"], r["종목"]].filter(Boolean).join(" · ") }),
     el("td", {}, el("div", { class: "reco" }, refPick(r) ? el("span", { class: "badge b-warn", text: "참고", title: REF_PICK_HELP }) : el("span", { class: SRC[r.source] || "badge b-mute", text: SRC_SHORT[r.source] || r.source, title: (CONF_NA[r.source] || [])[1] || "" }), r.suggested ? el("span", { style: "font-size:.92em", text: r.suggested }) : null)),
     el("td", { class: "col-conf" }, confCell(r)),
@@ -9699,7 +9706,8 @@ function setField(r, field, value) {
     value = "일반";
   }
   // 세액이 있는 건을 카면(면세)으로 — 한 번 묻듯 알린다(여섯 번째 써 보기 낮음: 아무 말이 없었다). 유형은 고른 대로 둔다
-  if (field === "type_chosen" && value === "카면" && !S.bulkApplying && S.hasAmounts && !amountBlank(r) && amountNum(r.vat) > 0) {
+  // 개인카드 건(세액을 kafa 가 나눈 건)은 서버가 세액을 0 으로 고쳐 저장하고 알린다(showAmounts — 여덟 번째 써 보기 높음)
+  if (field === "type_chosen" && value === "카면" && !r.gen_vat && !S.bulkApplying && S.hasAmounts && !amountBlank(r) && amountNum(r.vat) > 0) {
     setTimeout(() => { banner("warn", `${r.vendor ? r.vendor + " — " : ""}세액 ${won(r.vat)}원이 있습니다 — 면세(카면)가 맞나요? 아니면 유형을 다시 고르세요.`); S.rowBanner = r.key; S.rowBannerEl = S.bannerNow; }, 0);
   }
   const st = S.stuck.get(r.key);                      // 틀려서 남겨 둔 칸 — 그 칸을 다시 고치거나 업로드 제외로 바꾸면 버린다
@@ -10187,6 +10195,27 @@ function unconfirmRow(r) {
   renderDapji();
   banner("info", `확정을 취소했습니다 — '${STATE[rowState(r)].name}' 칸으로 돌렸습니다.`);
 }
+// 개인카드 건의 유형을 바꿔 서버가 공급가액 · 세액을 다시 적었다(카면 → 세액 0, 카과 → 10/110) — 화면 값 · 표 칸 · 상세 줄을 맞추고 알린다
+function showAmounts(amounts, sending) {
+  const got = [];
+  for (const [k, am] of Object.entries(amounts || {})) {
+    const r = (S.rows || []).find((x) => x.key === k), ch = sending.get(k), newer = S.dirty.get(k);
+    if (!r || !ch || r.type_chosen !== ch.type_chosen || (newer && "type_chosen" in newer)) continue;   // 그 사이 유형을 또 바꿨다 — 다음 저장이 맞춘다
+    r.supply = String(am.supply); r.vat = String(am.vat);
+    got.push([r, am]);
+    const tr = document.querySelector(`tbody tr[data-key="${CSS.escape(r.key)}"]`);
+    const td = tr && tr.querySelector("td.vatc");
+    if (td) { td.textContent = amountNum(r.vat) ? won(r.vat) : "—"; td.style.color = amountNum(r.vat) ? "" : "var(--fg3)"; }
+    const line = document.querySelector(`.amounts[data-amt="${CSS.escape(r.key)}"]`);
+    if (line) line.replaceWith(amountLine(r));
+  }
+  if (!got.length) return;
+  if (got.length === 1) {
+    const [r, am] = got[0];
+    banner("info", `${r.vendor ? r.vendor + " — " : ""}${am.note || "세액을 유형에 맞춰 다시 적었습니다"}(공급가액 ${won(am.supply)}원 · 세액 ${amountNum(am.vat) ? won(am.vat) + "원" : "0원"}).`);
+    S.rowBanner = r.key; S.rowBannerEl = S.bannerNow;
+  } else banner("info", `개인카드 ${got.length}건 — 세액은 프로그램이 나눈 값이라 고른 유형에 맞춰 다시 적었습니다(카면은 세액 0원).`);
+}
 function scheduleSave() { setSave("고친 곳이 있습니다…"); clearTimeout(S.saveTimer); S.saveTimer = setTimeout(saveNow, 700); }
 function setSave(text, err) { const s = $("save"); if (!s) return; s.textContent = text; s.title = text || ""; s.classList.toggle("err", !!err); }   // 잘린 글은 마우스를 올리면 다 보인다
 async function saveNow() {
@@ -10206,6 +10235,7 @@ async function saveNow() {
       const ch = sending.get(k), r = S.rows.find((x) => x.key === k), newer = S.dirty.get(k);
       if (r && ch && r.chosen === ch.chosen && !(newer && "chosen" in newer)) { r.chosen = nm; renamed.push(r); }
     }
+    showAmounts(res.amounts, sending);
     if (renamed.length && S.route === "dapji" && !(res.errors && res.errors.length)) {
       const a = document.activeElement;
       const typing = a && a.closest && a.closest("#view") && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);

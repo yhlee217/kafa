@@ -160,6 +160,19 @@ def _personal_card(row: InputRow, client_type: str | None, config_dir: str | Non
     return out
 
 
+def settle_generated_vat(c, config_dir: str | None = None) -> bool:
+    """개인카드 건(관리 칸 표시 — 세액은 합계를 10/110 으로 나눈 값)의 최종 유형이 세액 없는 유형(config personal_card.no_vat_types —
+    카면)이면 c.source 의 공급가액 = 합계 - 비과세, 세액 = 0 으로. 다른 유형이면 처음 나눈 값 그대로(받은 파일의 값). 바꿨으면 True."""
+    from dataclasses import replace as _replace
+
+    from kafa.personal_card import free_amounts
+    got = free_amounts(c.source, c.유형코드, config_dir)
+    if got is None:
+        return False
+    c.source = _replace(c.source, 공급가액=got[0], 세액=got[1])
+    return True
+
+
 def classify_rows(rows: list[InputRow], *,
                   client_type: str | None = None,
                   seed: SeedIndex | None = None,
@@ -286,6 +299,9 @@ def classify_rows(rows: list[InputRow], *,
         apply_no_vat_rule(c, profile, config_dir=config_dir)
         # 직원 없는 수임처의 복리후생비(추천 · 위하고가 채운 것 모두) → 확인, 공제였으면 불공제 · 일반(DED-009)
         apply_no_employee_welfare(c, profile, config_dir=config_dir)
+        # 개인카드 건(세액을 kafa 가 나눈 건)을 세액 없는 유형(카면)으로 정했으면 세액 0 · 공급가액 = 합계 — 화면에서 고르든 이력이 정하든
+        # 업로드본에 만든 세액이 '공제'로 나가지 않게(여덟 번째 써 보기 높음). 음식점 확인(세액 있는 카면 → VAT-058)보다 먼저
+        settle_generated_vat(c, config_dir)
         # 음식점 — 과세 · 면세 섞인 결제 확인 표시(VAT-MIX), 카면 의제 후보(수임처 속성으로) — 유형이 다 정해진 뒤에
         apply_restaurant_checks(c, profile, config_dir=config_dir)
         finalize_reversal(c)

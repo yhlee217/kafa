@@ -49,9 +49,12 @@ ACCOUNT_SHEET = "계정목록"
 HOWTO_SHEET = "작성방법"
 COLUMNS = ["수임처", "거래일자", "거래처", "공급가액", "세액", "비과세", "합계", "업태", "종목", "품명",
            "추천 계정", "근거", "확신", "확정 계정", "추천 유형", "확정 유형", "올리지 않음", "메모",
-           "파일", "행", "거래열쇠"]
+           "파일", "행", "거래열쇠", "만든 세액"]
 # 거래열쇠 — 중복 가드와 같은 열쇠(날짜 · 가맹점 · 사업자번호 · 합계 · 품명의 해시, 원문 없음). 줄 번호가 밀리거나 같은 거래가 다른 파일로
 # 들어와도 고친 칸을 그 거래에 잇는다(2026-12-22 반박 검토 — 줄 번호 · 화면용 거래처 이름으로 맞추다 엉뚱한 거래에 붙었다). 숨김 칸
+# 만든 세액 — 개인카드 건(세액을 kafa 가 합계에서 나눈 건)이면 '예'. 확정 유형을 카면으로 고르면 세액 0 · 공급가액 = 합계로 고쳐 적는다
+# (여덟 번째 써 보기 높음 — personal_card.amounts_for). 숨김 칸. 예전 전표 검토에는 없어 근거의 개인카드 문구로 안다(generated_row)
+GEN_MARK = "예"
 MINE = ("확정 계정", "확정 유형", "올리지 않음", "메모")   # 아버님이 고치는 칸
 AMOUNTS = ("공급가액", "세액", "비과세", "합계")              # 숫자 칸(보이기만 — 금액은 원본 그대로 올라간다)
 TYPE_CHOICES = ("카과", "일반", "카면")                     # 전표 검토 목록(그 밖의 유형 이름도 받는다)
@@ -302,6 +305,7 @@ class SheetRow:
     vat: str = ""
     service: str = ""
     tx: str = ""            # 거래열쇠(위 COLUMNS 설명) — 예전 전표 검토에는 없다
+    gen: str = ""           # 만든 세액(위 COLUMNS 설명) — 개인카드 건이면 GEN_MARK
 
     @property
     def key(self) -> tuple[str, int]:
@@ -363,7 +367,34 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
         유형=vat, suggested=suggested, basis=plain(" / ".join(parts)), conf=conf,
         chosen=suggested, exclude="", memo="", file=file_rel, row=int(r.raw_index),
         type_chosen=vat, supply=str(getattr(r, "공급가액", "")), vat=str(getattr(r, "세액", "")),
-        service=str(getattr(r, "비과세", "")), tx=tx_key(r))   # 순번은 처리하기가 파일 전체를 보고 다시 매긴다
+        service=str(getattr(r, "비과세", "")), tx=tx_key(r),
+        gen=GEN_MARK if _is_generated(r) else "")   # 순번은 처리하기가 파일 전체를 보고 다시 매긴다
+
+
+def _is_generated(r) -> bool:
+    from kafa.personal_card import is_generated
+    return is_generated(getattr(r, "관리", ""))
+
+
+def generated_row(gen, basis="", config_dir=None) -> bool:
+    """전표 검토 줄이 개인카드 건(세액을 kafa 가 나눈 건)인가 — '만든 세액' 칸, 그 칸이 없는 예전 전표 검토는 근거의 개인카드 문구로."""
+    if str(gen or "").strip() == GEN_MARK:
+        return True
+    from kafa.personal_card import markers
+    return markers(config_dir)[0] in str(basis or "")
+
+
+def settle_sheet_amounts(r: SheetRow, config_dir=None) -> bool:
+    """개인카드 건이면 확정 유형에 맞춰 공급가액 · 세액을 다시 적는다(카면 → 세액 0, 카과 · 일반 → 10/110). 바꿨으면 True."""
+    if not generated_row(r.gen, r.basis, config_dir) or not str(r.total or "").strip():
+        return False
+    from kafa.personal_card import amounts_for
+    supply, tax = amounts_for(r.total, r.service or 0, r.type_chosen or r.유형, config_dir)
+    new = (str(supply), str(tax))
+    if (str(_amount(r.supply)), str(_amount(r.vat))) == new:
+        return False
+    r.supply, r.vat = new
+    return True
 
 
 def tx_key(r, occurrence: int = 0) -> str:
@@ -470,7 +501,8 @@ def read_sheet(path: Path) -> list[dict]:
                     "chosen": get(row, "확정 계정"), "exclude": get(row, "올리지 않음"),
                     "memo": get(row, "메모"),
                     # 예전 전표 검토에는 이 두 칸이 없다 — 비어 있으면 유형은 손대지 않는다
-                    "type_suggested": get(row, "추천 유형"), "type_chosen": get(row, "확정 유형"), "tx": get(row, "거래열쇠")})
+                    "type_suggested": get(row, "추천 유형"), "type_chosen": get(row, "확정 유형"), "tx": get(row, "거래열쇠"),
+                    "gen": get(row, "만든 세액")})
     return out
 
 
@@ -522,7 +554,8 @@ def read_sheet_rows(path: Path) -> list[SheetRow]:
                             유형=get(row, "추천 유형"), suggested=get(row, "추천 계정"), basis=get(row, "근거"),
                             conf=get(row, "확신"), chosen=get(row, "확정 계정"), exclude=get(row, "올리지 않음"),
                             memo=get(row, "메모"), file=f, row=ri, type_chosen=get(row, "확정 유형"),
-                            supply=get(row, "공급가액"), vat=get(row, "세액"), service=get(row, "비과세"), tx=get(row, "거래열쇠")))
+                            supply=get(row, "공급가액"), vat=get(row, "세액"), service=get(row, "비과세"), tx=get(row, "거래열쇠"),
+                            gen=get(row, "만든 세액")))
     return out
 
 
@@ -626,10 +659,11 @@ def write_sheet(path: Path, rows: list[SheetRow], accounts: list[str]) -> Path:
         cell.fill = mine if COLUMNS[c - 1] in MINE else head
         cell.alignment = Alignment(horizontal="center")
     for r in rows:
+        settle_sheet_amounts(r)                    # 개인카드 건 — 확정 유형(카면이면 세액 0)에 맞춘 금액으로
         ws.append([r.client, r.date, r.vendor, _amount(r.supply), _amount(r.vat), _amount(r.service),
                    _amount(r.total), r.업태, r.종목, r.품명,
                    r.suggested, r.basis, r.conf, r.chosen, r.유형, r.type_chosen or r.유형,
-                   r.exclude, r.memo, r.file, r.row, r.tx])
+                   r.exclude, r.memo, r.file, r.row, r.tx, r.gen or None])
     last = max(len(rows) + 1, 2)
     col = {name: openpyxl.utils.get_column_letter(i + 1) for i, name in enumerate(COLUMNS)}
     for row in ws.iter_rows(min_row=2, max_row=last):
@@ -639,6 +673,7 @@ def write_sheet(path: Path, rows: list[SheetRow], accounts: list[str]) -> Path:
             row[COLUMNS.index(name)].fill = mine
 
     ws.column_dimensions[col["거래열쇠"]].hidden = True   # 사람이 볼 칸이 아니다
+    ws.column_dimensions[col["만든 세액"]].hidden = True
     lists = wb.create_sheet(ACCOUNT_SHEET)
     lists.append(["계정"])
     for a in accounts:

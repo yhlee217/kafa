@@ -4102,3 +4102,54 @@ def test_walk7_fix_bulk_type_reports_nondeductible_rows_once(screen):
     assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k1) == "일반"
     assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k2) == "카과"
     assert not screen.errors, screen.errors
+
+
+def test_walk8_fix_personal_card_tax_free_type_zeroes_vat_on_screen(screen, tmp_path):
+    """개인카드 건을 카면으로 — 저장하면 세액 0 · 공급가액 = 합계로 바뀌고 까닭을 알린다(여덟 번째 써 보기 높음)."""
+    import base64
+
+    from kafa.screen import actions as a
+    from tests.test_personal_card import statement_xlsx
+    raw = statement_xlsx(tmp_path / "이용내역.xlsx", [("2026.11.03", "가상서점", "16,500", "11112222")]).read_bytes()
+    a.personal_card_add(screen.ctx, "다온인쇄", "이용내역.xlsx", base64.b64encode(raw).decode())
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='다온인쇄'; S.one=true; S.chip='all'")
+    p = screen.page
+    k = p.evaluate("S.rows.find((r) => r.gen_vat && r.vendor === '가상서점').key")
+    p.evaluate(f"(() => {{ S.sel = {k!r}; renderDapji(); const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'type_chosen', '카면'); saveNow(); }})()")
+    expect(p.locator("#banner-wrap")).to_contain_text("개인카드라 세액은 프로그램이 나눈 값입니다 — 카면으로 바꿔 세액을 0으로 했습니다")
+    assert "면세(카면)가 맞나요" not in _banner(screen)
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).vat", k) == "0"
+    expect(p.locator(f'.amounts[data-amt="{k}"]')).to_contain_text("공급가액 16,500")
+    assert 0 in [v for v, f in zip(_sheet_cells(screen, "세액"), _sheet_cells(screen, "거래처")) if f == "가상서점"]
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_fix_restoring_undone_upload_asks_and_keeps_it_out_of_the_list(screen):
+    """되돌린 업로드본을 휴지통에서 되살리기 — 같은 거래가 다시 만든 업로드본에 있으면 묻고, 되살리면 참고용 폴더로(여덟 번째 써 보기 높음)."""
+    from kafa.screen import actions as a
+    from tests.test_walk8 import _SEVEN, _confirm_all, _todo, _xlsx
+    ctx = screen.ctx
+    a.add_client_folder(ctx, "가상상사")
+    _xlsx(screen.base / "1_받은자료" / "가상상사" / "11월.xlsx", [_todo(*x) for x in _SEVEN[:3]])
+    from kafa.screen.server import run_prepare
+    run_prepare(ctx, client="가상상사")
+    _confirm_all(ctx, "가상상사")
+    up = a._paths(ctx).uploads / "가상상사" / "2026-11"
+    a.undo_upload(ctx, "가상상사", "2026-11", next(up.glob("*.xls")).name)
+    run_prepare(ctx, client="가상상사")
+    _confirm_all(ctx, "가상상사")
+    _open(screen, "trash")
+    p = screen.page
+    row = p.locator("tr", has_text="되돌린 업로드본")
+    expect(row).to_have_count(1)
+    row.get_by_role("button", name="되살리기").click()
+    veil = p.locator(".veil").last
+    expect(veil).to_contain_text("같은 3건이 지금 있는 업로드본")
+    veil.get_by_role("button", name="참고용으로 되살리기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("참고용으로 되살렸습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("올리지 마세요")
+    assert len([u for u in a.list_uploads(ctx) if u["display"] == "가상상사"]) == 1
+    assert (up / a.REF_UPLOAD_DIR).is_dir()
+    assert not screen.errors, screen.errors
