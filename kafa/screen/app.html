@@ -575,6 +575,9 @@ body { word-break: keep-all; overflow-wrap: break-word; }   /* 칸에 안 들어
 .detail.one .v { font-size: 1.6em; }
 .detail .d-acts { position: sticky; bottom: -20px; z-index: 2; background: var(--white); margin: 0 -8px -12px; padding: 10px 8px 12px; box-shadow: 0 -8px 10px -10px rgba(0,0,0,.25); }
 .detail.one .d-acts { bottom: -22px; }
+/* 상세 칸은 아래 [확정] 막대 높이만큼 '보이지 않는 곳'으로 친다(--dbar — watchDetail 이 막대 높이로 맞춤). 칸에 커서를 줄 때 · 글자를 칠 때
+   브라우저가 굴리는 자리도 막대 위로(열한 번째 써 보기 높음: 1280x720 KCP 건에서 친 '83'이 막대 뒤 계정 칸에 들어갔다) */
+.detail { scroll-padding-bottom: var(--dbar, 64px); }
 /* 상세가 굴러가도 위에 남는 한 줄(거래처 · 날짜 · 금액) — 머리의 거래처 줄이 숨었을 때만 보인다. 높이 0 · 겹쳐 그려 칸을 밀지 않는다 */
 .detail .d-pin { position: sticky; top: -20px; height: 0; z-index: 3; margin: 0 -20px -14px; flex: none; }
 .detail.one .d-pin { top: -22px; margin: 0 -26px -14px; }
@@ -1273,20 +1276,55 @@ function quietBanner(b) {
   const t = (b.querySelector("strong") || {}).textContent || "";
   return !/…|중입니다/.test(t);
 }
+function bannerActs(b) {
+  // 띠에 답 · 다음 할 일 단추가 있나(닫기 ✕ · '자세히' 접기는 빼고) — 그런 띠는 다른 곳을 눌러도 걷지 않는다(열한 번째 써 보기 중간)
+  return [...b.querySelectorAll("button")].some((x) => !x.matches(".banner-x, .fold-t, .fold-more"));
+}
+function pointerBusy() {
+  // 마우스가 화면 안에서 움직이는 중(2초 안) · 누르는 중 · 단추 · 칸 위에 머무는 중 — 이때 띠를 저절로 걷으면 화면이 뛰어
+  // 가려던 단추가 포인터 밑에서 빠져나갔다(열한 번째 써 보기 중간: 15초 뒤 걷힐 때 [주문내역 넣기] 첫 클릭이 빗나감)
+  if (S.ptrDown || Date.now() - (S.ptrMoveAt || 0) < 2000) return true;
+  const o = S.ptrOver;
+  return !!(o && o.isConnected && o.closest && o.closest("#view, #vh, #subnav, #nav, aside")
+    && o.closest("button, a, input, select, textarea, label, summary, [role=button], [tabindex], tr[data-key]"));
+}
+function quietWhenStill(done, ms) {
+  // ms 뒤에 done() — 마우스가 바쁘면(pointerBusy) 2초씩 미룬다
+  const tick = () => { if (pointerBusy()) { setTimeout(tick, 2000); return; } done(); };
+  setTimeout(tick, ms);
+}
+function wrapShrink(wrap, from) {
+  // 띠가 걷힌 자리를 0으로 — 전표 검토에서는 잠깐(0.16초) 부드럽게 줄인다. 예전에는 띠 자리 높이를 지켜 140px 빈칸이 남았다(열한 번째 써 보기 중간)
+  const to = wrap.scrollHeight;
+  if (!(from > to + 1)) return;
+  wrap.style.overflow = "hidden"; wrap.style.transition = "none"; wrap.style.height = from + "px";
+  void wrap.offsetHeight;
+  wrap.style.transition = "height .16s ease-out"; wrap.style.height = to + "px";
+  wrap._shrinkT = setTimeout(() => wrapUnshrink(wrap), 200);
+}
+function wrapUnshrink(wrap) {
+  clearTimeout(wrap._shrinkT); wrap._shrinkT = 0;
+  wrap.style.height = ""; wrap.style.overflow = ""; wrap.style.transition = ""; wrap.style.minHeight = "";
+}
 function banner(kind, title, items, acts) {
   // acts: [{label, run}] — 알림 안의 단추(예: [AI 설정]). 글로 '관리 › 설정의 …'라고 길을 말하는 대신(두 번째 써 보기)
   const wrap = $("banner-wrap");
   // 처리 결과 알림이 걷히면 그동안 저절로 접어 둔 홈 '먼저 할 것'을 다시 편다(아홉 번째 써 보기 낮음)
   if (S.bannerNow && S.bannerNow === S.prepBannerEl && S.route === "home" && document.querySelector(".todo-card[data-auto-shut]"))
     setTimeout(() => { if (S.route === "home" && document.querySelector(".todo-card[data-auto-shut]")) sameView(viewHome); }, 0);
-  // 전표 검토에서는 띠 자리 높이를 잡아 둔다 — 띠가 걷히거나 짧은 띠로 바뀌어도 아래 내용이 뛰어오르지 않게(열 번째 써 보기 중간: 첫 확정 때 140px).
-  // 다른 화면으로 가면(go) 푼다
-  if (S.route === "dapji" && wrap.offsetHeight) wrap.style.minHeight = Math.max(wrap.offsetHeight, parseFloat(wrap.style.minHeight) || 0) + "px";
+  // 띠 자리는 잡아 두지 않는다 — 열 번째에 전표 검토의 띠 자리 높이를 지켰더니 띠가 걷힌 뒤 140px 빈칸이 남아 표가 화면 반만 썼다(열한 번째 써 보기 중간).
+  // 띠가 없으면 0, 짧은 띠로 바뀌면 그 띠 높이. 전표 검토에서 닫을 때만 부드럽게 줄인다(wrapShrink)
+  const was = wrap._shrinkT ? 0 : wrap.offsetHeight;
+  wrapUnshrink(wrap);
   wrap.replaceChildren();
+  if (!title && S.route === "dapji" && $("view").classList.contains("dapji")) wrapShrink(wrap, was);
   document.querySelectorAll(".veil .veil-msg").forEach((x) => x.remove());
   if (!title) return;
   title = plain(title); items = (items || []).map(plain);
-  const close = el("button", { class: "banner-x", type: "button", "aria-label": "알림 닫기", title: "닫기", text: "✕", onclick: () => banner() });
+  const close = el("button", { class: "banner-x", type: "button", "aria-label": "알림 닫기", title: "닫기", text: "✕", onclick: () => {
+    banner();
+    if (S.route === "dapji") { const a = $("d-acct"); if (a && !a.disabled) a.focus({ preventScroll: true }); }   // 전표 검토 — 닫은 뒤 커서는 지금 건의 계정 칸(열한 번째 써 보기 중간)
+  } });
   const b = el("div", { class: "banner" + (kind === "info" ? " info" : kind === "warn" ? " warn" : ""), role: kind === "info" ? "status" : "alert" }, close, el("strong", { text: title }));
   if (items.length) b.append(el("ul", {}, items.map((t) => el("li", { text: t }))));
   if ((acts || []).length) b.append(el("div", { style: "display:flex;gap:6px;margin-top:6px" },
@@ -1297,7 +1335,8 @@ function banner(kind, title, items, acts) {
   // 짧은 성공 알림(자세히 · 단추 없음)은 몇 초 뒤 걷는다 — 오류는 남긴다(네 번째 써 보기 낮음: '저장했습니다'가 1분 넘게 아래 글을 가렸다)
   // 걷을지는 15초 뒤에 그때 모양으로 정한다 — 그 사이 bannerAdd · 단추(수임처 골라 넣기 · 결과 표 보기)가 붙었거나 경고로 바뀐 띠,
   // 진행 중 알림('…읽는 중입니다…')은 남긴다(검토 후속: 뒤에 붙은 줄 · 단추까지 사라졌다)
-  if (kind === "info" && !items.length && !(acts || []).length) setTimeout(() => { if (S.bannerNow === b && b.isConnected && !b.matches(":hover") && quietBanner(b)) banner(); }, 15000);
+  // 마우스가 화면 안에서 움직이는 동안 · 단추 위에 있는 동안은 미룬다(quietWhenStill — 열한 번째 써 보기 중간)
+  if (kind === "info" && !items.length && !(acts || []).length) quietWhenStill(() => { if (S.bannerNow === b && b.isConnected && !b.matches(":hover") && quietBanner(b)) banner(); }, S.quietMs || 15000);
   // 가운데 창이 열려 있으면 그 창 맨 위에도 — 뒤쪽 어두운 화면에 가려 못 보던 것(H11)
   const top = topVeil();
   const box = top && top.querySelector(".box");
@@ -1329,13 +1368,14 @@ function minorBanner(title, items) {
   // 넣은 줄은 비서 칸 · 다가오는 일정에서 칠해 보인다
   if (S.route === "home" && !topVeil()) { floatNote([plain(title), ...(items || []).map(plain)].join(" ")); return; }
   const wrap = $("banner-wrap");
+  wrapUnshrink(wrap);                                    // 줄이는 중이던 빈 자리에 갇히지 않게
   wrap.querySelectorAll(".minor-b").forEach((x) => x.remove());
   const m = el("div", { class: "banner info minor-b", role: "status" },
     el("button", { class: "banner-x", type: "button", "aria-label": "알림 닫기", title: "닫기", text: "✕", onclick: () => box.remove() }),
     el("strong", { text: plain(title) }), (items || []).length ? el("ul", {}, items.map((t) => el("li", { text: plain(t) }))) : null);
   const box = el("div", { style: "padding:6px 28px 0" }, m);
   wrap.append(box);
-  if (!(items || []).length) setTimeout(() => { if (box.isConnected && !m.matches(":hover")) box.remove(); }, 15000);
+  if (!(items || []).length) quietWhenStill(() => { if (box.isConnected && !m.matches(":hover")) box.remove(); }, S.quietMs || 15000);
 }
 function foldBanner(keep) {
   // 지금 띠의 줄이 많으면 keep 줄만 보이고 나머지는 '자세히'로 접는다(처리 결과 알림이 홈 보드를 화면 밖으로 밀었다 — 두 번째 써 보기)
@@ -2450,7 +2490,6 @@ async function go(route) {
   if (route !== "clients" && route !== "client" && S.route !== route) S.ckind = "";   // 수임처 목록 칩은 다른 화면에 다녀오면 '전체'로(다섯 번째 써 보기 낮음: 켜진 채라 4곳 중 1곳만 보였다)
   S.route = route;
   banner();
-  $("banner-wrap").style.minHeight = "";                  // 전표 검토에서 잡아 둔 띠 자리를 푼다
   renderNav();
   const v = $("view");
   v.className = "view" + (route === "dapji" || route === "compare" ? " dapji" : route === "home" ? " home" : route === "clients" ? " listv" : "");
@@ -10008,12 +10047,18 @@ function jumpTo(key, show) {
   const e = S.errs.get(key);
   const target = e && e.field === "type_chosen" ? document.querySelector(".detail .seg button") : ($("d-reg") || $("d-acct"));
   if (target && !target.disabled) { if (show) S.skipShow = Date.now(); target.focus({ preventScroll: !!show }); if (target.select) target.select(); }
-  if (show === "pg") requestAnimationFrame(() => {
-    const pb = $("pg-box"), det = pb && pb.closest(".detail");
-    if (!det) return;
-    const pin = det.querySelector(".d-pin > div");
-    det.scrollTop += pb.getBoundingClientRect().top - det.getBoundingClientRect().top - 8 - (pin ? pin.offsetHeight : 0);
-  });
+  if (show === "pg") { S.skipPg = true; requestAnimationFrame(pgJumpView); }
+  else S.skipPg = false;
+}
+function pgJumpView() {
+  // 대행사 조회에서 온 건 — 대행사 칸을 위로 맞추고, 커서가 있는 계정 칸이 아래 [확정] 막대 뒤면 그만큼 더 굴린다(대행사 칸 위가 조금 숨어도).
+  // 커서는 계정 칸에 있는데 그 칸이 막대 뒤라 친 '83'이 보이지 않았다(열한 번째 써 보기 높음)
+  const pb = $("pg-box"), det = pb && pb.closest(".detail");
+  if (!det) return;
+  const pin = det.querySelector(".d-pin > div");
+  det.scrollTop += pb.getBoundingClientRect().top - det.getBoundingClientRect().top - 8 - (pin ? pin.offsetHeight : 0);
+  const a = document.activeElement;
+  if (a && det.contains(a) && !a.closest(".d-acts")) showInDetail(a, true);
 }
 function rowsInMessage(text) {
   // "30행 확정 계정 '400': …" 줄마다 엑셀 행 번호 → 그 건(sheet_row). 확정 유형 줄이면 유형 칸으로
@@ -10754,7 +10799,11 @@ function watchDetail(box) {
     if (queued) return;
     queued = true;
     requestAnimationFrame(() => { queued = false; const a = document.activeElement;
-      if (S.skipShow && Date.now() - S.skipShow < 1500) return;   // [그 건 보기]로 와서 대행사 칸에 맞춘 때 — 늦게 채워진 칸 때문에 계정 칸으로 되굴리지 않는다(열 번째 써 보기 중간)
+      const bar = box.querySelector(".d-acts");
+      if (bar) box.style.setProperty("--dbar", bar.offsetHeight + 8 + "px");   // 막대 높이만큼 아래 여백(scroll-padding)
+      // [그 건 보기]로 와서 대행사 칸에 맞춘 때 — 늦게 채워진 칸 때문에 계정 칸으로 되굴리지 않는다(열 번째 써 보기 중간).
+      // 다만 커서가 있는 칸이 막대 뒤로 밀렸으면 대행사 칸을 다시 맞추고 그만큼만 내린다(열한 번째 써 보기 높음)
+      if (S.skipShow && Date.now() - S.skipShow < 1500) { if (S.skipPg && box.isConnected) pgJumpView(); return; }
       if (box.isConnected && a && box.contains(a) && !a.closest(".d-acts")) showInDetail(a); });
   };
   // 칸이 커지면(처리 결과 띠를 닫음 · 창을 키움) 맨 위부터 다시 — 처리 직후 210px 굴러 있던 것이 띠를 닫아도 그대로라
@@ -12590,13 +12639,27 @@ document.addEventListener("keydown", (e) => {
 });
 // 다음 일을 하면 지난 성공 띠를 걷는다 — 대행사 조회 · 업로드본 · 설정에서 같은 띠가 ✕를 누를 때까지 남았다(열 번째 써 보기 중간).
 // 화면 안의 단추를 눌렀을 때만(띠 안 단추 · 가운데 창은 빼고), 방금(4초 안) 띄운 띠 · 처리 결과 띠 · 경고 · 오류는 남긴다. 전표 검토는 건을 옮길 때(dropStale)
+// 걷는 것은 그 누르기(click)가 끝난 뒤 — 누르는 순간 걷어 화면이 64~140px 뛰어 누른 단추가 포인터 밑에서 빠져나가 듣지 않았다(열한 번째 써 보기 중간).
+// 답 · 다음 할 일 단추가 있는 띠('개인카드로 넣을까요?')는 다른 곳을 눌러도 남긴다
 document.addEventListener("pointerdown", (e) => {
+  S.dropOnClick = null;
   const b = S.bannerNow, t = e.target;
   if (!b || !b.isConnected || b._kind !== "info" || b.classList.contains("warn") || b === S.prepBannerEl || S.route === "dapji") return;
   if (!t || !t.closest || !t.closest("#view button, #vh button") || t.closest("#banner-wrap") || topVeil()) return;
-  if (Date.now() - (b._at || 0) < 4000 || b.matches(":hover")) return;
-  banner();
+  if (Date.now() - (b._at || 0) < 4000 || b.matches(":hover") || bannerActs(b)) return;
+  S.dropOnClick = b;
 }, true);
+document.addEventListener("click", () => {
+  const b = S.dropOnClick;
+  S.dropOnClick = null;
+  if (b) setTimeout(() => { if (S.bannerNow === b && b.isConnected) banner(); }, 0);   // 누른 단추의 일이 먼저 — 그 일이 새 띠를 띄웠으면 그대로
+}, true);
+// 마우스가 어디서 움직이나 · 누르는 중인가(pointerBusy — 띠를 저절로 걷을 때 본다)
+document.addEventListener("pointermove", () => { S.ptrMoveAt = Date.now(); }, { capture: true, passive: true });
+document.addEventListener("pointerover", (e) => { S.ptrOver = e.target; }, { capture: true, passive: true });
+document.addEventListener("pointerout", (e) => { if (!e.relatedTarget) S.ptrOver = null; }, { capture: true, passive: true });
+document.addEventListener("pointerdown", () => { S.ptrDown = true; S.ptrMoveAt = Date.now(); }, { capture: true, passive: true });
+for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { S.ptrDown = false; }, { capture: true, passive: true });
 // 가운데 창의 기본 단추를 연달아 두 번 누르면 한 번만(두 번 저장 · '이미 있습니다' 오류가 나던 것)
 document.addEventListener("click", (e) => {
   const b = e.target.closest && e.target.closest(".veil .btn-pri");
@@ -12697,7 +12760,8 @@ window.addEventListener("message", async (e) => {
 extPost({ op: "hello" });
 // 전표 검토 상세 칸 — 커서를 둔 칸이 아래 [확정] 줄(붙어 있는 줄) 밑에 숨지 않게 상세 칸 안에서만 굴린다(여섯 번째 써 보기 중간:
 // 1280x720 · 처리 결과 띠가 있을 때 계정 칸이 통째로 가려 '830'을 쳐도 목록만 떠 보였다). 화면 전체는 굴리지 않는다(칩 줄이 숨지 않게)
-function showInDetail(t) {
+function showInDetail(t, downOnly) {
+  // downOnly: 막대 뒤에 숨은 때만 아래로 굴린다(위로 되굴리지 않는다 — 대행사 칸에 맞춘 자리를 지킨다)
   const box = t && t.closest ? t.closest(".detail") : null;
   if (!box || box.scrollHeight <= box.clientHeight + 1) return;
   const bar = box.querySelector(".d-acts");
@@ -12706,21 +12770,28 @@ function showInDetail(t) {
   const bottom = (bar && !bar.contains(t) ? bar.getBoundingClientRect().top : b.bottom) - 8;
   const pin = box.querySelector(".d-pin > div");
   const top = b.top + 8 + (pin ? pin.offsetHeight : 0);  // 위에 남는 한 줄(.d-pin)에 가리지 않게
-  // 확인 표시가 붙은 건은 계정 칸을 둘 때 바로 아래 유형 줄까지 함께(여덟 번째 써 보기 중간) — 계정 칸 위가 숨지 않는 만큼만
-  // 다만 건을 새로 연 때(다른 건 · 다른 화면에서 옴)는 계정 칸만 — 유형 줄까지 맞추느라 맨 위 줄(수임처 · 배지 · 간편결제 안내)이 숨었다(열 번째 써 보기 중간)
-  const fresh = box.dataset.fresh && Date.now() - Number(box.dataset.fresh) < 2000;
-  const seg = t.id === "d-acct" && box.dataset.pair === "1" && !fresh ? box.querySelector(".seg") : null;
+  // 계정 칸을 둘 때는 바로 아래 유형 단추(카과 · 일반 · 카면)까지 함께 — 계정 칸 위가 숨지 않는 만큼만. 건을 새로 연 때도(열한 번째 써 보기 높음:
+  // 1440x900 처리 직후 유형 단추가 [확정] 막대 뒤에 숨었다 — 열 번째의 '새로 연 때는 계정 칸만'을 바꿈, 위 거래처 줄은 .d-pin 이 남긴다)
+  const seg = t.id === "d-acct" ? box.querySelector(".seg") : null;
   const end = Math.max(i.bottom + Math.max(0, f.bottom - i.bottom), seg ? seg.getBoundingClientRect().bottom : 0);
   if (end > bottom) box.scrollTop += Math.max(0, Math.min(end - bottom, i.top - top));
-  else if (i.top < top) box.scrollTop -= top - i.top;
+  else if (i.top < top && !downOnly) box.scrollTop -= top - i.top;
 }
 document.addEventListener("focusin", (e) => {
   const t = e.target;
   if (!t || !t.closest || !t.closest(".detail") || (t.closest(".d-acts"))) return;
   if (!/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(t.tagName)) return;
-  if (S.skipShow && Date.now() - S.skipShow < 400) return;      // 대행사 조회에서 넘어와 대행사 칸을 보이게 굴린 때 — 계정 칸으로 되굴리지 않는다
-  requestAnimationFrame(() => showInDetail(t));
+  const skip = S.skipShow && Date.now() - S.skipShow < 400;     // 대행사 조회에서 넘어와 대행사 칸을 보이게 굴린 때 — 계정 칸으로 되굴리지 않는다(막대 뒤면 그만큼만 내린다)
+  requestAnimationFrame(() => showInDetail(t, skip));
 });
+// 상세 칸에 글자를 치면 그 칸을 [확정] 막대 위로 — 대행사 칸에 맞춰 둔 때도(친 글자가 막대 뒤에 들어갔다 — 열한 번째 써 보기 높음)
+document.addEventListener("keydown", (e) => {
+  const t = e.target;
+  if (!t || !t.closest || !t.closest(".detail") || t.closest(".d-acts") || !/^(INPUT|TEXTAREA)$/.test(t.tagName)) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || !(e.key.length === 1 || e.key === "Backspace" || e.key === "Delete")) return;
+  S.skipShow = 0;
+  showInDetail(t);
+}, true);
 // ── 다시 그린 뒤 커서 — 일을 마치거나 화면을 다시 그려 커서가 있던 단추가 없어지면 커서가 아무 데도 없었다(아홉 번째 써 보기 중간).
 // 같은 일을 하는 단추(같은 이름 · 접기 ↔ 펼치기)로 돌린다. 사람이 바탕을 눌러 커서를 뺀 때는 건드리지 않는다. 전표 검토는 따로(줄을 누르면 바탕이 듣는다)
 // 사라진 단추 → 같은 일을 이어 하는 칸
