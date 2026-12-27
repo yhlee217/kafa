@@ -36,6 +36,7 @@ class Ask:
     안내: str = ""
     대행사: str = ""
     이름: str = ""          # 수임처에게 보일 이름(네이버파이낸셜 → 네이버페이) — pg_sites.yaml app_order 이름
+    열쇠: str = ""          # 전표 검토의 거래열쇠(해시 — 원문 없음). 요청서 숨은 칸에 넣어 되받을 때 그 건에 잇는다(아홉 번째 써 보기 중간)
 
     @property
     def 구분(self) -> str:
@@ -100,7 +101,7 @@ def collect_rows(rows, *, config_dir: str | None = None) -> list[ClientAsk]:
             거래일자=row.get("거래일자", ""),
             금액=normalize_amount(row.get("합계", "")),
             창구=창구, 안내=str(안내표.get(창구, "")), 대행사=대행사,
-            이름=display_name(창구, config_dir=config_dir))))
+            이름=display_name(창구, config_dir=config_dir), 열쇠=str(row.get("열쇠") or ""))))
 
     # 결제와 취소가 짝을 이뤄 순액이 0인 건은 묻지 않는다 — 물어봐야 살 게 없다. 같은 달 안이면 날짜가 달라도(며칠 뒤 반품) 짝으로
     # 본다(전체 써 보기: 11-03 결제 · 11-15 환불을 둘 다 물었다). 하나씩만 짝짓는다(같은 금액 두 번 결제 · 한 번 환불이면 하나는 남는다).
@@ -135,6 +136,7 @@ def collect_rows(rows, *, config_dir: str | None = None) -> list[ClientAsk]:
 
 
 TITLE_TAIL = " — 카드 결제 내역 확인 요청"      # 요청서 첫 줄 '<수임처> — …' — 되받을 때 수임처를 여기서 읽는다
+KEY_HEAD = "kafa 열쇠"     # 요청서의 숨은 칸 — 전표 검토 거래열쇠(해시). 되받을 때 같은 날 같은 금액 건을 가른다(아홉 번째 써 보기 중간)
 
 
 def _as_date(text):
@@ -173,8 +175,10 @@ def read_answers(path: str | Path) -> tuple[str, list[dict]]:
         date = normalize_date(cell(r, "결제일"))
         if not (merchant or product) or not date:
             continue
+        tx = str(cell(r, KEY_HEAD) or "").strip()
         out.append({"date": date, "amount": int(normalize_amount(cell(r, "금액"))),
-                    "site": str(cell(r, "결제수단") or "").strip(), "merchant": merchant[:60], "product": product[:60]})
+                    "site": str(cell(r, "결제수단") or "").strip(), "merchant": merchant[:60], "product": product[:60],
+                    **({"tx": tx[:80]} if tx else {})})
     return client, out
 
 
@@ -260,9 +264,8 @@ def parse_reply(text: str, items: list[dict]) -> tuple[list[dict], list[str]]:
     return got, miss
 
 
-def link_answers(sheet_rows: list[dict], answers: list[dict], *, config_dir: str | None = None) -> dict:
-    """받은 답을 전표 검토의 같은 건에 잇는다 → {전표 검토 행 키: 답}. 같은 수임처 · 날짜 · 금액(환불은 음수) · 결제수단(창구)인
-    간편결제 건이 **딱 하나**일 때만(둘 이상이면 어느 건인지 몰라 두지 않는다). 올리지 않기로 한 건은 뺀다."""
+def _answer_index(sheet_rows: list[dict], config_dir: str | None = None) -> dict:
+    """수임처 · 날짜 · 금액 · 결제수단 → 간편결제 건들."""
     from kafa.lookup.statements import normalize_date
     by: dict[tuple, list[dict]] = {}
     for row in sheet_rows:
@@ -274,10 +277,27 @@ def link_answers(sheet_rows: list[dict], answers: list[dict], *, config_dir: str
         key = (row.get("client", ""), normalize_date(row.get("date")), int(normalize_amount(row.get("total", ""))),
                display_name(site.get("창구", ""), config_dir=config_dir))
         by.setdefault(key, []).append(dict(row, _pg=경로 == PG_PAGE))
+    return by
+
+
+def _answer_cands(by: dict, a: dict, config_dir: str | None = None) -> list[dict]:
+    return by.get((a.get("client", ""), a.get("date", ""), int(a.get("amount") or 0),
+                   display_name(a.get("site", ""), config_dir=config_dir)), [])
+
+
+def link_answers(sheet_rows: list[dict], answers: list[dict], *, config_dir: str | None = None) -> dict:
+    """받은 답을 전표 검토의 같은 건에 잇는다 → {전표 검토 행 키: 답}. 같은 수임처 · 날짜 · 금액(환불은 음수) · 결제수단(창구)인
+    간편결제 건이 **딱 하나**일 때만(둘 이상이면 어느 건인지 몰라 두지 않는다). 올리지 않기로 한 건은 뺀다.
+    요청서 숨은 칸의 거래열쇠(tx)가 있는 답은 날짜 · 금액 · 결제수단이 같은 건 가운데 그 열쇠의 건에 — 같은 날 같은 금액이
+    둘이어도 잇는다(아홉 번째 써 보기 중간). 금액을 고쳐 적은 답은 열쇠가 있어도 잇지 않는다."""
+    by = _answer_index(sheet_rows, config_dir)
     out: dict[str, dict] = {}
     for a in answers:                     # 뒤의(새) 답이 앞의 답을 이긴다 — 쌓인 순서가 받은 순서
-        cands = by.get((a.get("client", ""), a.get("date", ""), int(a.get("amount") or 0),
-                        display_name(a.get("site", ""), config_dir=config_dir)), [])
+        cands = _answer_cands(by, a, config_dir)
+        hit = [c for c in cands if not c["_pg"] and a.get("tx") and str(c.get("tx") or "") == str(a["tx"])] if not a.get("key") else []
+        if hit:
+            out[hit[0]["key"]] = a
+            continue
         mine = [c for c in cands if a.get("key") and c["key"] == a["key"]]   # 화면에서 그 건에 적은 답
         if mine:
             out[mine[0]["key"]] = a
@@ -285,6 +305,21 @@ def link_answers(sheet_rows: list[dict], answers: list[dict], *, config_dir: str
             apps = [c for c in cands if not c["_pg"]]   # 결제대행사 건(직접 찾아 적은 가게)은 그 건에 적은 답만 — 날짜 · 금액만으로 잇지 않는다
             if len(apps) == 1:
                 out[apps[0]["key"]] = a
+    return out
+
+
+def ambiguous_answers(sheet_rows: list[dict], answers: list[dict], linked: dict, *, config_dir: str | None = None) -> list[dict]:
+    """잇지 못한 답 가운데 같은 날 · 같은 금액 · 같은 결제수단 건이 둘 이상이라 어느 건인지 모르는 것 — 담당자가 골라 적게
+    [{date, amount, site, merchant, product, count}]."""
+    by = _answer_index(sheet_rows, config_dir)
+    used = {id(v) for v in linked.values()}
+    out = []
+    for a in answers:
+        if id(a) in used or a.get("key"):
+            continue
+        apps = [c for c in _answer_cands(by, a, config_dir) if not c["_pg"]]
+        if len(apps) > 1:
+            out.append({k: a.get(k) for k in ("date", "amount", "site", "merchant", "product")} | {"count": len(apps)})
     return out
 
 
@@ -374,9 +409,14 @@ def _write_xlsx(client: ClientAsk, path: Path, office: str = "") -> None:
             blank = ws.cell(row=r, column=col, value="")
             blank.fill = 답칸
             blank.border = Border(left=thin, right=thin, bottom=thin)
+        if item.열쇠:
+            ws.cell(row=r, column=len(headers) + 1, value=item.열쇠)
 
     for col, width in enumerate([12, 7, 12, 16, 46, 26, 30], start=1):
         ws.column_dimensions[get_column_letter(col)].width = width
+    if any(item.열쇠 for item in client.항목):           # 숨은 칸 — 사람이 볼 칸이 아니다
+        ws.cell(row=head_row, column=len(headers) + 1, value=KEY_HEAD)
+        ws.column_dimensions[get_column_letter(len(headers) + 1)].hidden = True
     ws.freeze_panes = ws.cell(row=head_row + 1, column=1)
 
     path.parent.mkdir(parents=True, exist_ok=True)

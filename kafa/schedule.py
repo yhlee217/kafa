@@ -130,6 +130,37 @@ def move_event(internal, id_: str, *, date_: str, time_: str | None = None) -> d
     return ev
 
 
+def rename_client(internal, old: str, new: str) -> int:
+    """수임처 이름 바꾸기 · 합치기를 따라간다 — 예약의 수임처 목록과 일정의 수임처(아홉 번째 써 보기 중간: 예약이 옛 이름 그대로라
+    그날 없는 이름으로 처리를 불러 '파일 0개'로만 남았다). 합치기는 두 이름이 하나로(겹치면 하나만). 바꾼 예약 · 일정 수."""
+    old, new = str(old or "").strip(), _text(new, 80)
+    if not old or not new or old == new:
+        return 0
+    with _LOCK:
+        data = load(internal)
+        n = 0
+        for r in data["runs"]:
+            cl = list(r.get("clients") or [])
+            if old in cl:
+                r["clients"] = sorted({new if c == old else c for c in cl})
+                n += 1
+        for e in data["events"]:
+            if e.get("client") == old:
+                e["client"] = new
+                n += 1
+        if n:
+            _save(internal, data)
+    return n
+
+
+def uses_client(internal, names) -> dict:
+    """그 수임처(들)를 쓰는 예약 · 일정 수 — 삭제 확인 창에 적는다. {runs, events}."""
+    want = {str(n or "").strip() for n in (names or []) if str(n or "").strip()}
+    data = load(internal)
+    return {"runs": sum(1 for r in data["runs"] if want & set(r.get("clients") or [])),
+            "events": sum(1 for e in data["events"] if e.get("client") in want)}
+
+
 def events_between(internal, start: date, end: date) -> list[dict]:
     """start ≤ 날짜 ≤ end 인 일정 — 날짜 · 시간 순."""
     out = []

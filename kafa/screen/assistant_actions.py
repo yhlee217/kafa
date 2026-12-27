@@ -38,7 +38,15 @@ def state(ctx) -> dict:
         items.append({"kind": "deadline", "date": d["date"], "time": "", "days": d["days"], "title": d["name"],
                       "moved": d["moved"]})
     items.sort(key=lambda x: (x["date"], x["time"] or "99:99", x["kind"] != "event"))
+    known = None
+    if any(r.get("clients") for r in view["runs"]):     # 목록에 없는 수임처를 쓰는 예약 — 화면이 빨갛게(아홉 번째 써 보기 중간)
+        try:
+            from kafa.screen.actions import clients_overview
+            known = {c["name"] for c in clients_overview(ctx)}
+        except Exception:  # noqa: BLE001 — 못 읽으면 표시만 빠진다
+            known = None
     runs = [{"id": r["id"], "text": r["text"], "next": r["next"], "enabled": r.get("enabled", True),
+             "missing": [c for c in r.get("clients") or [] if known is not None and c not in known],
              "kind": r.get("kind"), "last_run": r.get("last_run", ""), "last_result": r.get("last_result", ""),
              "pending": r.get("pending", ""), "when": r.get("when") or {}, "clients": r.get("clients") or [],   # 예약 고치기 창이 값을 채운다(이 PC 화면만)
              "parts": r.get("parts") or []} for r in view["runs"]]

@@ -250,14 +250,18 @@ def _ask_chunk(client, cfg: dict, accounts: list, questions: list, names=()) -> 
 
 
 def ask(question_file: Path, *, key: str | None = None, client=None, config_dir: str | None = None,
-        names=()) -> AutoResult:
+        names=(), only_ids=None) -> AutoResult:
     """질문지(kafa-questions JSON)를 묻고 답을 모은다. 문제가 생긴 묶음은 errors 에 남기고 계속한다.
-    names: 보내기 직전에 한 번 더 가릴 상호(이 PC 가 아는 수임처 · 거래처 — host_picks.known_names)."""
+    names: 보내기 직전에 한 번 더 가릴 상호(이 PC 가 아는 수임처 · 거래처 — host_picks.known_names).
+    only_ids: 이 질문들만 묻는다(이미 고른 건만 걸린 질문은 빼고 — 질문 파일은 그대로, 아홉 번째 써 보기 중간)."""
     import anthropic
 
     cfg = settings(config_dir)
     data = json.loads(Path(question_file).read_text(encoding="utf-8"))
     questions = [q for q in (data.get("questions") or []) if isinstance(q, dict) and q.get("id")]
+    if only_ids is not None:
+        want = {str(x) for x in only_ids}
+        questions = [q for q in questions if str(q.get("id")) in want]
     accounts = data.get("accounts") or []
     res = AutoResult(asked=len(questions))
     if not questions:

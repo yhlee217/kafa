@@ -207,7 +207,8 @@ def sheet_state(ctx: Ctx) -> dict:
             "memo": get(row, "메모"),
             "gen_vat": _gen(get(row, "만든 세액"), basis),   # 개인카드 건 — 세액은 kafa 가 나눈 값(카면이면 0 으로 — 여덟 번째 써 보기 높음)
             # [세액 0으로 올리기]를 누른 카면 건의 원래 세액(아홉 번째 써 보기 높음) · 불공제 계정이 '일반'으로 바꾸기 전 유형
-            "zero_vat": (_zero(get(row, ZERO_COL)) or ("", ""))[1], "type_prev": get(row, PREV_COL)})
+            "zero_vat": (_zero(get(row, ZERO_COL)) or ("", ""))[1], "type_prev": get(row, PREV_COL),
+            "tx": get(row, "거래열쇠")})   # 거래열쇠(해시) — 자료요청서 숨은 칸으로 되받은 답을 그 건에 잇는다(아홉 번째 써 보기 중간)
     # 오픈마켓 · 배달처럼 이력이 참고로만 쓰이는 갈래(config payment_agents.groups 의 history_reference) — 업로드본 확인 창이
     # '다음 달부터 자동으로 쓰입니다'에서 따로 말한다(일곱 번째 써 보기 중간)
     try:
@@ -702,6 +703,31 @@ def _rows_by_client(ctx: Ctx, only, held=()) -> list[dict]:
     return sorted(by.values(), key=lambda d: (not d["held"], -d["pick"], d["client"]))   # 못 한 곳을 먼저(잘려 안 보이지 않게)
 
 
+def _hold_finished_marks(ctx: Ctx, before: dict) -> int:
+    """업로드본으로 빠져 전표 검토에서 없어진 건의 '확정' 표시를 그때 값과 묶어 둔다('?날짜|합계|계정|제외|유형' — 전표 검토 삭제와 같은 모양).
+    화면은 전표 검토에 없는 건의 그대로 표시를 지운다 — 그래서 업로드본을 되돌린 뒤 다시 처리하면 확정한 건이 '확정 전'으로 풀렸다
+    (아홉 번째 써 보기 중간). 묶어 두면 되돌려 다시 온 건이 같은 계정 · 유형일 때만 '확정'으로 돌아온다. 묶은 수."""
+    from kafa.screen import actions as a
+    from kafa.screen import reviewed_store
+    if not before:
+        return 0
+    try:
+        now = {r["key"] for r in sheet_state(ctx)["rows"]}
+        marks = reviewed_store.load(a._paths(ctx).internal)
+    except Exception:  # noqa: BLE001 — 못 읽으면 그대로 둔다(업로드본은 이미 만들었다)
+        return 0
+    # 계정을 비운 채 확정한 건은 묶지 않는다 — 되돌리는 까닭이 그 계정을 kafa에서 고르려는 것이라 '계정 없음'으로 돌아와야 한다
+    put = {k: a._held_fp(r) for k, r in before.items()
+           if k not in now and (r.get("chosen") or r.get("exclude"))
+           and marks.get(k) == f"{r.get('date') or ''}|{r.get('total') or ''}"}
+    if put:
+        try:
+            reviewed_store.update(a._paths(ctx).internal, put=put)
+        except (reviewed_store.StoreError, OSError):
+            return 0
+    return len(put)
+
+
 def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> dict:
     """업로드본 만들기. client 가 있으면 그 수임처만(다른 수임처의 고칠 곳 · 빈 계정에 막히지 않는다).
     period(YYYY-MM)가 있으면 그 달 파일만 — 다른 달 파일 · 전표 검토 행은 그대로 둔다(2026-12-21 사용자: 10월 · 11월이 섞였다).
@@ -734,6 +760,10 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
             raise a.ActionError(f"{period[:4]}년 {int(period[5:])}월분 받은 자료가 없습니다"
                                 + (f" — 다른 달 파일 {len(other)}개는 그대로 두었습니다. 처리할 달을 확인해 주세요" if other else ""))
     try:
+        before = {r["key"]: r for r in sheet_state(ctx)["rows"]}   # 업로드본으로 빠질 건의 '확정' 표시를 묶어 두려고(아래)
+    except Exception:  # noqa: BLE001
+        before = {}
+    try:
         rep = finish(ctx.base, config_dir=ctx.config_dir, clients=only, reviewed=seen, files=files)
     except DeskError as e:
         if not e.problems:
@@ -743,6 +773,7 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
                 "errors": [{"key": f"{p['file']}#{p['row']}", "field": p["field"], "message": p["message"]}
                            for p in e.problems]}
     res = rep.result
+    _hold_finished_marks(ctx, before)
     # 같은 달에 이미 '올렸음' 표시한 업로드본 — 결과 창이 '이미 올린 N개는 다시 올리지 마세요'로(일곱 번째 써 보기 높음)
     made = {(p.parent.parent.name, p.parent.name) for p in rep.copied if p.suffix.lower() == ".xls"}
     already, month_done = [], []

@@ -2574,6 +2574,7 @@ def test_schedule_edit_keeps_a_client_list_it_cannot_show(screen):
     p.locator(".veil").get_by_role("button", name="고치기").click()
     who = p.locator(".veil").get_by_label("어느 수임처")
     expect(who.locator("option:checked")).to_have_text("(그대로: 가나상사, 없는상회)")
+    expect(p.locator(".veil .warnbox")).to_contain_text("목록에 없는 수임처: 없는상회")   # 그날 처리할 파일이 없다(아홉 번째 써 보기 중간)
     p.locator(".veil").get_by_label("며칠").select_option("20")
     p.locator(".veil").get_by_role("button", name="고치기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("예약을 고쳤습니다")
@@ -4077,6 +4078,90 @@ def test_walk9_work_step1_says_not_yet_for_a_future_month(screen):
     step1 = p.locator('.steps-w li[data-step="1"]')
     expect(step1).to_contain_text("3월분은 이미 신고한 기간의 달입니다")
     expect(step1).not_to_contain_text("아직 차례")
+    assert not screen.errors, screen.errors
+
+
+# ── 아홉 번째 써 보기 중간(기능 · 숫자, 화면) ──
+
+def test_walk9_mid_board_counts_unchecked_in_total(screen):
+    """보드 머리 · 막대 · 칸 숫자 — 확인 안 함도 전체 수에 넣고 따로 밝힌다('1 / 1곳 끝'에 막대가 꽉 찼는데 칸에 카드가 남았다)."""
+    from kafa.screen import actions as a
+    a.progress_mark(screen.ctx, "가나상사", "2026-10", True)                 # 10월: 가나상사는 끝, 다온인쇄는 kafa 를 쓰기 전 달(확인 안 함)
+    _open(screen, "home")
+    p = screen.page
+    p.locator("#vh select.pick-sel").select_option("2026-10")
+    _settled(screen)
+    expect(p.locator("#view")).to_contain_text("/ 2곳 끝 · 그중 1곳은 확인 안 함")
+    width = p.evaluate("(() => { const i = document.querySelector('.mk-bar i'); return i ? i.style.width : ''; })()")
+    assert width == "50%", width
+    col = p.locator(".bcol", has=p.locator(".bcard[data-client='다온인쇄']"))
+    expect(col.locator("h3 .n")).to_have_text("1")                           # 칸 안 카드 수 그대로
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_other_month_file_keeps_card_and_groups_in_step1(screen):
+    """업로드본까지 만든 11월분에 12월 거래 파일 — 카드는 '업로드 대기' · [위하고에 올렸어요] 그대로 배지만, 작업 화면 ①은 '다른 달'로 묶는다."""
+    import openpyxl
+    from kafa.desk import finish
+    _prepare(screen)
+    finish(screen.base)
+    path = screen.base / "1_받은자료" / "가나상사" / "12월.xlsx"
+    wb = openpyxl.Workbook()
+    wb.active.append(MAKE_DEMO.__globals__["COLUMNS"])
+    wb.active.append(MAKE_DEMO.__globals__["_row"]("새벽정육점", "111-11-11111", "도소매", "식육", "12-03", 22000))
+    wb.save(path)
+    _open(screen, "home")
+    p = screen.page
+    p.locator("#vh select.pick-sel").select_option("2026-11")
+    _settled(screen)
+    card = p.locator(".bcol[data-col=ready] .bcard[data-client='가나상사']")
+    expect(card).to_contain_text("12월분 새 파일 1개 — 처리 전")
+    expect(card.get_by_role("button", name="위하고에 올렸어요")).to_be_visible()
+    _go(screen, "work", "S.cSel = '가나상사'; S.progPeriod = '2026-11'")
+    step1 = p.locator('.steps-w li[data-step="1"]')
+    other = step1.locator(".other-month")
+    expect(other).to_contain_text("다른 달 파일 1개")
+    expect(other.locator(".filerow")).to_contain_text("12월.xlsx")
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_client_chart_shows_differences_first(screen):
+    """계정 몇 개짜리 수임처 표를 가져오면 — '기본과 다른 것만'이 켜진 채로, 볼 줄(이름이 다름)이 맨 위에."""
+    from kafa import client_accounts
+    client_accounts.save("가나상사", {"source": "가상계정표.xlsx", "kind": "simple",
+                                     "accounts": {811: "복리후생비", 830: "사무용품비", 826: "도서인쇄비"}})
+    _open(screen, "home")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p = screen.page
+    p.locator(".cl-veil .cl-tabs [data-tab=accounts]").click()
+    sec = p.locator(".cl-veil [data-panel=accounts]")
+    box = sec.locator(".acc-legend").get_by_label("기본과 다른 것만")
+    expect(box).to_be_checked()
+    rows = sec.locator("table.wgrid tbody tr")
+    expect(rows.filter(has_text="사무용품비")).to_have_count(1)
+    assert rows.count() < 20                                                  # '수임처 표에 없음' 줄은 빠진다
+    expect(rows.filter(has_text="수임처 표에 없음")).to_have_count(0)
+    box.uncheck()
+    expect(rows.first).not_to_contain_text("수임처 표에 없음")                   # 다 보여도 볼 줄이 맨 위
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_merge_window_says_pending_review_first(screen):
+    """전표 검토 건이 남은 쪽은 합치기 첫 창에서 바로 알리고 그쪽을 없애는 단추는 막는다(합치기를 누른 뒤에야 막혔다)."""
+    _prepare(screen)
+    _open(screen, "clients")
+    p = screen.page
+    p.evaluate("setTimeout(() => mergePickDialog('가나상사', '다온인쇄', '고른 2곳 합치기'), 0)")
+    p.locator(".veil").last.get_by_role("button", name="같은 사업자 — 계속").click()
+    pick = p.locator(".veil").last
+    expect(pick.locator(".warnbox")).to_have_count(2)
+    expect(pick).to_contain_text("'가나상사' 전표 검토")
+    expect(pick).to_contain_text("업로드본을 먼저 만든 뒤 합쳐 주세요")
+    for name in ("가나상사", "다온인쇄"):
+        expect(pick.get_by_role("button", name=f"'{name}' 남기기")).to_be_disabled()
+    pick.get_by_role("button", name="가나상사 업로드본 만들기").click()
+    _settled(screen)
+    assert p.evaluate("S.route") == "work" and p.evaluate("S.cSel") == "가나상사"
     assert not screen.errors, screen.errors
 
 

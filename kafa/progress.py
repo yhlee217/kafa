@@ -340,7 +340,7 @@ def freeze_file_marks(internal: Path, uploads: Path, folder: str, period: str, m
 
 def mark_files(internal: Path, uploads: Path, folder: str, period: str, on: bool, names=None, month_stamp: str = "") -> list[str]:
     """그 달 업로드본을 '올렸음'으로(on — 아직 표시 없는 파일만 지금 시각으로, 새로 표시한 파일 이름들만 돌려준다) 또는 풀기
-    (names 가 있으면 그 파일만, None 이면 그 달 모두). month_stamp: 그 달 표시 — 예전(달로만 표시) 기록이면 먼저 파일 표시로 남긴다
+    (names 가 있으면 그 파일만, None 이면 그 달 모두 — 표시할 때도 같다). month_stamp: 그 달 표시 — 예전(달로만 표시) 기록이면 먼저 파일 표시로 남긴다
     (검토 뒤 고침: 이미 올린 파일까지 새로 표시한 것으로 돌려줘 [되돌리기]가 그 파일들을 풀었다)."""
     if month_stamp:
         freeze_file_marks(internal, uploads, folder, period, month_stamp)
@@ -349,9 +349,10 @@ def mark_files(internal: Path, uploads: Path, folder: str, period: str, on: bool
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     done = []
     if on:
+        pick = None if names is None else {Path(str(n)).name for n in names}   # 그 파일만(업로드본 목록의 한 줄 — 아홉 번째 써 보기 중간)
         for f in month_files(uploads, folder, period):
             k = f"{period}/{f.name}"
-            if not file_mark(f, period, fm, "", builds):
+            if (pick is None or f.name in pick) and not file_mark(f, period, fm, "", builds):
                 fm[k] = now
                 done.append(f.name)
     else:
