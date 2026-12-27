@@ -193,7 +193,7 @@ def test_a_corrected_answer_replaces_the_program_memo_and_says_what_changed(tmp_
     assert _row(ctx, "네이버파이낸셜(주)")["memo"] == "[수임처 답 네이버페이] 합성문구 · 볼펜"
     item = next(x for x in a._app_order_rows(ctx, "고객A") if x["site"] == "네이버페이")
     r = a.pg_answer_add(ctx, "고객A", [{"key": item["key"], "merchant": "합성마트", "product": "볼펜"}])   # 고쳐 보냄
-    assert r["memo"] == 1 and r["changed"] == ["03-03 32,000원: 합성문구 · 볼펜 → 합성마트 · 볼펜"]
+    assert r["memo"] == 1 and r["changed"] == ["3월 3일(화) 32,000원: 합성문구 · 볼펜 → 합성마트 · 볼펜"]
     assert _row(ctx, "네이버파이낸셜(주)")["memo"] == "[수임처 답 네이버페이] 합성마트 · 볼펜"   # 프로그램이 쓴 메모는 새 답으로
     r = a.pg_answer_add(ctx, "고객A", [{"key": item["key"], "merchant": "합성마트", "product": "볼펜"}])
     assert (r["unchanged"], r["changed"], r["memo"]) == (1, [], 0)                              # 같은 답 — 바뀐 것 없음
