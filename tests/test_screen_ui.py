@@ -250,7 +250,7 @@ def test_missing_folder_and_duplicate_file(screen, tmp_path):
     _go(screen, "client", "S.cSel = '가나상사'")
     _assert_not_broken(screen, "폴더 없는 수임처 상세")
     p.get_by_role("button", name="폴더 다시 만들기").click()
-    expect(p.locator("#banner-wrap")).to_contain_text("다시 만들었습니다")
+    expect(p.locator("#float-note")).to_contain_text("다시 만들었습니다")   # 상세 창의 짧은 결과는 떠 있는 알림(열한 번째 써 보기 중간)
     assert (screen.base / "1_받은자료" / "가나상사").is_dir()
 
     _go(screen, "client", "S.cSel = '다온인쇄'")
@@ -1195,7 +1195,8 @@ def test_clients_cleanup_marks_and_filters(screen):
     expect(p.locator("tbody")).to_contain_text("다라식당")
     expect(p.locator("tbody")).not_to_contain_text("가상식당")
     p.locator("tbody tr", has_text="다라식당").locator("td.vend").click()
-    expect(p.locator(".cl-veil")).to_contain_text("까지는 신고해 줘야 합니다")
+    expect(p.locator(".cl-veil .final-tag")).to_contain_text("년 것까지 신고")   # 머리 한 줄 꼬리표, 자세한 말은 풍선(열한 번째 써 보기 중간)
+    assert "까지는 신고해 줘야 합니다" in p.locator(".cl-veil .final-tag").get_attribute("title")
 
 
 def test_clients_list_scrolls_inside(screen):
