@@ -217,6 +217,9 @@ _LEAD = re.compile(r"^(?:\d{1,2}[.)]\s+|\[[^\]]*\]\s*|\([^)]*\)\s*)+")      # �
 _DROP = re.compile(r"^(?:환불|취소|결제|구매|주문)\s*(?:[-:：]\s*|\s+)")
 _AMOUNT = re.compile(r"(?<![\d,])(\d{1,3}(?:,\d{3})+|\d{3,})(?![\d,])\s*원?")
 _SEP = re.compile(r"\s*[,·|]\s*|\s+[-/]\s+")          # 빗금은 띄어 쓴 것만('3/4인치'는 나누지 않는다)
+_WHO = re.compile(r"^[^\d\s:：]{0,6}님\s*[:：]\s*")   # 대화 글의 앞 '사장님: ' — 말한 사람(아홉 번째 써 보기 낮음). '다이소: …'는 가게일 수 있어 '…님'만
+# '가짜떡집에서 떡 샀어요' — 산 곳 · 산 것으로 나눈다(쉼표 없이 쓴 말)
+_BOUGHT = re.compile(r"^(?P<m>.+?)에서\s*(?P<p>.*?)\s*(?:(?:을|를)\s*)?(?:(?:샀|구입했|구매했|주문했|시켰)(?:어요|습니다|음|어|다|요)?)?[\s.!~]*$")
 
 
 def parse_reply(text: str, items: list[dict]) -> tuple[list[dict], list[str]]:
@@ -231,7 +234,7 @@ def parse_reply(text: str, items: list[dict]) -> tuple[list[dict], list[str]]:
         if not line:
             continue
         md = None
-        rest = _LEAD.sub("", line)
+        rest = _WHO.sub("", _LEAD.sub("", line))
         for pat in _DATE_PATS:
             m = pat.search(rest)
             if m:
@@ -256,6 +259,9 @@ def parse_reply(text: str, items: list[dict]) -> tuple[list[dict], list[str]]:
         rest = re.sub(r"^(?:은|는|이|가)\s+", "", rest)
         rest = _DROP.sub("", rest)
         parts = [p.strip(" :：—–-") for p in _SEP.split(rest, maxsplit=1) if p.strip(" :：—–-")]
+        bought = _BOUGHT.match(parts[0]) if len(parts) == 1 else None
+        if bought and bought.group("m").strip():
+            parts = [bought.group("m").strip(), *([bought.group("p").strip()] if bought.group("p").strip() else [])]
         if not parts:
             miss.append(line)
             continue

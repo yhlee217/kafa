@@ -1569,6 +1569,19 @@ def _archived_by_month(paths, folder: str) -> dict[str, int]:
     return {p: len(v) for p, v in sorted(seen.items())}
 
 
+def _archived_names(paths, folder: str) -> dict[str, list[str]]:
+    """보관함으로 옮긴 받은 파일 이름 {달: [이름]} — ① '11월분 받은 파일 1개(새봄_11월.xlsx)'(아홉 번째 써 보기 낮음: 어느 파일 이야기인지 몰랐다)."""
+    from kafa.desk import upload_sources_path
+    from kafa.jsonstore import load_json
+    seen: dict[str, set] = {}
+    for key, rec in (load_json(upload_sources_path(paths, folder), {}) or {}).items():
+        per = str(key).split("/", 1)[0]
+        if re.fullmatch(r"\d{4}-\d{2}", per) and isinstance(rec, dict):
+            name = str(rec.get("file") or rec.get("archived") or "")
+            seen.setdefault(per, set()).add(Path(name.replace("\\", "/")).name or str(key))
+    return {p: sorted(v) for p, v in sorted(seen.items())}
+
+
 def open_folder(ctx, what: str, client: str = "", period: str = "") -> dict:
     paths = _paths(ctx)
     from kafa.lookup.pg_file import FOLDER as PG_FOLDER
@@ -1887,6 +1900,8 @@ def list_uploads(ctx) -> list[dict]:
                     "marked": file_mark(p, period, fmarks[client], str(month.get(names.get(client, client)) or month.get(client) or ""),
                                         builds[client]) if period else "",
                     "month_marked": str(month.get(names.get(client, client)) or month.get(client) or ""),
+                    # 이름 바꾸기 · 합치기 전에 만든 파일 — 이름 앞이 지금 수임처가 아니다(아홉 번째 써 보기 낮음: 옛 이름 그대로라 헷갈렸다)
+                    "old_name": bool(client) and not p.name.startswith(client + "_"),
                     **_upload_stats(p)})
     out.sort(key=lambda u: u["mtime"], reverse=True)    # 최근 것부터(비서 '업로드본' 묻기가 최근 60묶음을 쓴다) — 화면은 수임처 › 달로 다시 묶는다
     return out
@@ -3038,11 +3053,13 @@ def _merchant_hints(ctx, sheet_rows, found: dict) -> dict:
                         byb.setdefault(bizno_key(bizno), Counter())[code] += 1
                     if normalize(vendor):
                         byn.setdefault(normalize(vendor), Counter())[code] += 1
-    # 이번 전표 검토에서 담당자가 직접 고른 같은 가게의 계정도(추천과 다르게 고친 것만 — 처리 이력은 업로드본을 만든 뒤에야 쌓인다:
-    # 두 번째 써 보기 '소망철물을 830으로 정한 뒤 찾은 가게 적기 — 추천 없음'). 추천을 그대로 둔 칸은 담당자 판단인지 몰라 쓰지 않는다
+    # 이번 전표 검토에서 담당자가 정한 같은 가게의 계정도(처리 이력은 업로드본을 만든 뒤에야 쌓인다:
+    # 두 번째 써 보기 '소망철물을 830으로 정한 뒤 찾은 가게 적기 — 추천 없음'). 추천과 다르게 고친 것 · '확정'을 누른 것만(_staff_picked) —
+    # 추천을 그대로 확정한 건이 빠져 그 가게를 확정해도 추천이 붙지 않았다(아홉 번째 써 보기 낮음). 확정 안 한 추천은 담당자 판단인지 몰라 쓰지 않는다
+    staff = _staff_picked(ctx, sheet_rows)
     for r in sheet_rows:
         client, chosen = r.get("client", ""), str(r.get("chosen") or "").strip()
-        if client not in clients or not chosen or r.get("exclude") or r["key"] in found or chosen == str(r.get("suggested") or "").strip():
+        if client not in clients or not chosen or r.get("exclude") or r["key"] in found or r["key"] not in staff:
             continue
         nk = normalize(r.get("vendor", ""))
         if not nk:
@@ -3334,10 +3351,48 @@ def pg_file_load(ctx, filename: str, data_b64: str, client: str = "") -> dict:
 def _pg_file_entry(ctx, name: str, kind: str, rows, client: str) -> dict:
     """넣은 파일의 조회 목록 — 수임처를 알 때만 전표 검토의 승인번호를 잇는다(_file_approvals)."""
     from kafa.lookup.pg_file import no_approval, targets_from_rows
-    _file_approvals(ctx, rows, client)
-    return {"name": name, "kind": kind, "rows": len(rows), "client": client,
-            "targets": targets_from_rows(rows, name, client=client, config_dir=ctx.config_dir),
+    # 수임처를 고르지 않았으면 확실할 때만 짐작한 곳(_rows_client_guess)으로 줄을 묶는다 — 결과 엑셀의 '카드' 칸이 비었다(아홉 번째 써 보기 낮음)
+    who = str(client or "").strip() or _rows_client_guess(ctx, rows, name)
+    _file_approvals(ctx, rows, who)
+    return {"name": name, "kind": kind, "rows": len(rows), "client": client, "guess": "" if client else who,
+            "targets": targets_from_rows(rows, name, client=who, config_dir=ctx.config_dir),
             "no_approval": no_approval(rows, config_dir=ctx.config_dir)}
+
+
+def _rows_client_guess(ctx, rows, name: str = "") -> str:
+    """수임처를 고르지 않고 넣은 파일의 수임처 — 파일 이름에 수임처 이름이 하나만 들어 있으면 그곳, 아니면 _file_client_guess(카드 · 전표 검토).
+    확실하지 않으면 ''."""
+    from kafa.lookup.stage2 import PG_PAGE, route_for
+    by_name = _file_name_client(ctx, name)
+    if by_name:
+        return by_name
+    try:
+        from kafa.screen.server import sheet_state
+        sheet_rows = sheet_state(ctx)["rows"]
+        items = []
+        for r in rows:
+            route, site = route_for(r.vendor, config_dir=ctx.config_dir)
+            if route == PG_PAGE:
+                items.append((r.row, r.date, r.amount, site.get("창구", "")))
+        return _file_client_guess(ctx, items, sheet_rows, hints=[r.card_hint for r in rows])
+    except Exception:  # noqa: BLE001 — 전표 검토가 없거나 못 읽으면 짐작하지 않는다
+        return ""
+
+
+def _file_name_client(ctx, name: str) -> str:
+    """파일 이름에 들어 있는 수임처 이름(법인 표시 · 띄어쓰기 빼고 두 글자 넘게) — 꼭 한 곳일 때만."""
+    stem = _name_key(Path(str(name or "")).stem)
+    if len(stem) < 2:
+        return ""
+    try:
+        _, _, profiles = _client_store()
+        known = set(profiles) | {p.name for p in _paths(ctx).inbox.iterdir() if p.is_dir()}
+    except Exception:  # noqa: BLE001
+        return ""
+    known -= _removed_clients(ctx)
+    hits = [c for c in known if len(_name_key(c)) >= 2 and _name_key(c) in stem]
+    hits = [c for c in hits if not any(o != c and _name_key(c) in _name_key(o) for o in hits)]   # '가나'와 '가나상사'면 긴 쪽
+    return hits[0] if len(hits) == 1 else ""
 
 
 def _file_approvals(ctx, rows, client: str) -> None:
@@ -3417,7 +3472,7 @@ def _file_found_in_sheet(ctx, f, rows: list[dict]) -> dict[str, dict]:
     except Exception:  # noqa: BLE001
         return {}
     items = [(d["key"], d["date"], d["amount"], d["site"]) for d in rows if d.get("status") != FOUND]
-    who = str(f.get("client") or "").strip() or _file_client_guess(
+    who = str(f.get("client") or f.get("guess") or "").strip() or _file_client_guess(
         ctx, items, sheet_rows, hints=[getattr(t, "card_hint", "") for t in f.get("targets") or []])
     if not who:                                          # 수임처를 모르면 다른 수임처의 같은 건과 잇지 않는다(다섯 번째 써 보기 검토)
         return {}
@@ -3507,7 +3562,7 @@ def pg_file_state(ctx) -> dict:
         linked = {}
     mine = {t.key for t in f["targets"]}
     base["linked"] = sum(1 for rec in linked.values() if rec.get("from") in mine)
-    return {"file": f["name"], "kind": f["kind"], "rows": f["rows"], "client": f["client"], "targets": rows,
+    return {"file": f["name"], "kind": f["kind"], "rows": f["rows"], "client": f["client"], "guess": f.get("guess", ""), "targets": rows,
             "no_approval": [{"site": k, "count": v} for k, v in (f.get("no_approval") or {}).items()],
             "result": out.name if out.exists() else "", **base}
 
@@ -5558,7 +5613,7 @@ def client_detail(ctx, name: str) -> dict:
             "files": files, "sheet": _client_sheet_stats(ctx, name),
             "uploads": [u for u in list_uploads(ctx) if u["client"] == folder.name],
             "upload_gaps": [g for g in upload_gaps(ctx) if g["client"] == folder.name],
-            "archived": _archived_by_month(paths, folder.name),
+            "archived": _archived_by_month(paths, folder.name), "archived_names": _archived_names(paths, folder.name),
             "history": _client_history(paths, name),
             "client_type": prof.get("client_type") or "corporate",
             "type_by_name": prof.get("client_type_by") == "name",
@@ -5927,9 +5982,11 @@ def progress(ctx, period: str = "") -> dict:
             sheet_by.setdefault(str(r.get("client") or ""), []).append(r)
         elif p >= current and not r.get("exclude"):
             k = (str(r.get("client") or ""), p)
-            got = other_left.setdefault(k, [0, 0])
+            got = other_left.setdefault(k, [0, 0, [], []])
             got[0] += 1
             got[1] += 0 if r.get("chosen") else 1
+            # 화면이 확정 표시와 맞춰 남은 건을 센다(보드 카드와 같은 sheet_reco · sheet_blank 꼴) — 전체 건수만 보였다(아홉 번째 써 보기 낮음)
+            got[2 if r.get("chosen") else 3].append([str(r.get("key") or ""), f"{r.get('date') or ''}|{r.get('total') or ''}", _held_fp(r)])
     uploads: dict[str, int] = {}
     uploads_done: dict[str, int] = {}                     # 그 달 업로드본 중 '올렸음' 표시한 파일(일곱 번째 써 보기 높음)
     upload_months: set[tuple] = set()                     # (수임처 폴더, 달)
@@ -6116,17 +6173,23 @@ def progress(ctx, period: str = "") -> dict:
             if m["state"] != "future" and m["period"] <= current:
                 (periods if m["state"] != "skip" else quiet_periods).add(m["period"])
         g = vat_due.setdefault((v["due"], v["name"]), {"name": v["name"], "due": v["due"], "days": v["days"],
-                                                       "clients": 0, "unfinished": 0, "future": 0})
+                                                       "clients": 0, "unfinished": 0, "future": 0, "future_only": 0,
+                                                       "skip_months": [], "future_months": []})
         g["clients"] += 1
         g["unfinished"] += 1 if v["left"] else 0
         g["future"] += 1 if v["future"] else 0
+        # 무엇으로 셌는지 — 나온 달만 세고 확인 안 함(kafa 쓰기 전) 달은 뺀다 · 나온 달은 다 끝나고 안 나온 달만 남은 곳(아홉 번째 써 보기 낮음)
+        g["future_only"] += 1 if v["future"] and not v["left"] else 0
+        g["skip_months"] = sorted(set(g["skip_months"]) | {m["period"] for m in v["months"] if m["state"] == "skip"})
+        g["future_months"] = sorted(set(g["future_months"]) | {m["period"] for m in v["months"] if m["state"] == "future"})
     return {"period": period, "current": current, "sheet_months": len({p for _n, p in sheet_months}),   # 전표 검토가 몇 달에 걸쳤나 — 홈 '(모든 달)' 표시(다섯 번째 써 보기)
             "vat": sorted(vat_due.values(), key=lambda g: (g["due"], g["name"])),
             "periods": sorted((p for p in periods if len(p) == 7 and p[4] == "-"), reverse=True)[:12],
             "older": sorted((p for p in quiet_periods - periods if len(p) == 7 and p[4] == "-"), reverse=True),
             "clients": out, "deadlines": pg.upcoming(config_dir=ctx.config_dir),
             # 지금 보는 달 밖(이번 차례 · 앞 달)의 전표 검토에 남은 건 — 넣고 처리한 다른 달 일이 홈에 보이지 않았다(여덟 번째 써 보기 낮음)
-            "other_months": [{"client": c, "period": p, "rows": n[0], "pick": n[1]} for (c, p), n in sorted(other_left.items(), key=lambda x: (x[0][1], x[0][0]))
+            "other_months": [{"client": c, "period": p, "rows": n[0], "pick": n[1], "sheet_pick": n[1], "sheet_reco": n[2], "sheet_blank": n[3]}
+                             for (c, p), n in sorted(other_left.items(), key=lambda x: (x[0][1], x[0][0]))
                              if c in {x["client"] for x in out}],
             "behind": [{"period": p, "clients": sorted(n), "why": {c: behind_why.get((p, c), "") for c in n}}
                        for p, n in sorted(behind.items(), reverse=True)]}
@@ -6354,12 +6417,18 @@ def _store_answers(ctx, who: str, got: list[dict], source: str) -> dict:
         return base(old) == base(a) and (old.get("key") or "") in ("", a.get("key") or "") \
             and (a.get("key") or not old.get("key"))
     loaded = _load_answers(ctx)
+    rows = sheet_state(ctx)["rows"]
+    before = link_answers(rows, loaded, config_dir=ctx.config_dir)    # 지금 전표 검토 건에 실제로 붙어 있는 답
+    shown = {id(v) for v in before.values()}
     unchanged, changed, prev_lines = 0, [], {}
     for a in new:
         old = next((o for o in reversed(loaded) if same(o, a)), None)
         if not old:
             continue
         prev_lines[id(a)] = answer_line(old)
+        # 그 건에 붙어 있던 답과만 견준다 — 못 맞춰 남겨 둔 답을 처음 적은 답과 견줘 '바뀌었습니다'라고 했다(아홉 번째 써 보기 낮음)
+        if (before.get(a.get("key")) is not old) if a.get("key") else id(old) not in shown:
+            continue
         if (old.get("merchant"), old.get("product")) == (a.get("merchant"), a.get("product")):
             unchanged += 1
         else:
@@ -6371,7 +6440,6 @@ def _store_answers(ctx, who: str, got: list[dict], source: str) -> dict:
     p = _paths(ctx).internal / ANSWERS_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps({"answers": kept + new}, ensure_ascii=False, indent=1), encoding="utf-8")
-    rows = sheet_state(ctx)["rows"]
     hit = link_answers(rows, new, config_dir=ctx.config_dir)
     memo = {r["key"]: str(r.get("memo") or "").strip() for r in rows}
     written = kept_memo = 0

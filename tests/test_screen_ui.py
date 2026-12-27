@@ -2807,16 +2807,18 @@ def test_round4_finish_from_work_returns_to_work(screen):
     dlg.locator(".btn-pri").click()
     expect(p.locator(".veil h2")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
     assert p.evaluate("S.route") == "work"
-    expect(p.locator(".veil")).to_contain_text("④의 '위하고에 올렸어요'")
+    expect(p.locator(".veil")).to_contain_text("④의 [위하고에 올렸음 표시]")
     expect(p.locator(".veil")).to_contain_text("직접 고르거나 확정")              # 결과는 셈 기준 하나로 나눠(두 번째 써 보기) · 확인 창과 같은 말(여섯 번째)
     expect(p.locator(".veil")).not_to_contain_text("고친 계정")
     p.keyboard.press("Escape")
-    # ④ 체크 칸도 업로드본 목록 · 보드와 같은 확인 창을 거친다(두 번째 써 보기: 이 칸만 바로 마감했다)
-    mark = p.locator(".steps-w li[data-step='4'] input[type=checkbox]")
-    mark.click()                                                          # 바로 체크되지 않고 확인 창이 뜬다
+    # ④ 올림 표시도 업로드본 목록 · 보드와 같은 확인 창을 거친다(두 번째 써 보기: 이 칸만 바로 마감했다).
+    # 업로드 대기면 주 단추(아홉 번째 써 보기 낮음 — 진한 단추가 [대조표]였다)
+    mark = p.locator(".steps-w li[data-step='4']").get_by_role("button", name="위하고에 올렸음 표시")
+    expect(mark).to_have_class(re.compile("btn-pri"))
+    expect(p.locator(".steps-w li[data-step='4']").get_by_role("button", name="대조표")).to_have_class(re.compile("btn-sec"))
+    mark.click()                                                          # 바로 표시하지 않고 확인 창이 뜬다
     expect(p.locator(".veil h2")).to_contain_text("위하고에 올렸음 표시")
     p.locator(".veil").last.get_by_role("button", name="취소").click()
-    expect(mark).not_to_be_checked()
     assert not p.evaluate("(async () => (await api('/api/progress')).clients.find(c => c.client === '가나상사').marked)()")
     # 업로드본을 지우면 ④에 '휴지통 열기'(여섯 번째 써 보기 낮음 — 이름대로)(두 번째 써 보기: 누를 것이 없었다)
     up = p.evaluate("(async () => (await api('/api/uploads')).uploads.find(u => (u.display || u.client) === '가나상사'))()")
@@ -4165,6 +4167,95 @@ def test_walk9_mid_merge_window_says_pending_review_first(screen):
     assert not screen.errors, screen.errors
 
 
+# ── 아홉 번째 써 보기 낮음 — 화면 전환 · 기능 ──
+
+def test_walk9_low_home_moves_stay_put(screen):
+    """홈 — K 를 다시 눌러도 하얗게 깜박이지 않고, [이번 차례로]는 늘 그 자리, 처리 전 카드는 [처리하고 검토하기], 진행표 찾기 Enter."""
+    _open(screen, "home")
+    p = screen.page
+    expect(p.locator(".bcard").get_by_role("button", name="처리하고 검토하기").first).to_be_visible()
+    now = p.get_by_role("button", name=re.compile(r"^이번 차례\("))
+    expect(now).to_be_disabled()                                         # 이번 차례를 보는 중이면 꺼 둔 채 자리에 남는다
+    p.evaluate("window._ld = 0; new MutationObserver(() => { if (document.querySelector('#view > .loading')) window._ld++; })"
+               ".observe(document.getElementById('view'), { childList: true })")
+    p.locator(".rail-b.brand").click()
+    p.wait_for_timeout(700)
+    assert p.evaluate("window._ld") == 0 and p.evaluate("S.route") == "home"
+    expect(p.locator(".home-wrap")).to_be_visible()
+    p.evaluate("progressDialog(S.progPeriod || '')")
+    q = p.locator(".veil .mg-q")
+    q.fill("다온")
+    q.press("Enter")
+    _settled(screen)
+    assert p.evaluate("[S.route, S.cSel]") == ["work", "다온인쇄"]
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_low_review_all_done_and_pg_heads(screen):
+    """전표 검토를 다 확정하면 오른쪽 가운데에 큰 [업로드본 만들기]. 대행사 조회는 탭마다 머리에 [카드 등록]."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='다온인쇄'; S.one=true; S.chip='all'")
+    p = screen.page
+    p.evaluate("(() => { for (const r of S.rows) if (r.client === '다온인쇄') S.reviewed.add(r.key); S.sel = null; S.chip = 'reco'; renderDapji(); })()")   # 마지막 건을 확정하면 고른 칩이 빈다
+    box = p.locator(".detail.all-done")
+    expect(box).to_contain_text("모두 확정했습니다")
+    expect(box.get_by_role("button", name="업로드본 만들기")).to_be_visible()
+    for tab in ("sheet", "ask", "file", "one"):
+        _go(screen, "pg", f"S.pgTab = {tab!r}")
+        expect(p.get_by_role("button", name="카드 등록").first).to_be_visible()
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_low_settings_update_note_and_chip_memory(screen):
+    """설정 — [업데이트 확인] 결과는 단추 아래 한 줄(설명은 그대로), 기본 계정과목 칩은 다시 그려도 그대로 · 칸 너비 고정."""
+    _open(screen, "settings")
+    p = screen.page
+    why = p.locator("#set-ver-card p.note").first.inner_text()
+    acct = p.locator("#set-accts")
+    acct.get_by_role("button", name=re.compile("판관비")).first.click()
+    w1 = acct.locator("table.acct-t th").nth(1).bounding_box()["width"]
+    acct.get_by_role("button", name="전체").first.click()
+    w2 = acct.locator("table.acct-t th").nth(1).bounding_box()["width"]
+    assert abs(w1 - w2) < 1                                              # 칩을 바꿔도 칸 너비가 같다
+    acct.get_by_role("button", name=re.compile("판관비")).first.click()
+    _go(screen, "settings")
+    expect(p.locator("#set-accts .chip[aria-pressed=true]")).to_contain_text("판관비")
+    assert p.locator("#set-ver-card p.note").first.inner_text() == why
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_low_calendar_note_floats_over_the_window(screen):
+    """창이 떠 있을 때의 일정 · 예약 알림은 창 위 떠 있는 알림으로 — 홈 띠에 나와 창 뒤에 가렸다."""
+    _open(screen, "home")
+    p = screen.page
+    p.evaluate("veil(el('h2', { text: '시험 창' }))")
+    p.evaluate("minorBanner('12월 5일(토) 시험 일정을 고쳤습니다.', [])")
+    expect(p.locator("#float-note")).to_contain_text("시험 일정을 고쳤습니다")
+    expect(p.locator("#banner-wrap")).not_to_contain_text("시험 일정을 고쳤습니다")
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_low_account_add_shows_the_row_and_wehago_way_back(screen):
+    """수임처 계정 추가 뒤 넣은 줄로 굴려 밝힌다. 위하고에서 가져오기 › [설치 순서 보기]에서 돌아갈 단추."""
+    _open(screen, "home")
+    p = screen.page
+    p.evaluate("S.clOpenTab = { client: '가나상사', tab: 'accounts' }; openClient('가나상사')")
+    _settled(screen)
+    p.get_by_role("button", name="계정 추가").first.click()
+    p.locator(".veil").last.get_by_label("계정 이름").fill("가짜촬영비")
+    free = p.evaluate("api('/api/account-chart?client=' + encodeURIComponent('가나상사')).then((d) => {"
+                      " const has = new Set(d.rows.map((r) => Number(r.code))); for (let n = 899; n > 800; n--) if (!has.has(n)) return String(n); })")
+    p.locator(".veil").last.get_by_label("계정 코드").fill(free)
+    p.locator(".veil").last.get_by_role("button", name="추가", exact=True).click()
+    row = p.locator(".wgrid tr.just-added", has_text="가짜촬영비")
+    expect(row).to_be_in_viewport()
+    _go(screen, "settings", "S.toExt = 'wehago'")
+    back = p.get_by_role("button", name="← 수임처 정보 가져오기로 돌아가기")
+    expect(back).to_be_visible()
+    assert not screen.errors, screen.errors
+
+
 # ── 일곱 번째 써 보기 중간 — 검토 뒤 고침 ──
 
 def test_walk7_fix_select_all_then_keys_do_not_reach_the_open_row(screen):
@@ -4622,7 +4713,8 @@ def test_walk8_low_calendar_deadline_chip_lights_its_row(screen):
 def test_walk8_low_manage_tabs_follow_the_small_window(screen):
     """관리 탭 줄은 수임처 · 설정 · 대행사 조회 · 업로드본 · 휴지통 — 업로드본에서도 지금 탭이 밝혀진다."""
     p = screen.page
-    _open(screen, "uploads")
+    _open(screen, "home")
+    _go(screen, "uploads", "S.viaManageNext = true")                         # 관리 메뉴에서 연 것(홈 머리 단추로 오면 홈 화면 — 아홉 번째 써 보기 낮음)
     names = [x.strip() for x in p.locator("#subnav button").all_inner_texts()]
     assert names == ["수임처", "설정", "대행사 조회", "업로드본", "휴지통"], names
     expect(p.locator("#subnav button[aria-current=page]")).to_have_text("업로드본")
