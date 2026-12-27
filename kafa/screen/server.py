@@ -862,6 +862,7 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
                            for p in e.problems]}
     res = rep.result
     _hold_finished_marks(ctx, before)
+    refreshed, changed = _refresh_left_rows(ctx, rep) if res.ok else (0, [])
     # 같은 달에 이미 '올렸음' 표시한 업로드본 — 결과 창이 '이미 올린 N개는 다시 올리지 마세요'로(일곱 번째 써 보기 높음)
     made = {(p.parent.parent.name, p.parent.name) for p in rep.copied if p.suffix.lower() == ".xls"}
     already, month_done = [], []
@@ -891,9 +892,41 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
                          for o in res.outcomes],
             "failures": [{"file": k, "why": str(v)} for k, v in res.failures.items()],
             "uploads": sum(1 for p in rep.copied if p.suffix.lower() == ".xls"),
+            "empty": list(rep.empty),                   # 거래가 0건이라 업로드본을 쓰지 않은 파일(열한 번째 써 보기 중간)
+            "refreshed": refreshed, "changed_keys": changed,   # 남은 달 건 중 방금 확정한 것으로 추천이 새로 붙은 수 · 추천이 바뀐 건(확정 표시를 거둔다)
             "period": period, "other_months": len(other),
             "other_periods": (lambda P: sorted({a.file_month(P, P.inbox / f) for f in other} - {""}))(a._paths(ctx)) if other else [],
             "archived": bool(rep.archived)}
+
+
+def _refresh_left_rows(ctx: Ctx, rep) -> tuple[int, list]:
+    """업로드본을 만든 뒤 같은 수임처의 남은 달 건(추천 · 계정 없는 건)을 다시 맞춘다 — 방금 확정한 것이 처리 이력이 되어 추천할 수 있다
+    (열한 번째 써 보기 중간: 12월분 소망철물이 '이력도 AI 답도 없는 건'이 되고 처리하기를 다시 눌러야 추천이 돌아왔다).
+    rematch_after_chart 와 같은 길(고친 칸 · 유형 · 메모는 그대로, 처리하지 않은 새 파일이 있으면 하지 않는다). /api/finish 는 잠금을 잡고 온다."""
+    from kafa.screen import actions as a
+    made = {o.client for o in rep.result.outcomes}
+    try:
+        rows = sheet_state(ctx)["rows"]
+    except Exception:  # noqa: BLE001 — 전표 검토를 못 읽으면 그대로
+        return 0, []
+    want = sorted({r["client"] for r in rows if not r.get("chosen") and not r.get("exclude") and not r.get("suggested")
+                   and a._client_dir_name(r["client"]) in made})
+    if not want:
+        return 0, []
+    empty_before = {r["key"] for r in rows if not r.get("suggested")}
+    changed: list = []
+    for c in want:
+        try:
+            got = a.rematch_after_chart(ctx, c, locked=True)
+        except Exception:  # noqa: BLE001 — 다시 맞추지 못해도 업로드본은 만들었다
+            continue
+        changed += list(got.get("changed_keys") or [])
+    try:
+        now = {r["key"]: r for r in sheet_state(ctx)["rows"]}
+    except Exception:  # noqa: BLE001
+        return 0, sorted(set(changed))
+    n = sum(1 for k in empty_before if (now.get(k) or {}).get("suggested"))
+    return n, sorted(set(changed))
 
 
 # ── HTTP ──
@@ -964,7 +997,8 @@ def _post_routes(ctx: Ctx, body: dict):
     heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
              "/api/prepare": lambda: run_prepare(ctx, client=body.get("client", "")),
              "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", ""), bool(body.get("replace")), merge=bool(body.get("merge")),
-                                                          as_reference=bool(body.get("reference")), as_upload=bool(body.get("upload"))),
+                                                          as_reference=bool(body.get("reference")), as_upload=bool(body.get("upload")),
+                                                          same_ok=bool(body.get("same"))),
              "/api/finish": lambda: run_finish(ctx, client=body.get("client", ""), reviewed=body.get("reviewed"),
                                                period=body.get("period", "")),
              "/api/survey-template": lambda: a.survey_template(ctx),
@@ -1007,7 +1041,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/remove-client": lambda: a.remove_client(ctx, body.get("client", ""), reviewed=body.get("reviewed")),
              "/api/remove-clients": lambda: a.remove_clients(ctx, body.get("clients") or [], reviewed=body.get("reviewed")),
              "/api/import-undo": lambda: a.import_undo(ctx, preview=body.get("preview") is True, include=body.get("include") or []),
-             "/api/client-save": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}),
+             "/api/client-save": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}, rematch=True),
              "/api/client-accounts-preview": lambda: a.client_accounts_preview(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", "")),
              "/api/client-accounts-import": lambda: a.client_accounts_import(ctx, body.get("client", ""), body.get("filename", ""),
                                                                             body.get("data", "")),

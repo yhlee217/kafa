@@ -1144,6 +1144,7 @@ class FinishReport:
     result: object = None          # PipelineResult
     copied: list = field(default_factory=list)
     archived: Path | None = None
+    empty: list = field(default_factory=list)   # 거래가 0건이라 업로드본을 쓰지 않은 받은 파일 {client, period, file, skipped}
 
 
 def _found_hook(paths: Paths, config_dir):
@@ -1440,6 +1441,11 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
         outs = [f for f in sorted(src.glob(stem + "*"))
                 if f.suffix.lower() == ".xls" or f.name.endswith(("_review.txt", "_review.csv", "_대사.txt"))]
         if not outs:
+            continue
+        if not o.written:
+            # 거래가 0건(모두 다른 파일 · 앞 업로드본과 같음) — 머리줄만 있는 업로드본을 내놓지 않는다(열한 번째 써 보기 중간:
+            # 빈 파일까지 '11월분 2개 — 모두 올리세요'라 했다). 받은 파일은 예전처럼 보관함으로 옮겨졌다
+            rep.empty.append({"client": o.client, "period": o.period, "file": Path(str(o.file)).name, "skipped": int(o.skipped or 0)})
             continue
         # 업로드본 이름 앞에 수임처 — 위하고 올리기 창에서 파일 이름만 보여도 어느 수임처 것인지(2026-12-16 사용성 점검 6차).
         # 이미 수임처 이름으로 시작하면 다시 붙이지 않고, 다른 원본의 업로드본과 이름이 겹치면 '_2'(덮어쓰지 않는다 — _upload_prefix)

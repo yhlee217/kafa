@@ -100,11 +100,23 @@ def prepare_questions(inbox, output_dir, *, client_type: str | None = None,
         except (OSError, ValueError):
             old = []
         picks_now = load_picks(out_dir)
-        from kafa.recommend.host_picks import known_names, sent_features
+        from kafa.recommend.host_picks import KEY_DIR, QUESTION_ROWS, known_names, sent_features
         names = known_names(config_dir=config_dir)
+        # 이번에 다시 분류한 파일의 건만 걸린 앞 질문은 버린다 — 그 건은 이번 질문(있으면)으로 다시 물었다. AI 지시를 저장한 뒤 처리하면
+        # 지시가 붙은 질문(…@범위)과 앞의 일반 질문이 같은 건을 가리켜 두 번 물었다(열한 번째 써 보기 중간)
+        try:
+            old_rows = json.loads((Path(out_dir) / KEY_DIR / QUESTION_ROWS).read_text(encoding="utf-8"))
+            old_rows = old_rows if isinstance(old_rows, dict) else {}
+        except (OSError, ValueError):
+            old_rows = {}
+        redone = {f.relative_to(inbox).as_posix() for f in files} - set(res.failures)
+
+        def stale(qid: str) -> bool:
+            keys = [str(k) for k in old_rows.get(qid) or []]
+            return bool(keys) and all(k.rsplit("#", 1)[0] in redone for k in keys)
         for q in old:
             qid = q.get("id") if isinstance(q, dict) else None
-            if qid and qid not in qs.questions and qid not in picks_now:
+            if qid and qid not in qs.questions and qid not in picks_now and not stale(qid):
                 q = sent_features(q, names)                # 예전 질문도 지금 기준으로 다시 가린다(번호는 보내기 직전에 또)
                 if q.get("note"):
                     q["note"] = clean_note(q["note"], names=names, config_dir=config_dir)

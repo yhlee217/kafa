@@ -179,4 +179,4 @@ def test_walk10_low2_pg_requests_tell_months_already_uploaded(tmp_path):
 def test_walk10_low2_done_label_is_a_whole_sentence():
     import inspect
     src = inspect.getsource(a)
-    assert "계정 빈 {upload_blank[folder]}건은 위하고에서 채우세요" in src
+    assert "계정 빈 {upload_blank[folder] - filled_b}건은 위하고에서 채우세요" in src   # 위하고에서 채운 건은 뺀다(열한 번째 써 보기 중간)

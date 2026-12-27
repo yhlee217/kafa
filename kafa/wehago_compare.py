@@ -166,7 +166,8 @@ def compare(before: list[Line], after: list[Line], *, norm_acct=None, norm_type=
     by_b = {b.idx: b for b in before}
     used_b = set(pair.values())
     res = Result()
-    counts = {"same": 0, "diff": 0, "only_after": 0, "only_before": 0, "skip": 0, "no_kafa": 0, "fixed": 0}
+    counts = {"same": 0, "diff": 0, "only_after": 0, "only_before": 0, "skip": 0, "no_kafa": 0, "wehago_filled": 0, "fixed": 0}
+    _NO_ACCT = ("", "미추천", "-", "—")                    # 위하고가 계정을 비운 줄의 표기
     for a in after:
         n, total = gsize.get(a.idx, (1, 1))
         row = {"idx": a.idx, "same": f"{n}/{total}" if total > 1 else "", "before": None, "kafa": None, "note": ""}
@@ -187,6 +188,10 @@ def compare(before: list[Line], after: list[Line], *, norm_acct=None, norm_type=
                 row["kafa"] = ["", b.kafa_type]
                 row["diff"] = ["type"]
                 row["note"] = "kafa 계정 없음 — 유형만 바꿈"
+            elif (b.kafa_acct is None or not str(b.kafa_acct).strip()) and str(a.acct or "").strip() not in _NO_ACCT:
+                # kafa 는 비워 올렸고 위하고에서 계정을 채운 줄 — '계정 빈 채로'가 아니라 확인할 줄(열한 번째 써 보기 중간: 채운 줄까지 빈 줄로 셌다)
+                row["state"] = "wehago_filled"
+                row["note"] = "kafa 계정 없음 — 위하고에서 채움(확인)"
             elif b.kafa_acct is None or not str(b.kafa_acct).strip():
                 row["state"] = "no_kafa"
                 row["note"] = "kafa 계정 없음"

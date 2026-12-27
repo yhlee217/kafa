@@ -375,7 +375,9 @@ def test_file_restore_without_a_review_sheet_says_so(tmp_path):
     sheet.unlink()
     it = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "받은자료")
     r = a.trash_restore(ctx, it["id"])
-    assert "처리하기" in r["note"] and "가상상사/11월.xlsx" not in a.processed_files(a._paths(ctx))
+    # 지금 전표 검토가 없으면 함께 지운 줄로 새로 만들어 붙인다 — 예전에는 '처리하기를 누르세요'만 했다(열한 번째 써 보기 중간)
+    assert r.get("sheet_back") and "전표 검토 1건" in r["say"] and not r.get("note")
+    assert [x["memo"] for x in _sheet_rows(sheet)] == ["합성 메모"] and "가상상사/11월.xlsx" in a.processed_files(a._paths(ctx))
 
 
 def test_deleted_client_review_rows_come_back(tmp_path):
@@ -520,7 +522,8 @@ def test_restored_file_does_not_double_the_same_transactions(tmp_path):
     _put(ctx, "가상상사")                                                       # 같은 파일을 다시 넣고 처리했다
     write([["가상상사", "가상상사/11월.xlsx", 2, "2026-11-02", "합성가게", 11000, "", "(판)소모품비", "", "", "카과", "카과", "tx-a"]])
     it = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "받은자료")
-    r = a.trash_restore(ctx, it["id"])
+    assert a.trash_restore(ctx, it["id"])["ask_same"]                           # 같은 파일이 이미 있으면 먼저 묻는다(열한 번째 써 보기 중간)
+    r = a.trash_restore(ctx, it["id"], same_ok=True)
     rows = [(x["file"], x["tx"]) for x in _sheet_rows(sheet)]
     assert rows == [("가상상사/11월.xlsx", "tx-a"), ("가상상사/11월 (되살림).xlsx", "tx-b")]
     assert "같은 거래 1건" in r["note"]
