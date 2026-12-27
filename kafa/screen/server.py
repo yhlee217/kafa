@@ -1285,6 +1285,9 @@ _CARD_ROUTES = ("/api/card-add-many", "/api/card-import")
 _FILE_NAME_IN_LINE = re.compile(r"\s*'[^'\n]{1,200}\.(?:xlsx|xlsm|xls|csv|pdf|png|jpe?g|gif|bmp|tiff?|heic|webp|txt|json|zip|hwp|docx?)'", re.IGNORECASE)
 
 
+_BARE_FILE_NAME = re.compile(r"\.(?:xlsx|xlsm|xls|csv|pdf|png|jpe?g|gif|bmp|tiff?|heic|webp|txt|json|zip|hwp|docx?)(?![A-Za-z0-9])", re.IGNORECASE)
+
+
 def _safe_line(line: str) -> str:
     """직접 하신 일 한 줄을 비서에게 보내도 되게 — 따옴표 안 파일 이름은 빼고, 번호 덩어리(카드 · 사업자번호)는 # 로.
     수임처 · 거래처 이름은 보낼 때 이 대화 번호 · (상호)로 따로 가린다(열 번째 써 보기 중간 반박 검토)."""
@@ -1318,6 +1321,9 @@ def _restore_line(data: dict) -> str:
         return f"담당자가 휴지통의 {who}{_josa(who, '을')} 지금 {who}에 합쳐 되살렸습니다"
     if data.get("reference"):
         return f"담당자가 {what or '업로드본'}{_josa(what or '업로드본', '을')} 참고용으로 되살렸습니다(올리지 않을 파일)"
+    say = _FILE_NAME_IN_LINE.sub("", str(data.get("say") or "")).strip()
+    if say and not _BARE_FILE_NAME.search(say):          # 따옴표 없는 파일 이름이 든 말(받은 파일 되살림)은 쓰지 않는다 — 이름에 사람 · 상호가 들 수 있다                                                # '가나상사 2026년 11월분 업로드본을 되살렸습니다 — 검토 리포트 2개도 함께'(열한 번째 써 보기 낮음:
+        return f"담당자가 휴지통에서 {say}"              # '업로드본(함께 지운 2개 포함)'이 업로드본 3개처럼 읽혔다)
     return f"담당자가 휴지통에서 {what}{_josa(what, '을')} 되살렸습니다" if what else "담당자가 휴지통에서 되살렸습니다"
 
 
@@ -1354,9 +1360,20 @@ def _more_lines(client: str, body: dict, data: dict) -> dict:
         "/api/claude-key-save": ("담당자가 AI 키를 이 PC에 등록했습니다" if ok else ""),
         "/api/claude-key-remove": ("담당자가 AI 키를 이 PC에서 지웠습니다" if ok else ""),
         # 빈 이름은 지우기다(office.save_name('') — 반박 검토: 지웠는데 '저장했습니다')
-        "/api/office": (("담당자가 사무실 이름을 저장했습니다" if str(body.get("name") or "").strip() else "담당자가 사무실 이름을 지웠습니다") if ok else ""),
-        # 기억한 이름(별칭) 자체는 적지 않는다 — 지운 뒤에는 보낼 때 가리지 못한다
-        "/api/assistant-alias-remove": ("담당자가 기억한 이름 하나를 지웠습니다" if ok else ""),
+        "/api/office": (("담당자가 사무실 이름을 저장했습니다" if str(body.get("name") or "").strip() else "담당자가 사무실 이름을 지웠습니다")
+                        if ok and data.get("changed", True) else ""),   # 같은 이름을 다시 저장하면 남기지 않는다(열한 번째 써 보기 낮음)
+        # 기억한 이름(별칭) 자체는 적지 않는다 — 지운 뒤에는 보낼 때 가리지 못한다. 어느 수임처를 부르던 말인지는 적는다(수임처 이름은 대화 번호로 가림)
+        "/api/assistant-alias-remove": ((f"담당자가 {data['client_of']}{_josa(str(data['client_of']), '을')} 부르던 기억한 이름 하나를 지웠습니다"
+                                         if data.get("client_of") else "담당자가 기억한 이름 하나를 지웠습니다") if ok else ""),
+        # 처리하기 · 파일 넣기 · 수임처 답 · 주문내역 · 찾은 가게 · 승인번호도 남긴다(열한 번째 써 보기 낮음: 기록에 없어 비서가 몰랐다)
+        # 이 표는 길마다 다 만든다 — 다른 길의 값 모양(files 가 수 · attached 가 목록 …)에도 넘어지지 않게 _quiet 로(처리 중 문제가 났다)
+        "/api/prepare": _quiet(_prepare_line, client, data),
+        "/api/upload": _quiet(_upload_line, client, data),
+        "/api/pg-answer-add": _quiet(_answer_line, client, data, "적었습니다"),
+        "/api/pg-orders-apply": _quiet(_answer_line, client, data, "주문내역에서 적었습니다"),
+        "/api/pg-answers-import": _quiet(_answer_line, str(data.get("client") or client), data, "답 엑셀에서 넣었습니다"),
+        "/api/pg-approval": (("담당자가 대행사 건에 승인번호를 적었습니다" if str(body.get("approval") or "").strip() else "담당자가 대행사 건의 승인번호를 지웠습니다")
+                             if ok else ""),
         "/api/assistant-alias": ("담당자가 기억한 이름 하나를 되돌렸습니다" if ok and body.get("undo") else ""),
         "/api/schedule-add-event": (f"담당자가 {sch} 일정을 넣었습니다" if ok and sch else ""),
         "/api/schedule-update-event": (f"담당자가 일정을 {sch}{_josa(sch, '으로')} 고쳤습니다" if ok and sch else ""),
@@ -1364,6 +1381,53 @@ def _more_lines(client: str, body: dict, data: dict) -> dict:
         "/api/schedule-update-run": (f"담당자가 예약을 {sch}{_josa(sch, '으로')} 고쳤습니다" if ok and sch else ""),
         "/api/schedule-remove": (f"담당자가 {sch} {'예약' if body.get('kind') == 'run' else '일정'}을 지웠습니다" if ok and sch else ""),
     }
+
+
+def _quiet(fn, *args) -> str:
+    """직접 하신 일 한 줄 — 값 모양이 달라 못 만들면 빈 줄(그 일 자체는 막지 않는다)."""
+    try:
+        return fn(*args)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _prepare_line(client: str, data: dict) -> str:
+    """처리하기 — 건수와, 끝 표시를 푼 달(새 거래가 들어옴)을 함께."""
+    if not data.get("ok") or data.get("held"):
+        return ""
+    who = str(data.get("client") or client or "")
+    head = f"담당자가 {who + ' ' if who else ''}처리하기를 했습니다" + (f"(전표 검토 {int(data.get('rows') or 0)}건)" if data.get("rows") else "")
+    rel = [f"{u.get('client')} {_ym(str(u.get('period') or ''))}" for u in (data.get("unmarked") or []) if isinstance(u, dict) and u.get("client")]
+    if rel:
+        head += f" — {', '.join(rel[:3])}의 끝 표시가 풀렸습니다(새 거래가 들어옴 — 다시 올려야 합니다)"
+    return head
+
+
+def _upload_line(client: str, data: dict) -> str:
+    """파일 넣기 — 몇 개를 어느 달로(파일 이름은 적지 않는다)."""
+    who = str(data.get("client") or client or "")
+    if not data.get("ok") or not who:
+        return ""
+    files = data.get("files")
+    n = len(files) if isinstance(files, list) and files else 1
+    got = data.get("months")
+    months = [str(m) for m in (list(got) if isinstance(got, (list, tuple, dict)) else []) if re.fullmatch(r"\d{4}-\d{2}", str(m))]
+    when = f"({', '.join(f'{int(m[5:])}월분' for m in sorted(months)[:3])}{' …' if len(months) > 3 else ''})" if months else ""
+    return f"담당자가 {who}에 받은 파일 {n}개를 넣었습니다{when}"
+
+
+def _answer_line(client: str, data: dict, how: str) -> str:
+    """수임처 답 · 주문내역 · 찾은 가게 — 몇 건을 적었는지 · 그중 바꾼 건 수(가게 · 상품 이름은 적지 않는다)."""
+    if not data.get("ok") or not client:
+        return ""
+    n = int(data.get("attached") or data.get("filled") or 0)
+    if not n:
+        return ""
+    line = f"담당자가 {client} 결제 {n}건의 산 곳 · 산 것을 {how}"
+    chg = list(data.get("changed") or [])
+    if chg:                                           # 바꾼 내용(가게 · 상품 이름)은 적지 않는다 — 비서에게 가는 줄이다. 건수만
+        line += f"(전에 적은 것을 바꾼 건 {len(chg)}건)"
+    return line
 
 
 def _ym(period: str) -> str:

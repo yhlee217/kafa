@@ -1634,9 +1634,9 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     p.locator(".veil").get_by_label("며칠").select_option("16")                  # 며칠은 오늘 날짜로 미리 골라 있다(다섯 번째 써 보기) — '16일' 고르기(전체 써 보기 낮음)
     p.locator(".veil").get_by_role("button", name="넣기", exact=True).click()
     expect(panel.locator(".asst-list")).to_contain_text("매달 16일 · 모든 수임처 처리하기")   # 일정 · 예약은 '때 · 누구 · 무엇' 한 꼴(열한 번째 써 보기 낮음)
-    # 예약 줄을 누르면 [고치기] — 같은 창이 값을 채워 열리고 고친 대로 바뀐다(네 번째 써 보기 낮음: 지우고 다시 넣어야 했다)
+    # 예약 줄을 누르면 바로 고치기 창 — 값을 채워 열리고 고친 대로 바뀐다(네 번째 써 보기 낮음: 지우고 다시 넣어야 했다 · 열한 번째 써 보기 낮음: 정보 창 없이 바로)
     panel.locator(".asst-list .asst-it", has_text="매달 16일").first.click()
-    p.locator(".veil").get_by_role("button", name="고치기").click()
+    expect(p.locator(".veil h2")).to_have_text("예약 고치기")
     expect(p.locator(".veil").get_by_label("며칠")).to_have_value("16")
     p.locator(".veil").get_by_label("며칠").select_option("20")
     p.locator(".veil").get_by_role("button", name="고치기").click()
@@ -4075,8 +4075,8 @@ def test_walk9_merge_of_different_places_asks_first(screen):
     expect(sure.locator("h2")).to_contain_text("수임처 합치기 — ")
     expect(sure).not_to_contain_text("정말 같은 사업자입니까?")                  # 이미 답했다 — 두 번 묻지 않는다
     bold = sure.locator("p").first
-    expect(bold).to_have_text("되살리면 돌아오는 것: 이름 · 기본 정보 · 처리 기준 · 업로드본 · 처리 이력")   # 돌아오는 것 · 안 돌아오는 것을 두 줄로(열한 번째 써 보기 중간)
-    expect(sure.locator("p").nth(1)).to_contain_text("돌아오지 않는 것: 받은자료 · 보관함 · 카드")
+    expect(bold).to_have_text("되살리면 돌아오는 것: 이름 · 기본 정보 · 처리 기준 · 업로드본 · 처리 이력 · 보관함 원본")   # 돌아오는 것 · 안 돌아오는 것을 두 줄로(열한 번째 써 보기 중간)
+    expect(sure.locator("p").nth(1)).to_contain_text("돌아오지 않는 것: 받은자료 · 카드")
     assert p.evaluate("getComputedStyle(document.querySelectorAll('.veil')[document.querySelectorAll('.veil').length - 1].querySelector('.box p')).fontWeight") == "700"
     expect(sure).to_contain_text("11월분 파일이 2개가 됩니다")
     expect(sure.get_by_role("button", name="취소")).to_be_focused()

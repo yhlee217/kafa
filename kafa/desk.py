@@ -1241,6 +1241,8 @@ def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
             and not generated_row(r.get("gen"), "", config_dir)
         answers[(r["file"], r["row"])] = {"name": name, "exclude": exclude, "blank": not (exclude or name),
                                           "untouched": untouched, "total": r["total"], "type": vat, "zero": zero,
+                                          # 담당자가 추천과 다른 유형을 골랐나 — 검토 리포트 근거에 위하고 유형과 함께 적는다(열한 번째 써 보기 낮음)
+                                          "type_user": bool(vat) and vat != (r.get("type_suggested") or "").strip(),
                                           "key": f"{r['file']}#{r['row']}", "tx": r.get("tx") or ""}
     if errors:
         raise DeskError("전표 검토에서 고칠 곳이 있습니다(업로드본을 만들지 않았습니다):\n  "
@@ -1257,6 +1259,13 @@ def nondeduct_account(name: str, config_dir=None) -> bool:
     words = (load_rules(config_dir).get("non_deductible") or {}).get("by_account") or {}
     text = str(name or "")
     return bool(text) and any(str(w) in text for w, d in words.items() if str(d).strip() in ("불공제", "불공", "0"))
+
+
+def _was_type(a: dict, row) -> str:
+    """담당자가 유형을 바꾼 건이면 위하고 원래 유형(받은 파일 그대로), 아니면 빈칸."""
+    if a.get("type_user") and a.get("type") and (row.유형 or "").strip() and a["type"] != (row.유형 or "").strip():
+        return (row.유형 or "").strip()
+    return ""
 
 
 def _same_amount(a: str, b) -> bool:
@@ -1412,21 +1421,21 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                 continue
             if a["blank"]:
                 # 담당자가 확정 계정을 비웠다 — 계정 없이 올린다(위하고가 채운 계정도 비운다). 업로드본 만들기 때 다시 추천하지 않는다.
-                rows[i] = replace(row, 차변계정="", 전표상태=blank_status, 유형=a.get("type") or row.유형)
+                rows[i] = replace(row, 차변계정="", 전표상태=blank_status, 유형=a.get("type") or row.유형, 원래유형=_was_type(a, row))
             elif seen is not None and a["untouched"] and a["key"] not in seen:
                 # 손대지도 확정하지도 않았다 — 보인 그대로 올리되(2026-12-06 결정) 담당자 판단으로 치지 않는다.
                 # 위하고가 이미 채운 행은 그대로 둔다(처리 이력 '위하고'). 프로그램이 채운 계정은 '추천'으로 남는다.
                 if (row.차변계정 or "").strip():
-                    rows[i] = replace(row, 차변계정=a["name"], 유형=a.get("type") or row.유형)   # 전표상태 그대로
+                    rows[i] = replace(row, 차변계정=a["name"], 유형=a.get("type") or row.유형, 원래유형=_was_type(a, row))   # 전표상태 그대로
                 else:
                     rows[i] = replace(row, 차변계정=a["name"], 전표상태=kept_status,
-                                      유형=a.get("type") or row.유형)
+                                      유형=a.get("type") or row.유형, 원래유형=_was_type(a, row))
                     rep.kept += 1
             else:
                 # 담당자가 정한 행 표시(전표상태) — 처리 이력의 확정출처 '담당자'가 되어 다음 달
                 # 같은 가맹점의 계정·유형을 정하는 데 쓰인다. 확정 유형이 있으면 그 유형으로.
                 rows[i] = replace(row, 차변계정=a["name"], 전표상태=desk_status,
-                                  유형=a.get("type") or row.유형)
+                                  유형=a.get("type") or row.유형, 원래유형=_was_type(a, row))
             if a.get("zero"):
                 # 담당자가 [세액 0으로 올리기]를 누른 카면 건 — 원본 세액 대신 0(공급가액 = 합계 - 비과세)
                 try:

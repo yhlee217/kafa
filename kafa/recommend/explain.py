@@ -15,9 +15,27 @@ def _eul(word) -> str:
     return "을" if (ord(ch) - 0xAC00) % 28 else "를"
 
 
+def _ro(word) -> str:
+    """'카면' → '으로', '카과' → '로' — 받침(ㄹ 받침은 '로')."""
+    ch = str(word or "").strip()[-1:] or " "
+    if not ("가" <= ch <= "힣"):
+        return "(으)로"
+    jong = (ord(ch) - 0xAC00) % 28
+    return "으로" if jong and jong != 8 else "로"
+
+
+def _vat001(r) -> str:
+    """유형 라벨 → 코드. 담당자가 전표 검토에서 유형을 바꿨으면 위하고 유형과 함께(열한 번째 써 보기 낮음:
+    바꾼 유형을 위하고가 정한 것처럼 적었다). 받침에 맞춘 조사(여섯 번째 써 보기 낮음: "'카과'을")."""
+    now, was = r.source.유형, str(getattr(r.source, "원래유형", "") or "").strip()
+    if was and was != now:
+        return f"위하고 유형 '{was}' → 담당자가 '{now}'{_ro(now)} 바꿈"
+    return f"위하고 유형 '{now}'{_eul(now)} 코드로 바꿈"
+
+
 # 규칙ID → 근거 문장(맥락 필요 시 람다)
 _RULES = {
-    "VAT-001": lambda r: f"위하고 유형 '{r.source.유형}'{_eul(r.source.유형)} 코드로 바꿈",   # 받침에 맞춘 조사(여섯 번째 써 보기 낮음: "'카과'을")
+    "VAT-001": lambda r: _vat001(r),
     "VAT-002": lambda r: "과세/공제 상태로 유형 도출",
     "DED-001": lambda r: "면세사업 관련 등 자동 불공제",
     "DED-002": lambda r: f"국세청 컬럼('{r.source.국세청}')을 따라 공제여부 판정",
