@@ -394,7 +394,7 @@ def clients_overview(ctx) -> list[dict]:
         own = own_props.get(name) or {}
         # 조사표(또는 새 수임처 · 상세)로 구분 · 직원을 정했나 — 속성 파일에 이름만 있는 곳(합치기 · 메모)은 아니다(두 번째 써 보기 낮음)
         surveyed = isinstance(own, dict) and ("client_type" in own or "has_employees" in own)
-        out.append({"name": name, "registered": name in registered, "surveyed": surveyed, "profile": f"{kind} · " + (emp if emp_known else f"직원 모름 — {'있는' if prof.get('has_employees', True) else '없는'} 것으로 처리"),
+        out.append({"name": name, "registered": name in registered, "surveyed": surveyed, "profile": f"{kind}사업자 · " + (emp if emp_known else f"직원 여부 모름({'있는' if prof.get('has_employees', True) else '없는'} 것으로 봄)"),   # 열한 번째 써 보기 낮음
                     # 사람이 정하지 않은 구분(이름으로 짐작 · 기본값) — 목록이 흐리게 '개인(이름으로 짐작)'(세 번째 써 보기 낮음)
                     "kind_guessed": prof.get("client_type_by") == "name" or (not (isinstance(own, dict) and "client_type" in own) and prof.get("matched_by") != "name_variant"),
                     "kind": kind, "employees": emp.replace("직원 ", "") if emp_known else f"모름 — {'있는' if prof.get('has_employees', True) else '없는'} 것으로 처리", "note": str(prof.get("note") or ""),
@@ -538,8 +538,10 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
     name = Path(str(filename or "").replace("\\", "/")).name
     is_grid = Path(name).suffix.lower() == ".json"         # 위하고 표 읽기(카드 Code — 2026-12-19 사용자: 수집할 때 그 정보도)
     if not name or (Path(name).suffix.lower() not in DATA_EXT and not is_grid):
-        raise ActionError("위하고 '신용카드' 화면에서 받은 엑셀 파일이나 위하고 표 읽기 파일만 넣을 수 있습니다"
-                          " — 대표자 개인카드 이용내역이면 '개인카드 넣기'로 넣어 주세요.")
+        # 무엇을 넣으면 되는지 한 줄로(열한 번째 써 보기 낮음) — 카드사 이용내역 모양일 때만 '개인카드 넣기'를 덧붙인다
+        card_like = Path(name).suffix.lower() in (".csv", ".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
+        raise ActionError("넣을 수 없는 파일입니다 — 위하고에서 받은 신용카드 엑셀(.xlsx)을 넣어 주세요."
+                          + (" 대표자 개인카드 이용내역이면 '개인카드 넣기'로 넣어 주세요." if card_like else ""))
     try:
         raw = base64.b64decode(data_b64 or "", validate=True)
     except (ValueError, TypeError) as e:
@@ -7660,8 +7662,9 @@ def pg_answers_import(ctx, filename: str, data_b64: str, client: str = "") -> di
     tmp = dest.with_name(f"~읽는중_{name}")
     tmp.write_bytes(raw)
     try:
+        blanks: list = []
         try:
-            who, got = read_answers(tmp)
+            who, got = read_answers(tmp, blanks)
         except ValueError as e:
             raise ActionError(str(e)) from e
         except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일
@@ -7677,7 +7680,11 @@ def pg_answers_import(ctx, filename: str, data_b64: str, client: str = "") -> di
         tmp.replace(dest)
     finally:
         tmp.unlink(missing_ok=True)
-    return _store_answers(ctx, who, got, name)
+    out = _store_answers(ctx, who, got, name)
+    # 답 칸이 빈 채 온 건 — 말없이 빠졌다(열한 번째 써 보기 낮음). 화면이 '답이 빈 1건(…)은 그대로 남겼습니다'로
+    from kafa.progress import kr_day as _kd3
+    out["blank"] = [" ".join(x for x in (_kd3(str(b["date"])[:10]), b.get("site") or "", f"{int(b.get('amount') or 0):,}원") if x) for b in blanks]
+    return out
 
 
 ANSWER_MEMO = "[수임처 답 "        # 프로그램이 메모에 쓴 줄의 머리 — 이 줄만 새 답으로 바꾼다(사람이 쓴 메모는 그대로)
@@ -8931,6 +8938,11 @@ def client_save(ctx, name: str, fields: dict, *, new: bool = False, rematch: boo
             with using_client(name):
                 code, got = resolve_account_text(text, ctx.config_dir)
             if code is None:
+                # 칸 밑에 보일 말 — '계정 코드표'가 아니라 계정표, 할 일까지(열한 번째 써 보기 낮음). 화면은 '식대 계정:' 머리로 칸을 안다
+                if got.startswith("계정표에"):
+                    from kafa.assistant import _josa
+                    got = (f"'{text}'{_josa(text, '은')} 계정표에 없습니다 — 목록에서 고르거나, "
+                           "이 수임처가 만든 계정이면 계정과목 › [계정 추가]로 먼저 넣으세요")
                 raise ActionError(f"식대 계정: {got}")
             prof["meal_account"] = code
         else:
@@ -8984,7 +8996,8 @@ def pg_file_remove(ctx) -> dict:
                                  ensure_ascii=False, indent=1), encoding="utf-8")
     ctx.pg_file = None
     _pg_file_meta(ctx, None)
-    return {"ok": True}
+    # 휴지통 자리 — 화면 알림의 [되돌리기]가 바로 되살린다('지웠습니다'라 되살릴 수 없는 줄 알았다 — 열한 번째 써 보기 낮음)
+    return {"ok": True, "trash_id": kept.relative_to(_trash_root(ctx)).as_posix() if kept is not None else ""}
 
 
 # ── 버전 · 업데이트(CI 를 통과한 배포본 — kafa/update.py) ──

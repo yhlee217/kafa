@@ -32,7 +32,7 @@ def test_walk10_low2_run_phrase_is_one_line_everywhere():
     from kafa import schedule
     run = {"kind": "prepare", "when": {"repeat": "once", "date": "2027-01-05", "time": "14:00"}, "clients": ["가상상사"]}
     once = schedule.run_phrase(run)
-    assert once.endswith("14:00 한 번 · 가상상사 처리하기") and "—" not in once
+    assert once.endswith("14:00 · 한 번 · 가상상사 처리하기") and "—" not in once
     monthly = schedule.run_phrase({**run, "when": {"repeat": "monthly", "day": 3, "time": "09:00"}, "clients": []})
     assert monthly == "매달 3일 09:00 · 모든 수임처 처리하기"
 

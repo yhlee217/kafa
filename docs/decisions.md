@@ -5215,3 +5215,95 @@ AI 지시 창 문구 하나는 고친 뒤에 시험을 만들었다).
 - **이 고침과 무관한 실패(495fa40 에서도 같음)**: `test_screen_ui.test_walk9_progress_check_asks_first_and_keeps_the_row`(진행표 줄의 [올림 표시 풀기]를
   빈 칸(td)이 가려 누르지 못함) · `test_helper_basics.test_dialog_lets_you_choose_and_the_open_detail_is_redrawn`(시험이 바꿔 끼운 `clients_overview` 에
   `waiting` 이 없어 홈 셈이 멈춤). 따로 본다.
+
+## 2026-12-27 전체 시스템 열한 번째 써 보기 — 낮음(메시지 · 문구)
+
+`docs/전체시스템_사용성_열한번째.md` 의 '메시지 명확성' · '어색한 문구' 낮음 52가지와 '같은 것을 다르게 부르는 말' 표의 남은 줄.
+말은 보고서의 '고칠 말'을 따르되 사실과 다르면 바꿨다. 가족 말투('아드님께')는 그대로. 세무 규칙은 새로 정하지 않았다.
+
+- **처리 결과 '자세히'**: 첫 줄은 "전표 검토 21건 남음(계정 없음 20 · 추천 검토 1)"(`reviewLeftLine` — 같은 수를 두 번 쓰지 않음). AI 답 두 줄은
+  한 줄(`aiFillLines`). 새 파일이 든 수임처마다 한 줄(서버 `run_prepare.new_by_client`), 확정 · 위하고가 정한 건은 이번에 새 파일이 든 곳 몫만
+  (모두 처리하기일 때 `settled` · `confirmed` 범위), 넣은 대표자 개인카드 건수(`personal_rows` — '개인카드_' 새 파일의 전표 검토 건). 겹친 거래는
+  "다른 파일과 겹친 거래 N건은 한 번만 넣었습니다", 간편결제 줄은 날짜 앞으로, 끝 마침표. 받은 자료가 없는 곳의 말은 '아직 받은 자료가 없어'를
+  쓰지 않았다(업로드본을 만들어 보관한 곳도 들어 있어 사실과 다름). 홈 · 전표 검토 모두 그 자리에서 펼치고 방향 말은 뺐다.
+- **홈**: 새 수임처 띠는 "…를 추가했습니다." + [상세 정보 열기]만. 보드 찾기는 한 곳이라도 맞으면 빈 칸은 '—', 결과 말은 찾기 칸 밑 한 줄.
+  아직 자료가 나오지 않은 달은 "12월분 자료는 1월 15일쯤 나옵니다 — 미리 넣은 곳만 보입니다"와 흐린 칸. 지난 일정에도 '지남'.
+  지난 날짜 일정은 알림에 [달력에서 보기], 수임처 칸 밑에 '→ 가나상사'. 다른 달 줄은 ' · '와 [11월분 보기](괄호 속 세부는 풍선).
+  ④ 상태는 "12월 27일 위하고에 올림"(한 번만).
+- **일정 · 예약 한 꼴**: '날짜 시각 · 수임처 · 내용' — 서버 `schedule.run_phrase`("… 09:00 · 한 번 · 가나상사 처리하기") · `event_phrase`
+  ("… 15:00 · 가나상사 · 세무서 방문"), 화면 `runPhrase` · `evPhrase` · 목록 줄. 지우기 확인 창은 날짜 · 시각 · 수임처까지. 예약 창은
+  "kafa가 꺼져 있는 동안 놓친 예약은 다시 켤 때 돌립니다(7일 안의 것만)", 휴지통 말은 지우기 확인 창에만.
+- **부가세 이름**: config/calendar.yaml 이름을 '부가세 2기 확정신고' · '부가세 1기 예정신고(법인)' 꼴로, 달력 칩(`calShort`)도 같은 이름(괄호만 뺌).
+- **전표 검토**: 저장 줄은 늘 "✓ 저장됨 14:28 — …". 일괄 유형 창은 계정이 빈 건이 있으면 미리 "계정이 빈 N건은 유형만 바꾸고 확정하지 않습니다"
+  (확정 체크 끔). 상자에 같은 말이 보이면 토스트 · 띠는 띄우지 않음. 다 끝난 화면은 큰 단추 하나 · 주의 칩 '6(모두 확정)'. [확정 취소] 뒤는
+  실제 상태 이름. 주문내역으로 채운 건은 "주문내역(네이버페이)으로 확인함". 답 단추는 [채운 요청서 파일 넣기] · [전화 · 문자로 들은 답 적기].
+  Shift 도움말 "(Shift를 누른 채 체크하면 그 사이를 모두 고릅니다)", 볼 달은 이번 차례를 맨 위에 '(이번 차례)'. 추천 배지는 근거가 이번 검토의
+  확정뿐이면 '이번 검토에서 같은 가게 확정', 지난 이력이면 '이력 추천' 그대로(사실대로).
+- **자료 넣기**: 다른 달 창은 뒤 달이면 "12월분 거래 N건입니다 — 11월분 일과 따로 12월분으로 처리합니다"(수정신고 경고는 앞 달만). 일부 겹친
+  파일은 넣은 거래 수 · 뺀 수와 [처리하기](커서도). 개인카드 알림 순서 · 질문에 수임처. 바닥 글 "끝으로 표시한 달에 파일을 넣으면 그 달 업로드본을
+  다시 만들어야 합니다". 넣을 수 없는 파일은 `save_upload` "넣을 수 없는 파일입니다 — 위하고에서 받은 신용카드 엑셀(.xlsx)을 넣어 주세요."
+  (csv · pdf · 사진일 때만 개인카드 안내를 덧붙임).
+- **작업 화면**: "다 했습니다"로 맞춤, ④ 안내 한 번, 구분 칸 "개인사업자 · 직원 여부 모름(있는 것으로 봄) · 조사표 없음"(`clients_overview.profile`),
+  부가세 달 칸에 "숫자는 이 신고에 들어가는 달 · ✓ 끝낸 달".
+- **업로드본**: 결과 창 첫 줄을 빼고 나눈 목록(`fin-split`), 표는 건수 · 합계 · 맞음. 빈 목록은 시작 순서와 [홈으로]. 만들기 확인 창은 0건 문장을
+  빼고 "계정을 정한 결제대행사 · 간편결제 N건은 …", 차례가 아닌 달은 커서를 [취소]에, "2건 모두 담당자가 직접 고른 계정입니다." 올렸음 확인 창은
+  ④와 같은 차례(`upMadeCmp`). 아랫글 "건수나 금액이 맞지 않는 파일은 업로드본을 만들지 않습니다". 대조표는 "12월 27일 14:24 업로드본을 만들 때
+  맞춰 봄" · "(그래도 안 되면 칸 수로 맞춰 봄)" · "계정 빈 건(위하고 미추천)"(일부 — 파일 이름 'upload'는 업로드본 파일 이름 규칙이라 둠).
+- **대행사 조회**: 빈 답 건은 `read_answers(blanks=)` → `pg_answers_import.blank` → "답이 빈 N건(…)은 그대로 남겼습니다." 주문내역은 한 건이면
+  "11월 8일 네이버페이 39,000원 건에 산 곳(푸른문구) · 산 것(…)을 적었습니다", 읽은 말은 "붙여 넣은 글에서 주문 N건을 읽었습니다". 간편결제
+  안내는 배달 앱(우아한형제들 · 쿠팡이츠 등)과 오픈마켓을 앱마다 가름. `josa` 는 2~4자 대문자 약자를 글자 소리로("KCP는"). 한 건 조회는
+  [조회 화면 열기 ↗] 하나, 카드 한 장이면 '모두' 없이, 결제일 칸 옆 "예: 2026-11-26". 파일 지우기는 `pg_file_remove.trash_id` 로
+  "'…' 조회를 휴지통으로 옮겼습니다" + [되돌리기].
+- **수임처 관리**: '대표 같음' 꼬리표는 짝이 모두 해지했으면 흐리게 '(해지한 곳)'. 주민등록번호 · 법인등록번호는 13자리가 아니면 칸 밑에
+  "13자리로 적어 주세요(예: 900101-1234567)"(창 닫지 않음), 이미 저장된 틀린 값은 `client_info.masked` 가 "(13자리가 아님 — 확인)".
+  식대 계정 오류는 칸 밑에 "'아무계정'은 계정표에 없습니다 — 목록에서 고르거나, 이 수임처가 만든 계정이면 계정과목 › [계정 추가]로 먼저
+  넣으세요"(커서도 그 칸), `resolve_account_text` 의 '계정 코드표' → '계정표', 신고 주기 라벨. 삭제 확인 창은 남는 것에 맞춰 '일정 · 예약은' /
+  '예약은' / '일정은'. 기초정보는 "'엉뚱한표.xlsx'는 위하고 거래처등록(일반 · 금융 · 카드) · 회사등록 · 계정과목 엑셀이 아닌 것 같습니다 —
+  위하고에서 내려받은 파일인지 확인해 주세요."(회사등록도 받으므로 넣었다), 카드가 모두 있으면 "새 카드는 없습니다 — 2장 모두 이미 등록돼 있습니다."
+  계정과목 가져오기 알림 · 칩 '기본 계정표에만 있음' · 줄 단추 [지우기] · 계정 읽기 글 복사 알림(개발 낱말 없이). 급여: "802 (판)직원급여는 이
+  수임처 계정표에 없는 기본 계정입니다. 위하고에 있으면 써도 됩니다." [이 계정으로 넣기], "직원이 있어야 복리후생비를 공제로 봅니다.", 맞추기 차이는
+  `reconDiffSay` "원천세 신고의 지방소득세가 급여자료보다 30원 적습니다 — 두 자료의 금액을 다시 보세요."(어느 쪽 신고서가 틀렸는지 모르므로 '두 자료').
+  도우미 안내 끝말("아래 단추로 설치 순서를 보세요." / "아래 설치 순서를 따라 주세요."). 처리 이력 찾기 수는 '달', 받은자료 '처리함 N개'.
+  조사표 미리보기는 줄마다(새로 / 바뀜 / 예전 이름 / 못 알아본 값 — 빈칸으로 둡니다), 빈 조사표 "kafa 폴더에 빈 조사표(…)를 만들어 열었습니다".
+- **설정 · 공통**: AI 연결 시험 실패(키 · 권한)는 카드만, 답 넣기 오류는 답 칸 밑 한 줄. 업데이트는 까닭에 맞는 한 줄(`updPausedSay` —
+  시험용 판 · 꺼짐 · 그 밖), 풍선 "지금 버전 {날짜} — 누르면 새 버전이 있는지 다시 봅니다"(내부 번호 없음), 빈 자리 '마지막 확인: —'.
+  복사 알림 "(글이 골라져 있지 않으면 마우스로 끌어서 고른 뒤 Ctrl+C를 누르세요)" · "도우미 폴더 주소를 복사했습니다 — Edge의 폴더 고르기 창
+  위쪽 주소 칸에 붙여넣으세요." W 작은 창 '평소 Edge'. 휴지통 아래 안내 · 글자 크기 보기글 '〇〇상사'.
+- **같은 것을 다르게 부르는 말**: [위하고에 올렸음 표시] · '올리지 않음'(칩 · 체크칸 · 표 머리 · 일괄 단추) · '계정 빈 N건' ·
+  [자료요청서 엑셀 만들기] · [자료요청서 폴더 열기] · '휴지통으로 옮겼습니다' · '추가했습니다'(서버 기록도) · '받은자료'(합치기 · 상세) ·
+  '계정표 / 기본 계정표' · [지우기] · '평소 Edge' · 머리 '수임처' · 합니다체. 결제대행사 이름(일부): 상세 · 대행사 조회는 짧은 이름, 전표 검토
+  목록 · 업로드 확인 창은 위하고 자료의 거래처 이름 그대로 둠.
+- **바꾼 기존 시험**: `test_walk10_mid2.test_schedule_phrases_and_remove_says_what`(예약 '… 14:00 · 한 번 · 가상상사 처리하기', 일정
+  '15:00 · 가상상사 · 세무서 방문'), `test_walk10_low2.test_walk10_low2_run_phrase_is_one_line_everywhere`(' · 한 번 · '),
+  `test_walk10_low_ui2.test_walk10_low2_basics_report_starts_with_file_name`("'조사표_채움.xlsx'은 수임처 조사표 같습니다"),
+  `test_app.test_survey_import_from_the_screen`(profile '개인사업자 · 직원 없음'),
+  `test_walk11_mid2_ui.test_walk11_mid2_mark_uploaded_puts_cursor_on_undo_and_shows_the_card`([위하고에 올렸음 표시]),
+  `test_walk11_mid_ui.test_walk11_mid_list_head_counts_like_the_chip`('올리지 않음'), `test_screen_ui` 의
+  `test_review_sort_search_confirm_and_bulk` · `test_walk7_mid_excluded_row_is_called_excluded_and_skipped` ·
+  `test_walk7_fix_unexcluding_restores_the_queue_label`('업로드 제외' → '올리지 않음'), `test_home_marks_uploaded_clients_done` ·
+  `test_assistant_next_steps_follow_the_board_and_new_files_first` · `test_walk9_mid_other_month_file_keeps_card_and_groups_in_step1`
+  ([위하고에 올렸어요] → [위하고에 올렸음 표시]), `test_pg_client_request_bundle`([엑셀로 저장] → [자료요청서 엑셀 만들기]),
+  `test_reply_by_text_message_fills_the_answer`([받은 답 적기] → [전화 · 문자로 들은 답 적기]),
+  `test_app_order_history_is_matched_and_written`(한 건 알림 '…건에 산 곳(합성문구) · 산 것(복사용지)을 적었습니다'),
+  `test_missing_folder_and_duplicate_file` · `test_escape_on_duplicate_question_keeps_putting_the_rest` · `test_round5_intake_checks` ·
+  `test_walk10_high_partial_overlap_puts_new_trades_by_default`(카드 머리 '넣은 파일' → '받은자료'),
+  `test_walk10_high_foreign_upload_is_red_and_not_counted`(합치기 말 '받은자료 1개'),
+  `test_client_detail_top_buttons_show_grids`(계정 줄 단추 [삭제] → [지우기]),
+  `test_home_assistant_panel_asks_confirms_and_lists`(예약 줄 '매달 16일 · 모든 수임처 처리하기'),
+  `test_bad_cell_does_not_block_other_saves_and_leaving_asks`(없는 계정은 상세 상자만, 띠 없음),
+  `test_automation_window_off_by_default`(한 건 조회의 [조회 화면 열기 ↗]는 하나),
+  `test_update_button_tells_a_pause_from_a_failure`(쉬는 까닭 한 줄 · 단추 풍선 '누르면 새 버전이 있는지 다시 봅니다'),
+  `test_walk9_mid_client_chart_shows_differences_first`('수임처 표에 없음' → '기본 계정표에만 있음'),
+  `test_prepare_button_opens_the_review` · `test_walk7_mid_prepare_banner_counts_like_the_board`('수임처별 —' → 수임처마다
+  '가나상사 — 새 파일 1개 처리 · 11월분 …' 한 줄), `test_walk9_high_exempt_with_tax_asks_and_zeroes_only_on_click`(카면 안내는 상세
+  `#d-zero` 상자에만, 띠 없음), `test_walk7_mid_upload_blank_badge_shows_the_rows`(배지 '계정 빈 N건'),
+  `test_automation_window_off_by_default`(W 작은 창 '평소 Edge로 위하고를 엽니다'),
+  `test_walk10_mid_ui.test_walk10_mid_found_store_hint_after_confirming_store`('이력 추천' → '이번 검토에서 같은 가게 확정'),
+  `test_walk10_review4_ui.test_walk10_review4_bulk_type_does_not_claim_confirm_for_blank_accounts`('확정하지 않습니다'를 누르기 전
+  창에서 — 누른 뒤 알림에는 없음), `test_walk11_mid2_ui` 의 두 커서 시험(띠 단추 [되돌리기] → [올림 표시 풀기] — 495fa40 에서도 이미 실패하던
+  시험: 단추 이름은 중간 고침에서 바뀌었는데 기대값이 남았다).
+- **진행표 '방금 표시함'**: 단추 이름이 [올림 표시 풀기]로 길어져 7.5em 칸을 넘었고 옆 칸에 가려 눌리지 않았다(495fa40 에서
+  `test_walk9_progress_check_asks_first_and_keeps_the_row` 실패) — '방금 표시함' 아래 줄에 단추를 둔다.
+- **다 끝난 전표 검토의 단추 하나**: 오른쪽 '모두 확정했습니다' 안내가 실제로 보일 때(`revDonePanel` — 고른 건 없음 · 거르지 않음)만 목록 위
+  단추를 빼고 위 막대 단추를 보조 색으로. 고른 건이 있어 안내가 안 보이면 예전대로.
+- 새 시험: `tests/test_walk11_low2.py` · `tests/test_walk11_low2_ui.py`.

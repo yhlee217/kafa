@@ -642,7 +642,9 @@ def import_files(client: str, files: list[tuple[str, Path]], *, config_dir: str 
                 survey_said = True
                 line["error"] = "이 파일은 수임처 조사표 같습니다 — 관리 › 수임처 › [조사표 가져오기]로 넣으세요."
             else:
-                line["error"] = "무엇인지 알아보지 못했습니다(거래처등록 일반 · 금융 · 카드, 회사등록, 계정과목 중 아님)."
+                # 화면은 '이 파일은 '로 시작하면 파일 이름을 앞에 둔다 — "'엉뚱한표.xlsx'는 위하고 … 아닌 것 같습니다"(열한 번째 써 보기 낮음)
+                line["error"] = ("이 파일은 위하고 거래처등록(일반 · 금융 · 카드) · 회사등록 · 계정과목 엑셀이 아닌 것 같습니다"
+                                 " — 위하고에서 내려받은 파일인지 확인해 주세요.")
             report.append(line)
     return report
 

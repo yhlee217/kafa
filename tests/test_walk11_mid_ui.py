@@ -94,7 +94,7 @@ def test_walk11_mid_list_head_counts_like_the_chip(screen):
     p.evaluate(f"S.sel = {k!r}; renderDapji()")
     p.locator("#d-ex").click()
     p.wait_for_function("(k) => S.rows.find((r) => r.key === k).exclude", arg=k)
-    expect(p.locator(f'.queue .q[data-key="{k}"] .fl')).to_have_text("업로드 제외")   # 흐리게 남긴다(되돌릴 수 있게)
+    expect(p.locator(f'.queue .q[data-key="{k}"] .fl')).to_have_text("올리지 않음")   # 흐리게 남긴다(되돌릴 수 있게)
     chip = p.locator("button.chip", has_text="계정 없음").locator(".num").inner_text()
     n = int(chip.split("+")[0].strip())
     expect(p.locator(".qh")).to_contain_text(f"{n}건 · ")

@@ -173,6 +173,8 @@ def masked(info: dict) -> dict:
     if rrn:
         d = _digits(rrn)
         out["ceo_rrn"] = f"{d[:6]}-{d[6:7]}******" if len(d) >= 7 else "******"
+        if len(d) != 13:                                   # 틀린 값이면 가린 채로도 알 수 있게(열한 번째 써 보기 낮음: '12345'가 '******'로만 보였다)
+            out["ceo_rrn"] += " (13자리가 아님 — 확인)"
     return out
 
 

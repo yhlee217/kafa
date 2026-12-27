@@ -68,7 +68,7 @@ def test_walk10_mid_found_store_hint_after_confirming_store(screen):
     p.locator("tbody tr", has_text="엔에이치엔케이씨피").click()
     expect(p.locator("#pg-box")).to_contain_text("복리후생비", timeout=6000)
     expect(p.locator("#pg-box").get_by_role("button", name="이 계정으로 확정")).to_be_visible()
-    expect(p.locator("#d-tag")).to_contain_text("이력 추천")
+    expect(p.locator("#d-tag")).to_contain_text("이번 검토에서 같은 가게 확정")   # 근거가 이번 검토의 확정이면 그렇게(열한 번째 써 보기 낮음: '이력 추천')
     assert not screen.errors, screen.errors
 
 

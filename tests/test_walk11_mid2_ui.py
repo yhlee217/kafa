@@ -106,7 +106,7 @@ def test_walk11_mid2_mark_uploaded_puts_cursor_on_undo_and_shows_the_card(screen
     _settled(screen)
     card = p.locator(".bcol[data-col=ready] .bcard").first
     who = card.get_attribute("data-client")
-    card.get_by_role("button", name="위하고에 올렸어요").click()
+    card.get_by_role("button", name="위하고에 올렸음 표시").click()
     p.locator(".veil .btn-pri").click()
     _settled(screen)
     p.wait_for_timeout(400)

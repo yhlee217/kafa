@@ -592,6 +592,8 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
                                  for x in split["failed"]]}
     new_files = unsupported = 0
     fresh_dirs: set[str] = set()                            # 새 파일이 있던 수임처 — 결과 알림 단추가 방금 처리한 곳으로 가게(다섯 번째 써 보기 낮음)
+    fresh_by: dict[str, int] = {}                           # 수임처(폴더)마다 새 파일 수 — 알림을 수임처별 한 줄로(열한 번째 써 보기 낮음)
+    fresh_paths: set[str] = set()
     if paths.inbox.is_dir():
         for folder in paths.inbox.iterdir():
             if folder.is_dir() and (not only or folder.name in only):
@@ -601,6 +603,8 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
                     elif f"{folder.name}/{f.name}" not in before:
                         new_files += 1
                         fresh_dirs.add(folder.name)
+                        fresh_by[folder.name] = fresh_by.get(folder.name, 0) + 1
+                        fresh_paths.add(f"{folder.name}/{f.name}")
     from kafa.pipeline.runner import list_inbox
     read = list_inbox(paths.inbox, paths.internal, clients=only)   # 이번에 읽는 파일 — 처리한 뒤 '처리함'으로
     rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)
@@ -621,18 +625,36 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             rep.kept = max(rep.kept, first.kept)
             _open_questions(ctx, rep, only)
     unmarked = a.release_marks_for_new_rows(ctx, known)     # '끝'으로 표시한 달에 새 건이 들어왔다 — 표시를 푼다(여섯 번째 써 보기 높음)
+    # 모두 처리하기에서 새 파일이 있었으면 '확정 N건은 그대로' · '위하고가 이미 정한 N건'은 새 파일이 든 수임처 몫만 —
+    # 새 파일 없는 곳의 지난 처리 이야기가 되풀이됐다(열한 번째 써 보기 낮음)
+    scope = sorted(fresh_dirs) if fresh_dirs and not only else only
+    settled_fresh = (sum(v for k, v in (rep.settled_by or {}).items() if k in fresh_dirs or a._client_dir_name(k) in fresh_dirs)
+                     if fresh_dirs and not only else rep.settled)
     return {"ok": not rep.failures, "unmarked": unmarked, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
-            "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference, "settled": rep.settled, "settled_by": rep.settled_by, "settled_months": rep.settled_months,
-            "new_files": new_files, "new_clients": sorted(fresh_dirs), "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
+            "questions": rep.questions, "own_questions": rep.own_questions, "claude_notes": rep.claude_notes, "auto": asked, "dup_skipped": rep.dup_skipped, "reference": rep.reference, "settled": settled_fresh, "settled_by": rep.settled_by, "settled_months": rep.settled_months,
+            "new_files": new_files, "new_clients": sorted(fresh_dirs), "new_by_client": fresh_by, "personal_rows": _personal_rows(ctx, fresh_paths), "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
             "by_month": _rows_by_month(ctx, only), "read_files": [f.name for f in ok_read][:5],
             # 다시 읽은 파일을 수임처와 함께 · 모두 센 수(열 번째 써 보기 중간: '11월.xlsx'가 8곳에 있어 어느 것인지 몰랐다)
             "read_paths": [str(f.relative_to(paths.inbox)).replace("\\", "/") for f in ok_read][:5], "read_count": len(ok_read),
             "read_clients": len({str(f.relative_to(paths.inbox)).replace("\\", "/").split("/")[0] for f in ok_read}), "skipped": _skipped_clients(ctx, _only(client), read),
             "held_rows": rep.held_rows, "held_clients": rep.held_clients, "dup_of_held": rep.dup_of_held,
-            "confirmed": _confirmed_back(ctx, only),
+            "confirmed": _confirmed_back(ctx, scope),
             "failures": [{"file": k, "why": _plain_why(v)} for k, v in rep.failures.items()]
             + [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 이 수임처는 처리하지 않았습니다 — " + x["why"]} for x in split["failed"]]}
+
+
+def _personal_rows(ctx: Ctx, fresh_paths) -> int:
+    """이번에 새로 처리한 대표자 개인카드 파일(개인카드 넣기가 만든 '개인카드_…')의 전표 검토 건 수 — 처리 결과 알림이
+    그 이야기를 하지 않았다(열한 번째 써 보기 낮음)."""
+    names = {p for p in fresh_paths if p.rsplit("/", 1)[-1].startswith("개인카드_")}
+    if not names:
+        return 0
+    try:
+        rows = sheet_state(ctx)["rows"]
+    except Exception:  # noqa: BLE001 — 세지 못하면 알림에서 뺀다
+        return 0
+    return sum(1 for r in rows if str(r.get("file") or "").replace("\\", "/") in names)
 
 
 def _confirmed_back(ctx: Ctx, only) -> dict:
@@ -1205,7 +1227,7 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
             "/api/progress-mark": _mark_line(client, body, data) if data.get("ok") and client else "",
             "/api/client-rename": (f"담당자가 '{client}'{_josa(client, '을')} '{body.get('new')}'{_josa(str(body.get('new') or ''), '으로')} 바꿨습니다"
                                    if data.get("ok") and body.get("new") else ""),
-            "/api/client-add": (f"담당자가 새 수임처 {client}{_josa(client, '을')} 넣었습니다" if data.get("ok") and client else ""),
+            "/api/client-add": (f"담당자가 새 수임처 {client}{_josa(client, '을')} 추가했습니다" if data.get("ok") and client else ""),
             "/api/undo-upload": (f"담당자가 {client} {_ym(str(body.get('period') or ''))} 업로드본을 되돌렸습니다(휴지통 — 전표 검토에서 다시 고릅니다)"
                                  if data.get("ok") else ""),
             "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")

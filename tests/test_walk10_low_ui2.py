@@ -80,5 +80,5 @@ def test_walk10_low2_basics_report_starts_with_file_name(screen):
     expect(p.locator("#banner-wrap")).to_contain_text("다온_거래처등록일반.xlsx에서 거래처 2곳을 새로 가져왔습니다.")
     p.evaluate("""basicsReport('다온인쇄', { report: [{ file: '조사표_채움.xlsx', sheet: '수임처', error: '이 파일은 수임처 조사표 같습니다 — 관리 › 수임처 › [조사표 가져오기]로 넣으세요.' },
       { file: '카드.xlsx', sheet: 'csv', kind: '카드', read: 1, added: ['x'], updated: 0, duplicates: 0 }] })""")
-    expect(p.locator("#banner-wrap")).to_contain_text("이 파일(조사표_채움.xlsx [수임처])은 수임처 조사표 같습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("'조사표_채움.xlsx'은 수임처 조사표 같습니다")   # 파일 이름이 주어(열한 번째 써 보기 낮음)
     assert not screen.errors, screen.errors

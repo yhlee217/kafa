@@ -149,11 +149,12 @@ def _as_date(text):
         return text
 
 
-def read_answers(path: str | Path) -> tuple[str, list[dict]]:
+def read_answers(path: str | Path, blanks: list | None = None) -> tuple[str, list[dict]]:
     """수임처가 채워 보낸 자료요청서 → (수임처, [{date, amount, site, merchant, product}]).
 
     우리가 보낸 양식(_write_xlsx)을 그대로 읽는다 — 첫 줄 제목의 수임처, '결제일 … 실제 구입처 · 무엇을 구입' 머리줄 아래 줄들.
-    두 칸이 다 빈 줄(아직 안 채운 건)은 뺀다. 양식이 아니면 ValueError."""
+    두 칸이 다 빈 줄(아직 안 채운 건)은 뺀다 — blanks 를 주면 그 줄을 {date, amount, site} 로 담는다(화면이 '답이 빈 1건은 그대로'라고
+    알리게 — 열한 번째 써 보기 낮음). 양식이 아니면 ValueError."""
     from kafa.lookup.statements import normalize_date
     rows = _sheet_rows(Path(path))
     first = str((rows[0][0] if rows and rows[0] else "") or "")
@@ -174,6 +175,8 @@ def read_answers(path: str | Path) -> tuple[str, list[dict]]:
         product = str(cell(r, "무엇을 구입") or "").strip()
         date = normalize_date(cell(r, "결제일"))
         if not (merchant or product) or not date:
+            if date and blanks is not None:
+                blanks.append({"date": date, "amount": int(normalize_amount(cell(r, "금액"))), "site": str(cell(r, "결제수단") or "").strip()})
             continue
         tx = str(cell(r, KEY_HEAD) or "").strip()
         out.append({"date": date, "amount": int(normalize_amount(cell(r, "금액"))),
