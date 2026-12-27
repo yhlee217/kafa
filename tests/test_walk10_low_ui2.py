@@ -28,7 +28,7 @@ def test_walk10_low2_delete_lines_split_trash_and_gone(screen):
       {name: '가상인쇄', files: 1, uploads: 0, sheet: [], more: ['대조표 기록'], base: ['기본 정보'], cards: 2},
       {name: '가상식당', files: 0, uploads: 0, sheet: [], more: [], base: ['조사표 속성', '기본 정보'], cards: 0}], {})""")
     assert "가상인쇄 — 휴지통으로: 받은자료 1개 · 대조표 기록 / 아주 지움: 카드 2장" in text
-    assert "가상식당 — 넣은 파일 · 업로드본 없음(조사표 속성 · 기본 정보만)" in text
+    assert "가상식당 — 넣은 파일 · 업로드본 없음(처리 기준(개인/법인 · 직원) · 기본 정보만)" in text   # 쓰지 않는 낱말 '조사표 속성' 대신(열한 번째 써 보기 중간)
     assert "빈 곳" not in text
     assert not screen.errors, screen.errors
 

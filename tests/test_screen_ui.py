@@ -3543,7 +3543,7 @@ def test_progress_month_can_be_marked_done_in_wehago(screen):
     row = table.locator("tr", has=p.locator("button.link", has_text=who))
     row.locator(f"button.mo[title^='{int(per[:4])}년 {int(per[5:])}월분']").click()
     dlg = p.locator(".veil").last
-    expect(dlg).to_contain_text("위하고에서 이미 끝냈으면")
+    expect(dlg).to_contain_text("끝냈으면 '끝'으로 표시")   # 쓰기 전 달은 '덜 끝난 수에서 빠집니다' 대신 '진행표에 ✓로 남습니다'(열한 번째 써 보기 중간)
     dlg.get_by_role("button", name="위하고에서 끝냄 표시").click()
     expect(p.locator(".veil .prog-t").locator("xpath=ancestor::*[contains(@class,'box')]")).to_contain_text("위하고에서 처리)'으로 표시했습니다")   # 진행표 창 안에만(다섯 번째 써 보기 중간)
     got = p.evaluate(f"(async () => (await api('/api/progress?period={per}')).clients.find(c => c.client === {who!r}).marked)()")
@@ -3820,7 +3820,7 @@ def test_walk7_upload_marks_stay_per_file(screen):
     ask.get_by_role("button", name="올렸음 표시").click()
     _settled(screen)
     expect(p.locator("tbody tr", has_text=newer.name).locator(".badge.b-ok")).to_have_text("올렸음")
-    p.locator("#banner-wrap").get_by_role("button", name="되돌리기").click()   # 되돌리기는 방금 표시한 새 파일만
+    p.locator("#banner-wrap").get_by_role("button", name="올림 표시 풀기").click()   # 푸는 것은 방금 표시한 새 파일만(이름은 [올림 표시 풀기] 하나 — 열한 번째 써 보기 중간)
     p.wait_for_timeout(400)
     _settled(screen)
     expect(p.locator("tbody tr", has_text=newer.name).get_by_role("button", name="올렸음 표시")).to_be_visible()
@@ -4040,7 +4040,7 @@ def test_walk9_progress_check_asks_first_and_keeps_the_row(screen):
     expect(row.locator(".just-mark")).to_contain_text("방금 표시함")
     assert marked()
     assert names() == before                                                 # 맨 아래로 가지 않는다
-    row.locator(".just-mark").get_by_role("button", name="풀기").click()
+    row.locator(".just-mark").get_by_role("button", name="올림 표시 풀기").click()
     expect(row.locator(".just-mark")).to_have_count(0)
     assert not marked() and names() == before
     box = table.get_by_label(f"{who} 위하고에 올림")
@@ -4060,7 +4060,8 @@ def test_walk9_merge_of_different_places_asks_first(screen):
     p = screen.page
     p.evaluate("setTimeout(() => mergePickDialog('가나상사', '다온인쇄', '고른 2곳 합치기'), 0)")
     ask = p.locator(".veil").last
-    expect(ask.locator("h2")).to_have_text("서로 다른 곳 같습니다")
+    expect(ask.locator("h2")).to_have_text("같은 사업자인지 확인해 주세요")         # 두 곳 모두 사업자번호가 비었다 — '달라서'가 아니다(열한 번째 써 보기 중간)
+    expect(ask).to_contain_text("사업자번호는 두 곳 모두 비어 있습니다")
     expect(ask).to_contain_text("정말 같은 사업자입니까?")
     expect(ask.get_by_role("button", name="취소")).to_be_focused()
     ask.get_by_role("button", name="같은 사업자 — 계속").click()
@@ -4072,7 +4073,8 @@ def test_walk9_merge_of_different_places_asks_first(screen):
     expect(sure.locator("h2")).to_contain_text("수임처 합치기 — ")
     expect(sure).not_to_contain_text("정말 같은 사업자입니까?")                  # 이미 답했다 — 두 번 묻지 않는다
     bold = sure.locator("p").first
-    expect(bold).to_have_text("합치면 넣은 파일 · 카드는 되살려도 돌아오지 않습니다.")   # 처리 이력은 되살리면 돌아온다(열한 번째 써 보기 높음)
+    expect(bold).to_have_text("되살리면 돌아오는 것: 이름 · 기본 정보 · 처리 기준 · 업로드본 · 처리 이력")   # 돌아오는 것 · 안 돌아오는 것을 두 줄로(열한 번째 써 보기 중간)
+    expect(sure.locator("p").nth(1)).to_contain_text("돌아오지 않는 것: 받은자료 · 보관함 · 카드")
     assert p.evaluate("getComputedStyle(document.querySelectorAll('.veil')[document.querySelectorAll('.veil').length - 1].querySelector('.box p')).fontWeight") == "700"
     expect(sure).to_contain_text("11월분 파일이 2개가 됩니다")
     expect(sure.get_by_role("button", name="취소")).to_be_focused()

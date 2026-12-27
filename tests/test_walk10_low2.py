@@ -91,7 +91,7 @@ def test_walk10_low2_merged_trash_row_says_where_files_went(tmp_path):
         a.client_save(ctx, n, {"client_type": "corporate"}, new=True)
     a.merge_clients(ctx, "가상물산", "가상인쇄", same_ok=True)
     it = next(x for x in a.trash_list(ctx)["items"] if x.get("merged_into") == "가상인쇄")
-    assert it["labels"] and it["labels"][-1].endswith("(옮긴 파일은 가상인쇄에)")
+    assert it["labels"] and it["labels"][-1].endswith("(받은자료 · 카드는 가상인쇄에 남음)")
 
 
 def test_walk10_low2_trash_upload_row_counts_reports_apart(tmp_path):

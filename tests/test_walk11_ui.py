@@ -200,7 +200,7 @@ def test_walk11_high_merge_pick_puts_the_active_side_first(screen):
     p = screen.page
     p.evaluate("setTimeout(() => mergePickDialog('가나상사', '다온인쇄', '합치기'), 0)")
     v = p.locator(".veil").last
-    if "서로 다른 곳 같습니다" in v.locator("h2").inner_text():
+    if v.locator("h2").inner_text() in ("서로 다른 곳 같습니다", "같은 사업자인지 확인해 주세요"):   # 사업자번호가 비었으면 뒤 제목(열한 번째 써 보기 중간)
         v.get_by_role("button", name="같은 사업자 — 계속").click()
         v = p.locator(".veil").last
     expect(v).to_contain_text("어느 이름을 남길까요?")

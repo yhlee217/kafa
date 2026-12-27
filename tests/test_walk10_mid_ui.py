@@ -106,7 +106,7 @@ def test_walk10_mid_answer_paste_message_splits_counts(screen):
     r = {"asked": 6, "got": 4, "fill": 2, "unknown": 0, "bad_code": 1, "low": 1, "stray": 1, "min_confidence": 0.5}
     assert p.evaluate("(r) => aiAnswerSay(r)", r) == (
         "질문 6개 중 4개의 답을 받았습니다 — 채울 답 2개 · 계정표에 없는 코드 1개 · 확신이 낮아(0.5 미만) 안 쓰는 답 1개."
-        " 질문에 없는 번호의 답 1개는 버렸습니다. '처리하기'를 누르면 전표 검토에 채워집니다. 안 쓰는 답의 질문은 물을 것에 남습니다.")
+        " 질문에 없는 번호의 답 1개는 버렸습니다. [AI 답 채우기]를 누르면 전표 검토에 채워집니다. 안 쓰는 답의 질문은 물을 것에 남습니다.")
     assert not screen.errors, screen.errors
 
 

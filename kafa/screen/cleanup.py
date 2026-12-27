@@ -40,8 +40,15 @@ def final_filing(info: dict, corporate: bool, *, today: date | None = None, conf
                or ("03-31" if corporate else "05-31"))
     mm, dd = (int(x) for x in mmdd.split("-"))
     until = date(year + 1, mm, dd)
+    # 주말 · 공휴일이면 다음 날(config/calendar.yaml 의 기한과 같은 규칙 — 열한 번째 써 보기 중간: 일요일인 5월 31일을 그대로 적었다)
+    from kafa.progress import _load_calendar, _next_open_day, holiday_names
+    try:
+        due = _next_open_day(until, set(holiday_names(_load_calendar(config_dir))))
+    except Exception:  # noqa: BLE001 — 달력을 못 읽으면 주말만
+        due = _next_open_day(until, set())
     what = "법인세" if corporate else "종합소득세"
-    return {"until": until.isoformat(), "past": today > until, "what": what, "guessed": guessed,
+    return {"until": until.isoformat(), "due": due.isoformat(), "moved": due != until, "year": year,
+            "past": today > due, "what": what, "guessed": guessed,
             "why": "폐업" if info.get("closed") and info.get("engaged") != "해지" else "해지"}
 
 
