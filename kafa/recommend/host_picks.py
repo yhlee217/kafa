@@ -198,6 +198,15 @@ def _replace_person(t: str, name: str, role: str, g: dict) -> str:
     return re.sub(pat, lambda m: role, t)
 
 
+def _collapse_roles(t: str, roles: set[str], g: dict) -> str:
+    """가린 자리 말 뒤에 같은 말이 또 오면 하나만 — '김가나 대표가' → '(대표) 대표가' → '(대표)가'(아홉 번째 써 보기 낮음).
+    방금 넣은 자리 말만, 뒤가 끝 · 조사일 때만 본다 — '가상오일(주) 주유비' · '(판) 판매촉진비'는 그대로(반박 검토 뒤 중간)."""
+    for role in sorted({r for r in roles if len(r) > 2 and r.startswith("(") and r.endswith(")")}, key=len, reverse=True):
+        word = role[1:-1]
+        t = re.sub(rf"{re.escape(role)} ?{re.escape(word)}(?={_josa_re(g)}?(?![가-힣A-Za-z0-9]))", lambda m: role, t)
+    return t
+
+
 def _guard(config_dir: str | None) -> dict:
     try:
         from kafa.config_loader import load_rules
@@ -284,7 +293,7 @@ def clean_note_report(text: str, client: str = "", *, names=(), people=None, con
             t = _replace_word(t, w, role, g)
         else:
             t = t.replace(w, role)                          # 찾은 낱말은 어디에 있든 통째로(자리 말이 붙어도 — '홍길동대표' 가 그대로 갔다, 검토 후속)
-    t = re.sub(r"\(([^()\s]{1,8})\) ?\1", r"(\1)", t)    # '김가나 대표가' → '(대표) 대표가' 로 겹쳤다 — 자리 말 하나만(아홉 번째 써 보기 낮음)
+    t = _collapse_roles(t, {r for _, r in found} | {str(v) for v in (people or {}).values()}, g)
     return mask_numbers(t)[:500], [w for w, _ in found]
 
 

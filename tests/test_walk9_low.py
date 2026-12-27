@@ -61,7 +61,7 @@ def test_app_order_rows_are_counted_in_file_lookup():
             FileRow(3, "2026-11-11", 12000, "쿠팡"), FileRow(4, "2026-11-12", -12000, "쿠팡"),
             FileRow(5, "2026-11-13", 5000, "가상문구")]
     got = app_orders(rows)
-    assert got.get("쿠팡") == 2 and sum(got.values()) == 3
+    assert got.get("쿠팡") == 1 and sum(got.values()) == 2               # 같은 달 같은 금액 환불로 취소된 11일 쿠팡 결제는 빼고(반박 검토 뒤)
 
 
 def test_put_into_marked_month_is_reported(tmp_path, monkeypatch):

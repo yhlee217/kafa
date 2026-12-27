@@ -82,14 +82,32 @@ def no_approval(rows: list[FileRow], *, config_dir: str | None = None) -> dict[s
 def app_orders(rows: list[FileRow], *, config_dir: str | None = None) -> dict[str, int]:
     """카드번호로 조회할 수 없는 간편결제 건 {앱 이름: 건수} — '파일로 한꺼번에'가 '조회할 건 0건'만 말했다(아홉 번째 써 보기 낮음)."""
     from kafa.lookup.ask import display_name
-    from kafa.lookup.stage2 import APP_ORDER, route_for
     out: dict[str, int] = {}
+    for r, site in app_order_rows(rows, config_dir=config_dir):
+        k = display_name(site, config_dir=config_dir)
+        out[k] = out.get(k, 0) + 1
+    return out
+
+
+def app_order_rows(rows: list[FileRow], *, config_dir: str | None = None) -> list[tuple[FileRow, str]]:
+    """간편결제 결제 건 [(줄, 창구)] — 같은 달 같은 금액 환불로 취소된 결제는 뺀다(확인 요청과 같은 기준: lookup/ask.collect_rows —
+    같은 창구 · 같은 금액 · 같은 달 · 환불보다 앞선 가장 가까운 결제와 하나씩 짝). 물어봐야 살 게 없다(반박 검토 뒤 낮음)."""
+    from kafa.lookup.stage2 import APP_ORDER, route_for
+    got: list[tuple[FileRow, str]] = []
     for r in rows:
         route, site = route_for(r.vendor, config_dir=config_dir)
-        if route == APP_ORDER and r.amount > 0:
-            k = display_name(site.get("창구", ""), config_dir=config_dir)
-            out[k] = out.get(k, 0) + 1
-    return out
+        if route == APP_ORDER and r.amount != 0:
+            got.append((r, str(site.get("창구", ""))))
+    paired: set[int] = set()
+    for i, (n, site) in enumerate(got):
+        if n.amount >= 0:
+            continue
+        cand = [j for j, (p, s2) in enumerate(got) if j not in paired and p.amount == -n.amount and s2 == site
+                and str(p.date)[:7] == str(n.date)[:7] and str(p.date) <= str(n.date)]
+        if cand:
+            j = max(cand, key=lambda x: str(got[x][0].date))
+            paired.update((i, j))
+    return [(r, site) for i, (r, site) in enumerate(got) if r.amount > 0 and i not in paired]
 
 
 def _split(rows, name, *, client="", config_dir=None):
