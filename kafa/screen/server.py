@@ -859,7 +859,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/open": lambda: a.open_folder(ctx, body.get("what", ""), body.get("client", ""), body.get("period", "")),
              "/api/open-link": lambda: a.open_link(ctx, body.get("what", "")),
              "/api/claude-answer": lambda: a.save_claude_answer(ctx, body.get("text", "")),
-             "/api/claude-key-save": lambda: a.claude_key_save(ctx, body.get("key", "")),
+             "/api/claude-key-save": lambda: a.claude_key_save(ctx, body.get("key", ""), bool(body.get("test"))),
              "/api/claude-key-remove": lambda: a.claude_key_remove(ctx),
              "/api/claude-key-test": lambda: a.claude_key_test(ctx),
              "/api/update-check": lambda: a.update_check(ctx),
@@ -991,10 +991,16 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
                                 if d.get("id") == p.id:
                                     d["done"], d["failed"] = p.done, False
             # 카드로 시작한 일이면 '직접 하신 일' 줄을 또 붙이지 않는다 — 카드 결과에 이미 있다(세 번째 써 보기). 비서에게는 남긴다
-            # 같은 일은 한 번만 — 바로 앞 '직접 하신 일'과 같은 줄이면 붙이지 않는다(여덟 번째 써 보기 낮음: '업로드본을 만들었습니다'가 두 번)
-            last = next((t for t in reversed(conv.turns) if t.get("role") == "note" and t.get("human")), None)
-            if not (last and last.get("text") == line and not settled):
-                conv.turns.append({"role": "note", "text": line, "human": True, **({"card": True} if settled else {})})
+            # 같은 일은 한 번만 — 바로 앞 줄이 같은 '직접 하신 일'이고 몇 초 안이면(한 번 누른 것이 두 번 옴) 붙이지 않는다(여덟 번째 써 보기 낮음:
+            # '업로드본을 만들었습니다'가 두 번). 대화 어디든 같은 줄이면 버려 정말 다시 한 일이 빠졌다 — 바로 앞 줄 · 시간 창만(검토 뒤 고침)
+            from kafa.assistant import settings as assistant_settings
+            now = time.time()
+            prev = conv.turns[-1] if conv.turns else None
+            window = assistant_settings(ctx.config_dir)["note_repeat_seconds"]
+            repeat = (prev is not None and prev.get("role") == "note" and prev.get("human") and prev.get("text") == line
+                      and now - float(prev.get("at") or 0) <= window)
+            if not (repeat and not settled):
+                conv.turns.append({"role": "note", "text": line, "human": True, "at": now, **({"card": True} if settled else {})})
         except Exception:  # noqa: BLE001
             pass
 
@@ -1145,7 +1151,7 @@ def _fail(ctx: Ctx, e: Exception) -> dict:
         return {"ok": False, "stale": True,
                 "error": "kafa 가 새 버전으로 바뀌었는데 켜져 있는 프로그램은 옛 버전입니다 — 다시 시작합니다."}
     out = {"ok": False, "error": _say(e)}
-    if _known(e) and getattr(e, "why", None):              # 까닭 갈래(AI 키 시험: key · permission · network · server) — 화면이 제목 · 할 일을 고른다
+    if _known(e) and getattr(e, "why", None):              # 까닭 갈래(AI 키 등록 · 시험: key · permission · busy · network · server) — 화면이 제목 · 할 일을 고른다
         out["why"] = str(e.why)
     return out
 

@@ -231,6 +231,8 @@ def write_results(base: Path, name: str, targets: list, results: dict, live: dic
     cards_masked: {수임처: [가린 카드번호]} — 아직 조회하지 않은 줄에도 쓸 카드를 적는다."""
     import openpyxl
     from openpyxl.styles import Font, PatternFill
+
+    from kafa.lookup.cards import mask_any
     live = live or {}
     try:                                         # 대행사 이름은 화면과 같은 모양(표시) — '케이지이니시스' 대신 'KG이니시스'(네 번째 써 보기 중간)
         from kafa.config_loader import load_pg_sites
@@ -254,7 +256,7 @@ def write_results(base: Path, name: str, targets: list, results: dict, live: dic
         rec.update({k: v for k, v in (live.get(t.key) or {}).items() if v and k != "skeleton"})
         ws.append([t.row, _as_date(t.date), t.vendor, shown.get(t.site, t.site), t.amount, rec.get("status") or "대기",
                    rec.get("merchant", ""), rec.get("product", ""), rec.get("bizno", ""),
-                   rec.get("card", "") or _card_for(t, cards_masked or {}), str(getattr(t, "approval", "") or ""), rec.get("note", "")])
+                   mask_any(rec.get("card", "") or _card_for(t, cards_masked or {})), str(getattr(t, "approval", "") or ""), rec.get("note", "")])
         ws.cell(ws.max_row, 5).number_format = "#,##0"
         if not isinstance(ws.cell(ws.max_row, 2).value, str):
             ws.cell(ws.max_row, 2).number_format = "yyyy-mm-dd"   # 날짜 칸으로(여섯 번째 써 보기 낮음: 글자였다)

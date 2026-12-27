@@ -112,7 +112,7 @@ def test_result_excel_fills_registered_card_masked(tmp_path):
     out = write_results(tmp_path, "x.xlsx", [t], {}, {}, one)
     ws = openpyxl.load_workbook(out).active
     head = [c.value for c in ws[1]]
-    assert ws.cell(2, head.index("카드") + 1).value == "1234-56**-****-3456"
+    assert ws.cell(2, head.index("카드") + 1).value == "1234-****-****-3456"         # 엑셀에는 늘 앞 4 · 뒤 4자리만(검토 뒤 고침)
 
 
 def test_manual_counts_carry_first_row_key():
@@ -161,7 +161,7 @@ def test_key_test_reports_why(monkeypatch):
             self.messages = SimpleNamespace(create=lambda **k: (_ for _ in ()).throw(e))
 
     for cls, code, why in ((anthropic.AuthenticationError, 401, "key"), (anthropic.PermissionDeniedError, 403, "permission"),
-                           (anthropic.RateLimitError, 429, "permission"), (anthropic.InternalServerError, 500, "server")):
+                           (anthropic.RateLimitError, 429, "busy"), (anthropic.InternalServerError, 500, "server")):
         with pytest.raises(ca.ClaudeKeyError) as got:
             ca.test_key(client=Fake(_err(cls, code)))
         assert got.value.why == why, cls
@@ -265,7 +265,116 @@ def test_merge_restore_names_only_moved_things_with_right_particle(tmp_path, nov
     assert group.get("kind_label") == "합침(푸른상사로)" and group["kind"] == "수임처"
     back = a.trash_restore(ctx, group["id"])
     note = back.get("note", "")
-    assert "합칠 때 푸른상사로 옮긴 넣은 파일 · 업로드본 1개는 푸른상사에 그대로 둡니다." in note
+    assert "합칠 때 푸른상사로 옮긴 넣은 파일 1개는 푸른상사에 그대로 둡니다." in note
     assert "(으)로" not in note and "처리 이력" not in note and "카드" not in note
     assert (base / "1_받은자료" / "가상상점").is_dir()                       # 빈 폴더 — '폴더 없음' 꼬리표가 붙지 않게
     assert next(c for c in a.clients_overview(ctx) if c["name"] == "가상상점")["folder"]
+
+
+# ── 검토 뒤 고침(2026-12-27) ──
+
+def test_masked_cards_masks_partly_masked_numbers(monkeypatch):
+    """일부만 가린 번호('1234567890**3456' · '123456******7890' · 줄표)도 앞 4 · 뒤 4자리만 남긴다."""
+    from kafa.lookup import cards
+    monkeypatch.setattr(cards, "load_cards", lambda: {"가상상사": [{"number": "1234567890**3456"}, {"number": "123456******7890"},
+                                                               {"number": "1234-56**-****-3456"}, {"number": ""}]})
+    got = a._masked_cards()
+    assert got == {"가상상사": ["1234-****-****-3456", "1234-****-****-7890", "1234-****-****-3456"]}
+
+
+def test_result_excel_card_column_never_shows_more_than_eight_digits(tmp_path):
+    import re
+
+    from kafa.lookup.pg_file import write_results
+    t = SimpleNamespace(key="파일:x#2", row=2, date="2026-11-02", amount=44000, vendor="토스페이먼츠", site="토스페이먼츠",
+                        client="가상상사", card_hint="", approval="")
+    t2 = SimpleNamespace(**{**vars(t), "key": "파일:x#3", "row": 3, "client": "가상둘"})
+    out = write_results(tmp_path, "x.xlsx", [t, t2], {}, {"파일:x#3": {"card": "1234567890123456", "status": "찾음"}},
+                        {"가상상사": ["1234567890**3456"]})
+    ws = openpyxl.load_workbook(out).active
+    i = [c.value for c in ws[1]].index("카드")
+    cells = [str(r[i].value or "") for r in ws.iter_rows(min_row=2)]
+    assert cells == ["1234-****-****-3456", "1234-****-****-3456"]
+    assert all(len(re.sub(r"\D", "", c)) <= 8 for c in cells)
+
+
+def test_rate_limit_is_busy_and_not_stored_as_bad_key(monkeypatch, tmp_path):
+    import anthropic
+    import httpx2 as httpx
+
+    from kafa.screen.server import _fail
+    ctx, _ = _ctx(tmp_path)
+    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    e = anthropic.RateLimitError("x", response=httpx.Response(429, request=req), body=None)
+    ctx.claude_client = SimpleNamespace(messages=SimpleNamespace(create=lambda **k: (_ for _ in ()).throw(e)))
+    with pytest.raises(a.ActionError) as got:
+        a.claude_key_test(ctx)
+    out = _fail(ctx, got.value)
+    assert out["why"] == "busy" and "잠시 뒤 다시 해 보세요" in out["error"] and "키" not in out["error"]
+    assert "busy" not in a.KEY_BAD_WHY
+
+
+def test_key_save_returns_test_result_with_why(monkeypatch, tmp_path):
+    """키 등록도 [연결 시험]과 같은 갈래(why)를 준다 — 결제 · 권한 문제는 permission, 한도는 busy(키가 틀림으로 남기지 않음)."""
+    import anthropic
+    import httpx2 as httpx
+
+    from kafa.recommend import claude_auto as ca
+    monkeypatch.setenv("KAFA_CLIENTS", str(tmp_path / "home" / "c.yaml"))
+    ctx, _ = _ctx(tmp_path)
+    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    key = "sk-ant-" + "a" * 60
+    for cls, code, why, ok in ((anthropic.PermissionDeniedError, 403, "permission", False),
+                               (anthropic.AuthenticationError, 401, "key", False),
+                               (anthropic.RateLimitError, 429, "busy", None)):
+        e = cls("x", response=httpx.Response(code, request=req), body=None)
+        ctx.claude_client = SimpleNamespace(messages=SimpleNamespace(create=lambda e=e, **k: (_ for _ in ()).throw(e)))
+        r = a.claude_key_save(ctx, key, test=True)
+        assert r["tested"]["why"] == why and r["tested"]["ok"] is ok, why
+    ctx.claude_client = SimpleNamespace(messages=SimpleNamespace(create=lambda **k: SimpleNamespace(model="m")))
+    assert a.claude_key_save(ctx, key, test=True)["tested"] == {"ok": True, "model": "m"}
+    with pytest.raises(a.ActionError) as got:
+        a.claude_key_save(ctx, "nope", test=True)
+    assert got.value.why == "key"
+    ca.remove_key()
+
+
+def test_screen_note_repeats_kept_unless_immediate_double(tmp_path, monkeypatch):
+    """같은 '직접 하신 일'도 사이에 다른 말이 있거나 몇 초 지나면 남긴다 — 바로 앞 줄과 같고 몇 초 안일 때만 한 번."""
+    from kafa.screen import server
+    ctx, _ = _ctx(tmp_path)
+    ctx.assistant = _Conv()
+    body, ok = {"client": "가상상사", "period": "2026-11"}, {"ok": True}
+    now = [1000.0]
+    monkeypatch.setattr(server.time, "time", lambda: now[0])
+    server._screen_note(ctx, "/api/undo-upload", body, ok)
+    server._screen_note(ctx, "/api/undo-upload", body, ok)            # 한 번 누른 것이 두 번 옴
+    assert len(ctx.assistant.turns) == 1
+    ctx.assistant.turns.append({"role": "user", "text": "다시 만들었어요"})
+    server._screen_note(ctx, "/api/undo-upload", body, ok)            # 사이에 다른 말 — 정말 다시 한 일
+    assert len(ctx.assistant.turns) == 3
+    now[0] += 60
+    server._screen_note(ctx, "/api/undo-upload", body, ok)            # 바로 앞 줄과 같아도 한참 뒤 — 남긴다
+    assert len(ctx.assistant.turns) == 4
+
+
+def test_merge_undo_counts_only_inbox_and_upload_files(tmp_path, nov):
+    """되살릴 때 '옮긴 넣은 파일 · 업로드본'은 받은자료 엑셀과 업로드본만 센다(내부 기록 · dup.json · 중간 파일 빼고)."""
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상상점", {"client_type": "individual", "has_employees": False}, new=True)
+    a.client_save(ctx, "푸른상사", {"client_type": "individual", "has_employees": False}, new=True)
+    _xlsx(base / "1_받은자료" / "가상상점" / "11월.xlsx", [_todo("가상문구", "222-22-22227", "11-01", 33000)])
+    paths = Paths(base)
+    (paths.internal / "가상상점" / "_state").mkdir(parents=True)
+    (paths.internal / "가상상점" / "_state" / "upload_marks.json").write_text("{}", encoding="utf-8")
+    (paths.internal / "가상상점" / "dup.json").write_text("[]", encoding="utf-8")
+    (paths.internal / "가상상점" / "중간.csv").write_text("x", encoding="utf-8")
+    up = paths.uploads / "가상상점" / "2026-11"
+    up.mkdir(parents=True)
+    (up / "가상상점_upload.xls").write_bytes(b"x")
+    (up / "가상상점_review.txt").write_text("x", encoding="utf-8")
+    r = a.merge_clients(ctx, "가상상점", "푸른상사", type_ok=True)
+    assert r["inbox_files"] == 1 and r["upload_files"] == 1
+    group = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
+    note = a.trash_restore(ctx, group["id"]).get("note", "")
+    assert "합칠 때 푸른상사로 옮긴 넣은 파일 1개 · 업로드본 1개는 푸른상사에 그대로 둡니다." in note

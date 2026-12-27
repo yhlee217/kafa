@@ -1692,13 +1692,27 @@ def claude_key_state(ctx) -> dict:
             "model": cfg["model"], "last": ctx.claude_last}
 
 
-def claude_key_save(ctx, key: str) -> dict:
-    from kafa.recommend.claude_auto import ClaudeKeyError, save_key
+KEY_BAD_WHY = ("key", "permission")   # 이 갈래만 '키를 쓸 수 없음'으로 남긴다(사용량 한도 · 인터넷 · AI 쪽 오류는 잠깐 — 남기지 않음)
+
+
+def claude_key_save(ctx, key: str, test: bool = False) -> dict:
+    """키 등록. test 면 곧바로 연결 시험까지 하고 그 결과를 까닭 갈래(why)와 함께 돌려준다 —
+    화면이 [연결 시험]과 같은 갈래로 제목 · 할 일을 고른다(여덟 번째 써 보기 낮음 검토 뒤: 결제 문제도 '키가 맞지 않음'이라 했다)."""
+    from kafa.recommend.claude_auto import ClaudeKeyError, save_key, test_key
     try:
         masked = save_key(key)
     except ClaudeKeyError as e:
-        raise ActionError(str(e)) from e
-    return {"ok": True, "masked": masked}
+        err = ActionError(str(e))
+        err.why = e.why or "key"
+        raise err from e
+    out = {"ok": True, "masked": masked}
+    if test:
+        try:
+            out["tested"] = {"ok": True, "model": test_key(client=ctx.claude_client, config_dir=ctx.config_dir)}
+        except ClaudeKeyError as e:
+            why = e.why or "server"
+            out["tested"] = {"ok": False if why in KEY_BAD_WHY else None, "why": why, "msg": str(e)}
+    return out
 
 
 def claude_key_remove(ctx) -> dict:
@@ -3581,9 +3595,8 @@ def pg_file_export(ctx) -> dict:
 def _masked_cards() -> dict[str, list[str]]:
     """{수임처: [가린 카드번호]} — 결과 엑셀의 '카드' 칸(가린 번호만 · 여덟 번째 써 보기 낮음). 못 읽으면 빈 것."""
     try:
-        from kafa.lookup.cards import load_cards, mask
-        return {c: [mask(str(x.get("number") or "")) if "*" not in str(x.get("number") or "") else str(x.get("number"))
-                    for x in items] for c, items in load_cards().items()}
+        from kafa.lookup.cards import load_cards, mask_any
+        return {c: [m for m in (mask_any(x.get("number")) for x in items) if m] for c, items in load_cards().items()}
     except Exception:  # noqa: BLE001
         return {}
 
@@ -4938,6 +4951,14 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False) -> dict:
     drop_built = _pg.load_file_builds(paths.internal, ddir) if ddir != kdir else {}   # kafa 가 만든 때 — 표시와 함께 따라간다
     keep_built = _pg.load_file_builds(paths.internal, kdir)
     up_renamed: dict = {}
+    # 사람이 아는 것만 센다 — 받은자료 엑셀 · 업로드본(.xls). 내부 기록(_state json · dup.json · 중간 파일)까지 세어
+    # '넣은 파일 · 업로드본 N개'가 부풀었다(여덟 번째 써 보기 낮음 검토 뒤)
+    inbox_n = upload_n = 0
+    if ddir != kdir:
+        inbox_n = sum(1 for f in (paths.inbox / ddir).rglob("*") if f.is_file() and f.suffix.lower() in DATA_EXT
+                      and not f.name.startswith("~$")) if (paths.inbox / ddir).is_dir() else 0
+        upload_n = sum(1 for f in (paths.uploads / ddir).rglob("*.xls")
+                       if len(f.relative_to(paths.uploads / ddir).parts) <= 2) if (paths.uploads / ddir).is_dir() else 0
     try:
         for root in (paths.inbox, paths.internal, paths.internal / "_archive", paths.uploads,
                      paths.base / PAYROLL_FOLDER, paths.internal / PERSONAL_CARD_RAW):   # 급여 전표 · 개인카드 원본도(일곱 번째 써 보기 낮음)
@@ -5009,9 +5030,10 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False) -> dict:
     _assistant_follow(ctx, drop, keep)
     note = _type_change_note(type_before, client_profile(keep, ctx.config_dir))
     if undo is not None:                                      # 되살릴 때 '옮긴 것'을 실제로 있던 것만 적게(여덟 번째 써 보기 낮음)
-        undo.record["moved"] = {"files": files, "history": history, "cards": moved_cards}
+        undo.record["moved"] = {"inbox": inbox_n, "uploads": upload_n, "history": history, "cards": moved_cards}
     filled = _merge_undo_finish(undo, keep)
-    return {"ok": True, "keep": keep, "drop": drop, "files": files, "history": history, "sheet_rows": sheet_rows,
+    return {"ok": True, "keep": keep, "drop": drop, "files": files, "inbox_files": inbox_n, "upload_files": upload_n,
+            "history": history, "sheet_rows": sheet_rows,
             "filled": filled, "undo": bool(undo), **({"type_note": note} if note else {})}
 
 
@@ -8032,7 +8054,9 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
         if mv is None:                                         # 예전 기록 — 무엇을 옮겼는지 모른다
             notes.append(f"합칠 때 {into}{_ro(into)} 옮긴 넣은 파일 · 업로드본 · 처리 이력 · 카드는 {into}에 그대로 둡니다.")
         else:
-            bits = [f"넣은 파일 · 업로드본 {mv['files']}개" if mv.get("files") else "",
+            files_bit = ([f"넣은 파일 {mv['inbox']}개" if mv.get("inbox") else "", f"업로드본 {mv['uploads']}개" if mv.get("uploads") else ""]
+                         if "inbox" in mv else ["넣은 파일 · 업로드본" if mv.get("files") else ""])   # 예전 기록은 내부 파일까지 센 수라 수는 빼고
+            bits = [*files_bit,
                     f"처리 이력 {mv['history']}건" if mv.get("history") else "", f"카드 {mv['cards']}장" if mv.get("cards") else ""]
             bits = [b for b in bits if b]
             if bits:

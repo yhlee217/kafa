@@ -4507,3 +4507,184 @@ def test_walk8_low_upload_result_close_stays_and_client_name_opens_work(screen):
     assert p.evaluate("S.route") == "work"
     assert not screen.errors, screen.errors
 
+
+
+# ── 여덟 번째 써 보기 낮음 — 검토 뒤 고침(2026-12-27) ──
+
+def test_walk8_low_fix_approval_tab_selects_account_and_junk_is_not_confirmed(screen):
+    """승인번호 칸에서 Tab — 계정 칸 글을 골라 둔다(코드를 치면 바뀐다). 계정표에 없는 글자('826(판)지급수수료')는 Enter 로 확정하지 않는다."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='다온인쇄'; S.one=false")
+    p = screen.page
+    p.locator("tbody tr", has_text="엔에이치엔케이씨피").click()
+    key = p.evaluate("S.sel")
+    p.evaluate("$('d-acct').value = '(판)지급수수료'")
+    ap = p.locator("#pg-box").get_by_label("승인번호(카드사 앱 · 이용내역)")
+    ap.click()
+    ap.press("Tab")
+    assert p.evaluate("document.activeElement.id") == "d-acct"
+    start, end, n = p.evaluate("(() => { const a = $('d-acct'); return [a.selectionStart, a.selectionEnd, a.value.length]; })()")
+    assert start == 0 and end == n and n > 0
+    p.keyboard.type("826")
+    expect(p.locator("#d-acct")).to_have_value("826")
+    acct = p.locator("#d-acct")
+    acct.fill("826(판)지급수수료")
+    acct.press("Enter")
+    expect(acct).to_have_class(re.compile(r"\berr\b"))
+    expect(p.locator("#d-need")).to_contain_text("계정표에 없어 저장하지 않았습니다")
+    assert not p.evaluate(f"S.reviewed.has({key!r})")
+    assert p.evaluate(f"S.rows.find(r => r.key === {key!r}).chosen") != "826(판)지급수수료"
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_low_fix_first_arrow_down_stays_on_the_first_candidate(screen):
+    """글자로 찾으면 첫 줄을 미리 밝히고, 첫 ↓ 는 그 첫 줄에 머문다 — '치기 → ↓ → Enter'가 둘째 후보를 넣었다."""
+    _prepare(screen)
+    p = screen.page
+    _open(screen, "dapji")
+    p.locator("button.chip", has_text="전체").click()
+    box = p.locator("tbody input.acct:not([disabled])").first
+    box.click()
+    box.fill("복리후생")
+    names = [n.split(" → ")[-1] for n in p.locator("#acpop .ao .an").all_inner_texts()]
+    assert len(names) >= 2
+    box.press("ArrowDown")
+    expect(p.locator("#acpop .ao").first).to_have_attribute("aria-selected", "true")
+    expect(p.locator("#acpop .ao").nth(1)).to_have_attribute("aria-selected", "false")
+    box.press("ArrowDown")
+    expect(p.locator("#acpop .ao").nth(1)).to_have_attribute("aria-selected", "true")
+    box.press("ArrowUp")
+    box.press("Enter")
+    assert box.input_value() == names[0]
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_low_fix_finish_does_not_draw_review_over_another_screen(screen):
+    """'만드는 중…'에 다른 화면으로 가면 그 화면은 그대로 두고 결과 창만 — 전표 검토 표가 업로드본 화면 위에 그려졌다."""
+    import time
+    _prepare(screen)
+    _open(screen, "dapji")
+    p = screen.page
+
+    def slow(route):
+        time.sleep(1.5)
+        route.continue_()
+    p.route("**/api/finish", slow)
+    p.get_by_role("button", name="업로드본 만들기").first.click()
+    p.locator(".veil [data-make]").click()
+    p.wait_for_timeout(200)
+    p.evaluate("go('uploads')")
+    expect(p.locator(".veil")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
+    p.wait_for_timeout(300)
+    assert p.evaluate("S.route") == "uploads"
+    expect(p.locator("#vh h1")).to_have_text("업로드본")
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_low_fix_people_button_opens_people_tab_and_stops_on_cancel(screen):
+    """4대보험 회사분 [사원 넣기] — 상세의 급여 맞추기 칸에서 열었어도 사원 칸으로. 저장 안 한 숫자 물음에서 취소면 그대로 머문다."""
+    import json as _json
+    _prepare(screen)
+    _open(screen, "clients")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p = screen.page
+    p.route("**/api/payroll-employer", lambda route: route.fulfill(status=200, content_type="application/json", body=_json.dumps({
+        "ok": True, "file_name": "", "missing": [], "failed": [], "results": [{"month": "2026-11", "day": 30, "vouchers": [], "notes": [],
+        "skipped": [{"kind": "health", "label": "건강", "need_people": True, "why": "사원이 없어 회사분을 넣을 계정을 정하지 못했습니다"}]}]})))
+    p.locator(".cl-veil .cl-tabs [data-tab=recon]").click()
+    p.locator(".cl-veil [data-panel=recon]").get_by_role("button", name="맞추기 열기").click()
+    dlg = p.locator(".veil").last
+    expect(dlg.locator("h2")).to_have_text("가나상사 — 급여 맞추기")
+    p.wait_for_function("() => document.querySelector('.recon-f') && document.querySelector('.recon-f').children.length && !window.__reconLoading")
+    dlg.locator("summary", has_text="4대보험 회사분").click()
+    dlg.get_by_role("button", name="회사분 전표 만들기").click()
+    people = dlg.get_by_role("button", name="사원 넣기")
+    expect(people).to_be_visible()
+    dlg.get_by_label("급여자료(그달 합계) 지급총액", exact=True).fill("1000")
+    p.evaluate("document.querySelector('.cl-veil .cl-body').dataset.probe = '1'")
+    people.click()
+    ask = p.locator(".veil").last
+    expect(ask.locator("h2")).to_have_text("저장하지 않은 숫자")
+    p.keyboard.press("Escape")                                                # 취소 — 급여 맞추기 그대로, 상세도 다시 그리지 않는다
+    p.wait_for_timeout(600)
+    expect(dlg.locator("h2")).to_have_text("가나상사 — 급여 맞추기")
+    assert p.evaluate("!!document.querySelector('.cl-veil .cl-body[data-probe]')")
+    people.click()
+    p.locator(".veil").last.get_by_role("button", name="저장하지 않고 넘어가기").click()
+    expect(p.locator(".cl-veil .cl-tabs [data-tab=people]")).to_have_attribute("aria-pressed", "true")
+    expect(p.locator(".cl-veil [data-panel=people]")).to_be_visible()
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_low_fix_key_register_uses_server_why(screen, tmp_path, monkeypatch):
+    """키 등록 뒤 연결 시험 결과도 [연결 시험]과 같은 갈래 — 결제 · 권한이면 '이 키로는 쓸 수 없습니다', 사용량 한도는 '키 틀림'으로 남기지 않는다."""
+    import anthropic
+    import httpx2 as httpx
+    monkeypatch.setenv("KAFA_CLIENTS", str(tmp_path / "keyhome" / "c.yaml"))
+    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+
+    def fake(cls, code):
+        e = cls("x", response=httpx.Response(code, request=req), body=None)
+        return SimpleNamespace(messages=SimpleNamespace(create=lambda **k: (_ for _ in ()).throw(e)))
+    p = screen.page
+    for cls, code, ok, why in ((anthropic.PermissionDeniedError, 403, False, "permission"), (anthropic.RateLimitError, 429, None, "busy")):
+        screen.ctx.claude_client = fake(cls, code)
+        _open(screen, "settings")
+        p.evaluate("store.set('kafa-ai-key-test', null)")
+        p.evaluate("S.toAI = true; viewSettings()")
+        _settled(screen)
+        if p.get_by_role("button", name="키 삭제").count():
+            p.get_by_role("button", name="키 삭제").click()
+            p.locator(".veil").last.get_by_role("button", name="삭제").click()
+            _settled(screen)
+        p.get_by_label("AI 키", exact=True).fill("sk-ant-" + "a" * 60)
+        p.get_by_role("button", name="키 등록").click()
+        p.wait_for_function("() => (store.get('kafa-ai-key-test', null) || {}).why")
+        got = p.evaluate("store.get('kafa-ai-key-test', null)")
+        assert got["ok"] is ok and got["why"] == why, got
+        _settled(screen)
+        card = p.locator(".card", has_text="자동으로 묻기")
+        if why == "permission":
+            expect(card.locator("h3")).to_contain_text("이 키로는 쓸 수 없습니다")
+            expect(card).not_to_contain_text("지우고 다시 등록")
+        else:
+            expect(card.locator("h3")).to_contain_text("켜져 있음")
+            expect(p.locator("#banner-wrap")).to_contain_text("잠시 뒤 다시 해 보세요")
+    screen.ctx.claude_client = None
+    from kafa.recommend import claude_auto as ca
+    ca.remove_key()
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_low_fix_schedule_notice_does_not_replace_banner_with_added_lines(screen):
+    """일정 · 예약 알림 띠에 결과 줄 · 단추가 붙은 뒤 온 예약 알림은 그 띠를 덮지 않고 떠 있는 알림으로."""
+    _open(screen, "uploads")
+    p = screen.page
+    p.evaluate("minorBanner('예약을 넣었습니다', [])")
+    p.evaluate("bannerAdd('대행사 조회 결과: 합성가게 찾음')")
+    p.evaluate("minorBanner('예약을 고쳤습니다', [])")
+    expect(p.locator("#banner-wrap")).to_contain_text("대행사 조회 결과: 합성가게 찾음")
+    expect(p.locator("#float-note")).to_contain_text("예약을 고쳤습니다")
+    p.evaluate("banner()")
+    p.evaluate("minorBanner('예약을 넣었습니다', [])")
+    p.evaluate("minorBanner('예약을 고쳤습니다', [])")                          # 아무것도 붙지 않은 앞 예약 알림은 그대로 바꾼다
+    expect(p.locator("#banner-wrap")).to_contain_text("예약을 고쳤습니다")
+    expect(p.locator("#banner-wrap")).not_to_contain_text("예약을 넣었습니다")
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_low_fix_upload_name_link_keeps_month_after_reload_and_says_so(screen):
+    """업로드본 목록의 수임처 이름 — 보는 달을 바꾸면 홈과 같은 규칙으로 남기고(새로 고쳐도 그대로) 바뀐 달을 알린다."""
+    _open(screen, "home")
+    p = screen.page
+    cur = p.evaluate("S.prog.current")
+    p.evaluate("progMonthSet('2026-01', true)")
+    expect(p.locator("#float-note")).to_contain_text("2026년 1월분")
+    assert p.evaluate("sess.get('kafa-prog-period', '')") == "2026-01"
+    p.reload()
+    _settled(screen)
+    assert p.evaluate("S.progPeriod") == "2026-01"
+    p.evaluate(f"progMonthSet({cur!r}, false)")
+    assert p.evaluate("sess.get('kafa-prog-period', null)") == ""            # 이번 차례 달은 ''(차례를 따라간다)
+    assert not screen.errors, screen.errors

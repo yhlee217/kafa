@@ -1212,7 +1212,15 @@ function minorBanner(title, items) {
   // 일정 · 예약 알림 — 남겨 둔 처리 결과 알림(끝 표시를 풀었습니다 등)을 덮지 않고 그 아래에 따로(일곱 번째 써 보기 낮음)
   const now = S.bannerNow;
   // 지금 띠가 앞의 일정 · 예약 알림이면 덮는다(예약을 고치면 '넣었습니다' 띠가 남고 '고쳤습니다'는 떠 있는 알림으로 사라졌다)
-  if (!now || !now.isConnected || quietBanner(now) || now.dataset.minor) { banner("info", title, items); if (S.bannerNow) S.bannerNow.dataset.minor = "1"; return; }
+  // 단 그 뒤에 줄 · 단추가 붙은 띠(대행사 조회 결과 · 표 읽기의 [수임처 골라 넣기])는 덮지 않고 떠 있는 알림으로(검토 뒤 고침)
+  const sig = (b) => `${b.childElementCount}|${b.querySelectorAll("li, button").length}`;
+  const ownMinor = !!(now && now.dataset.minor && now._minorSig === sig(now));
+  if (!now || !now.isConnected || quietBanner(now) || ownMinor) {
+    banner("info", title, items);
+    if (S.bannerNow) { S.bannerNow.dataset.minor = "1"; S.bannerNow._minorSig = sig(S.bannerNow); }
+    return;
+  }
+  if (now.dataset.minor) { floatNote([plain(title), ...(items || []).map(plain)].join(" ")); return; }
   // 홈에서는 띠를 하나 더 쌓지 않고 떠 있는 알림으로 — 알림 둘이 보드 카드를 첫 화면 밖으로 밀었다(여덟 번째 써 보기 낮음).
   // 넣은 줄은 비서 칸 · 다가오는 일정에서 칠해 보인다
   if (S.route === "home" && !topVeil()) { floatNote([plain(title), ...(items || []).map(plain)].join(" ")); return; }
@@ -3855,6 +3863,15 @@ async function finishDirect(client, btn) {
       } })));
   v.querySelector(".btn-pri").focus();
 }
+function progMonthSet(p, say) {
+  // 홈 · 수임처 작업 화면이 함께 보는 달을 바꾼다 — 이번 차례 달이면 ''(차례를 따라감)로 남겨 새로 고쳐도 그대로.
+  // say: 달이 바뀌면 떠 있는 알림으로 알린다(검토 뒤 고침: 업로드본 목록에서 이름을 누르면 홈 달이 말없이 바뀌고 새로 고치면 되돌아갔다)
+  const cur = (S.prog && S.prog.current) || "";
+  const before = S.progPeriod || (S.prog && S.prog.period) || cur;
+  S.progPeriod = p;
+  sess.set("kafa-prog-period", p === cur ? "" : p);
+  if (say && p && p !== before) floatNote(`${ym(p)} 일을 봅니다 — 홈도 ${ym(p)}${josa(ym(p), "으로/로")} 보입니다(홈의 '처리할 달'에서 바꿉니다).`);
+}
 function openWork(name) {
   S.cSel = name; store.set("kafa-client", name); return go("work");
 }
@@ -5207,7 +5224,7 @@ function claudeKeyCard(k, c) {
         el("button", { class: "btn btn-sec btn-sm", type: "button", text: "연결 시험", onclick: async (e) => {
           const b = e.currentTarget; b.disabled = true;
           try { const r = await api("/api/claude-key-test", {}); store.set("kafa-ai-key-test", { masked: k.masked, ok: true }); banner("info", `AI에 연결됩니다 (${r.model}).`); }
-          catch (err) { const keyBad = err.why ? ["key", "permission"].includes(err.why) : /키가 맞지/.test(err.message); if (keyBad) store.set("kafa-ai-key-test", { masked: k.masked, ok: false, msg: err.message, why: err.why || "key" });   // 인터넷 · 서버 오류는 '키가 틀림'으로 남기지 않는다(검토 후속) · 까닭은 서버가 준 갈래로(여덟 번째 써 보기 낮음)
+          catch (err) { const keyBad = ["key", "permission"].includes(err.why); if (keyBad) store.set("kafa-ai-key-test", { masked: k.masked, ok: false, msg: err.message, why: err.why || "key" });   // 인터넷 · 서버 오류는 '키가 틀림'으로 남기지 않는다(검토 후속) · 까닭은 서버가 준 갈래로(여덟 번째 써 보기 낮음)
             banner("bad", keyBad ? "키를 등록했지만 쓸 수 없습니다 — 아래 칸을 보세요." : err.message); }   // 아래 칸과 같은 말을 되풀이하지 않는다(네 번째 써 보기 낮음)
           b.disabled = false; S.toAI = true; viewSettings(); } }),
         k.from === "등록" ? el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad)", text: "키 삭제", onclick: async () => {
@@ -5226,16 +5243,18 @@ function claudeKeyCard(k, c) {
   const keyWait = el("p", { class: "note", role: "status", style: "margin:0;display:none", text: "연결을 시험하고 있습니다(10초쯤) — 기다려 주세요." });
   const regBtn = el("button", { class: "btn btn-pri btn-sm", type: "button", text: "키 등록", onclick: async () => {
       if (regBtn.disabled) return;
-      let r;
-      try { r = await api("/api/claude-key-save", { key: inp.value }); }
-      catch (e) { keyMsg.textContent = e.message; keyMsg.style.display = ""; inp.focus(); return; }
       // 등록 뒤 연결 시험(8초쯤) 동안 아무 표시가 없어 다시 눌렀다(다섯 번째 써 보기 중간) — 단추를 막고 칸 아래에 알린다
       regBtn.disabled = true; regBtn.textContent = "확인하는 중…"; inp.disabled = true; keyWait.style.display = "";
       try {
+        let r;
+        // 등록하자마자 연결 시험(두 번째 써 보기 — 틀린 키도 '켜져 있음'이었다). 결과 갈래는 서버가 [연결 시험]과 같게 준다 —
+        // 글자 '키'로 짐작해 결제 · 권한 문제도 '키가 맞지 않음'이라 했다(여덟 번째 써 보기 낮음 검토 뒤)
+        try { r = await api("/api/claude-key-save", { key: inp.value, test: true }); }
+        catch (e) { keyMsg.textContent = e.message; keyMsg.style.display = ""; inp.disabled = false; inp.focus(); return; }
         inp.value = "";
-        let ok = true, msg = "";                              // 등록하자마자 연결 시험(두 번째 써 보기 — 틀린 키도 '켜져 있음'이었다)
-        try { await api("/api/claude-key-test", {}); } catch (err) { ok = !/키/.test(err.message) ? null : false; msg = err.message; }   // 키가 아닌 오류는 '모름'(null)
-        store.set("kafa-ai-key-test", { masked: r.masked, ok, msg });
+        const t = r.tested || { ok: null, msg: "" };
+        const ok = t.ok, msg = t.msg || "";                   // 키 · 권한이 아닌 오류(사용량 한도 · 인터넷 · AI 쪽)는 '모름'(null)
+        store.set("kafa-ai-key-test", { masked: r.masked, ok, msg, why: t.why || "" });
         // 실패는 위 띠 한 줄 — 까닭은 아래 칸 제목이 말한다(다섯 번째 써 보기 낮음: 같은 뜻을 서너 번). 키가 아닌 오류(인터넷 등)만 까닭을 적는다
         banner(ok ? "info" : "bad", ok ? `AI 키를 등록했습니다 (${r.masked}) — 연결 시험도 됐습니다.` : ok === false ? "AI 키를 등록했지만 쓸 수 없습니다 — 아래 칸을 보세요." : `AI 키를 등록했지만 연결 시험을 하지 못했습니다 — ${msg}`,
           ok ? ["키를 복사해 붙여넣으셨다면 Windows 클립보드 기록(Win+V)에서 그 키를 지워 주세요. 키는 이 칸 말고 다른 곳(업무 비서 대화 · AI 지시)에는 넣지 마세요."] : []); S.toAI = true; viewSettings(); }
@@ -6536,7 +6555,7 @@ async function viewUploads() {
   };
   // 수임처 이름을 누르면 그 수임처 작업 화면 — 눌러도 아무 일이 없었다(여덟 번째 써 보기 낮음)
   const rows = sorted.map((u) => el("tr", {}, el("td", { class: "vend" }, el("button", { class: "link", type: "button", style: "font-weight:600;text-align:left", text: u.client,
-      title: "이 수임처 작업 화면", onclick: () => { if (/^\d{4}-\d{2}$/.test(u.period || "")) { S.progPeriod = u.period; } openWork(u.display || u.client); } })), el("td", { class: "num", text: ym(u.period) }),
+      title: `이 수임처 ${ym(u.period)} 작업 화면`, onclick: () => { if (/^\d{4}-\d{2}$/.test(u.period || "")) progMonthSet(u.period, true); openWork(u.display || u.client); } })), el("td", { class: "num", text: ym(u.period) }),
     // 배지가 둘이면 사이를 띄운다 — '모두 올리세요계정 빈 건 1건'처럼 붙어 보였다(일곱 번째 써 보기 낮음)
     el("td", { class: "up-badges" }, el("div", {}, ...wbrName(u.name)), same[`${u.client}|${u.period}`] > 1 ? el("span", { class: "badge " + (u.marked ? "b-mute" : "b-warn"), style: "margin-top:3px",
       text: sameText(u) }) : null,
@@ -6862,7 +6881,8 @@ async function mergeClientsDialog(drop, keep) {
     const acts = [...(r.type_note ? [{ label: `${keep} 기본 정보 열기`, run: () => openClient(keep) }] : []), ...(r.undo ? [{ label: "휴지통 열기", run: () => go("trash") }] : [])];
     banner(r.type_note ? "warn" : "info", `'${drop}'${josa(drop, "을/를")} '${keep}'${josa(keep, "으로/로")} 합쳤습니다.`, [r.type_note || "",
       (r.filled || []).length ? `'${keep}'에 비어 있던 칸을 채웠습니다: ${r.filled.join(" · ")}` : `'${keep}'에 채운 칸은 없습니다`,
-      r.files ? `파일 ${r.files}개를 옮겼습니다` : "", r.history ? `처리 이력 ${r.history}건` : "",
+      // 사람이 아는 파일만 — 받은자료 · 업로드본(내부 기록까지 세어 수가 부풀었다, 여덟 번째 써 보기 낮음 검토 뒤)
+      [r.inbox_files ? `넣은 파일 ${r.inbox_files}개` : "", r.upload_files ? `업로드본 ${r.upload_files}개` : ""].filter(Boolean).join(" · ") + ((r.inbox_files || r.upload_files) ? "를 옮겼습니다" : ""), r.history ? `처리 이력 ${r.history}건` : "",
       r.sheet_rows ? `전표 검토 ${r.sheet_rows}건` : "", r.undo ? `되돌리려면 휴지통의 '${drop}'${josa(drop, "을/를")} 되살리세요` : ""].filter(Boolean), acts);
     if (S.cSel === drop) { S.cSel = keep; store.set("kafa-client", keep); }
     refreshOverview();
@@ -7253,7 +7273,8 @@ async function viewClient() {
   });
   const askTab = S.clOpenTab && S.clOpenTab.client === d.name ? S.clOpenTab.tab : "";   // 업무 비서 '열기' 카드가 고른 칸
   S.clOpenTab = null;
-  const now = inPlace && S.clTab && S.clTab.client === d.name ? S.clTab.tab : askTab || "home";
+  // 따로 고른 칸(askTab — [사원 넣기] · 비서 '열기' 카드)이 먼저 — 그 자리에서 다시 그릴 때 보던 칸(급여 맞추기)이 이겨 사원 칸이 열리지 않았다(검토 뒤 고침)
+  const now = askTab || (inPlace && S.clTab && S.clTab.client === d.name ? S.clTab.tab : "home");
   const box = v.querySelector(".box");
   head.querySelector(".cl-title").append(meta);
   box.replaceChildren(...msgs, xBtn, el("div", { class: "cl-wrap" }, el("div", { class: "cl-top" }, head, tabs), body));
@@ -7828,7 +7849,8 @@ async function reconDialog(d, after, month) {
         // 같은 까닭은 한 줄로 묶는다 — 사원이 없으면 건강 · 국민 · 고용 · 산재마다 같은 말이 네 번(여덟 번째 써 보기 낮음)
         ...skipGroups(m.skipped).map((g) => el("div", { class: "note" }, `· ${g.labels.join(" · ")}: 만들지 않음 — ${g.why} `,
           g.people ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "사원 넣기",
-            onclick: async () => { await close(); S.clOpenTab = { client: d.name, tab: "people" }; openClient(d.name); } }) : null)),
+            // 저장 안 한 숫자를 묻고 '취소'면 그대로 머문다 — 닫지 않았는데 사원 칸을 열었다(검토 뒤 고침)
+            onclick: async () => { if (!await close()) return; S.clOpenTab = { client: d.name, tab: "people" }; openClient(d.name); } }) : null)),
         ...m.notes.map((t) => el("div", { class: "note", text: "· " + t }))));
       eOut.replaceChildren(
         r.file_name ? el("p", { class: "okbox", style: "margin:0" }, `확인용 표를 만들었습니다 — ${r.file_name}. 위하고 일반전표입력에 넣는 것은 사람이 합니다. `,
@@ -7843,7 +7865,7 @@ async function reconDialog(d, after, month) {
   }
   const empBtn = el("button", { class: "btn btn-pri", type: "button", text: "회사분 전표 만들기", onclick: makeEmployer });
   mIn.addEventListener("change", () => { if (mIn.value) switchTo(mIn.value); });
-  const close = async () => { if (!await leave()) return; v.remove(); if (changed) after(); };
+  const close = async () => { if (!await leave()) return false; v.remove(); if (changed) after(); return true; };   // 닫았는지 — 부른 쪽이 '취소'를 안다
   const v = veil(el("h2", { text: `${d.name} — 급여 맞추기` }),
     el("p", { class: "note", text: "그달(귀속월) 합계를 넣으면 서로 맞는지 봅니다 — 급여 검산, 4대보험 근로자분(급여 공제 ↔ 고지), 소득세(급여 공제 ↔ 원천세 신고), 차인지급액(↔ 통장 이체). 있는 것만 넣어도 됩니다. 사원별 금액은 넣지 않습니다." }),
     el("div", { style: "display:flex;gap:10px;align-items:end;flex-wrap:wrap" }, el("div", { class: "field" }, el("span", { text: "귀속월" }), mIn), status),
@@ -8522,7 +8544,9 @@ function acMove(step) {
   const pop = $("acpop");
   const opts = pop.querySelectorAll(".ao");
   if (!opts.length) return;
-  pop._active = Math.max(0, Math.min(opts.length - 1, pop._active + step));
+  // 미리 밝힌 첫 줄(_auto)에서 첫 ↓ 는 그 첫 줄에 머문다 — 바로 둘째 줄로 뛰어 '치기 → ↓ → Enter'가 둘째 후보를 넣었다(검토 뒤 고침)
+  const from = pop._auto && step > 0 ? -1 : pop._active;
+  pop._active = Math.max(0, Math.min(opts.length - 1, from + step));
   pop._auto = false;
   opts.forEach((o, i) => o.setAttribute("aria-selected", String(i === pop._active)));
   const o = opts[pop._active];                             // 목록 안에서만 굴린다 — scrollIntoView 가 화면까지 굴려 목록이 닫혔다(네 번째 써 보기 중간 검토)
@@ -8598,7 +8622,8 @@ function acctFind(input, client) {
 // 계정 칸을 벗어날 때(change) 저장해도 되는 값 — 목록 · 코드도움에서 고른 것 · 이미 저장된(추천) 값 · 코드 세 자리 · 계정 이름과 똑같은 글자 · 빈 칸.
 // 목록에 맞는 후보가 있는데 어느 계정 이름과도 똑같지 않은 글자('소모')는 null — 짐작해 넣지 않는다(전체 시스템 네 번째 써 보기 중간: 첫 후보가 말없이 저장됐다).
 // 똑같은 이름은 맨 위 줄이 아니어도 받는다('소모품' 172 — (판)소모품비가 맨 위라 거절됐다, 검토 후속). 접두를 뗀 이름이 여럿((판)/(제)복리후생비)이면 많이 쓴 순 · (판) 먼저.
-// 맞는 후보가 하나도 없는 이름은 그대로 돌려준다 — 저장하면 서버가 거절하고 '이 수임처 계정으로 등록'을 묻는다(짐작은 하지 않는다)
+// 맞는 후보가 하나도 없는 이름은 그대로 돌려준다 — 저장하면 서버가 거절하고 '이 수임처 계정으로 등록'을 묻는다(짐작은 하지 않는다).
+// 숫자가 섞인 글자(코드 + 이름)는 null — 계정 이름이 아니다(검토 뒤 고침)
 function exactAcct(client, text) {
   const t = String(text || "").trim(), q = bare(t);
   if (!q) return null;
@@ -8617,7 +8642,10 @@ function pickedAcct(input, client) {
   const exact = exactAcct(client, t);
   if (exact) return exact;
   if (/^\d{3}$/.test(t)) return t;                       // 계정표에 없는 코드 — 저장하면 서버가 '등록'을 묻는다
-  if (!acctMatches(client, t).length) return /^\d+$/.test(t) ? null : t;
+  // 숫자가 섞인 글자는 계정 이름이 아니다(계정 이름에는 숫자가 없고, 같은 이름 여러 코드의 '(제)외주가공비(534)'는 위 exactAcct 가 받는다) —
+  // 목록에 없다고 그대로 넘겨 코드가 붙은 이름('826(판)지급수수료')이 Enter 로 확정 · 등록 칸으로 갔다(여덟 번째 써 보기 낮음 검토 뒤). 빨간 칸으로
+  if (/\d/.test(t)) return null;
+  if (!acctMatches(client, t).length) return t;
   return null;
 }
 function acctUnpicked(input, client) {
@@ -8628,7 +8656,10 @@ function acctUnpicked(input, client) {
   input.title = "목록에서 골라 주세요 — 고르지 않은 글자는 저장하지 않습니다";
   const need = input.id === "d-acct" ? $("d-need") : null;
   if (need) {   // 거절 문장은 빨간 계정 칸 바로 아래에(다섯 번째 써 보기 중간: 메모 칸 아래라 [확정] 줄에 가렸다) · 실제 동작대로 'Enter 두 번'
-    need.className = "warnbox"; need.textContent = `'${t}'${josa(t, "은/는")} 저장하지 않았습니다 — 계정 칸 목록에서 골라 주세요(Enter 두 번: 강조 → 고르기).`; need.style.display = "";
+    need.className = "warnbox";
+    need.textContent = acctMatches(client, t).length ? `'${t}'${josa(t, "은/는")} 저장하지 않았습니다 — 계정 칸 목록에서 골라 주세요(Enter 두 번: 강조 → 고르기).`
+      : `'${t}'${josa(t, "은/는")} 계정표에 없어 저장하지 않았습니다 — 코드나 이름 일부를 다시 쳐서 목록에서 고르거나, 이 수임처가 만든 계정이면 수임처 상세 › 계정과목에서 등록해 주세요.`;
+    need.style.display = "";
     try { need.scrollIntoView({ block: "nearest" }); } catch (e) { /* 굴리지 못해도 글은 있다 */ }
   }
   // 앞의 성공 알림('… 적용했습니다')이 남아 저장된 것처럼 보였다 — 걷는다(다섯 번째 써 보기 중간 · 공통)
@@ -9763,7 +9794,8 @@ function pgBox(r) {
       if (e.isComposing || !(e.key === "Enter" || (e.key === "Tab" && !e.shiftKey))) return;
       const a = $("d-acct");
       if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); apSave(); }
-      if (a && !a.disabled) { e.preventDefault(); if (e.key === "Tab") apSave(); a.focus({ preventScroll: true }); showInDetail(a); }
+      // 칸 글을 골라 둔다(다른 길과 같게) — 그대로 두면 코드를 치는 대로 앞 계정 이름에 붙었다('826(판)지급수수료', 검토 뒤 고침)
+      if (a && !a.disabled) { e.preventDefault(); if (e.key === "Tab") apSave(); a.focus({ preventScroll: true }); a.select(); showInDetail(a); }
     });
     return box("",
       el("span", { style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center" }, el("strong", { text: `결제대행사(${pgName(site)}) 건` }), badge || null,
@@ -10728,6 +10760,7 @@ async function doFinish(btn, client) {
       el("button", { class: blank || noVat.length ? "btn btn-sec" : "btn btn-pri", type: "button", "data-make": "1", text: pre.marked ? "그래도 만들기" : blank || noVat.length ? "그대로 만들기" : "만들기", onclick: async () => {
         v.remove();
         await busy(btn, "만드는 중…", async () => {
+          const at = { route: S.route, client: S.client, month: S.revMonthNow || "" };   // 누른 때 보던 화면 — 만드는 동안 옮겨 가면 그 화면을 덮지 않게
           try {
             const r = await api("/api/finish", { ...(client ? { client } : {}), ...(per ? { period: per } : {}), reviewed: [...S.reviewed] });
             if (r.errors && r.errors.length) {                 // 고칠 행이 있어 만들지 않았다 — 첫 행으로
@@ -10738,8 +10771,10 @@ async function doFinish(btn, client) {
               return;
             }
             // 작업 화면에서 시작했으면 작업 화면으로(다음 할 일 ④가 보이게). 전표 검토에서 만들었으면 보던 전표 검토 그대로 — [닫기]가 업로드본 목록으로 옮겼다(여덟 번째 써 보기 낮음)
-            if (back) await go(back); else await sameView(viewDapji);
-            showFinish(r, back);
+            // 만드는 동안 다른 화면 · 다른 수임처 · 다른 달로 옮겼으면 그 화면은 그대로 두고 결과 창만(검토 뒤 고침: 전표 검토 표가 다른 화면 위에 그려졌다)
+            const still = S.route === at.route && S.client === at.client && (S.revMonthNow || "") === at.month;
+            if (still && back) await go(back); else if (still && S.route === "dapji") await sameView(viewDapji);
+            showFinish(r, still ? back : null);
           } catch (err) {
             const hits = rowsInMessage(err.message);
             if (hits.length) {

@@ -47,6 +47,7 @@ def settings(config_dir: str | None = None) -> dict:
             "model": str(cfg.get("model") or ""), "effort": str(cfg.get("effort") or ""),
             "timeout": int(cfg.get("timeout", 240)),
             "proposal_minutes": int(cfg.get("proposal_minutes", 30)),
+            "note_repeat_seconds": float(cfg.get("note_repeat_seconds", 5)),
             "office_rules": [str(x) for x in (cfg.get("office_rules") or []) if str(x).strip()],
             "web": bool(web.get("enabled", True)),
             "domains": [str(d) for d in (web.get("allowed_domains") or ["law.go.kr", "nts.go.kr"])]}

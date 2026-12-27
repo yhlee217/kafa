@@ -44,7 +44,8 @@ ANSWER_SCHEMA = {
 
 
 class ClaudeKeyError(ValueError):
-    """화면에 그대로 보여 줄 말. why — 까닭 갈래(key 키 틀림 · permission 권한/결제 · network 인터넷 · server AI 쪽 · none 키 없음).
+    """화면에 그대로 보여 줄 말. why — 까닭 갈래(key 키 틀림 · permission 권한/결제 · busy 사용량 한도(잠깐) · network 인터넷 ·
+    server AI 쪽 · none 키 없음). 키가 틀렸다고 남기는 것은 key · permission 뿐이다(busy 는 잠시 뒤 다시 — 검토 뒤 고침).
     화면이 실패 글의 '키' 낱말로 갈래를 짐작해, 결제 문제에도 '키를 지우고 다시 등록'이라 했다(여덟 번째 써 보기 낮음)."""
 
     def __init__(self, message: str = "", why: str = ""):
@@ -312,7 +313,7 @@ def test_key(key: str | None = None, *, client=None, config_dir: str | None = No
     except anthropic.PermissionDeniedError as e:
         raise ClaudeKeyError("이 AI 키로는 쓸 수 없습니다(권한 · 결제 확인).", "permission") from e
     except anthropic.RateLimitError as e:
-        raise ClaudeKeyError("사용 한도에 걸렸습니다 — 결제 · 사용 한도를 확인하거나 잠시 뒤 다시 해 주세요.", "permission") from e
+        raise ClaudeKeyError("요청이 잠깐 많아 AI가 받지 않았습니다 — 잠시 뒤 다시 해 보세요.", "busy") from e
     except anthropic.APIConnectionError as e:
         raise ClaudeKeyError("인터넷에 연결되지 않습니다.", "network") from e
     except anthropic.APIStatusError as e:

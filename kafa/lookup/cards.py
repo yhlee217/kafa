@@ -44,6 +44,13 @@ def mask(number: str) -> str:
     return "-".join(hidden[i:i + 4] for i in range(0, len(hidden), 4))
 
 
+def mask_any(number: str) -> str:
+    """저장된 번호가 어떤 모양이든(전체 · 앞 6 뒤 4 · 가운데만 가린 것 · 줄표) 앞 4 · 뒤 4자리만 남긴 모양으로.
+    빈 값은 빈 값(여덟 번째 써 보기 낮음 검토 뒤: 일부만 가린 번호가 결과 엑셀에 그대로 나갔다)."""
+    raw = re.sub(r"[^0-9*]", "", str(number or ""))
+    return mask(raw) if raw else ""
+
+
 def same_card(a: str, b: str) -> bool:
     """같은 카드인가 — 번호가 같거나, 한쪽이 가운데를 * 로 가린 번호이고 앞 6 · 뒤 4자리와 보이는 자리가 모두 같을 때."""
     a, b = str(a or ""), str(b or "")
