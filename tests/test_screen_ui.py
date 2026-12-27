@@ -4146,10 +4146,78 @@ def test_walk8_fix_restoring_undone_upload_asks_and_keeps_it_out_of_the_list(scr
     expect(row).to_have_count(1)
     row.get_by_role("button", name="되살리기").click()
     veil = p.locator(".veil").last
-    expect(veil).to_contain_text("같은 3건이 지금 있는 업로드본")
+    expect(veil).to_contain_text("3건 중 3건이 지금 있는 업로드본")
+    expect(veil.get_by_role("button", name="그래도 올릴 목록으로 되살리기")).to_have_count(0)   # 되돌린 업로드본은 참고용만
     veil.get_by_role("button", name="참고용으로 되살리기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("참고용으로 되살렸습니다")
     expect(p.locator("#banner-wrap")).to_contain_text("올리지 마세요")
     assert len([u for u in a.list_uploads(ctx) if u["display"] == "가상상사"]) == 1
     assert (up / a.REF_UPLOAD_DIR).is_dir()
+    # [참고용 폴더 열기]는 참고용 폴더를 연다(검토 뒤 고침 — 올릴 업로드본 폴더가 열렸다)
+    opened = []
+    ctx.opener = opened.append
+    p.locator("#banner-wrap").get_by_role("button", name="참고용 폴더 열기").click()
+    p.wait_for_function("() => document.body.textContent.includes('참고용(올리지 마세요) 폴더를')")
+    assert opened and opened[-1] == up / a.REF_UPLOAD_DIR
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_review_deleted_upload_partial_overlap_offers_both(screen):
+    """지운 업로드본이 한 건만 겹쳐도 — 몇 건 중 몇 건인지 보이고 [참고용] · [그래도 올릴 목록] 둘 다(검토 뒤 고침)."""
+    from kafa.screen import actions as a
+    from tests.test_walk8 import _SEVEN, _confirm_all, _partial_overlap_copy, _todo, _xlsx
+    ctx = screen.ctx
+    a.add_client_folder(ctx, "가상상사")
+    _xlsx(screen.base / "1_받은자료" / "가상상사" / "11월.xlsx", [_todo(*x) for x in _SEVEN[:3]])
+    from kafa.screen.server import run_prepare
+    run_prepare(ctx, client="가상상사")
+    _confirm_all(ctx, "가상상사")
+    up = a._paths(ctx).uploads / "가상상사" / "2026-11"
+    made = next(up.glob("*.xls")).name
+    a.remove_upload(ctx, "가상상사", "2026-11", made)
+    trashed = next(x for x in (a._paths(ctx).internal / a.TRASH / "업로드본").rglob("*.xls"))
+    _partial_overlap_copy(trashed, up / "다른_upload.xls", keep=1)
+    _open(screen, "trash")
+    p = screen.page
+    p.locator("tr", has_text=made).get_by_role("button", name="되살리기").click()
+    veil = p.locator(".veil").last
+    expect(veil).to_contain_text("3건 중 1건")
+    veil.get_by_role("button", name="그래도 올릴 목록으로 되살리기").click()
+    warn = p.locator(".veil").last
+    expect(warn).to_contain_text("두 번 들어갑니다")
+    warn.get_by_role("button", name="알겠습니다 — 되살리기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("되살렸습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("겹친 건을 지우세요")
+    assert (up / made).is_file()
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_review_show_amounts_with_same_type_resent(screen, tmp_path):
+    """저장하는 사이 같은 유형을 다시 고쳐도(계정을 바꾸며 같은 유형) 서버가 돌려준 금액을 화면에 — 저장된 값과 같게(검토 뒤 고침)."""
+    import base64
+
+    from kafa.screen import actions as a
+    from tests.test_personal_card import statement_xlsx
+    raw = statement_xlsx(tmp_path / "이용내역.xlsx", [("2026.11.03", "가상서점", "16,500", "11112222")]).read_bytes()
+    a.personal_card_add(screen.ctx, "다온인쇄", "이용내역.xlsx", base64.b64encode(raw).decode())
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='다온인쇄'; S.one=true; S.chip='all'")
+    p = screen.page
+    k = p.evaluate("S.rows.find((r) => r.gen_vat && r.vendor === '가상서점').key")
+    # 보낸 것은 카면, 그 사이 다시 카면(같은 값)이 dirty 에 — 예전에는 금액을 건너뛰어 화면 세액이 1,500 으로 남았다
+    p.evaluate(f"""(() => {{ const r = S.rows.find((x) => x.key === {k!r}); r.type_chosen = '카면';
+      const sending = new Map([[{k!r}, {{ file: r.file, row: r.row, type_chosen: '카면' }}]]);
+      S.dirty.set({k!r}, {{ file: r.file, row: r.row, type_chosen: '카면' }});
+      showAmounts({{ [{k!r}]: {{ supply: 16500, vat: 0, free: true, changed: true, note: '' }} }}, sending);
+      S.dirty.delete({k!r}); }})()""")
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).vat", k) == "0"
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).supply", k) == "16500"
+    # 다른 유형으로 또 바꿨으면 건너뛴다(다음 저장이 맞춘다)
+    p.evaluate(f"""(() => {{ const r = S.rows.find((x) => x.key === {k!r}); r.type_chosen = '카면';
+      const sending = new Map([[{k!r}, {{ file: r.file, row: r.row, type_chosen: '카면' }}]]);
+      S.dirty.set({k!r}, {{ file: r.file, row: r.row, type_chosen: '카과' }});
+      showAmounts({{ [{k!r}]: {{ supply: 1, vat: 1, free: true, changed: true, note: '' }} }}, sending);
+      S.dirty.delete({k!r}); }})()""")
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).vat", k) == "0"
     assert not screen.errors, screen.errors

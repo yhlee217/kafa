@@ -165,7 +165,7 @@ def test_restoring_undone_upload_does_not_come_back_as_a_fresh_upload(tmp_path, 
     # 같은 7건이 이미 올린 업로드본에 있다 — 묻고 멈춘다(아무것도 옮기지 않는다)
     ask = a.trash_restore(ctx, item["id"])
     assert not ask["ok"] and ask["ask_overlap"]["rows"] == 7 and ask["ask_overlap"]["marked"]
-    assert "같은 7건이 이미 올린 업로드본" in ask["ask_overlap"]["message"]
+    assert "7건 중 7건이 이미 올린 업로드본" in ask["ask_overlap"]["message"]
     assert len(list(up.glob("*.xls"))) == 1
     # 그래도 되살리면 참고용 폴더로 — 올릴 목록 · 진행표에는 없다
     r = a.trash_restore(ctx, item["id"], as_reference=True)
@@ -245,3 +245,213 @@ def test_classify_settles_generated_vat_for_tax_free_type():
     assert (got[0].source.공급가액, got[0].source.세액) == (Decimal(16500), Decimal(0))
     assert (got[1].source.공급가액, got[1].source.세액) == (Decimal(15000), Decimal(1500))
     assert not any("세액이 있는 카면" in x for x in got[0].review_reasons)
+
+
+# ── 검토 뒤 고침(반박 검토) ──
+
+def test_generated_tax_free_row_exempt_purchase_follows_settled_amount():
+    """[중간] 카면으로 정한 개인카드 건 — 면세매입액(의제 후보)도 바로잡은 공급가액(= 합계)으로. 15000 이 아니라 16500."""
+    from decimal import Decimal
+
+    from kafa.cli import classify_rows
+    from kafa.report.vat_summary import build_vat_summary
+    from kafa.rules.models import InputRow
+    rows = [InputRow(연도="2026", 일자="11-03", 거래처="가상정육", 공급가액=Decimal(15000), 세액=Decimal(1500),
+                     합계=Decimal(16500), 유형="카면", 관리="대표자 개인카드", 전표상태="미추천", raw_index=0)]
+    got, _ = classify_rows(rows, client_type="individual", profile={"restaurant": True})
+    c = got[0]
+    assert c.의제대상여부 and c.면세매입액 == Decimal(16500)
+    assert build_vat_summary(got).의제대상_면세매입액 == Decimal(16500)
+
+
+def test_settle_after_classify_recomputes_exempt_purchase():
+    """유형이 분류 뒤에 카면이 되어도(나중 정산) 면세매입액이 바로잡은 공급가액을 따른다."""
+    from decimal import Decimal
+
+    from kafa.cli import settle_generated_vat
+    from kafa.rules.engine import classify_row
+    from kafa.rules.models import InputRow
+    src = InputRow(연도="2026", 일자="11-03", 거래처="가상정육", 공급가액=Decimal(15000), 세액=Decimal(1500),
+                   합계=Decimal(16500), 유형="카면", 관리="대표자 개인카드", 전표상태="미추천")
+    c = classify_row(src, client_type="individual")
+    assert c.의제대상여부 and c.면세매입액 == Decimal(15000)       # 엔진은 받은 그대로의 공급가액으로 셌다
+    assert settle_generated_vat(c)
+    assert c.source.공급가액 == Decimal(16500) and c.면세매입액 == Decimal(16500)
+
+
+def test_generated_vat_upload_uses_sheet_amounts_for_taxed_types():
+    """[낮음] 카과 · 일반인 개인카드 건 — 업로드본도 전표 검토가 보이는 10/110 값(받은 파일에 다른 값이 남아 있어도)."""
+    from decimal import Decimal
+
+    from kafa.cli import classify_rows
+    from kafa.desk import GEN_MARK, SheetRow, settle_sheet_amounts
+    from kafa.io_wehago.writer import to_output_row
+    from kafa.rules.models import InputRow
+    src = InputRow(연도="2026", 일자="11-03", 거래처="가상서점", 공급가액=Decimal(16000), 세액=Decimal(500),
+                   합계=Decimal(16500), 유형="카과", 관리="대표자 개인카드", 전표상태="미추천", raw_index=0)
+    got, _ = classify_rows([src], client_type="individual")
+    out = to_output_row(got[0])
+    assert (int(out.공급가액), int(out.세액)) == (15000, 1500)
+    sheet = SheetRow(client="가상", date="2026-11-03", vendor="가상서점", supply="16000", vat="500", service="0", total="16500",
+                     업태="", 종목="", 품명="", suggested="", basis="", conf="", chosen="", exclude="", memo="", 유형="카과",
+                     file="f", row=0, gen=GEN_MARK)
+    settle_sheet_amounts(sheet)
+    assert (sheet.supply, sheet.vat) == ("15000", "1500")
+    for code in (57, 3):                                           # 분류를 거치지 않은 줄도 — 쓰기에서 같은 값
+        from kafa.rules.models import ClassifiedRow
+        c = ClassifiedRow(source=src)
+        c.유형코드 = code
+        assert (int(to_output_row(c).공급가액), int(to_output_row(c).세액)) == (15000, 1500)
+
+
+def test_save_returns_amounts_for_generated_rows_even_when_unchanged(tmp_path, nov):
+    """[낮음] 확정 유형을 보낸 개인카드 건은 금액을 늘 돌려준다(바뀌었는지는 changed) — 화면 값이 저장된 값과 같게."""
+    ctx, _base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상인쇄")
+    b64 = _statement(tmp_path / "이용내역.xlsx", [("2026.11.03", "가상서점", "16,500", "11112222")])
+    a.personal_card_add(ctx, "가상인쇄", "이용내역.xlsx", b64)
+    run_prepare(ctx)
+    book = sheet_state(ctx)["rows"][0]
+    first = save_changes(ctx, [{"file": book["file"], "row": book["row"], "type_chosen": "카면"}])["amounts"][book["key"]]
+    assert first["changed"] and first["vat"] == 0
+    again = save_changes(ctx, [{"file": book["file"], "row": book["row"], "type_chosen": "카면"}])["amounts"][book["key"]]
+    assert not again["changed"] and (again["supply"], again["vat"]) == (16500, 0) and not again["note"]
+
+
+def _partial_overlap_copy(src_xls, dest_xls, keep: int = 1):
+    """휴지통의 업로드본에서 앞 keep 줄만 담은 업로드본(같은 칸) — 일부만 겹치는 지금 업로드본."""
+    import xlrd
+    import xlwt
+    ws = xlrd.open_workbook(str(src_xls)).sheet_by_index(0)
+    wb = xlwt.Workbook()
+    out = wb.add_sheet("s")
+    for r in range(min(ws.nrows, keep + 1)):
+        for c, v in enumerate(ws.row_values(r)):
+            out.write(r, c, v)
+    dest_xls.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(str(dest_xls))
+
+
+def _deleted_upload_with_partial_overlap(ctx, base):
+    a.add_client_folder(ctx, "가상상사")
+    _xlsx(base / "1_받은자료" / "가상상사" / "11월.xlsx", [_todo(*x) for x in _SEVEN])
+    run_prepare(ctx)
+    _confirm_all(ctx, "가상상사")
+    up = a._paths(ctx).uploads / "가상상사" / "2026-11"
+    made = next(up.glob("*.xls")).name
+    a.remove_upload(ctx, "가상상사", "2026-11", made)
+    item = next(i for i in a.trash_list(ctx)["items"] if i.get("sub") == "업로드본")
+    trashed = next(p for p in (a._paths(ctx).internal / a.TRASH / "업로드본").rglob("*.xls"))
+    _partial_overlap_copy(trashed, up / "다른_upload.xls", keep=1)
+    return item, up, made
+
+
+def test_deleted_upload_with_partial_overlap_offers_both_and_keeps_gap(tmp_path, nov):
+    """[중간] 지운(되돌리기 아닌) 업로드본이 한 건만 겹쳐도 — 몇 건 중 몇 건인지 말하고 둘 다 고를 수 있다.
+    참고용으로 되살리면 '빠진 건' 기록은 그대로(아직 올리지 않은 건이다)."""
+    ctx, base = _ctx(tmp_path)
+    item, up, made = _deleted_upload_with_partial_overlap(ctx, base)
+    assert a.upload_gaps(ctx)[0]["rows"] == 7
+    ask = a.trash_restore(ctx, item["id"])
+    o = ask["ask_overlap"]
+    assert not ask["ok"] and o["rows"] == 1 and o["total"] == 7 and not o["undone"]
+    assert set(o["choices"]) == {"reference", "upload"} and "7건 중 1건" in o["message"]
+    r = a.trash_restore(ctx, item["id"], as_reference=True)
+    assert r["ok"] and r["reference"] and (up / a.REF_UPLOAD_DIR / made).is_file()
+    gaps = a.upload_gaps(ctx)
+    assert gaps and gaps[0]["rows"] == 7                           # 빠진 건 기록은 남는다
+
+
+def test_deleted_upload_with_overlap_can_still_go_back_to_upload_list(tmp_path, nov):
+    ctx, base = _ctx(tmp_path)
+    item, up, made = _deleted_upload_with_partial_overlap(ctx, base)
+    r = a.trash_restore(ctx, item["id"], as_upload=True)
+    assert r["ok"] and not r.get("reference") and (up / made).is_file()
+    assert "1건" in r["note"] and "두 번" in r["note"]
+    assert not a.upload_gaps(ctx)
+
+
+def test_undone_upload_overlap_offers_reference_only(tmp_path, nov):
+    ctx, base = _ctx(tmp_path)
+    _undo_and_rebuild(ctx, base)
+    item = next(i for i in a.trash_list(ctx)["items"] if i.get("sub") == "업로드본")
+    ask = a.trash_restore(ctx, item["id"])
+    assert ask["ask_overlap"]["undone"] and ask["ask_overlap"]["choices"] == ["reference"]
+    again = a.trash_restore(ctx, item["id"], as_upload=True)        # 되돌린 업로드본은 올릴 목록으로 되살리지 않는다 — 다시 묻는다
+    assert not again["ok"] and again["ask_overlap"]["choices"] == ["reference"]
+    r = a.trash_restore(ctx, item["id"], as_reference=True)
+    assert r["ok"] and r["reference"]
+
+
+def test_snapshot_newer_same_name_download_keeps_old_line_for_dup_skipped_repeat():
+    """[낮음] 같은 이름의 새 받은 파일에 같은 거래가 두 번(하나는 앞 파일과 같은 거래라 중복으로 빠짐, 하나는 새 거래) —
+    앞 기록의 줄과 새 줄 둘 다(위하고에는 두 줄)."""
+    from kafa.dup_guard import SKIP_REASON
+    from kafa.wehago_compare import snapshot_lines
+    row = {"date": "2026-11-03", "vendor": "가상카페", "total": 4400, "bizno": "", "item": ""}
+    snap = {"a.xlsx": {"stage": "finish", "at": "2026-12-01 10:00",
+                       "rows": {"1": {**row, "skip": True, "skip_reason": SKIP_REASON}, "2": dict(row)}},
+            "a.xlsx@2026-11-30 10:00": {"stage": "finish", "at": "2026-11-30 10:00", "rows": {"1": dict(row)}}}
+    got = list(snapshot_lines(snap, lambda x: x.get("skip_reason") != SKIP_REASON))
+    assert sorted((k, ri) for k, _rec, ri, _x in got) == [("a.xlsx", "2"), ("a.xlsx@2026-11-30 10:00", "1")]
+
+
+def test_merge_keeps_undone_upload_records_in_trash(tmp_path, nov):
+    """[낮음] 합치기 · 이름 바꾸기로 휴지통 업로드본 폴더가 합쳐져도 '되돌린 업로드본' 기록을 합친다(이름이 겹쳐 '(합침)'으로 잃지 않게)."""
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    _xlsx(base / "1_받은자료" / "가상상사" / "11월.xlsx", [_todo(*x) for x in _SEVEN[:2]])
+    run_prepare(ctx)
+    _confirm_all(ctx, "가상상사")
+    up = a._paths(ctx).uploads / "가상상사" / "2026-11"
+    a.undo_upload(ctx, "가상상사", "2026-11", next(up.glob("*.xls")).name)
+    a.add_client_folder(ctx, "가상상사2")
+    other = a._paths(ctx).internal / a.TRASH / "업로드본" / "가상상사2" / "2026-11"
+    other.mkdir(parents=True, exist_ok=True)
+    (other / "20261101-090000_옛_upload.xls").write_bytes(b"")
+    (other / a.UNDONE_UPLOADS).write_text(json.dumps({"20261101-090000": {"name": "옛_upload.xls", "rows": 3, "total": 1}}),
+                                         encoding="utf-8")
+    a.merge_clients(ctx, "가상상사", "가상상사2", type_ok=True)
+    recs = json.loads((other / a.UNDONE_UPLOADS).read_text(encoding="utf-8"))
+    assert "20261101-090000" in recs and len(recs) == 2
+    assert not list(other.glob("*(합침)*"))
+    items = [i for i in a.trash_list(ctx)["items"] if i.get("sub") == "업로드본"]
+    assert len(items) == 2 and all(i.get("undone") for i in items)
+    mine = next(i for i in items if i.get("rows") == 2)
+    r = a.trash_restore(ctx, mine["id"])
+    assert r["ok"] and r["reference"]
+
+
+def test_open_folder_reference_subfolder(tmp_path):
+    """[낮음] [참고용 폴더 열기]는 참고용 폴더를 연다 — 정해진 이름만."""
+    base = tmp_path / "kafa"
+    Paths(base).ensure()
+    opened = []
+    ctx = Ctx(base=base, opener=opened.append)
+    ref = a._paths(ctx).uploads / "가상상사" / "2026-11" / a.REF_UPLOAD_DIR
+    ref.mkdir(parents=True)
+    a.open_folder(ctx, "upload_ref", "가상상사", "2026-11")
+    assert opened[-1] == ref
+    a.open_folder(ctx, "upload_ref", "../가상상사", "2026-11")      # 이름만 — 폴더 밖을 가리키지 못한다
+    assert opened[-1] == ref
+
+
+def test_rename_and_delete_restore_keep_undone_upload_record(tmp_path, nov):
+    """이름 바꾸기 · 수임처 삭제 뒤 되살리기에도 휴지통의 '되돌린 업로드본' 기록이 따라간다."""
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    _xlsx(base / "1_받은자료" / "가상상사" / "11월.xlsx", [_todo(*x) for x in _SEVEN[:2]])
+    run_prepare(ctx)
+    _confirm_all(ctx, "가상상사")
+    up = a._paths(ctx).uploads / "가상상사" / "2026-11"
+    a.undo_upload(ctx, "가상상사", "2026-11", next(up.glob("*.xls")).name)
+    a.rename_client(ctx, "가상상사", "가상새상사")
+    item = next(i for i in a.trash_list(ctx)["items"] if i.get("sub") == "업로드본")
+    assert item["client"] == "가상새상사" and item.get("undone")
+    a.remove_client(ctx, "가상새상사")
+    grp = next(i for i in a.trash_list(ctx)["items"] if i.get("kind") == "수임처")
+    a.trash_restore(ctx, grp["id"])
+    item = next(i for i in a.trash_list(ctx)["items"] if i.get("sub") == "업로드본")
+    assert item.get("undone")
+    r = a.trash_restore(ctx, item["id"])
+    assert r["ok"] and r["reference"]

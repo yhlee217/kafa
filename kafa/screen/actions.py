@@ -1578,6 +1578,11 @@ def open_folder(ctx, what: str, client: str = "", period: str = "") -> dict:
         if not target.is_dir() or paths.uploads.resolve() not in target.resolve().parents:
             target = paths.uploads
         target.mkdir(parents=True, exist_ok=True)
+    elif what == "upload_ref":                    # 그 수임처 · 그 달 참고용 폴더(되살린 업로드본 — 올리지 않는 것). 폴더 이름은 정해진 것만
+        home = paths.uploads / Path(str(client or "")).name / Path(str(period or "")).name
+        target = home / REF_UPLOAD_DIR
+        if not target.is_dir() or paths.uploads.resolve() not in target.resolve().parents:
+            raise ActionError("참고용 폴더가 없습니다 — 화면을 새로 고쳐 주세요.")
     elif what == "payroll_dir":                   # 그 수임처 급여 전표(4대보험 회사분 등) 폴더
         target = paths.base / PAYROLL_FOLDER / _client_dir_name(client)
         target.mkdir(parents=True, exist_ok=True)
@@ -2013,13 +2018,13 @@ def _upload_fingerprints(p: Path) -> list[tuple]:
 
 def _upload_overlap(ctx, folder: str, files) -> dict:
     """휴지통의 업로드본(files)의 거래 중 지금 그 수임처 업로드본(모든 달 — 되돌린 뒤 달별로 다시 만들 수 있다)에 있는 것.
-    {rows: 겹친 건수, names: 겹친 업로드본 이름, marked: 그중 '올렸음' 표시한 것}."""
+    {rows: 겹친 건수, total: 휴지통 업로드본의 건수, names: 겹친 업로드본 이름, marked: 그중 '올렸음' 표시한 것}."""
     from collections import Counter
 
     from kafa.progress import file_mark, load_file_builds, load_file_marks, load_marks
     paths = _paths(ctx)
     mine = Counter(fp for f in files for fp in _upload_fingerprints(f))
-    out = {"rows": 0, "names": [], "marked": []}
+    out = {"rows": 0, "total": sum(mine.values()), "names": [], "marked": []}
     root = paths.uploads / folder
     if not mine or not root.is_dir():
         return out
@@ -4422,7 +4427,9 @@ def _merge_tree(src: Path, dst: Path, renamed: dict | None = None, _rel: str = "
             n += _merge_tree(item, target, renamed, f"{_rel}{item.name}/")
             continue
         if target.exists():
-            if item.name in ("upload_marks.json", "upload_builds.json"):   # 업로드본마다의 '올렸음' 표시 · 만든 때 — 둘을 합친다(일곱 번째 써 보기 높음)
+            # 업로드본마다의 '올렸음' 표시 · 만든 때(일곱 번째 써 보기 높음), 휴지통의 '되돌린 업로드본' 기록(열쇠 = 지운 시각 — 파일 이름 앞에
+            # 그대로 남아 옮긴 뒤에도 맞는다. 검토 뒤 고침: '(합침)'으로 이름이 바뀌어 되돌린 업로드본이 '올리세요'로 되살아났다) — 둘을 합친다
+            if item.name in ("upload_marks.json", "upload_builds.json", UNDONE_UPLOADS):
                 try:
                     a = _json.loads(target.read_text(encoding="utf-8")) or {}
                     b = _json.loads(item.read_text(encoding="utf-8")) or {}
@@ -7084,10 +7091,12 @@ def _listed(rel: tuple) -> bool:
     return False
 
 
-def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False, as_reference: bool = False) -> dict:
+def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False, as_reference: bool = False,
+                  as_upload: bool = False) -> dict:
     """휴지통의 하나를 원래 자리로. 같은 이름이 있으면 '(되살림)'을 붙인다. 지금 전표 검토가 있으면 옛 전표 검토는 되살리지 않는다.
     replace: 계정과목 — 지금 계정표가 있으면 그 표를 휴지통으로 보내고 이 표로 바꾼다(한 번에 — 두 번째 써 보기: '먼저 기본으로'를 거쳐야 했다).
-    as_reference: 업로드본 — 같은 거래가 지금 다른 업로드본에 있다고 물은 뒤(ask_overlap) 그래도 되살린다(참고용 폴더로)."""
+    as_reference: 업로드본 — 같은 거래가 지금 다른 업로드본에 있다고 물은 뒤(ask_overlap) 참고용 폴더로 되살린다.
+    as_upload: 업로드본 — 물은 뒤 그래도 올릴 목록으로(지운 업로드본만 — 되돌린 업로드본은 늘 참고용)."""
     import yaml
     root = _trash_root(ctx)
     src = root / str(item_id or "")
@@ -7131,16 +7140,23 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False,
         # 되돌린 업로드본이거나 그 거래가 지금 다른 업로드본에 있으면 — 새 업로드본으로 두지 않는다(여덟 번째 써 보기 높음: 이미 다시 만들어
         # 올린 같은 7건이 '새 파일 — 올리세요'로 돌아와 위하고에 두 번 올라갈 뻔했다). 겹치면 먼저 묻고, 되살리면 참고용 폴더로
         undone = _undone_record(src.parent, stamp)
-        over = _upload_overlap(ctx, rel[1], [f for f in fs if f.name.lower().endswith(".xls")]) if len(rel) >= 3 else {"rows": 0}
-        if over["rows"] and not as_reference:
+        over = _upload_overlap(ctx, rel[1], [f for f in fs if f.name.lower().endswith(".xls")]) if len(rel) >= 3 else {"rows": 0, "total": 0}
+        if undone is not None:
+            as_upload = False                              # 되돌린 업로드본 — 원본이 받은자료로 돌아갔다. 늘 참고용으로
+        if over["rows"] and not as_reference and not as_upload:
+            # 한 건만 겹쳐도 묻는다 — 몇 건 중 몇 건인지 말하고, 지운 업로드본이면 [참고용] · [그래도 올릴 목록] 둘 다(검토 뒤 고침:
+            # 한 건 겹침에 참고용만 남아 나머지 건이 올릴 목록에서 빠졌다)
             shown = ", ".join(f"'{n}'" for n in over["names"][:3]) + (f" 외 {len(over['names']) - 3}개" if len(over["names"]) > 3 else "")
             where = "이미 올린 업로드본" if over["marked"] else "지금 있는 업로드본"
+            of = f"이 파일 {over['total']}건 중 {over['rows']}건" if over.get("total") else f"같은 {over['rows']}건"
+            tail = (" 이 파일은 '되돌려 kafa에서 고르기'로 바뀐 업로드본입니다 — 되살리면 올릴 목록에 넣지 않고 참고용 폴더에 둡니다." if undone else
+                    " 참고용으로 되살리면 올릴 목록에 넣지 않고 참고용 폴더에 둡니다(빠진 건 알림은 그대로). "
+                    "그래도 올릴 목록으로 되살리면 겹친 건을 위하고에 올리기 전에 지워야 합니다.")
             return {"ok": False, "ask_overlap": {
-                "rows": over["rows"], "names": over["names"], "marked": over["marked"], "undone": bool(undone),
-                "message": f"같은 {over['rows']}건이 {where}({shown})에 있습니다 — 되살려 올리면 위하고에 두 번 들어갑니다."
-                           + (" 이 파일은 '되돌려 kafa에서 고르기'로 바뀐 업로드본입니다." if undone else "")
-                           + " 되살리면 올릴 목록에 넣지 않고 참고용 폴더에 둡니다."}}
-        ref = bool(undone) or bool(over["rows"])
+                "rows": over["rows"], "total": over.get("total") or 0, "names": over["names"], "marked": over["marked"],
+                "undone": bool(undone), "choices": ["reference"] if undone else ["reference", "upload"],
+                "message": f"{of}이 {where}({shown})에 있습니다 — 되살려 올리면 그 건은 위하고에 두 번 들어갑니다." + tail}}
+        ref = bool(undone) or ((bool(over["rows"]) or as_reference) and not as_upload)
         main = ""
         for f in fs:
             home = paths.uploads.joinpath(*rel[1:-1])
@@ -7149,7 +7165,7 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False,
             _move(f, dest)
             main = main or dest.name
         more = len(fs) - 1
-        if len(rel) >= 3:
+        if len(rel) >= 3 and not ref:                      # 참고용으로 되살린 건은 아직 올리지 않았다 — '빠진 건' 기록은 그대로(검토 뒤 고침)
             _drop_upload_gap(paths, rel[1], rel[2] if len(rel) >= 4 else "", stamp=stamp)
         if undone is not None:                             # 휴지통 기록에서 뺀다(다 되살렸다)
             try:
@@ -7164,13 +7180,21 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False,
             except OSError:
                 pass
         res = {"ok": True, "what": f"업로드본 '{main}'" + (f"(함께 지운 {more}개 포함)" if more else ""),
-               "where": "4_업로드본" + ("/" + "/".join(rel[1:-1]) + "/" + REF_UPLOAD_DIR if ref else "")}
+               "where": "4_업로드본" + ("/" + "/".join(rel[1:-1]) + "/" + REF_UPLOAD_DIR if ref else ""),
+               "folder": rel[1] if len(rel) >= 3 else "", "period": rel[2] if len(rel) >= 4 else ""}
+        if over["rows"] and not ref:                       # 그래도 올릴 목록으로 — 겹친 건을 분명히 알린다
+            res["client"] = rel[1]
+            res["overlap"] = over["rows"]
+            res["note"] = (f"이 업로드본의 {over['rows']}건은 다른 업로드본({', '.join(over['names'][:3])})에도 있습니다 — "
+                           "위하고에 올리기 전에 겹친 건을 지우세요. 그대로 올리면 그 건은 두 번 들어갑니다.")
         if ref:
             res["reference"] = True
             res["note"] = ("올릴 목록에는 넣지 않았습니다 — "
                            + ("되돌린 업로드본이라 그 거래는 받은자료로 돌아간 원본으로 다시 만듭니다. " if undone else "")
                            + (f"같은 {over['rows']}건이 다른 업로드본에 있습니다. " if over["rows"] else "")
-                           + f"'{REF_UPLOAD_DIR}' 폴더에서 보기만 하고 위하고에 올리지 마세요.")
+                           + f"'{REF_UPLOAD_DIR}' 폴더에서 보기만 하고 위하고에 올리지 마세요."
+                           + (" 겹치지 않은 건은 아직 올리지 않았습니다 — 빠진 건 알림은 그대로 둡니다."
+                              if undone is None and over.get("total", 0) > over["rows"] else ""))
             if len(rel) >= 3:
                 res["client"] = rel[1]
         return res

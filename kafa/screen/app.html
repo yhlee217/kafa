@@ -1667,7 +1667,8 @@ async function openFolder(what, client, period) {
   try { await api("/api/open", { what, client: client || "", period: period || "" });
     // 어느 폴더인지 이름을 넣는다(다섯 번째 써 보기 낮음: 네 단추가 같은 말) — 다른 알림은 덮지 않고, 앞의 폴더 알림은 바꾼다
     const NAME = { base: "kafa", inbox: "받은자료", uploads: "업로드본", trash: "휴지통", sheets: "전표 검토", sheets_done: "확정한 전표 검토", claude: "AI 질문", pg: "대행사 조회", pg_ask: "자료요청서" };
-    const who = what === "client" ? `${client} 받은자료` : what === "upload_dir" ? `${client || ""} 업로드본`.trim() : what === "payroll_dir" ? `${client} 급여 전표` : NAME[what] || "";
+    const who = what === "client" ? `${client} 받은자료` : what === "upload_dir" ? `${client || ""} 업로드본`.trim() : what === "upload_ref" ? `${client || ""} 참고용(올리지 마세요)`.trim()
+      : what === "payroll_dir" ? `${client} 급여 전표` : NAME[what] || "";
     // 내용을 밀지 않는 떠 있는 띠로 — 알림 띠가 끼어들어 누른 단추 자리가 내려갔다(일곱 번째 써 보기 낮음)
     floatNote(who ? `${who} 폴더를 탐색기에서 열었습니다.` : "탐색기에서 폴더를 열었습니다.");
   } catch (e) { banner("bad", e.message); }
@@ -4513,10 +4514,22 @@ async function viewTrash() {
               if (!(await choose("같은 이름의 수임처가 있습니다", `지금 목록에 '${r.ask_merge}'${josa(r.ask_merge, "이/가")} 있습니다 — 휴지통의 ${r.ask_merge}${josa(r.ask_merge, "을/를")} 지금 수임처에 합쳐 되살릴까요?\n지금 값(속성 · 기본 정보 · 계정과목)은 그대로 두고 비어 있는 것만 채우며, 합친 뒤에는 다시 나눌 수 없습니다. 따로 두려면 취소하고 지금 수임처의 이름을 먼저 바꾼 뒤 되살리세요.`, "합쳐 되살리기"))) return null;
               r = await api("/api/trash-restore", { id, ...(extra || {}), merge: true });
             }
-            // 같은 거래가 지금 다른 업로드본에 있다 — 되살려 올리면 위하고에 두 번 들어간다(여덟 번째 써 보기 높음). 되살리면 참고용 폴더로
+            // 같은 거래가 지금 다른 업로드본에 있다 — 되살려 올리면 그 건은 위하고에 두 번 들어간다(여덟 번째 써 보기 높음).
+            // 몇 건 중 몇 건인지 보이고, 지운 업로드본이면 [참고용으로] · [그래도 올릴 목록으로] 둘 다(검토 뒤 고침 — 되돌린 업로드본은 참고용만)
             if (r.ask_overlap) {
-              if (!(await choose("같은 거래가 이미 업로드본에 있습니다", r.ask_overlap.message, "참고용으로 되살리기"))) return null;
-              r = await api("/api/trash-restore", { id, ...(extra || {}), reference: true });
+              const o = r.ask_overlap, both = (o.choices || []).includes("upload");
+              const how = await new Promise((done) => {
+                const w = veil(el("h2", { text: o.total ? `같은 거래 ${o.rows}건(${o.total}건 중)이 이미 업로드본에 있습니다` : "같은 거래가 이미 업로드본에 있습니다" }),
+                  el("p", { text: o.message, style: "white-space:pre-line" }),
+                  el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => { w.remove(); done(null); } }),
+                    both ? el("button", { class: "btn btn-sec", type: "button", "data-upload": "1", text: "그래도 올릴 목록으로 되살리기", onclick: () => { w.remove(); done("upload"); } }) : null,
+                    el("button", { class: "btn btn-pri", type: "button", "data-ref": "1", text: "참고용으로 되살리기", onclick: () => { w.remove(); done("reference"); } })));
+                w._close = () => { w.remove(); done(null); };
+                w.querySelector(".btn-sec").focus();
+              });
+              if (!how) return null;
+              if (how === "upload" && !(await choose("겹친 건은 두 번 올라갑니다", `되살린 업로드본의 ${o.rows}건은 다른 업로드본에도 있습니다 — 위하고에 올리기 전에 그 건을 지우세요. 그대로 올리면 위하고에 두 번 들어갑니다.`, "알겠습니다 — 되살리기", true))) return null;
+              r = await api("/api/trash-restore", { id, ...(extra || {}), ...(how === "upload" ? { upload: true } : { reference: true }) });
             }
             return r;
           };
@@ -4531,11 +4544,11 @@ async function viewTrash() {
           if (r.sheet_back || /전표 검토/.test(place)) next.push({ label: "전표 검토 열기", run: () => { if (who) S.client = who; go("dapji"); } });
           else if (it.kind !== "수임처" && it.sub !== "계정과목" && who && r.client) next.push({ label: `${who} 작업 화면`, run: () => openWork(who) });   // 파일 되살림에도 갈 곳(일곱 번째 써 보기 낮음)
           if (it.sub === "계정과목" && who) next.push({ label: "계정과목 보기", run: () => { S.clOpenTab = { client: who, tab: "accounts" }; openClient(who); } });
-          if (r.reference) next.unshift({ label: "참고용 폴더 열기", run: () => openFolder("upload_dir", it.client, it.period) });   // 올릴 목록에 없는 곳 — 어디 있는지(여덟 번째 써 보기 높음)
+          if (r.reference) next.unshift({ label: "참고용 폴더 열기", run: () => openFolder("upload_ref", r.folder || it.client, r.period != null ? r.period : it.period) });   // 올릴 목록에 없는 곳 — 그 참고용 폴더를 연다(검토 뒤 고침: 올릴 업로드본 폴더가 열렸다)
           // [○○로 가기]는 관리 › 수임처로 옮긴 뒤 상세를 연다 — 휴지통 위에 열려 닫으면 빈 휴지통이었다(일곱 번째 써 보기 낮음)
           if ((it.kind === "수임처" || withGroup) && who) next.push({ label: `${who}${josa(who, "으로/로")} 가기`, run: async () => { await go("clients"); openClient(who); } });
           // 이름은 한 번만 — '다온인쇄 … 수임처 다온인쇄'(일곱 번째 써 보기 낮음)
-          banner(r.reference ? "warn" : "info", r.reference ? `${place ? place + "에 " : ""}참고용으로 되살렸습니다 — ${r.what}`
+          banner(r.reference || r.overlap ? "warn" : "info", r.reference ? `${place ? place + "에 " : ""}참고용으로 되살렸습니다 — ${r.what}`
             : withGroup ? `${it.client}${josa(it.client, "과/와")} ${r.what}${josa(r.what, "을/를")} 되살렸습니다`
             : r.merged ? `지금 ${who}에 합쳤습니다 — ${r.parts || r.what}`
             : it.kind === "수임처" && who ? `${who}${josa(who, "을/를")} 되살렸습니다 — ${r.parts || r.what}`
@@ -10195,13 +10208,17 @@ function unconfirmRow(r) {
   renderDapji();
   banner("info", `확정을 취소했습니다 — '${STATE[rowState(r)].name}' 칸으로 돌렸습니다.`);
 }
-// 개인카드 건의 유형을 바꿔 서버가 공급가액 · 세액을 다시 적었다(카면 → 세액 0, 카과 → 10/110) — 화면 값 · 표 칸 · 상세 줄을 맞추고 알린다
+// 개인카드 건의 확정 유형을 저장했다 — 서버가 그 유형에 맞춘 공급가액 · 세액(카면 → 세액 0, 카과 → 10/110)을 늘 돌려준다.
+// 화면 값 · 표 칸 · 상세 줄을 저장된 값으로 맞추고, 바뀐 건(changed)만 알린다
 function showAmounts(amounts, sending) {
   const got = [];
   for (const [k, am] of Object.entries(amounts || {})) {
     const r = (S.rows || []).find((x) => x.key === k), ch = sending.get(k), newer = S.dirty.get(k);
-    if (!r || !ch || r.type_chosen !== ch.type_chosen || (newer && "type_chosen" in newer)) continue;   // 그 사이 유형을 또 바꿨다 — 다음 저장이 맞춘다
+    // 그 사이 유형을 다른 것으로 또 바꿨을 때만 건너뛴다 — 같은 유형을 다시 보낸 것(계정 고르며 '일반'으로 맞춘 것 등)은 이 금액이 맞다(검토 뒤 고침)
+    if (!r || !ch || r.type_chosen !== ch.type_chosen || (newer && "type_chosen" in newer && newer.type_chosen !== ch.type_chosen)) continue;
+    const same = r.supply === String(am.supply) && r.vat === String(am.vat);
     r.supply = String(am.supply); r.vat = String(am.vat);
+    if (am.changed === false && same) continue;                 // 화면도 이미 그 값 — 알릴 것 없다
     got.push([r, am]);
     const tr = document.querySelector(`tbody tr[data-key="${CSS.escape(r.key)}"]`);
     const td = tr && tr.querySelector("td.vatc");

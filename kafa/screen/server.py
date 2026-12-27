@@ -402,9 +402,11 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         if "확정 유형" in item and "세액" in head and "공급가액" in head and "합계" in head \
                 and generated_row(cell("만든 세액"), cell("근거"), ctx.config_dir):
             # 개인카드 건 — 세액은 kafa 가 나눈 값이다. 카면이면 세액 0 · 공급가액 = 합계, 다시 카과면 10/110(여덟 번째 써 보기 높음)
+            # 바뀌지 않았어도 금액을 돌려준다(changed 로 가른다) — 화면이 앞 저장의 금액을 건너뛰었어도 저장된 값으로 맞춘다(검토 뒤 고침)
             got = _settle_generated(cell, item["확정 유형"] or cell("추천 유형"), ctx.config_dir)
             if got is not None:
-                ws.cell(r, head["공급가액"]).value, ws.cell(r, head["세액"]).value = got["supply"], got["vat"]
+                if got["changed"]:
+                    ws.cell(r, head["공급가액"]).value, ws.cell(r, head["세액"]).value = got["supply"], got["vat"]
                 amounts[f"{f}#{ri}"] = got
         saved += 1
     try:
@@ -417,20 +419,19 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
 
 
 def _settle_generated(cell, vtype: str, config_dir=None) -> dict | None:
-    """개인카드 건의 확정 유형이 바뀌었다 — 새 공급가액 · 세액과 알림 말(config personal_card.no_vat_note · vat_back_note).
-    금액이 그대로면 None."""
+    """개인카드 건의 확정 유형을 저장한다 — 그 유형에 맞는 공급가액 · 세액, 바뀌었는지(changed), 바뀌었으면 알림 말
+    (config personal_card.no_vat_note · vat_back_note). 합계가 없으면 None."""
     from kafa.desk import _amount
     from kafa.personal_card import amounts_for, no_vat_types, settings
     total = cell("합계")
     if not total:
         return None
     supply, tax = amounts_for(total, cell("비과세") or 0, vtype, config_dir)
-    if (str(_amount(cell("공급가액"))), str(_amount(cell("세액")))) == (str(supply), str(tax)):
-        return None
+    changed = (str(_amount(cell("공급가액"))), str(_amount(cell("세액")))) != (str(supply), str(tax))
     cfg = settings(config_dir)
     free = str(vtype or "").strip() in no_vat_types(config_dir)
-    text = str(cfg.get("no_vat_note" if free else "vat_back_note") or "")
-    return {"supply": int(supply), "vat": int(tax), "free": free,
+    text = str(cfg.get("no_vat_note" if free else "vat_back_note") or "") if changed else ""
+    return {"supply": int(supply), "vat": int(tax), "free": free, "changed": changed,
             "note": text.replace("{type}", str(vtype or "").strip() + _josa(str(vtype or "").strip(), "으로")) if text else ""}
 
 
@@ -767,7 +768,7 @@ def _post_routes(ctx: Ctx, body: dict):
     heavy = {"/api/save": lambda: save_changes(ctx, body.get("changes") or []),
              "/api/prepare": lambda: run_prepare(ctx, client=body.get("client", "")),
              "/api/trash-restore": lambda: a.trash_restore(ctx, body.get("id", ""), bool(body.get("replace")), merge=bool(body.get("merge")),
-                                                          as_reference=bool(body.get("reference"))),
+                                                          as_reference=bool(body.get("reference")), as_upload=bool(body.get("upload"))),
              "/api/finish": lambda: run_finish(ctx, client=body.get("client", ""), reviewed=body.get("reviewed"),
                                                period=body.get("period", "")),
              "/api/survey-template": lambda: a.survey_template(ctx),

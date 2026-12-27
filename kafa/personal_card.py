@@ -242,22 +242,29 @@ def amounts_for(total, service, type_label: str, config_dir: str | None = None) 
     return supply, tax
 
 
-def free_amounts(src, type_code, config_dir: str | None = None) -> tuple[Decimal, Decimal] | None:
-    """개인카드 건(src.관리 표시)의 유형 코드가 세액 없는 유형인데 세액이 남아 있으면 바로잡을 (공급가액, 세액) — 아니면 None.
-    처리하기 · 업로드본 만들기(cli.settle_generated_vat)와 업로드본 쓰기(io_wehago.writer.to_output_row)가 함께 쓴다."""
-    if src is None or type_code in (None, "") or not is_generated(getattr(src, "관리", ""), config_dir):
+def settled_amounts(src, type_label: str, config_dir: str | None = None) -> tuple[Decimal, Decimal] | None:
+    """개인카드 건(src.관리 표시 — 세액은 kafa 가 나눈 값)의 유형(type_label)에 맞는 (공급가액, 세액) — 받은 값과 다를 때만, 아니면 None.
+    세액 없는 유형(카면)이면 (합계 - 비과세, 0), 다른 유형이면 합계를 세율로 나눈 값 — 전표 검토(desk.settle_sheet_amounts ·
+    화면 저장)와 같은 셈(amounts_for). 받은 파일에 다른 값이 남아 있어도 업로드본은 전표 검토가 보이는 값으로(검토 뒤 고침)."""
+    if src is None or not str(type_label or "").strip() or not is_generated(getattr(src, "관리", ""), config_dir):
         return None
-    codes = load_rules(config_dir).get("vat_type_codes") or {}
-    label = next((str(k) for k, v in codes.items() if str(v) == str(type_code)), "")
-    if label not in no_vat_types(config_dir):
-        return None
-    supply, tax = amounts_for(src.합계, getattr(src, "비과세", 0), label, config_dir)
+    supply, tax = amounts_for(src.합계, getattr(src, "비과세", 0), str(type_label).strip(), config_dir)
     try:
         if Decimal(str(src.세액 or 0)) == tax and Decimal(str(src.공급가액 or 0)) == supply:
             return None
     except Exception:  # noqa: BLE001
         pass
     return supply, tax
+
+
+def amounts_for_code(src, type_code, config_dir: str | None = None) -> tuple[Decimal, Decimal] | None:
+    """settled_amounts 를 유형 코드로 — 처리하기 · 업로드본 만들기(cli.settle_generated_vat)와 업로드본 쓰기
+    (io_wehago.writer.to_output_row)가 함께 쓴다. 모르는 코드면 None(받은 값 그대로)."""
+    if type_code in (None, ""):
+        return None
+    codes = load_rules(config_dir).get("vat_type_codes") or {}
+    label = next((str(k) for k, v in codes.items() if str(v) == str(type_code)), "")
+    return settled_amounts(src, label, config_dir)
 
 
 def convert(rows: list[StatementRow], dest: Path, *, config_dir: str | None = None, ocr: bool = False) -> Converted:

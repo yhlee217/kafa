@@ -308,23 +308,26 @@ def _fingerprint(x: dict) -> tuple:
 
 
 def snapshot_lines(snap: dict, keep=None):
-    """줄 기록의 (열쇠, 기록, 행, 줄) — 같은 받은 파일 이름의 기록끼리는 같은 거래(날짜 · 거래처 · 합계 · 사업자번호 · 품명)를 한 번만
-    (한 기록 안에서 되풀이된 수만큼 — 기록끼리는 가장 많은 쪽). 새 기록(열쇠에 '@'가 없는 것, 그다음 늦게 적힌 것)이 먼저 —
+    """줄 기록의 (열쇠, 기록, 행, 줄) — 같은 받은 파일 이름의 기록끼리는 같은 거래(날짜 · 거래처 · 합계 · 사업자번호 · 품명)의
+    같은 차례(그 기록 안에서 몇 번째로 나온 것인지 — 거르기 전 차례)를 한 번만. 새 기록(열쇠에 '@'가 없는 것, 그다음 늦게 적힌 것)이 먼저 —
     되돌리기 · 다시 처리로 앞 기록이 '파일@때'로 남았어도 같은 원본을 두 번 세지 않는다(여덟 번째 써 보기 중간).
-    keep(줄): 세기 전에 거를 것 — 다른 파일 몫으로 빠진 줄이 앞 기록의 같은 거래 자리를 먼저 차지하지 않게."""
+    keep(줄): 거를 것(다른 파일 몫으로 빠진 줄 · 다른 달). 거른 줄도 차례는 차지하지만 자리를 가져가지 않는다 — 같은 이름의 새 받은 파일에서
+    앞 파일과 같은 거래라 중복으로 빠진 첫째 줄의 자리는 앞 기록의 그 줄이 채운다(검토 뒤 고침: 새 파일의 진짜 둘째 줄이 앞 줄을 지워
+    위하고 두 줄이 대조표에 한 줄이었다)."""
     order = sorted(snap.items(), key=lambda kv: (base_name(kv[0]), "@" in kv[0], _neg(str((kv[1] or {}).get("at") or "")), kv[0]))
-    added: dict[tuple, int] = {}
+    taken: set[tuple] = set()
     for key, rec in order:
-        mine: dict[tuple, int] = {}
+        nth: dict[tuple, int] = {}
         base = base_name(key)
         for ri, x in ((rec or {}).get("rows") or {}).items():
+            fp = (base, _fingerprint(x))
+            nth[fp] = nth.get(fp, 0) + 1
             if keep is not None and not keep(x):
                 continue
-            fp = (base, _fingerprint(x))
-            mine[fp] = mine.get(fp, 0) + 1
-            if mine[fp] <= added.get(fp, 0):
-                continue                                    # 같은 파일의 다른(앞) 기록에 이미 있는 줄
-            added[fp] = added.get(fp, 0) + 1
+            slot = (fp, nth[fp])
+            if slot in taken:
+                continue                                    # 같은 파일의 다른(새) 기록에 이미 있는 줄
+            taken.add(slot)
             yield key, rec, ri, x
 
 
