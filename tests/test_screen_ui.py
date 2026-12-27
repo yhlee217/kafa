@@ -5280,3 +5280,90 @@ def test_walk9_review_fix_zero_vat_waits_for_server_and_old_sheet_keeps_it(scree
     expect(p.locator("#d-zero")).to_contain_text("세액 0원으로 올립니다")
     assert next(r for r in server.sheet_state(screen.ctx)["rows"] if r["key"] == k)["zero_vat"] == vat
     assert not screen.errors, screen.errors
+
+
+# ── 아홉 번째 — 중간 화면 · 낮음 반박 검토 뒤 고침 ──
+
+def test_walk9_review2_hint_and_vat_words(screen):
+    """찾은 가게 추천은 지난번 · 이번 전표 검토를 따로, 부가세 줄의 확인 안 함 달은 한 곳일 때만 달로."""
+    _open(screen, "home")
+    p = screen.page
+    h = {"name": "(판)소모품비", "count": 3, "total": 3, "now": 2, "now_total": 2, "past": 1, "past_total": 1}
+    assert p.evaluate("(h) => hintCounts(h)", h) == "지난번 1건 · 이번 전표 검토 2건 모두 '(판)소모품비'로 처리했습니다"
+    assert p.evaluate("(h) => hintCounts(h)", {**h, "now": 0, "now_total": 0, "past": 3, "past_total": 3}) == "지난번 이 가게 3건을 모두 '(판)소모품비'로 처리했습니다"
+    assert p.evaluate("(h) => hintCounts(h)", {**h, "now": 3, "now_total": 3, "past": 0, "past_total": 0}) == "이번 전표 검토에서 이 가게를 '(판)소모품비'로 확정했습니다"
+    assert p.evaluate("(g) => vatSkipWords(g)", {"skip_months": [], "skip_kinds": ["before", "after"]}) == "(kafa 쓰기 전 달 · 해지 뒤 달은 빼고)"
+    assert "10월" in p.evaluate("(g) => vatSkipWords(g)", {"skip_months": ["2026-10"], "skip_kinds": ["before"]})
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_review2_account_focus_is_for_its_own_client(screen):
+    """전표 검토에서 추가한 계정 코드가 다른 수임처 계정표의 같은 코드 줄을 밝히지 않는다."""
+    _open(screen, "home")
+    p = screen.page
+    p.evaluate("S.acctFocus = { client: '다른곳', code: '101', at: Date.now() }; S.clOpenTab = { client: '가나상사', tab: 'accounts' }; openClient('가나상사')")
+    _settled(screen)
+    p.wait_for_function("() => document.querySelectorAll('.wgrid tbody tr').length > 0")
+    p.wait_for_timeout(200)
+    expect(p.locator(".wgrid tr.just-added")).to_have_count(0)
+    assert p.evaluate("S.acctFocus") is None
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_review2_unmatched_orders_say_why_and_employer_hint(screen):
+    """주문내역 — 맞지 않은 까닭을 건마다('이 달' 없이). 4대보험 회사분 — 일부만 만든 달에도 건강보험 덧말."""
+    import json as _json
+    _prepare(screen)
+    _open(screen, "home")
+    p = screen.page
+    res = {"client": "가나상사", "how": "글", "orders": 2, "cards": 1, "matched": [], "ambiguous": [], "unmatched": 2,
+           "unmatched_orders": [{"date": "2026-11-03", "amount": 7000, "merchant": "가짜가게", "product": "", "app": "", "order_no": "", "why": "far", "days": 10},
+                                {"date": "2026-11-04", "amount": 5000, "merchant": "가짜가게", "product": "", "app": "", "order_no": "", "why": "none"}],
+           "unmatched_apps": {}, "unmatched_other_app": 0, "unmatched_why": {"far": 1, "none": 1}, "max_days": 2,
+           "card_apps": ["네이버페이"], "missing": 0, "missing_cards": []}
+    p.route("**/api/pg-orders-preview", lambda route: route.fulfill(status=200, content_type="application/json", body=_json.dumps(res)))
+    p.evaluate("ordersDialog('가나상사', null)")
+    dlg = p.locator(".veil").last
+    dlg.get_by_label("복사한 주문내역 붙여넣기").fill("2026.11.03 가짜가게 7,000원")
+    dlg.get_by_role("button", name="맞춰 보기").click()
+    summ = dlg.locator("summary", has_text="카드 결제와 맞지 않은 주문 2건")
+    expect(summ).to_contain_text("1건은 같은 금액 결제가 없습니다")
+    expect(summ).to_contain_text("1건은 같은 금액 결제가 있지만 날짜가 2일 넘게 떨어져 있습니다")
+    expect(summ).not_to_contain_text("이 달")
+    summ.click()
+    expect(dlg).to_contain_text("같은 금액 결제가 10일 떨어져 있음")
+    p.keyboard.press("Escape")
+    p.evaluate("document.querySelectorAll('.veil').forEach((v) => v.remove())")
+    p.route("**/api/payroll-employer", lambda route: route.fulfill(status=200, content_type="application/json", body=_json.dumps({
+        "ok": True, "file_name": "", "missing": [], "failed": [], "results": [{"month": "2026-11", "day": 30, "notes": [],
+        "vouchers": [{"kind": "pension", "label": "국민연금", "lines": [{"side": "차변", "code": "817", "account": "세금과공과", "trade_code": "", "trade": "", "memo": "", "amount": 1000},
+                                                                      {"side": "대변", "code": "253", "account": "미지급금", "trade_code": "", "trade": "", "memo": "", "amount": 1000}]}],
+        "skipped": [{"kind": "health", "label": "건강보험", "need_employee": True, "why": "근로자분이 없습니다 — 위 급여자료의 공제 칸이나 일반전표 예수금 칸을 넣어 주세요",
+                     "hint": "건강보험은 건강 · 장기요양 둘 다 필요"}]}]})))
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p.locator(".cl-veil .cl-tabs [data-tab=recon]").click()
+    p.locator(".cl-veil [data-panel=recon]").get_by_role("button", name="맞추기 열기").click()
+    emp = p.locator(".veil").last
+    p.wait_for_function("() => document.querySelector('.recon-f') && document.querySelector('.recon-f').children.length && !window.__reconLoading")
+    emp.locator("summary", has_text="4대보험 회사분").click()
+    emp.get_by_role("button", name="회사분 전표 만들기").click()
+    expect(emp.locator(".note", has_text="만들지 않음")).to_contain_text("건강 · 장기요양 둘 다 필요")
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_review2_pg_file_guess_note_and_app_order_pointer(screen):
+    """파일로 한꺼번에 — 파일 이름과 카드가 다르면 그렇게 말하고, 간편결제가 전표 검토에 아직 없으면 '처리하기를 한 뒤'."""
+    import json as _json
+    _open(screen, "home")
+    p = screen.page
+    st = {"file": "(주)하나_11월.xlsx", "kind": "카드사 이용내역", "rows": 3, "client": "", "guess": "",
+          "guess_note": "파일 이름은 '(주)하나' 같은데 카드는 '새봄식당' 것입니다 — 어느 수임처 파일인지 골라 주세요.",
+          "targets": [], "no_approval": [], "app_order": [{"site": "네이버페이", "count": 2}], "app_order_in_sheet": 0,
+          "result": "", "running": False, "message": "", "labels": {}, "ready": True, "automation": False, "files": [], "linked": 0}
+    p.route("**/api/pg-file", lambda route: route.fulfill(status=200, content_type="application/json", body=_json.dumps(st)))
+    _go(screen, "pg", "S.pgTab = 'file'")
+    expect(p.locator(".pg-guess-note")).to_contain_text("어느 수임처 파일인지 골라 주세요")
+    note = p.locator(".pg-app-order")
+    expect(note).to_contain_text("간편결제 2건(네이버페이)은 카드번호로 조회할 수 없습니다 — 처리하기를 한 뒤 [수임처에 확인 요청]에서 물어볼 수 있습니다")
+    expect(note.get_by_role("button", name="수임처에 확인 요청")).to_have_count(0)
+    assert not screen.errors, screen.errors

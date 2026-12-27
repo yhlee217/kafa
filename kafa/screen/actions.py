@@ -3124,9 +3124,12 @@ def _merchant_hints(ctx, sheet_rows, found: dict) -> dict:
         best = next(((c, n) for c, n in cnt.most_common() if c in names and c not in credit), None)
         if best is None:
             continue
+        # 지난번(처리 이력)과 이번 전표 검토를 따로 센다 — 섞이면 모두 '지난번'이라 했다(반박 검토 뒤 낮음)
+        now_c = (now_n.get(client, {}).get(nk) or Counter()) if by == "가게 이름" else Counter()
+        now, now_total = now_c[best[0]], sum(now_c.values())
         out[k] = {"code": best[0], "name": names[best[0]], "count": best[1], "total": sum(cnt.values()), "by": by,
-                  "merchant": f.get("merchant", ""),
-                  "now": (now_n.get(client, {}).get(nk) or Counter())[best[0]] if by == "가게 이름" else 0}
+                  "merchant": f.get("merchant", ""), "now": now, "now_total": now_total,
+                  "past": best[1] - now, "past_total": sum(cnt.values()) - now_total}
     return out
 
 
@@ -3392,23 +3395,31 @@ def pg_file_load(ctx, filename: str, data_b64: str, client: str = "") -> dict:
 
 def _pg_file_entry(ctx, name: str, kind: str, rows, client: str) -> dict:
     """넣은 파일의 조회 목록 — 수임처를 알 때만 전표 검토의 승인번호를 잇는다(_file_approvals)."""
-    from kafa.lookup.pg_file import app_orders, no_approval, targets_from_rows
+    from kafa.lookup.pg_file import app_order_rows, app_orders, no_approval, targets_from_rows
     # 수임처를 고르지 않았으면 확실할 때만 짐작한 곳(_rows_client_guess)으로 줄을 묶는다 — 결과 엑셀의 '카드' 칸이 비었다(아홉 번째 써 보기 낮음)
-    who = str(client or "").strip() or _rows_client_guess(ctx, rows, name)
-    _file_approvals(ctx, rows, who)
-    return {"name": name, "kind": kind, "rows": len(rows), "client": client, "guess": "" if client else who,
+    who, note = (str(client or "").strip(), "") if str(client or "").strip() else _rows_client_guess(ctx, rows, name)
+    _file_approvals(ctx, rows, who, guess=not note)
+    return {"name": name, "kind": kind, "rows": len(rows), "client": client, "guess": "" if client else who, "guess_note": note,
             "targets": targets_from_rows(rows, name, client=who, config_dir=ctx.config_dir),
             "no_approval": no_approval(rows, config_dir=ctx.config_dir),
-            "app_order": app_orders(rows, config_dir=ctx.config_dir)}
+            "app_order": app_orders(rows, config_dir=ctx.config_dir),
+            "app_order_rows": [(r.date, r.amount) for r, _ in app_order_rows(rows, config_dir=ctx.config_dir)]}
 
 
-def _rows_client_guess(ctx, rows, name: str = "") -> str:
-    """수임처를 고르지 않고 넣은 파일의 수임처 — 파일 이름에 수임처 이름이 하나만 들어 있으면 그곳, 아니면 _file_client_guess(카드 · 전표 검토).
-    확실하지 않으면 ''."""
+def _rows_client_guess(ctx, rows, name: str = "") -> tuple[str, str]:
+    """수임처를 고르지 않고 넣은 파일의 수임처 → (수임처, 짐작하지 않은 까닭). 확실하지 않으면 ('', …).
+    카드가 먼저다 — 파일 이름에 수임처 이름이 하나만 들어 있어도 카드가 다른 수임처 것이면 짐작하지 않는다(아홉 번째 써 보기 반박 검토 뒤 중간:
+    '하나카드_이용내역'이 카드 주인 아닌 '(주)하나'로 묶여 다른 수임처 승인번호 · 찾은 가게가 붙었다). 카드가 없거나 맞으면 파일 이름,
+    파일 이름이 없으면 _file_client_guess(카드 · 전표 검토)."""
     from kafa.lookup.stage2 import PG_PAGE, route_for
+    hints = [r.card_hint for r in rows]
     by_name = _file_name_client(ctx, name)
     if by_name:
-        return by_name
+        owners = [o for o in _card_owners(hints) if o]
+        if all(by_name in o for o in owners):
+            return by_name, ""
+        cards_of = " · ".join(f"'{c}'" for c in sorted(set().union(*owners)))
+        return "", f"파일 이름은 '{by_name}' 같은데 카드는 {cards_of} 것입니다 — 어느 수임처 파일인지 골라 주세요."
     try:
         from kafa.screen.server import sheet_state
         sheet_rows = sheet_state(ctx)["rows"]
@@ -3417,15 +3428,36 @@ def _rows_client_guess(ctx, rows, name: str = "") -> str:
             route, site = route_for(r.vendor, config_dir=ctx.config_dir)
             if route == PG_PAGE:
                 items.append((r.row, r.date, r.amount, site.get("창구", "")))
-        return _file_client_guess(ctx, items, sheet_rows, hints=[r.card_hint for r in rows])
+        return _file_client_guess(ctx, items, sheet_rows, hints=hints), ""
     except Exception:  # noqa: BLE001 — 전표 검토가 없거나 못 읽으면 짐작하지 않는다
-        return ""
+        return "", ""
+
+
+def _card_owners(hints) -> list[set]:
+    """카드 뒤 4자리마다 이 PC 카드 목록(~/.kafa/cards.yaml)에서 그 카드를 가진 수임처들(모르는 카드는 빈 것)."""
+    hs = {str(h).strip() for h in hints or () if len(str(h or "").strip()) == 4}
+    if not hs:
+        return []
+    try:
+        from kafa.lookup.cards import load_cards
+        cards = load_cards()
+    except Exception:  # noqa: BLE001 — 카드 목록을 못 읽으면 카드로는 모른다
+        return []
+    return [{c for c, its in cards.items() if any(str(i.get("number") or "").endswith(h) for i in its)} for h in sorted(hs)]
 
 
 def _file_name_client(ctx, name: str) -> str:
     """파일 이름에 들어 있는 수임처 이름(법인 표시 · 띄어쓰기 빼고 두 글자 넘게) — 꼭 한 곳일 때만."""
     stem = _name_key(Path(str(name or "")).stem)
-    if len(stem) < 2:
+    try:
+        from kafa.config_loader import load_pg_sites
+        words = ((load_pg_sites(ctx.config_dir) or {}).get("file_client_guess") or {}).get("card_company_words") or ()
+    except Exception:  # noqa: BLE001
+        words = ()
+    for w in sorted((_name_key(x) for x in words), key=len, reverse=True):   # 카드사 이름('하나카드')은 수임처 이름이 아니다
+        if w:
+            stem = stem.replace(w, " ")
+    if len(stem.replace(" ", "")) < 2:
         return ""
     try:
         _, _, profiles = _client_store()
@@ -3438,7 +3470,7 @@ def _file_name_client(ctx, name: str) -> str:
     return hits[0] if len(hits) == 1 else ""
 
 
-def _file_approvals(ctx, rows, client: str) -> None:
+def _file_approvals(ctx, rows, client: str, guess: bool = True) -> None:
     """파일 줄의 빈 승인번호를 전표 검토의 같은 건에 적어 둔 것으로(다섯 번째 써 보기 낮음 — 적어 두었는데 '승인번호가 없어 뺀 건'이었다).
     그 파일의 수임처를 알 때만 — 모르면(파일을 막 넣음) 다른 수임처의 같은 날 · 같은 금액 건 번호가 붙을 수 있어 잇지 않는다
     ([조회 시작]이 수임처를 정하면 다시 읽어 잇는다 · 다섯 번째 써 보기 검토). 승인번호는 이 PC 안에서만 쓴다."""
@@ -3448,7 +3480,7 @@ def _file_approvals(ctx, rows, client: str) -> None:
     try:
         from kafa.screen.server import sheet_state
         sheet_rows = sheet_state(ctx)["rows"]
-        if not str(client or "").strip():
+        if not str(client or "").strip() and guess:
             items = []
             for r in rows:
                 route, site = route_for(r.vendor, config_dir=ctx.config_dir)
@@ -3474,14 +3506,8 @@ def _file_client_guess(ctx, items: list[tuple], sheet_rows: list[dict], hints=()
        (config/lookup/pg_sites.yaml file_client_guess — 검토 뒤: 우연히 두 건만 맞아도 이었다)."""
     from kafa.config_loader import load_pg_sites
     from kafa.lookup.pg_file import sheet_candidates
-    hs = {str(h).strip() for h in hints or () if len(str(h or "").strip()) == 4}
-    if hs:
-        try:
-            from kafa.lookup.cards import load_cards
-            cards = load_cards()
-        except Exception:  # noqa: BLE001 — 카드 목록을 못 읽으면 전표 검토로만
-            cards = {}
-        owners = [{c for c, its in cards.items() if any(str(i.get("number") or "").endswith(h) for i in its)} for h in sorted(hs)]
+    owners = _card_owners(hints)
+    if owners:
         if any(len(o) > 1 for o in owners) or len(set().union(*owners)) > 1:
             return ""                                     # 카드가 여러 수임처를 가리킨다 — 짐작하지 않는다
         if all(len(o) == 1 for o in owners):
@@ -3515,8 +3541,8 @@ def _file_found_in_sheet(ctx, f, rows: list[dict]) -> dict[str, dict]:
     except Exception:  # noqa: BLE001
         return {}
     items = [(d["key"], d["date"], d["amount"], d["site"]) for d in rows if d.get("status") != FOUND]
-    who = str(f.get("client") or f.get("guess") or "").strip() or _file_client_guess(
-        ctx, items, sheet_rows, hints=[getattr(t, "card_hint", "") for t in f.get("targets") or []])
+    who = str(f.get("client") or f.get("guess") or "").strip() or ("" if f.get("guess_note") else _file_client_guess(
+        ctx, items, sheet_rows, hints=[getattr(t, "card_hint", "") for t in f.get("targets") or []]))
     if not who:                                          # 수임처를 모르면 다른 수임처의 같은 건과 잇지 않는다(다섯 번째 써 보기 검토)
         return {}
     mine = {t.key for t in f["targets"]}
@@ -3605,10 +3631,40 @@ def pg_file_state(ctx) -> dict:
         linked = {}
     mine = {t.key for t in f["targets"]}
     base["linked"] = sum(1 for rec in linked.values() if rec.get("from") in mine)
-    return {"file": f["name"], "kind": f["kind"], "rows": f["rows"], "client": f["client"], "guess": f.get("guess", ""), "targets": rows,
+    return {"file": f["name"], "kind": f["kind"], "rows": f["rows"], "client": f["client"], "guess": f.get("guess", ""), "guess_note": f.get("guess_note", ""), "targets": rows,
             "no_approval": [{"site": k, "count": v} for k, v in (f.get("no_approval") or {}).items()],
             "app_order": [{"site": k, "count": v} for k, v in (f.get("app_order") or {}).items()],
+            "app_order_in_sheet": _app_orders_in_sheet(ctx, f),
             "result": out.name if out.exists() else "", **base}
+
+
+def _app_orders_in_sheet(ctx, f: dict) -> int:
+    """파일의 간편결제 건 가운데 지금 전표 검토에 같은 날 · 같은 금액 간편결제 건이 있는 수(그 수임처를 알면 그 수임처 것만).
+    [수임처에 확인 요청]은 전표 검토 건만 보여서 — 처리하기 전이면 거기서 볼 수 없다(반박 검토 뒤 낮음)."""
+    want = list(f.get("app_order_rows") or [])
+    if not want:
+        return 0
+    try:
+        from kafa.lookup.stage2 import APP_ORDER, route_for
+        from kafa.lookup.statements import normalize_amount, normalize_date
+        from kafa.screen.server import sheet_state
+        who = str(f.get("client") or f.get("guess") or "").strip()
+        have: dict[tuple, int] = {}
+        for r in sheet_state(ctx)["rows"]:
+            if (who and r.get("client") != who) or r.get("exclude"):
+                continue
+            if route_for(r.get("vendor", ""), config_dir=ctx.config_dir)[0] != APP_ORDER:
+                continue
+            k = (normalize_date(r.get("date")), int(normalize_amount(r.get("total", ""))))
+            have[k] = have.get(k, 0) + 1
+    except Exception:  # noqa: BLE001 — 전표 검토가 없으면 0
+        return 0
+    n = 0
+    for d, amt in want:
+        if have.get((d, amt), 0) > 0:
+            have[(d, amt)] -= 1
+            n += 1
+    return n
 
 
 def _pg_file_list(ctx) -> list[dict]:
@@ -6222,9 +6278,9 @@ def progress(ctx, period: str = "") -> dict:
             first = min(seen) if seen else (marked[0] if marked else current)   # 기록이 표시뿐이면 가장 앞 표시부터(그 뒤 빈 달은 '덜 끝남' — 검토 후속)
             for m in months:
                 if first and m["state"] == "none" and m["period"] < first:
-                    m["state"] = "skip"
+                    m["state"], m["skip_why"] = "skip", "before"
                 if end and m["period"] > end and m["state"] in ("none", "future"):   # 해지한 뒤 달은 우리 일이 아니다
-                    m["state"] = "skip"
+                    m["state"], m["skip_why"] = "skip", "after"
             vat = {**vat, "cycle": cycle, "auto": auto, "months": months,
                    "left": sum(1 for m in months if m["state"] in ("none", "doing")),
                    "future": sum(1 for m in months if m["state"] == "future")}
@@ -6252,13 +6308,20 @@ def progress(ctx, period: str = "") -> dict:
                 (periods if m["state"] != "skip" else quiet_periods).add(m["period"])
         g = vat_due.setdefault((v["due"], v["name"]), {"name": v["name"], "due": v["due"], "days": v["days"],
                                                        "clients": 0, "unfinished": 0, "future": 0, "future_only": 0,
-                                                       "skip_months": [], "future_months": []})
+                                                       "skip_months": [], "skip_kinds": [], "skip_by": {}, "future_months": []})
         g["clients"] += 1
         g["unfinished"] += 1 if v["left"] else 0
         g["future"] += 1 if v["future"] else 0
         # 무엇으로 셌는지 — 나온 달만 세고 확인 안 함(kafa 쓰기 전) 달은 뺀다 · 나온 달은 다 끝나고 안 나온 달만 남은 곳(아홉 번째 써 보기 낮음)
         g["future_only"] += 1 if v["future"] and not v["left"] else 0
-        g["skip_months"] = sorted(set(g["skip_months"]) | {m["period"] for m in v["months"] if m["state"] == "skip"})
+        # 확인 안 함 달은 수임처마다 다르다(kafa 쓰기 전 · 해지 뒤) — 여러 곳을 합친 달을 모두의 것처럼 적었다(반박 검토 뒤 낮음).
+        # 달 목록은 그 신고에 수임처가 한 곳일 때만, 여러 곳이면 까닭만(skip_kinds)
+        mine = sorted(m["period"] for m in v["months"] if m["state"] == "skip")
+        if mine:
+            g["skip_by"][c["client"]] = mine
+        g["skip_kinds"] = sorted(set(g["skip_kinds"]) | {m.get("skip_why", "before") for m in v["months"] if m["state"] == "skip"},
+                                 key=["before", "after"].index)
+        g["skip_months"] = mine if g["clients"] == 1 else []
         g["future_months"] = sorted(set(g["future_months"]) | {m["period"] for m in v["months"] if m["state"] == "future"})
     return {"period": period, "current": current, "sheet_months": len({p for _n, p in sheet_months}),   # 전표 검토가 몇 달에 걸쳤나 — 홈 '(모든 달)' 표시(다섯 번째 써 보기)
             "vat": sorted(vat_due.values(), key=lambda g: (g["due"], g["name"])),
@@ -6710,7 +6773,12 @@ def pg_orders_preview(ctx, client: str, filename: str = "", data_b64: str = "", 
                          **({"app_unknown": True} if m.get("app_unknown") else {})} for m in res["matched"]],
             "ambiguous": [{"order": order(a["order"]), "candidates": [card(c) for c in a["candidates"]], "why": a.get("why", "several")}
                           for a in res["ambiguous"]],
-            "unmatched": len(res["unmatched"]), "unmatched_orders": [order(o) for o in res["unmatched"][:ORDERS_SHOW]],
+            "unmatched": len(res["unmatched"]),
+            "unmatched_orders": [{**order(o), **w} for o, w in list(zip(res["unmatched"], res["unmatched_why"]))[:ORDERS_SHOW]],
+            # 맞지 않은 까닭 — 같은 금액이 없음 · 날짜가 멂 · 다른 주문이 가져감 · 다른 앱(아홉 번째 써 보기 반박 검토 뒤 중간)
+            "unmatched_why": dict(Counter(w["why"] for w in res["unmatched_why"])),
+            "unmatched_far_days": min((w["days"] for w in res["unmatched_why"] if w["why"] == "far"), default=0),
+            "max_days": res.get("max_days", 0),
             # 맞지 않은 까닭을 앱으로 — '다른 카드 · 다른 달이거나 금액이 다릅니다'라고만 했다(아홉 번째 써 보기 중간: 날짜 · 금액이 같은데 앱만 달랐다)
             "unmatched_apps": dict(Counter(a for a in res["unmatched_apps"] if a)), "unmatched_other_app": sum(1 for x in res["other_app"] if x),
             "card_apps": res["card_apps"],
@@ -8232,6 +8300,10 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False,
             _move(f, dest)
             main = main or dest.name
         more = len(fs) - 1
+        # 나눈 업로드본(_part02.xls)과 검토 리포트를 따로 센다 — 나눈 업로드본도 '검토 리포트'라 했다(반박 검토 뒤 낮음)
+        parts_n = sum(1 for f in fs[1:] if f.name.lower().endswith(".xls"))
+        bits = [f"나머지 업로드본 {parts_n}개" if parts_n else "", f"검토 리포트 {more - parts_n}개" if more - parts_n else ""]
+        with_txt = " · ".join(b for b in bits if b)
         if len(rel) >= 3 and not ref:                      # 참고용으로 되살린 건은 아직 올리지 않았다 — '빠진 건' 기록은 그대로(검토 뒤 고침)
             _drop_upload_gap(paths, rel[1], rel[2] if len(rel) >= 4 else "", stamp=stamp)
         if undone is not None:                             # 휴지통 기록에서 뺀다(다 되살렸다)
@@ -8249,7 +8321,7 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False,
         per_kr = f"{rel[2][:4]}년 {int(rel[2][5:])}월분 " if len(rel) >= 4 and re.fullmatch(r"\d{4}-\d{2}", str(rel[2])) else ""
         res = {"ok": True, "what": f"업로드본 '{main}'" + (f"(함께 지운 {more}개 포함)" if more else ""),
                # 알림 한 줄 — '가나상사 2026년 11월분 업로드본을 되살렸습니다 — 검토 리포트 2개 함께'(아홉 번째 써 보기 낮음: 옛 꼴이었다)
-               "say": f"{rel[1] + ' ' if len(rel) >= 3 else ''}{per_kr}업로드본을 되살렸습니다" + (f" — 함께 지운 검토 리포트 {more}개도" if more else ""),
+               "say": f"{rel[1] + ' ' if len(rel) >= 3 else ''}{per_kr}업로드본을 되살렸습니다" + (f" — 함께 지운 {with_txt}도" if more else ""),
                "where": "4_업로드본" + ("/" + "/".join(rel[1:-1]) + "/" + REF_UPLOAD_DIR if ref else ""),
                "folder": rel[1] if len(rel) >= 3 else "", "period": rel[2] if len(rel) >= 4 else ""}
         if over["rows"] and not ref:                       # 그래도 올릴 목록으로 — 겹친 건을 분명히 알린다
@@ -8664,8 +8736,12 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
     load_clients.cache_clear()
     lost = [str(x) for x in rec.get("lost") or []] if "lost" in rec else ["카드번호", "대표자 주민등록번호", "적어 둔 승인번호", "위하고 기초정보"]
     if rec.get("why") == "import_undo":                       # 가져오기 되돌리기로 지운 곳 — 아래 안내('전표 검토 건 · 올림 표시도 돌아옴')와 다르다(아홉 번째 써 보기 중간)
-        notes.insert(0, "가져오기 되돌리기로 지운 곳이라 " + ("받은자료 폴더만 돌아옵니다 — 기본 정보는 다시 적어 주세요."
-                                                    if not any(str(x).startswith("기본 정보") for x in done) else "가져올 때 넣은 것만 돌아옵니다."))
+        # 돌아온 것을 그대로 — '받은자료 폴더만'이라 했는데 조사표 속성도 돌아왔고, 기본 정보가 없던 곳에도 '다시 적어 주세요'였다(반박 검토 뒤 낮음)
+        back = list(dict.fromkeys(done))
+        now_info = info_all()
+        no_info = [n for n, info in (rec.get("info") or {}).items() if info and not now_info.get(n)]
+        notes.insert(0, "가져오기 되돌리기로 지운 곳이라 가져올 때 넣은 것만 돌아옵니다" + (f": {' · '.join(back)}." if back else ".")
+                     + (" 기본 정보는 돌아오지 않았습니다 — 다시 적어 주세요." if no_info else ""))
     if lost:                                                   # 실제로 있던 것만(예전 묶음은 기록이 없어 넷 다) — 다섯 번째 써 보기 낮음
         when = "합칠 때" if rec.get("merged_into") else "지울 때"
         notes.append(f"{' · '.join(lost)}{'은' if _has_jong(lost[-1]) else '는'} {when} 남기지 않아 되살아나지 않습니다 — 다시 넣어 주세요.")

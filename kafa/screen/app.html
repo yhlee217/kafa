@@ -4219,7 +4219,7 @@ function todoList(ov, d) {
       g.unfinished ? `${g.name}까지 — 덜 끝난 수임처 ${g.unfinished}곳` : `${g.name}까지 — 남은 달 자료가 나오면 마무리`,
       // 무엇으로 셌는지 — 나온 달 기준 · 확인 안 함 달은 빼고 · 안 나온 달만 남은 곳은 따로(아홉 번째 써 보기 낮음)
       (g.days ? `${krDay(g.due)}까지 ${g.days}일 남았습니다.` : `오늘(${krDay(g.due)})까지입니다.`) + " 법인은 석 달, 개인은 여섯 달 치가 모두 끝나야 합니다."
-        + (g.unfinished ? ` 지금까지 나온 달로 셉니다${(g.skip_months || []).length ? `(확인 안 함 ${monthsKr(g.skip_months)}은 빼고)` : ""}.` : "")
+        + (g.unfinished ? ` 지금까지 나온 달로 셉니다${vatSkipWords(g)}.` : "")
         + (g.future_only ? ` ${g.future_only}곳은 ${monthsKr(g.future_months || [])}분만 남았습니다.` : "")
         + (g.future ? ` ${Number(d.current.slice(5)) % 12 + 1}월분 자료는 ${(Number(d.current.slice(5)) + 1) % 12 + 1}월 15일쯤 나옵니다.` : ""),
       smallBtn("수임처별로 보기", () => progressDialog(d.period)));
@@ -5682,6 +5682,12 @@ async function viewPg() {
   sess.set("kafa-pg-tab", tab);
   return tab === "file" ? viewPgFile() : tab === "one" ? viewPgOne() : tab === "ask" ? viewPgAsk() : viewPgSheet();
 }
+function vatSkipWords(g) {
+  // 확인 안 함 달 — 수임처가 한 곳이면 그 달을, 여러 곳이면 까닭만(곳마다 달이 다르다 — 반박 검토 뒤 낮음)
+  if ((g.skip_months || []).length) return `(확인 안 함 ${monthsKr(g.skip_months)}은 빼고)`;
+  const kinds = (g.skip_kinds || []).map((k) => ({ before: "kafa 쓰기 전 달", after: "해지 뒤 달" })[k]).filter(Boolean);
+  return kinds.length ? `(${kinds.join(" · ")}은 빼고)` : "";
+}
 function skipGroups(list) {
   // [{label, why}] → 까닭이 같은 것끼리 [{labels, why, people}]
   const out = [];
@@ -6040,10 +6046,15 @@ async function viewPgFile() {
   drop.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); drop.style.borderColor = ""; load(e.dataTransfer.files[0]); });
   const info = st.file ? el("div", { class: "card", style: "padding:14px 18px;display:grid;gap:10px" },
     el("p", { style: "margin:0" }, el("strong", { text: st.file }), ` (${st.kind}) — 전체 ${st.rows}줄 중 조회할 대행사 건 `, el("strong", { text: `${st.targets.length}건` })),
+    st.guess_note && !st.client ? el("p", { class: "note pg-guess-note", style: "margin:0;color:var(--warn)", text: st.guess_note }) : null,
     // 간편결제가 있으면 어디서 보는지(아홉 번째 써 보기 낮음: '조회할 건 0건'만 나왔다)
-    (st.app_order || []).length ? el("p", { class: "note", style: "margin:0" },
-      `간편결제 ${st.app_order.reduce((n, x) => n + x.count, 0)}건(${st.app_order.map((x) => x.site).join(" · ")})은 카드번호로 조회할 수 없어 [수임처에 확인 요청]에서 봅니다 `,
-      el("button", { class: "btn btn-sec btn-sm", type: "button", text: "수임처에 확인 요청", onclick: () => { S.pgTab = "ask"; banner(); sameView(viewPg); } })) : null,
+    // 확인 요청은 전표 검토 건만 보인다 — 아직 처리하기 전이면 그렇게 말한다(반박 검토 뒤 낮음)
+    (st.app_order || []).length ? ((appN) => el("p", { class: "note pg-app-order", style: "margin:0" },
+      `간편결제 ${appN}건(${st.app_order.map((x) => x.site).join(" · ")})은 카드번호로 조회할 수 없습니다 — `
+        + (st.app_order_in_sheet >= appN ? "[수임처에 확인 요청]에서 물어볼 수 있습니다 "
+          : st.app_order_in_sheet ? `${st.app_order_in_sheet}건은 [수임처에 확인 요청]에서, 나머지는 처리하기를 한 뒤 거기서 물어볼 수 있습니다 `
+          : "처리하기를 한 뒤 [수임처에 확인 요청]에서 물어볼 수 있습니다 "),
+      st.app_order_in_sheet ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "수임처에 확인 요청", onclick: () => { S.pgTab = "ask"; banner(); sameView(viewPg); } }) : null))(st.app_order.reduce((n, x) => n + x.count, 0)) : null,
     st.automation === false ? null : el("div", { class: "field" }, el("span", { text: "어느 카드로 찾을까요" }), src.sel, src.num, cardAddLink()),   // 사람이 찾을 때는 고를 것이 없다
     el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
       el("button", { class: "btn btn-sec btn-sm", type: "button", text: "결과 엑셀 저장", disabled: !st.targets.length,
@@ -7821,7 +7832,8 @@ function clientPanel(tab, d, card, small, refresh) {
       if (!Object.keys(ACC_DIFF).some((k) => n(k))) legend.prepend(el("span", { class: "note", text: "기본 계정과목과 다른 것이 없습니다." }));
       show();
       // 방금 추가한 계정 줄로 굴리고 잠깐 밝힌다 — 표가 맨 위(101 현금)로 돌아가 넣은 줄이 보이지 않았다(아홉 번째 써 보기 낮음)
-      const want = S.acctFocus; S.acctFocus = "";
+      // 그 수임처 것만(1분 안) — 전표 검토에서 추가한 코드가 나중에 다른 수임처 표의 같은 코드 줄을 밝혔다(반박 검토 뒤 낮음)
+      const f = S.acctFocus, want = f && f.client === d.name && Date.now() - f.at < 60000 ? f.code : ""; S.acctFocus = null;
       const hit = want ? [...grid.querySelectorAll("tbody tr")].find((t) => t.cells[0] && t.cells[0].textContent.trim() === want) : null;
       if (hit) { hit.scrollIntoView({ block: "center" }); hit.classList.add("just-added"); setTimeout(() => hit.classList.remove("just-added"), 2500); }
     }).catch((e) => grid.replaceWith(el("p", { class: "warnbox", style: "margin:0", text: "계정표를 읽지 못했습니다 — " + e.message })));
@@ -8289,7 +8301,7 @@ async function reconDialog(d, after, month) {
             el("td", { text: x.memo }), el("td", { class: "num", text: x.side === "차변" ? won0(x.amount) : "" }),
             el("td", { class: "num", text: x.side === "대변" ? won0(x.amount) : "" })))))),
         // 같은 까닭은 한 줄로 묶는다 — 사원이 없으면 건강 · 국민 · 고용 · 산재마다 같은 말이 네 번(여덟 번째 써 보기 낮음)
-        ...skipGroups(m.skipped).map((g) => el("div", { class: "note" }, `· ${g.labels.join(" · ")}: 만들지 않음 — ${g.why} `,
+        ...skipGroups(m.skipped).map((g) => el("div", { class: "note" }, `· ${g.labels.join(" · ")}: 만들지 않음 — ${g.why}${g.hint ? ` (${g.hint})` : ""} `,
           g.people ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "사원 넣기",
             // 저장 안 한 숫자를 묻고 '취소'면 그대로 머문다 — 닫지 않았는데 사원 칸을 열었다(검토 뒤 고침)
             onclick: async () => { if (!await close()) return; S.clOpenTab = { client: d.name, tab: "people" }; openClient(d.name); } }) : null)),
@@ -8410,7 +8422,7 @@ function addAccountDialog(d, after) {
         return;
       }
       // 표와 같은 이름 '(판)인쇄재료비(830)'(여덟 번째 써 보기 낮음)
-      S.acctFocus = String(r.code || cd.value.trim());
+      S.acctFocus = { client: d.name, code: String(r.code || cd.value.trim()), at: Date.now() };
       v.remove(); banner("info", `${d.name}에 '${r.name || nm.value.trim()}(${r.code || cd.value.trim()})' 계정을 추가했습니다.`, [chartBackNote(r), recheckNote(r)].filter(Boolean)); after();   // 조사는 '계정'에(두 번째 써 보기 낮음)
     } catch (e) { msg.textContent = e.message; msg.style.display = ""; }
   };
@@ -10180,11 +10192,19 @@ async function ordersDialog(client, after) {
       // 까닭을 앱으로 — 날짜 · 금액이 같은데 앱만 달랐다(아홉 번째 써 보기 중간). 앱을 알면 '쿠팡 주문 2건 — 이 달 간편결제에는 쿠팡 결제가 없습니다(네이버페이만 있음)'
       const uApps = Object.entries(res.unmatched_apps || {}), cards = res.card_apps || [];
       const oneApp = uApps.length === 1 && uApps[0][1] === res.unmatched && !cards.includes(uApps[0][0]) ? uApps[0][0] : "";
-      const unWhy = oneApp ? `${oneApp} 주문 ${res.unmatched}건 — 이 수임처의 이 달 간편결제에는 ${oneApp} 결제가 없습니다` + (cards.length ? `(${cards.join(" · ")}만 있음)` : "")
-        : res.unmatched_other_app ? `카드 결제와 맞지 않은 주문 ${res.unmatched}건 — ${res.unmatched_other_app}건은 날짜 · 금액이 같은 결제가 있지만 다른 앱입니다` + (cards.length ? `(이 달 간편결제: ${cards.join(" · ")})` : "")
-        : `카드 결제와 맞지 않은 주문 ${res.unmatched}건 — 같은 금액의 결제가 이 달 간편결제에 없습니다(다른 카드 · 다른 달 결제일 수 있습니다)`;
+      // 까닭은 서버가 건마다 준다 — '같은 금액의 결제가 이 달 간편결제에 없습니다'라고만 했는데 날짜가 멀거나 다른 주문이 가져간 것이었다(반박 검토 뒤 중간)
+      const uw = res.unmatched_why || {}, days = res.max_days || 2;
+      const UNWHY = { none: "같은 금액 결제가 없습니다(다른 카드 · 다른 기간 결제일 수 있습니다)", far: `같은 금액 결제가 있지만 날짜가 ${days}일 넘게 떨어져 있습니다`,
+        taken: "같은 금액 결제가 다른 주문과 이미 맞았습니다", other_app: "날짜 · 금액이 같은 결제가 있지만 다른 앱입니다" };
+      const whyOne = (o) => o.why === "far" ? `같은 금액 결제가 ${o.days}일 떨어져 있음` : { none: "같은 금액 결제 없음", taken: "같은 금액 결제는 다른 주문과 맞음", other_app: "같은 결제가 다른 앱" }[o.why] || "";
+      const kinds = ["none", "far", "taken", "other_app"].filter((k) => uw[k]);
+      const unWhy = oneApp ? `${oneApp} 주문 ${res.unmatched}건 — 이 수임처의 간편결제에는 ${oneApp} 결제가 없습니다` + (cards.length ? `(${cards.join(" · ")}만 있음)` : "")
+        : kinds.length === 1 ? `카드 결제와 맞지 않은 주문 ${res.unmatched}건 — ${UNWHY[kinds[0]]}` + (kinds[0] === "other_app" && cards.length ? `(간편결제: ${cards.join(" · ")})` : "")
+        : kinds.length ? `카드 결제와 맞지 않은 주문 ${res.unmatched}건 — ` + kinds.map((k) => `${uw[k]}건은 ${UNWHY[k].replace(/\(.*\)$/, "")}`).join(", ")
+        : `카드 결제와 맞지 않은 주문 ${res.unmatched}건`;
       parts.push(el("details", {}, el("summary", { class: "note", text: unWhy }),
-        tbl(["주문일", "금액", "산 곳 · 산 것"], res.unmatched_orders.map((o) => el("tr", {}, el("td", { class: "num", text: krDay(o.date) }), el("td", { class: "num r", text: won(o.amount) + (Number(o.amount) < 0 ? " (취소)" : "") }), el("td", { text: what(o) }))))));
+        tbl(["주문일", "금액", "산 곳 · 산 것", "까닭"], res.unmatched_orders.map((o) => el("tr", {}, el("td", { class: "num", text: krDay(o.date) }), el("td", { class: "num r", text: won(o.amount) + (Number(o.amount) < 0 ? " (취소)" : "") }), el("td", { text: what(o) }),
+          el("td", { class: "note", text: whyOne(o) }))))));
     }
     if (res.missing) {
       const answeredN = (res.missing_cards || []).filter((c) => c.prior).length;
@@ -10478,6 +10498,16 @@ function pgFoundDialog(r, m, own, after) {
   mm.focus();
 }
 // 찾은 실제 가게 → 이 수임처가 그 가게를 처리해 온 계정(처리 이력). 누르면 확정 계정 칸에 넣는다 — 확정은 아버님이(Enter)
+function hintCounts(h) {
+  // 찾은 가게의 추천 근거 — 지난번(처리 이력)과 이번 전표 검토를 가른다. 섞이면 따로 센다(반박 검토 뒤 낮음: 섞여도 모두 '지난번'이라 했다)
+  const to = `'${h.name}'${josa(h.name, "으로/로")}`;
+  if (h.now && h.now >= h.total) return `이번 전표 검토에서 이 가게를 ${to} 확정했습니다`;
+  if (!(h.now_total && h.past_total)) return `지난번 이 가게 ${h.total}건${h.count === h.total ? (h.total > 1 ? "을 모두" : "을") : ` 중 ${h.count}건을`} ${to} 처리했습니다`;
+  const parts = [["지난번", h.past_total, h.past], ["이번 전표 검토", h.now_total, h.now]];
+  const used = parts.filter((x) => x[2] > 0).map(([w, t, n]) => `${w} ${t}건${n === t ? "" : ` 중 ${n}건`}`).join(" · ");
+  const other = parts.filter((x) => x[2] === 0).map(([w, t]) => ` (${w} ${t}건은 다른 계정)`).join("");
+  return `${used}${h.count === h.total ? " 모두" : ""} ${to} 처리했습니다${other}`;
+}
 function hintLine(r) {
   const h = ((S.pgInfo || {}).hints || {})[r.key];
   if (!h) {
@@ -10494,9 +10524,7 @@ function hintLine(r) {
   const same = (r.chosen || "").replace(/\s/g, "") === h.name.replace(/\s/g, "");
   return el("span", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
     // 지난번 기록과 이번 전표 검토에서 방금 확정한 것을 가른다(아홉 번째 써 보기 낮음: 방금 확정한 것도 '이력'이라 했다)
-    el("span", { title: h.by === "사업자번호" ? "사업자번호로 찾음" : "가게 이름으로 찾음", text: h.now && h.now >= h.total
-      ? `이번 전표 검토에서 이 가게를 '${h.name}'${josa(h.name, "으로/로")} 확정했습니다`
-      : `지난번 이 가게 ${h.total}건${h.count === h.total ? (h.total > 1 ? "을 모두" : "을") : ` 중 ${h.count}건을`} '${h.name}'${josa(h.name, "으로/로")} 처리했습니다` }),
+    el("span", { title: h.by === "사업자번호" ? "사업자번호로 찾음" : "가게 이름으로 찾음", text: hintCounts(h) }),
     same ? el("span", { class: "note", text: "(지금 고른 계정과 같음)" })
       // 누르면 그 계정으로 바로 확정 — 넣기만 하고 다른 건으로 옮기면 넣은 값이 말없이 사라졌다(여덟 번째 써 보기 낮음)
       : el("button", { class: "btn btn-sec btn-sm", type: "button", text: "이 계정으로 확정", title: `'${withCode(r.client, h.name)}'${josa(h.name, "으로/로")} 확정하고 다음 건으로 갑니다`, onclick: () => {
