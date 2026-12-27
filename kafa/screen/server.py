@@ -781,7 +781,7 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
     if made:
         new_names = {p.name for p in rep.copied}
         for u in a.list_uploads(ctx):
-            if (u["client"], u["period"]) in made:
+            if (u["client"], u["period"]) in made and not u.get("foreign"):
                 mf = month_files.setdefault((u["client"], u["period"]), {"client": u["display"], "period": u["period"], "files": 0, "new": 0})
                 mf["files"] += 1
                 mf["new"] += 1 if u["name"] in new_names else 0

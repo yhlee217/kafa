@@ -4058,7 +4058,7 @@ def test_walk9_merge_of_different_places_asks_first(screen):
     expect(sure.locator("h2")).to_contain_text("수임처 합치기 — ")
     expect(sure).not_to_contain_text("정말 같은 사업자입니까?")                  # 이미 답했다 — 두 번 묻지 않는다
     bold = sure.locator("p").first
-    expect(bold).to_have_text("합치면 넣은 파일 · 처리 이력은 되살려도 돌아오지 않습니다.")
+    expect(bold).to_have_text("합치면 넣은 파일 · 처리 이력 · 카드는 되살려도 돌아오지 않습니다.")
     assert p.evaluate("getComputedStyle(document.querySelectorAll('.veil')[document.querySelectorAll('.veil').length - 1].querySelector('.box p')).fontWeight") == "700"
     expect(sure).to_contain_text("11월분 파일이 2개가 됩니다")
     expect(sure.get_by_role("button", name="취소")).to_be_focused()
@@ -5366,4 +5366,144 @@ def test_walk9_review2_pg_file_guess_note_and_app_order_pointer(screen):
     note = p.locator(".pg-app-order")
     expect(note).to_contain_text("간편결제 2건(네이버페이)은 카드번호로 조회할 수 없습니다 — 처리하기를 한 뒤 [수임처에 확인 요청]에서 물어볼 수 있습니다")
     expect(note.get_by_role("button", name="수임처에 확인 요청")).to_have_count(0)
+    assert not screen.errors, screen.errors
+
+
+# ── 열 번째 써 보기 — 높음 ──
+
+def _partial_copy(src, dest, new):
+    """넣어 둔 파일에 새 거래를 덧붙인 사본(일부만 겹친 파일) — 합성 값만."""
+    wb = openpyxl.load_workbook(src)
+    ws = wb.active
+    head = [c.value for c in ws[1]]
+    last = [c.value for c in ws[ws.max_row]]
+    for i, (vendor, bizno, total) in enumerate(new):
+        row = list(last)
+        row[head.index("거래처")] = vendor
+        row[head.index("사업자등록번호")] = bizno
+        row[head.index("합계")] = total
+        row[head.index("일자")] = f"11-{27 + i:02d}"
+        ws.append(row)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(dest)
+
+
+def test_walk10_high_partial_overlap_puts_new_trades_by_default(screen, tmp_path):
+    """일부만 겹친 파일 — 창이 새 거래 수 · 이름을 말하고 기본 단추는 [넣기(새 거래 N건만 들어갑니다)]. 넣지 않기를 고르면 알림이 빠진 새 거래 수를."""
+    _open(screen, "clients")
+    p = screen.page
+    folder = screen.base / "1_받은자료" / "다온인쇄"
+    src = next(folder.glob("*.xlsx"))
+    two = tmp_path / "a" / "다온인쇄_11월_2차.xlsx"
+    _partial_copy(src, two, [("가상주유소", "444-44-44445", 55000), ("가상약국", "555-55-55554", 5500)])
+    _go(screen, "client", "S.cSel = '다온인쇄'")
+    sec = p.locator(".cl-veil section.card", has=p.locator("h3", has_text="넣은 파일"))
+    sec.locator("input[type=file]").first.set_input_files(str(two))
+    ask = p.locator(".veil").last
+    expect(ask).to_contain_text("새 거래 2건: 가상주유소 · 가상약국")
+    put = ask.get_by_role("button", name="넣기(새 거래 2건만 들어갑니다)")
+    expect(put).to_be_focused()
+    p.keyboard.press("Enter")
+    expect(p.locator("#banner-wrap")).to_contain_text("넣었습니다")
+    assert len(list(folder.glob("*.xlsx"))) == 2
+    # 또 일부만 겹친 파일 — 이번엔 넣지 않기를 고른다
+    three = tmp_path / "b" / "다온인쇄_11월_3차.xlsx"
+    _partial_copy(src, three, [("가상철물", "666-66-66663", 33000)])
+    sec.locator("input[type=file]").first.set_input_files(str(three))
+    ask = p.locator(".veil").last
+    expect(ask).to_contain_text("새 거래 1건: 가상철물")
+    ask.get_by_role("button", name="넣지 않기").click()
+    expect(p.locator("#banner-wrap")).to_contain_text("새 거래 1건도 넣지 않았습니다")
+    assert len(list(folder.glob("*.xlsx"))) == 2
+    # 모두 겹치면 예전처럼 [넣지 않기]가 기본
+    sec.locator("input[type=file]").first.set_input_files(str(two))
+    ask = p.locator(".veil").last
+    expect(ask).to_contain_text("모든 거래가 이미 있습니다")
+    expect(ask.get_by_role("button", name="넣지 않기")).to_be_focused()
+    expect(ask).not_to_contain_text("새 거래")
+    p.keyboard.press("Escape")
+    assert not screen.errors, screen.errors
+
+
+def test_walk10_high_cleared_account_is_saved_in_detail_and_table(screen):
+    """계정 칸을 비우고 떠나면 비운 것을 저장 — 확정 표시를 떼서 '계정 없음', 코드 표시도 지우고 저장 줄에 '계정을 비웠습니다'.
+    change 가 오지 않는 길(칸 값이 바뀐 채 떠남)에서도. 업로드본 확인 창은 빈 계정으로 센다. 표로 보기도 같다."""
+    from kafa.screen import server
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='all'")
+    p = screen.page
+    k = p.evaluate("(S.rows.find((r) => r.client === '가나상사' && !r.exclude && r.chosen && codeOfName(r.client, r.chosen)) || {}).key")
+    assert k
+    p.evaluate(f"(() => {{ S.sel = {k!r}; S.reviewed.add({k!r}); saveReviewed(); renderDapji(); }})()")
+    a = p.locator("#d-acct")
+    orig = p.evaluate("(k) => S.rows.find((r) => r.key === k).chosen", k)
+    expect(p.locator("#d-code")).not_to_have_text("")
+    a.click()
+    p.keyboard.press("Control+a"); p.keyboard.press("Backspace")
+    # 써 보기에서 본 모양 — 칸은 비었는데 change 가 오지 않는다
+    p.evaluate("$('d-acct').addEventListener('change', (e) => e.stopImmediatePropagation(), true)")
+    p.keyboard.press("Tab")
+    p.wait_for_function("(k) => S.rows.find((r) => r.key === k).chosen === '' && !S.dirty.size && !S.saving", arg=k)
+    expect(p.locator("#d-code")).to_have_text("")
+    assert p.evaluate("(k) => rowState(S.rows.find((r) => r.key === k))", k) == "pick"
+    expect(p.locator("#save")).to_contain_text("계정을 비웠습니다")
+    assert next(r for r in server.sheet_state(screen.ctx)["rows"] if r["key"] == k)["chosen"] == ""
+    # 업로드본 확인 창 — 빈 계정 경고에 센다
+    blank0 = p.evaluate("S.rows.filter((r) => r.client === '가나상사' && !r.exclude && !r.chosen).length")
+    p.evaluate("setTimeout(() => doFinish(null, '가나상사'), 0)")
+    expect(p.locator(".veil .warnbox").first).to_contain_text(f"계정이 비어 있는 {blank0}건")
+    p.locator(".veil").last.get_by_role("button", name="취소").click()
+    # 계정 칸의 숫자 하나 + Enter(유형 바꾸기)는 계정을 비우지 않는다
+    k2 = p.evaluate(f"(visible().find((r) => !r.exclude && r.key !== {k!r}) || {{}}).key")
+    assert k2
+    p.evaluate(f"(() => {{ const r = S.rows.find((x) => x.key === {k2!r}); if (!r.chosen) setField(r, 'chosen', {orig!r}); S.sel = {k2!r}; renderDapji(); }})()")
+    p.wait_for_function("() => !S.dirty.size && !S.saving")
+    was = p.evaluate("(k) => S.rows.find((r) => r.key === k).chosen", k2)
+    assert was
+    a.click(); a.fill("2"); p.keyboard.press("Enter")
+    expect(a).to_have_value(was)
+    p.keyboard.press("Tab")
+    p.wait_for_function("() => !S.dirty.size && !S.saving")
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).chosen", k2) == was
+    # 표로 보기
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    k3 = p.evaluate("(visible().find((r) => !r.exclude && r.chosen) || {}).key")
+    assert k3
+    cell = p.locator(f'tr[data-key="{k3}"] input.acct')
+    cell.click()
+    p.keyboard.press("Control+a"); p.keyboard.press("Backspace")
+    p.evaluate(f"document.querySelector('tr[data-key=\"{k3}\"] input.acct').addEventListener('change', (e) => e.stopImmediatePropagation(), true)")
+    p.keyboard.press("Tab")
+    p.wait_for_function("(k) => S.rows.find((r) => r.key === k).chosen === '' && !S.dirty.size && !S.saving", arg=k3)
+    assert next(r for r in server.sheet_state(screen.ctx)["rows"] if r["key"] == k3)["chosen"] == ""
+    assert not screen.errors, screen.errors
+
+
+def test_walk10_high_foreign_upload_is_red_and_not_counted(screen):
+    """합쳤다가 되살린 곳의 업로드본을 돌려보내지 못했으면 — 업로드본 목록 · 보드에 빨갛게 '○○에서 합쳐 옴 — 올리지 마세요', '모두 올리기' 셈에서 뺀다.
+    합친 뒤 알림은 되살리면 무엇이 돌아오고 무엇이 남는지 그대로."""
+    import json as _json
+    _open(screen, "home")
+    p = screen.page
+    per = p.evaluate("S.progPeriod || S.prog.period")
+    up = screen.base / "4_업로드본" / "다온인쇄" / per
+    up.mkdir(parents=True, exist_ok=True)
+    (up / "다온인쇄_11월_upload.xls").write_bytes(b"x")
+    (up / "가나물산_11월_upload.xls").write_bytes(b"x")
+    state = screen.base / "_내부" / "다온인쇄" / "_state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "upload_foreign.json").write_text(_json.dumps({f"{per}/가나물산_11월_upload.xls": {"from": "가나물산"}}, ensure_ascii=False), encoding="utf-8")
+    _go(screen, "uploads")
+    row = p.locator("tr", has_text="가나물산_11월_upload.xls")
+    expect(row.locator("[data-foreign]")).to_have_text("가나물산에서 합쳐 옴 — 올리지 마세요")
+    expect(row.get_by_role("button", name="올렸음 표시")).to_have_count(0)
+    expect(p.locator("#view")).not_to_contain_text("모두 올리세요")
+    _go(screen, "home")
+    card = p.locator('.bcard[data-client="다온인쇄"]')
+    expect(card.locator("[data-foreign]")).to_contain_text("가나물산에서 합쳐 온 업로드본 1개 — 올리지 마세요")
+    expect(card).not_to_contain_text("모두 위하고에 올리기")
+    words = p.evaluate("mergeUndoWords('가나물산', '다온인쇄', { upload_files: 1, inbox_files: 1, history: 7 })")
+    assert words == ("합치기는 모두 되돌릴 수 없습니다 — 휴지통에서 '가나물산'을 되살리면 이름 · 기본 정보 · 처리 기준 · 업로드본 1개만 "
+                     "'가나물산'으로 돌아오고, 넣은 파일 1개 · 처리 이력 7건은 '다온인쇄'에 남습니다.")
     assert not screen.errors, screen.errors

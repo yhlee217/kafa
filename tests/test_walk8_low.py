@@ -377,4 +377,6 @@ def test_merge_undo_counts_only_inbox_and_upload_files(tmp_path, nov):
     assert r["inbox_files"] == 1 and r["upload_files"] == 1
     group = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
     note = a.trash_restore(ctx, group["id"]).get("note", "")
-    assert "합칠 때 푸른상사로 옮긴 넣은 파일 1개 · 업로드본 1개는 푸른상사에 그대로 둡니다." in note
+    # 업로드본은 되살린 곳으로 돌려보낸다(열 번째 써 보기 높음) — 남는 것은 넣은 파일뿐
+    assert "합칠 때 푸른상사로 옮긴 넣은 파일 1개는 푸른상사에 그대로 둡니다." in note
+    assert (up / "가상상점_upload.xls").exists() and (up / "가상상점_review.txt").exists()

@@ -545,7 +545,8 @@ def save_upload(ctx, client: str, filename: str, data_b64: str, force: bool = Fa
                 others = [x for x in (found or {}).get("found", []) if x["client"] != folder.name]
                 if others:
                     dup = {"rows": found["rows"], "found": others, "other_any": True,
-                           "other_client": max(x["rows"] for x in others) * 2 >= found["rows"]}
+                           "other_client": max(x["rows"] for x in others) * 2 >= found["rows"],
+                           "new": found.get("new", 0), "new_names": found.get("new_names", [])}
                     return {"ok": False, "duplicate": dup, "file": name, "client": _client_dir_name(client)}
             return {"ok": False, "split": {"file": name, "client": _client_dir_name(client), "period": period, "months": plan}}
         if months is not None:
@@ -812,20 +813,43 @@ def _overlaps(ctx, raw: bytes, suffix: str, keys: set | None = None) -> dict | N
     if not keys:
         return None
     found = []
+    hit: set = set()                  # 어디든 겹친 거래 — 나머지가 새 거래(열 번째 써 보기 높음: 창이 새 거래 수를 말하지 않았다)
     for state in sorted(paths.internal.glob("*/_state/dup.json")):
-        n = len(keys & set(load_json(state, []) or []))
-        if n:
-            found.append({"kind": "done", "client": state.parent.parent.name, "rows": n})
+        same = keys & set(load_json(state, []) or [])
+        if same:
+            hit |= same
+            found.append({"kind": "done", "client": state.parent.parent.name, "rows": len(same)})
     for f in sorted(paths.inbox.rglob("*.xlsx")):
         if f.name.startswith("~$"):
             continue
         try:
-            n = len(keys & set(_keys_of(f)))
+            same = keys & set(_keys_of(f))
         except Exception:  # noqa: BLE001
             continue
-        if n:
-            found.append({"kind": "waiting", "client": f.parent.name, "file": f.name, "rows": n})
-    return {"rows": len(keys), "found": found}
+        if same:
+            hit |= same
+            found.append({"kind": "waiting", "client": f.parent.name, "file": f.name, "rows": len(same)})
+    out = {"rows": len(keys), "found": found}
+    if found:
+        out["new"] = len(keys - hit)
+        out["new_names"] = _new_names(ctx, raw, keys - hit) if out["new"] else []
+    return out
+
+
+def _new_names(ctx, raw: bytes, new_keys: set, most: int = 5) -> list[str]:
+    """겹침 창에 보일 새 거래의 가맹점 이름(앞 몇 곳 · 짧게) — 이 PC 화면에만(전표 검토가 보이는 이름과 같다)."""
+    from kafa.dup_guard import file_keys
+    try:
+        rows = _rows_of_raw(ctx, raw)
+    except Exception:  # noqa: BLE001 — 이름을 못 읽어도 건수는 보인다
+        return []
+    names: list[str] = []
+    for row, k in zip([r for r in rows if (getattr(r, "전표상태", "") or "").strip() != "중복전표"], file_keys(rows)):
+        nm = str(getattr(row, "거래처", "") or "").strip()
+        nm = nm if len(nm) <= 12 else nm[:11] + "…"
+        if k in new_keys and nm and nm not in names:
+            names.append(nm)
+    return names[:most] + ([f"외 {len(names) - most}곳"] if len(names) > most else [])
 
 
 TRASH = "휴지통"
@@ -1919,6 +1943,7 @@ def list_uploads(ctx) -> list[dict]:
     names = {_client_dir_name(c["name"]): c["name"] for c in clients_overview(ctx)} if paths.uploads.is_dir() else {}
     fmarks: dict[str, dict] = {}
     builds: dict[str, dict] = {}
+    foreign: dict[str, dict] = {}
     out = []
     for p in sorted(paths.uploads.rglob("*.xls")):
         rel = p.relative_to(paths.uploads).parts
@@ -1928,6 +1953,7 @@ def list_uploads(ctx) -> list[dict]:
         if client not in fmarks:
             fmarks[client] = load_file_marks(paths.internal, client) if client else {}
             builds[client] = load_file_builds(paths.internal, client) if client else {}
+            foreign[client] = load_foreign_uploads(paths, client) if client else {}
         month = marks.get(period) or {}
         # '올렸음'은 파일마다 — 달 표시가 풀려도 이미 올린 파일은 남고, 달 표시 뒤에 만든 새 파일은 '올렸음'이 아니다(일곱 번째 써 보기 높음 · 중간)
         out.append({"client": client, "period": period, "name": p.name, "display": names.get(client, client),
@@ -1937,9 +1963,90 @@ def list_uploads(ctx) -> list[dict]:
                     "month_marked": str(month.get(names.get(client, client)) or month.get(client) or ""),
                     # 이름 바꾸기 · 합치기 전에 만든 파일 — 이름 앞이 지금 수임처가 아니다(아홉 번째 써 보기 낮음: 옛 이름 그대로라 헷갈렸다)
                     "old_name": bool(client) and not p.name.startswith(client + "_"),
+                    # 합쳤다가 휴지통에서 되살린 곳의 업로드본을 돌려보내지 못했다 — 이 수임처 위하고에 올리면 안 된다(열 번째 써 보기 높음)
+                    "foreign": str((foreign[client].get(f"{period}/{p.name}") or {}).get("from") or "") if period else "",
                     **_upload_stats(p)})
     out.sort(key=lambda u: u["mtime"], reverse=True)    # 최근 것부터(비서 '업로드본' 묻기가 최근 60묶음을 쓴다) — 화면은 수임처 › 달로 다시 묶는다
     return out
+
+
+UPLOAD_FOREIGN = "upload_foreign.json"   # _내부/<수임처>/_state/ — {"기간/파일": {"from": 원래 수임처}} 합쳐 왔다가 돌려보내지 못한 업로드본
+
+
+def load_foreign_uploads(paths, folder: str) -> dict:
+    from kafa.jsonstore import load_json
+    data = load_json(paths.internal / folder / "_state" / UPLOAD_FOREIGN, {}) or {}
+    return {str(k): v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+
+
+def _save_foreign_uploads(paths, folder: str, data: dict) -> None:
+    p = paths.internal / folder / "_state" / UPLOAD_FOREIGN
+    if not data and not p.exists():
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(dict(sorted(data.items())), ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _merge_uploads_back(ctx, rec: dict, name: str, dirname: str) -> tuple[int, int]:
+    """합쳤다가 휴지통에서 되살린 곳 — 합칠 때 옮긴 업로드본(리포트 · 참고용 포함)을 이 곳으로 돌려보낸다. '올렸음' 표시 · 만든 때도 따라간다.
+    돌려보내지 못한 파일(같은 이름이 이미 있음 · 열려 있음)과, 옮긴 목록이 없는 예전 합치기에서 이 곳 이름으로 시작하는 업로드본은
+    남긴 쪽에 '○○에서 합쳐 옴 — 올리지 마세요' 표시만 남긴다. (돌려보낸 업로드본 수, 표시만 한 업로드본 수)"""
+    from kafa import progress as pg
+    paths = _paths(ctx)
+    into = str(rec.get("merged_into") or "")
+    kdir = _client_dir_name(into) if into else ""
+    if not kdir or kdir == dirname or not (paths.uploads / kdir).is_dir():
+        return 0, 0
+    is_up = lambda rel: rel.endswith(".xls") and rel.count("/") == 1   # noqa: E731 — 사람이 올리는 업로드본(기간/파일)
+    foreign = load_foreign_uploads(paths, kdir)
+    moved = rec.get("uploads_moved")
+    back = marked = 0
+    if moved is None:                                          # 예전 합치기 — 무엇을 옮겼는지 모른다. 이 곳 이름으로 만든 파일만 표시(옮기지 않음)
+        if (rec.get("moved") or {}).get("uploads") == 0:
+            return 0, 0
+        pre = {f"{n}_" for n in {name, dirname} if n}
+        for f in sorted((paths.uploads / kdir).glob("*/*.xls")):
+            rel = f"{f.parent.name}/{f.name}"
+            if any(f.name.startswith(x) for x in pre) and not f.name.startswith(kdir + "_") and rel not in foreign:
+                foreign[rel] = {"from": name}
+                marked += 1
+        _save_foreign_uploads(paths, kdir, foreign)
+        return 0, marked
+    k_fm, k_b = pg.load_file_marks(paths.internal, kdir), pg.load_file_builds(paths.internal, kdir)
+    d_fm, d_b = pg.load_file_marks(paths.internal, dirname), pg.load_file_builds(paths.internal, dirname)
+    for m in moved:
+        frm, to = str((m or {}).get("from") or ""), str((m or {}).get("to") or "")
+        src, dst = paths.uploads / kdir / to, paths.uploads / dirname / frm
+        if not frm or not to or not src.is_file():
+            continue                                           # 그 사이 지웠거나 옮겼다
+        try:
+            if dst.exists():
+                raise FileExistsError(dst)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            src.rename(dst)
+        except OSError:
+            if is_up(to):
+                foreign[to] = {"from": name}
+                marked += 1
+            continue
+        if is_up(to):
+            back += 1
+            foreign.pop(to, None)
+            for here, there in ((k_fm, d_fm), (k_b, d_b)):
+                if to in here:
+                    there[frm] = here.pop(to)
+    pg.save_file_marks(paths.internal, kdir, k_fm)
+    pg.save_file_builds(paths.internal, kdir, k_b)
+    pg.save_file_marks(paths.internal, dirname, d_fm)
+    pg.save_file_builds(paths.internal, dirname, d_b)
+    _save_foreign_uploads(paths, kdir, foreign)
+    for d in sorted((paths.uploads / kdir).rglob("*"), reverse=True):   # 돌려보내고 빈 달 폴더는 치운다
+        if d.is_dir():
+            try:
+                d.rmdir()
+            except OSError:
+                pass
+    return back, marked
 
 
 UPLOAD_GAPS = "upload_gaps.json"
@@ -5147,7 +5254,7 @@ def _merge_tree(src: Path, dst: Path, renamed: dict | None = None, _rel: str = "
         if target.exists():
             # 업로드본마다의 '올렸음' 표시 · 만든 때(일곱 번째 써 보기 높음), 휴지통의 '되돌린 업로드본' 기록(열쇠 = 지운 시각 — 파일 이름 앞에
             # 그대로 남아 옮긴 뒤에도 맞는다. 검토 뒤 고침: '(합침)'으로 이름이 바뀌어 되돌린 업로드본이 '올리세요'로 되살아났다) — 둘을 합친다
-            if item.name in ("upload_marks.json", "upload_builds.json", UNDONE_UPLOADS):
+            if item.name in ("upload_marks.json", "upload_builds.json", UPLOAD_FOREIGN, UNDONE_UPLOADS):
                 try:
                     a = _json.loads(target.read_text(encoding="utf-8")) or {}
                     b = _json.loads(item.read_text(encoding="utf-8")) or {}
@@ -5471,6 +5578,9 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False, same_ok: boo
     # 사람이 아는 것만 센다 — 받은자료 엑셀 · 업로드본(.xls). 내부 기록(_state json · dup.json · 중간 파일)까지 세어
     # '넣은 파일 · 업로드본 N개'가 부풀었다(여덟 번째 써 보기 낮음 검토 뒤)
     inbox_n = upload_n = 0
+    up_files: list[str] = []                                  # 옮기는 업로드본 폴더의 파일(리포트 · 참고용 포함) — 되살리면 돌려보낸다(열 번째 써 보기 높음)
+    if ddir != kdir and (paths.uploads / ddir).is_dir():
+        up_files = sorted(f.relative_to(paths.uploads / ddir).as_posix() for f in (paths.uploads / ddir).rglob("*") if f.is_file())
     if ddir != kdir:
         inbox_n = sum(1 for f in (paths.inbox / ddir).rglob("*") if f.is_file() and f.suffix.lower() in DATA_EXT
                       and not f.name.startswith("~$")) if (paths.inbox / ddir).is_dir() else 0
@@ -5552,9 +5662,10 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False, same_ok: boo
     note = _type_change_note(type_before, client_profile(keep, ctx.config_dir))
     if undo is not None:                                      # 되살릴 때 '옮긴 것'을 실제로 있던 것만 적게(여덟 번째 써 보기 낮음)
         undo.record["moved"] = {"inbox": inbox_n, "uploads": upload_n, "history": history, "cards": moved_cards}
+        undo.record["uploads_moved"] = [{"from": rel, "to": up_renamed.get(rel, rel)} for rel in up_files]
     filled = _merge_undo_finish(undo, keep)
     return {"ok": True, "keep": keep, "drop": drop, "files": files, "inbox_files": inbox_n, "upload_files": upload_n,
-            "history": history, "sheet_rows": sheet_rows,
+            "history": history, "cards": moved_cards, "sheet_rows": sheet_rows,
             "filled": filled, "undo": bool(undo), **({"type_note": note} if note else {})}
 
 
@@ -6120,8 +6231,13 @@ def progress(ctx, period: str = "") -> dict:
     uploads_done: dict[str, int] = {}                     # 그 달 업로드본 중 '올렸음' 표시한 파일(일곱 번째 써 보기 높음)
     upload_months: set[tuple] = set()                     # (수임처 폴더, 달)
     upload_blank: dict[str, int] = {}                      # 그 달 업로드본의 계정 빈 건 — 끝난 카드에도 보이게(세 번째 써 보기 낮음)
+    upload_foreign: dict[str, list] = {}                   # 그 달 '○○에서 합쳐 옴 — 올리지 마세요' 업로드본의 원래 수임처
     for u in list_uploads(ctx):
         periods.add(u["period"])
+        if u.get("foreign"):                              # 합쳐 왔다가 돌려보내지 못한 남의 업로드본 — 올릴 것으로 세지 않는다(열 번째 써 보기 높음)
+            if u["period"] == period:
+                upload_foreign.setdefault(u["client"], []).append(u["foreign"])
+            continue
         upload_months.add((u["client"], u["period"]))
         if u["period"] == period:
             uploads[u["client"]] = uploads.get(u["client"], 0) + 1
@@ -6252,6 +6368,8 @@ def progress(ctx, period: str = "") -> dict:
             label = f"{label} · 계정 빈 {upload_blank[folder]}건은 위하고에서"
         elif stage == "upload" and upload_blank.get(folder):     # 올리기 전에도 계정 빈 건을 보인다(네 번째 써 보기 중간 — 마감 카드에만 있었다)
             label = f"{label} · 계정 빈 {upload_blank[folder]}건"
+        foreign_up = upload_foreign.get(folder) or []
+        foreign_txt = (f"{' · '.join(dict.fromkeys(foreign_up))}에서 합쳐 온 업로드본 {len(foreign_up)}개 — 올리지 마세요" if foreign_up else "")
         if end:
             # 해지 일자를 날로 — 이미 지난 날인데 '해지 예정(12월까지)'이라 했다(아홉 번째 써 보기 중간)
             on = str(c.get("terminated_on") or "")[:10]
@@ -6288,7 +6406,7 @@ def progress(ctx, period: str = "") -> dict:
                     "waiting_late": dict(sorted(late.items())) if waiting else {},   # 다른 달 거래 파일 {거래 달: 수} — 카드 '10월분 새 파일 1개'(일곱 번째 써 보기 낮음)
                     "waiting_own": own_n.get((folder, period), 0),       # 이 달 거래 파일 — 칸은 이것으로(아홉 번째 써 보기 중간)
                     "sheet_pick": pick, "sheet_reco": reco, "sheet_blank": blank, "problems": problems, "uploads": uploads.get(folder, 0),
-                    "uploads_done": uploads_done.get(folder, 0),
+                    "uploads_done": uploads_done.get(folder, 0), "foreign_uploads": foreign_txt,
                     "processed": processed.get(name, 0), "marked": marks.get(name, ""), "vat": vat, "ending": end,
                     "upload_gap": ({k: gaps[folder][k] for k in ("files", "rows", "total")}
                                    if folder in gaps and not marks.get(name) else None),
@@ -6415,7 +6533,7 @@ def upload_month_state(ctx, period: str) -> dict:
     month = pg.load_marks(paths.internal).get(period) or {}
     out: dict[str, dict] = {}
     for u in list_uploads(ctx):
-        if u["period"] != period:
+        if u["period"] != period or u.get("foreign"):
             continue
         c = out.setdefault(u["display"], {"marked": "", "files": 0, "done": 0})
         c["files"] += 1
@@ -8722,12 +8840,23 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
         # 조사를 맞추고('푸른상사로'), 옮긴 것이 있을 때만 그 목록을 — 옮기는 단추는 없으니 '그대로 둡니다'만(여덟 번째 써 보기 낮음)
         into = rec["merged_into"]
         mv = rec.get("moved")
+        # 합칠 때 옮긴 업로드본은 이 곳으로 돌려보낸다 — 남긴 쪽에 '모두 올리세요'로 남아 남의 거래가 그 위하고 회사에 올라갈 뻔했다(열 번째 써 보기 높음)
+        try:
+            up_back, up_marked = _merge_uploads_back(ctx, rec, name, dirname)
+        except Exception:  # noqa: BLE001 — 못 돌려보내도 되살리기는 한다
+            up_back, up_marked = 0, 0
+        if up_back:
+            done.append(f"업로드본 {up_back}개")
+        if up_marked:
+            notes.append(f"{into}에 남은 업로드본 {up_marked}개는 '{name}에서 합쳐 옴 — 올리지 마세요'로 표시했습니다"
+                         f" — {into} 위하고에 올리지 말고, 필요하면 {name}에서 처리하기로 다시 만드세요.")
         if mv is None:                                         # 예전 기록 — 무엇을 옮겼는지 모른다
-            notes.append(f"합칠 때 {into}{_ro(into)} 옮긴 넣은 파일 · 업로드본 · 처리 이력 · 카드는 {into}에 그대로 둡니다.")
+            notes.append(f"합칠 때 {into}{_ro(into)} 옮긴 넣은 파일 · 처리 이력 · 카드는 {into}에 그대로 둡니다.")
         else:
-            files_bit = ([f"넣은 파일 {mv['inbox']}개" if mv.get("inbox") else "", f"업로드본 {mv['uploads']}개" if mv.get("uploads") else ""]
-                         if "inbox" in mv else ["넣은 파일 · 업로드본" if mv.get("files") else ""])   # 예전 기록은 내부 파일까지 센 수라 수는 빼고
-            bits = [*files_bit,
+            files_bit = ([f"넣은 파일 {mv['inbox']}개" if mv.get("inbox") else ""]
+                         if "inbox" in mv else ["넣은 파일" if mv.get("files") else ""])   # 예전 기록은 내부 파일까지 센 수라 수는 빼고
+            left_up = max(0, int(mv.get("uploads") or 0) - up_back - up_marked) if "uploads_moved" not in rec else 0
+            bits = [*files_bit, f"업로드본 {left_up}개" if left_up else "",
                     f"처리 이력 {mv['history']}건" if mv.get("history") else "", f"카드 {mv['cards']}장" if mv.get("cards") else ""]
             bits = [b for b in bits if b]
             if bits:
