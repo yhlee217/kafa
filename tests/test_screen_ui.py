@@ -713,7 +713,8 @@ def test_client_detail_and_pg_screen_register_cards(screen):
     p.locator(".veil").get_by_role("button", name="닫기").click()
     p.locator("#vh").get_by_role("button", name="카드 등록").click()          # 수임처를 골라 등록
     veil = p.locator(".veil")                                                # 수임처는 표에서 고른다(찾기 칸으로 거르기)
-    expect(veil.locator(".mgrid tr.on")).to_contain_text("다온인쇄")
+    expect(veil.locator(".mgrid tr.on")).to_have_count(0)                    # 모든 수임처를 보는 중이면 짐작해 고르지 않는다(열 번째 써 보기 중간)
+    expect(veil).to_contain_text("카드를 넣을 수임처를 먼저 고르세요")
     veil.get_by_label("수임처 찾기").fill("가나")
     expect(veil.locator(".mgrid").first.locator("tbody tr")).to_have_count(1)
     veil.locator(".mgrid tbody tr", has_text="가나상사").click()

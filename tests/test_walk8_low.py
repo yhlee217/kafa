@@ -325,12 +325,17 @@ def test_key_save_returns_test_result_with_why(monkeypatch, tmp_path):
     req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
     key = "sk-ant-" + "a" * 60
     for cls, code, why, ok in ((anthropic.PermissionDeniedError, 403, "permission", False),
-                               (anthropic.AuthenticationError, 401, "key", False),
                                (anthropic.RateLimitError, 429, "busy", None)):
         e = cls("x", response=httpx.Response(code, request=req), body=None)
         ctx.claude_client = SimpleNamespace(messages=SimpleNamespace(create=lambda e=e, **k: (_ for _ in ()).throw(e)))
         r = a.claude_key_save(ctx, key, test=True)
         assert r["tested"]["why"] == why and r["tested"]["ok"] is ok, why
+    # 틀린 키(401)는 저장하지 않고 막는다(열 번째 써 보기 중간 — tests/test_walk10_mid.py)
+    e = anthropic.AuthenticationError("x", response=httpx.Response(401, request=req), body=None)
+    ctx.claude_client = SimpleNamespace(messages=SimpleNamespace(create=lambda **k: (_ for _ in ()).throw(e)))
+    with pytest.raises(a.ActionError) as got:
+        a.claude_key_save(ctx, key, test=True)
+    assert got.value.why == "key"
     ctx.claude_client = SimpleNamespace(messages=SimpleNamespace(create=lambda **k: SimpleNamespace(model="m")))
     assert a.claude_key_save(ctx, key, test=True)["tested"] == {"ok": True, "model": "m"}
     with pytest.raises(a.ActionError) as got:

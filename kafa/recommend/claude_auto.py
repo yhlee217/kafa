@@ -69,7 +69,8 @@ def load_key() -> str | None:
     return os.environ.get("ANTHROPIC_API_KEY") or None
 
 
-def save_key(key: str) -> str:
+def check_key(key: str) -> str:
+    """붙여넣은 키의 모양만 본다(저장하지 않음) — 빈칸을 뗀 키. 틀리면 ClaudeKeyError."""
     k = re.sub(r"\s+", "", str(key or ""))
     # 까닭을 나눠 알린다 — 시작 글자 · 쓸 수 없는 글자 · 길이(전체 써 보기 낮음: 짧은 키에 '시작합니다'가 나왔다). 낱말은 'AI 키'
     if not k:                                            # 빈 칸이면 할 일만(아홉 번째 써 보기 낮음)
@@ -80,6 +81,11 @@ def save_key(key: str) -> str:
         raise ClaudeKeyError("AI 키에 쓸 수 없는 글자(한글 · 빈칸 등)가 섞여 있습니다. 받은 키 그대로 붙여넣어 주세요.")
     if len(k) < 24:
         raise ClaudeKeyError("AI 키가 너무 짧습니다 — 일부만 복사된 것 같습니다. 받은 키 전체를 붙여넣어 주세요.")
+    return k
+
+
+def save_key(key: str) -> str:
+    k = check_key(key)
     p = key_path()
     if _in_repo(p):                                   # 저장소 · 작업 폴더 안에는 두지 않는다(올라가거나 함께 복사되지 않게 — 키 유출 검토)
         raise ClaudeKeyError("키를 둘 곳이 프로그램 폴더 안이라 저장하지 않았습니다 — 아드님께 알려 주세요(KAFA_CLIENTS 설정 확인).")

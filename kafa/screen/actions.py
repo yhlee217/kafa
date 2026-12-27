@@ -1739,19 +1739,70 @@ def _open_question_ids(path: Path, sheet_rows: list | None = None, internal: Pat
     all_keys = {f"{r.get('file')}#{r.get('row')}" for r in sheet_rows}
     folders = {str(r.get("file") or "").split("/", 1)[0] for r in sheet_rows}
 
+    trashed = _trashed_dirs(internal)
+
     def stale(k: str) -> bool:
-        # 어느 건인지 모르게 된 기록 — 그 수임처 건이 전표 검토에 있는데 이 건만 없거나, 받은자료에 그 수임처 폴더가 없다(이름을 바꿈).
-        # 그 수임처 건이 통째로 없고 폴더가 있으면 업로드본으로 갔다(끝난 건)
+        # 어느 건인지 모르게 된 기록 — 받은 파일은 아직 있는데 이 건만 전표 검토에 없거나, 받은자료에 그 수임처 폴더가 없다(이름을 바꿈).
+        # 받은 파일이 없으면(업로드본을 만들어 보관함으로 갔다 · 지웠다) 끝난 건, 수임처를 지워 휴지통에 있으면 그 질문도 끝난 건
+        # (열 번째 써 보기 중간: 같은 수임처의 다른 달 건이 남아 있으면 업로드본으로 간 건의 질문까지 셌다 · 지운 곳의 질문도 셌다)
         folder = k.split("/", 1)[0] if "/" in k else ""
         if not folder:
             return False
-        return folder in folders or (inbox is not None and not (Path(inbox) / folder).is_dir())
+        if inbox is not None and not (Path(inbox) / folder).is_dir():
+            return folder not in trashed
+        if folder not in folders:                       # 그 수임처 건이 전표 검토에 하나도 없다 — 업로드본으로 갔다
+            return False
+        return inbox is None or (Path(inbox) / k.split("#", 1)[0]).is_file()
+    answered = _waiting_answer_ids(path.parent)
     out = []
     for qid in ids:
         keys = rows_of.get(qid)
+        if qid in answered:                            # 넣어 둔 답이 있다 — 처리하기 때 채운다(열 번째 써 보기 중간: 넣은 뒤에도 물을 것이 그대로였다)
+            continue
         # 기록한 건이 하나도 전표 검토에 없고 어느 건인지 모르게 됐으면 묻는 쪽으로(반박 검토: 이름을 바꾸면 '물을 것이 없습니다')
         if not keys or any(k in open_keys for k in keys) or (not any(k in all_keys for k in keys) and any(stale(str(k)) for k in keys)):
             out.append(qid)
+    return out
+
+
+def _waiting_answer_ids(claude_dir: Path) -> set:
+    """2_AI 에 넣어 두고 아직 처리하지 않은 답 파일의 질문 id 중 쓸 답(채울 계정 · 모름) — 확신이 낮거나 계정표에 없는 답은 빼고."""
+    from kafa.desk import PROMPT_FILE, QUESTION_FILE, extract_answers
+    out: set = set()
+    try:
+        files = [p for p in Path(claude_dir).iterdir() if p.is_file() and p.name not in (QUESTION_FILE, PROMPT_FILE)
+                 and p.suffix.lower() in (".json", ".txt")]
+    except OSError:
+        return out
+    for f in files:
+        try:
+            data = extract_answers(f.read_text(encoding="utf-8-sig", errors="replace"))
+        except OSError:
+            continue
+        got = [x for x in (data or {}).get("answers") or [] if isinstance(x, dict)]
+        if got:
+            fill, unknown, _bad, _low = _sort_answers(None, got)
+            out |= {str(x.get("id") or "").strip() for x in fill + unknown}
+    return out
+
+
+def _trashed_dirs(internal) -> set:
+    """휴지통의 수임처 묶음(지운 곳)의 받은자료 폴더 이름 — 그 수임처 건에 걸린 질문은 더 묻지 않는다. 합쳐서 생긴 묶음은 빼고."""
+    import yaml
+    root = Path(internal) / TRASH / CLIENT_GROUP if internal is not None else None
+    out: set = set()
+    if root is None or not root.is_dir():
+        return out
+    for g in root.iterdir():
+        if not (g.is_dir() and _STAMP.match(g.name)):
+            continue
+        try:
+            rec = yaml.safe_load((g / GROUP_RECORD).read_text(encoding="utf-8")) or {}
+        except (OSError, ValueError, yaml.YAMLError):
+            rec = {}
+        if rec.get("merged_into"):
+            continue
+        out.add(_split_stamp(g.name)[1])
     return out
 
 
@@ -1802,20 +1853,35 @@ KEY_BAD_WHY = ("key", "permission")   # 이 갈래만 '키를 쓸 수 없음'으
 def claude_key_save(ctx, key: str, test: bool = False) -> dict:
     """키 등록. test 면 곧바로 연결 시험까지 하고 그 결과를 까닭 갈래(why)와 함께 돌려준다 —
     화면이 [연결 시험]과 같은 갈래로 제목 · 할 일을 고른다(여덟 번째 써 보기 낮음 검토 뒤: 결제 문제도 '키가 맞지 않음'이라 했다)."""
-    from kafa.recommend.claude_auto import ClaudeKeyError, save_key, test_key
+    from kafa.recommend.claude_auto import ClaudeKeyError, check_key, save_key, test_key
     try:
-        masked = save_key(key)
+        k = check_key(key)
+    except ClaudeKeyError as e:
+        err = ActionError(str(e))
+        err.why = e.why or "key"
+        raise err from e
+    tested = None
+    if test:
+        # 저장하기 전에 시험한다 — 연결되지 않는 키(틀린 키)는 저장하지 않는다(열 번째 써 보기 중간: 가짜 키가 저장된 채 남아
+        # 처리하기 때마다 자동 묻기가 실패했다). 결제 · 권한 문제는 키는 맞으니 저장하고 까닭을 알린다
+        try:
+            tested = {"ok": True, "model": test_key(k, client=ctx.claude_client, config_dir=ctx.config_dir)}
+        except ClaudeKeyError as e:
+            why = e.why or "server"
+            if why == "key":
+                err = ActionError(f"이 키로는 AI에 연결되지 않아 저장하지 않았습니다 — 키 끝 4자리(…{k[-4:]})를 확인하고 다시 붙여넣어 주세요.")
+                err.why = "key"
+                raise err from e
+            tested = {"ok": False if why in KEY_BAD_WHY else None, "why": why, "msg": str(e)}
+    try:
+        masked = save_key(k)
     except ClaudeKeyError as e:
         err = ActionError(str(e))
         err.why = e.why or "key"
         raise err from e
     out = {"ok": True, "masked": masked}
-    if test:
-        try:
-            out["tested"] = {"ok": True, "model": test_key(client=ctx.claude_client, config_dir=ctx.config_dir)}
-        except ClaudeKeyError as e:
-            why = e.why or "server"
-            out["tested"] = {"ok": False if why in KEY_BAD_WHY else None, "why": why, "msg": str(e)}
+    if tested is not None:
+        out["tested"] = tested
     return out
 
 
@@ -1882,13 +1948,47 @@ def save_claude_answer(ctx, text: str) -> dict:
     from kafa.recommend.host_picks import QUESTIONS, ai_dir
     asked = {str(q.get("id") or "") for q in ((load_json(ai_dir(paths.internal) / QUESTIONS, {}) or {}).get("questions") or []) if isinstance(q, dict)}
     got = [x for x in data["answers"] if isinstance(x, dict)]
-    fit = sum(1 for x in got if str(x.get("id") or "").strip() in asked)
+    fit = [x for x in got if str(x.get("id") or "").strip() in asked]
     if not fit:
         raise ActionError(f"이번 질문의 답이 아닙니다 — 질문 {len(asked)}개 중 맞는 답 0개라 넣지 않았습니다. "
                           "지금 질문 파일을 AI 에 다시 올려 받은 답을 붙여넣어 주세요.")
-    name = f"AI_답_{datetime.now().strftime('%Y%m%d-%H%M%S')}.txt"
-    (paths.claude / name).write_text(text, encoding="utf-8")
-    return {"ok": True, "answers": fit, "given": len(got), "asked": len(asked), "file": name}
+    # 처리하기가 쓰는 기준(계정표 · 확신)으로 여기서 나눈다 — 넣을 때는 '맞는 답 4개', 처리 뒤에는 3 · 2로 셌다(열 번째 써 보기 중간).
+    # 채울 답과 '모름'만 넣는다 — 확신이 낮은 답 · 계정표에 없는 코드의 질문은 물을 것에 남아 다시 물을 수 있다
+    fill, unknown, bad, low = _sort_answers(ctx, fit)
+    minc = _min_confidence(ctx)
+    stray = len(got) - len(fit)
+    if not fill and not unknown:
+        why = " · ".join(x for x in (f"계정표에 없는 코드 {len(bad)}개" if bad else "",
+                                     f"확신이 낮아({minc:g} 미만) 안 쓰는 답 {len(low)}개" if low else "") if x)
+        raise ActionError(f"쓸 수 있는 답이 없어 넣지 않았습니다 — {why}. 그 질문은 물을 것에 남아 있습니다.")
+    name = f"AI_답_{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+    (paths.claude / name).write_text(json.dumps({"answers": fill + unknown}, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"ok": True, "asked": len(asked), "got": len(fit), "fill": len(fill), "unknown": len(unknown), "bad_code": len(bad),
+            "low": len(low), "stray": stray, "min_confidence": minc, "answers": len(fill) + len(unknown), "given": len(got)}
+
+
+def _min_confidence(ctx) -> float:
+    from kafa.recommend.host_picks import settings as hp_settings
+    return hp_settings(ctx.config_dir)["min_confidence"]
+
+
+def _sort_answers(ctx, answers: list) -> tuple[list, list, list, list]:
+    """AI 답 → (채울 답, 모름, 계정표에 없는 코드, 확신이 낮은 답) — 처리하기(host_picks.merge_answers · 적용)와 같은 기준."""
+    from kafa.recommend.host_picks import _confidence, account_names, resolve_code
+    names = account_names(ctx.config_dir if ctx is not None else None)
+    minc = _min_confidence(ctx) if ctx is not None else 0.5
+    fill, unknown, bad, low = [], [], [], []
+    for x in answers:
+        code, err = resolve_code(x, names)
+        if err:
+            bad.append(x)
+        elif code is None:
+            unknown.append(x)
+        elif _confidence(x.get("confidence"), 0.6) < minc:
+            low.append(x)
+        else:
+            fill.append(x)
+    return fill, unknown, bad, low
 
 
 # ── 업로드본 ──
@@ -2771,7 +2871,34 @@ def _emp_conflict(ctx, profiles: dict) -> list[str]:
     return out[:30]
 
 
-def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, restaurant=None, into=None, separate=None) -> dict:
+def _trash_names(ctx, names) -> dict:
+    """휴지통(지운 수임처 묶음)에 있는 이름 · 예전 이름 {조사표 이름: {trash: 묶음의 수임처 이름, id, old: 예전 이름인가}}.
+    합치기로 생긴 묶음은 빼고, 같은 이름이 여러 묶음이면 가장 나중 것(열 번째 써 보기 중간: 조사표의 예전 이름으로 같은 사업자를 하나 더 만들었다)."""
+    import yaml
+    root = _trash_root(ctx) / CLIENT_GROUP
+    want = {str(n) for n in names}
+    out: dict = {}
+    if not want or not root.is_dir():
+        return out
+    for g in sorted(root.iterdir()):
+        if not (g.is_dir() and _STAMP.match(g.name)):
+            continue
+        try:
+            rec = yaml.safe_load((g / GROUP_RECORD).read_text(encoding="utf-8")) or {}
+        except (OSError, ValueError, yaml.YAMLError):
+            continue
+        if rec.get("merged_into") or rec.get("why") == "import_undo":
+            continue
+        name = str(rec.get("name") or _split_stamp(g.name)[1])
+        olds = {str(k) for k in (rec.get("renamed") or {})} if isinstance(rec.get("renamed"), dict) else set()
+        for n in want:
+            if n == name or n in olds:
+                out[n] = {"name": n, "trash": name, "id": f"{CLIENT_GROUP}/{g.name}", "old": n != name}
+    return out
+
+
+def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, restaurant=None, into=None, separate=None,
+                  trash=None) -> dict:
     """아버님이 채운 수임처 조사표(엑셀) → 수임처 속성(~/.kafa/clients.yaml). 받은자료 폴더도 만든다.
     restaurant: 미리보기가 물은 '음식점 표시도 켤까요?'에 [켜기]를 누른 수임처 — 그곳만 음식점 표시를 켠다.
     into: {조사표 이름: 지금 수임처} — 미리보기가 '예전 이름'으로 알린 줄을 담당자가 그쪽에 넣기로 고른 것. separate: 따로 새로 더하기로 고른 이름.
@@ -2810,6 +2937,31 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
     separate = {str(x) for x in (separate or []) if str(x) in renamed}
     held_renamed = []
     gone = _removed_clients(ctx)
+    # 휴지통에 있는 이름 · 예전 이름 — 묻는다(trash: {이름: restore · separate}). 고르지 않으면 넣지 않는다
+    in_trash = _trash_names(ctx, [n for n in profiles if n not in renamed])
+    trash = {str(k): str(v) for k, v in (trash or {}).items() if str(k) in in_trash and str(v) in ("restore", "separate")}
+    trash_rows = {n: profiles.pop(n) for n in in_trash}
+    held_trash, restored = [], []
+    if not preview:
+        for n, prof in trash_rows.items():
+            how = trash.get(n)
+            if how == "separate":
+                profiles[n] = prof
+                separate.add(n)
+            elif how == "restore":
+                got = trash_restore(ctx, in_trash[n]["id"])
+                if not got.get("ok"):
+                    held_trash.append(n)
+                    continue
+                to = str(got.get("client") or in_trash[n]["trash"])
+                profiles[to] = {**prof, **profiles.get(to, {})}       # 지금 이름 줄이 같은 조사표에 있으면 그 줄이 이긴다
+                restored.append(to)
+            else:
+                held_trash.append(n)
+        if not profiles:
+            return {"ok": True, "clients": 0, "individual": 0, "corporate": 0, "employees": 0, "no_employees": 0, "issues": len(issues),
+                    "skipped_removed": [], "name_only": len(name_only), "industry_filled": 0, "restaurant_on": [], "held_renamed": held_renamed,
+                    "held_trash": held_trash, "restored": restored}
     # 예전 이름 줄을 지금 수임처에 넣을 때 — 같은 조사표에 지금 이름 줄도 있으면 그 줄이 이기고 예전 줄은 빈 칸만 채운다
     # (검토 뒤 고침: 예전 줄이 지금 이름 줄을 덮어 법인 → 개인 · 직원 있음 → 없음으로 바뀌었다). 미리보기도 같은 셈으로 보인다
     own_rows = {n: dict(v) for n, v in profiles.items() if n not in renamed}
@@ -2824,12 +2976,15 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
                 held_renamed.append(f"{n}(지금 {renamed[n]['to']})")
         if not profiles:
             return {"ok": True, "clients": 0, "individual": 0, "corporate": 0, "employees": 0, "no_employees": 0, "issues": len(issues),
-                    "skipped_removed": [], "name_only": len(name_only), "industry_filled": 0, "restaurant_on": [], "held_renamed": held_renamed}
+                    "skipped_removed": [], "name_only": len(name_only), "industry_filled": 0, "restaurant_on": [], "held_renamed": held_renamed,
+                    "held_trash": held_trash, "restored": restored}
     # kafa 에서 지운 수임처 — 조사표에 남아 있어도 다시 더하지 않는다. 예전 이름 줄을 '따로 새로 더하기'로 고른 것은 담당자가 고른 대로 다시 만든다
     # (검토 뒤 고침: 합쳐서 없어진 이름은 고른 뒤에도 말없이 빠졌다). 합쳐서 없어진 이름은 미리보기에서 '예전 이름'으로
     skipped = sorted(n for n in profiles if n in gone and n not in separate and not (preview and n in renamed))
     profiles = {n: v for n, v in profiles.items() if n not in gone or n in separate or (preview and n in renamed)}
-    if not profiles:
+    if not profiles and preview and in_trash:
+        profiles = {}
+    elif not profiles:
         raise ActionError("조사표의 수임처가 모두 kafa 에서 지운 곳입니다. 다시 쓰려면 '새 수임처'로 더하세요.")
     industries = pop_industry(profiles)                    # 업종은 속성이 아니라 기본 정보 업종(종목) 빈 칸에(다섯 번째 써 보기 낮음)
     try:
@@ -2881,7 +3036,7 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
                 "changed_detail": [f"{n}({detail(n)})" for n in changed[:30]],   # 무엇이 바뀌나(두 번째 써 보기 낮음)
                 "issues": [f"{_ordinal(r)} 줄 {c} 칸 '{v}'" for r, c, v in issues[:10]],
                 "skipped_removed": skipped, "restaurant_ask": eatery[:30], "name_only": len(name_only),
-                "emp_conflict": _emp_conflict(ctx, profiles)}
+                "emp_conflict": _emp_conflict(ctx, profiles), "trashed": list(in_trash.values())[:30]}
     restaurant = list(dict.fromkeys(into.get(str(n), str(n)) for n in restaurant or []))   # 미리보기는 예전 이름으로 물었다 — 넣은 곳 이름으로(검토 뒤 고침)
     for n in restaurant:                                   # 미리보기에서 [켜기]를 누른 곳만
         if n in eatery:
@@ -2912,7 +3067,7 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
             "issues": len(issues), "skipped_removed": skipped, "name_only": len(name_only),
             "industry_filled": len(filled),
             "restaurant_on": [n for n in (restaurant or []) if n in eatery], "held_renamed": held_renamed,
-            "into": [f"{k} → {v}" for k, v in into.items()]}
+            "into": [f"{k} → {v}" for k, v in into.items()], "held_trash": held_trash, "restored": restored}
 
 
 # ── 위하고 수임처관리에서 가져오기 ──
@@ -2937,18 +3092,68 @@ def _wehago_plan(ctx, filename: str, data_b64: str):
     return wehago_clients.plan(data, known, config_dir=ctx.config_dir, removed=_removed_clients(ctx) - set(known))
 
 
+_WEHAGO_SHOW = ("ceo", "engaged", "tax_type", "biz_type", "biz_item", "tax_office")   # 바뀌는 칸에 값까지 보이는 칸(번호 · 주소는 이름만)
+
+
+def _wehago_new_values(e, have: dict) -> dict:
+    """위하고 값으로 바꿀 칸 — 형식이 이상한 값은 kafa 에 값이 없을 때만. 해지 → 수임이면 남은 해지 일자를 지운다
+    (열 번째 써 보기 중간: 수임으로 바뀌었는데 해지 일자가 남아 서로 어긋났다)."""
+    new = {k: v for k, v in e.fields.items() if not (k in e.shaky and have.get(k))}
+    if new.get("engaged") == "수임" and have.get("engaged") == "해지" and have.get("terminated_on") and not new.get("terminated_on"):
+        new["terminated_on"] = ""
+    return new
+
+
+def _wehago_changes(e, have: dict) -> list[str]:
+    """값이 있는 칸을 바꾸는 것 — '대표자 이름 김가나→김푸른', '사업장 주소'(값은 보이지 않음). 빈 칸 채우기는 넣지 않는다."""
+    from kafa.client_info import LABEL
+    out = []
+    for k, v in _wehago_new_values(e, have).items():
+        old = str(have.get(k) or "")
+        if not old or old == str(v or ""):
+            continue
+        label = LABEL.get(k, k)
+        if not v:
+            out.append(f"{label} 지움")
+        elif k in _WEHAGO_SHOW:
+            out.append(f"{label} {old}→{v}")
+        else:
+            out.append(label)
+    return out
+
+
+def _wehago_doubt(e, kind_now: str) -> str:
+    """사업자번호만 같은 낯선 곳 — 이름이 비슷하지 않거나 개인 · 법인이 다르다(열 번째 써 보기 중간: 묻지 않고 대표자 · 수임 여부를 덮었다)."""
+    # 이름까지 비슷하면 같은 곳 — 개인 · 법인만 다르면 전처럼 넣고 알리기만(differ)
+    if e.how != "사업자번호" or _names_alike(e.match, e.wehago_name):
+        return ""
+    return "이름이 다름" + (" · 개인 · 법인도 다름" if e.kind and kind_now and e.kind != kind_now else "")
+
+
 def wehago_clients_preview(ctx, filename: str, data_b64: str) -> dict:
+    from kafa.client_info import get
     from kafa.screen import wehago_clients
-    return {"ok": True, **wehago_clients.summary(_wehago_plan(ctx, filename, data_b64))}
+    p = _wehago_plan(ctx, filename, data_b64)
+    out = wehago_clients.summary(p)
+    profiles = _client_store()[2]
+    for m, e in zip(out["matched"], p.matched):
+        m["doubt"] = _wehago_doubt(e, (profiles.get(e.match) or {}).get("client_type", ""))
+        m["changes"] = _wehago_changes(e, get(e.match)) if e.fields else []
+    return {"ok": True, **out}
 
 
 def wehago_clients_import(ctx, filename: str, data_b64: str, *, add_new: bool = True,
-                          include_closed: bool = False) -> dict:
+                          include_closed: bool = False, same_ok=None) -> dict:
     """kafa 에 있는 수임처는 기본 정보를 채우고(위하고 값이 있는 칸만 바꾼다), 없는 곳은 새 수임처로 더한다(고르면).
-    개인 · 법인(처리에 쓰인다)은 아직 정하지 않은 수임처에만 넣고, 이미 정한 값과 다르면 알리기만 한다."""
+    개인 · 법인(처리에 쓰인다)은 아직 정하지 않은 수임처에만 넣고, 이미 정한 값과 다르면 알리기만 한다.
+    사업자번호만 같고 이름 · 개인 법인이 다른 곳은 same_ok 에 든 것만 넣는다(나머지는 held 로 — 손대지 않음)."""
     from kafa.client_info import get, save
     from kafa.screen import wehago_clients
     p = _wehago_plan(ctx, filename, data_b64)
+    same_ok = {str(x) for x in same_ok or []}
+    profiles0 = _client_store()[2]
+    held = [e.match for e in p.matched if _wehago_doubt(e, (profiles0.get(e.match) or {}).get("client_type", "")) and e.match not in same_ok]
+    p.entries = [e for e in p.entries if not (e.match and e.match in held)]
     undo = _undo_start("위하고")                            # 가져오기 전 수임처 속성 · 기본 정보 — '가져오기 되돌리기'로 돌릴 수 있게(이 PC 에만)
     _, _, profiles = _client_store()
     filled, added, closed_left, kind_set = 0, 0, 0, 0
@@ -2968,7 +3173,7 @@ def wehago_clients_import(ctx, filename: str, data_b64: str, *, add_new: bool = 
         if e.fields:
             have = get(e.match)
             # 형식이 이상한 위하고 값은 kafa 에 값이 없을 때만 넣는다
-            save(e.match, {**have, **{k: v for k, v in e.fields.items() if not (k in e.shaky and have.get(k))}})
+            save(e.match, {**have, **_wehago_new_values(e, have)})
             filled += 1
         cur = (profiles.get(e.match) or {}).get("client_type")
         if e.kind and not cur:
@@ -3003,7 +3208,7 @@ def wehago_clients_import(ctx, filename: str, data_b64: str, *, add_new: bool = 
         wehago_clients.save_links(links)
     _undo_finish(undo)
     return {"ok": True, "filled": filled, "added": added, "kind_set": kind_set, "closed_left": closed_left,
-            "not_added": 0 if add_new else len(p.new), "differ": differ, "failed": failed}
+            "not_added": 0 if add_new else len(p.new), "differ": differ, "failed": failed, "held": held}
 
 
 # ── 대행사 조회 · 카드번호 ──
@@ -3413,7 +3618,9 @@ def pg_results(ctx) -> dict:
     approvals = _ap.for_rows(_paths(ctx).internal, [r for r in st["rows"] if r["key"] in manual])   # 승인번호(이 PC 에만, 결제일 · 금액이 맞는 것만)
     chosen = _staff_picked(ctx, st["rows"])                    # 담당자가 확정했거나 직접 고른 건만(확인 요청 탭과 같은 기준 — 아홉 번째 써 보기 높음)
     paired = _refund_pairs([r for r in st["rows"] if r["key"] in set(asks)])   # 같은 달 결제 · 환불 짝은 묻지 않는다(확인 요청 탭과 같게 — 검토 후속)
-    asks_open = [k for k in asks if k not in answers and k not in chosen and k not in paired]   # 답을 받았거나 계정을 고른 건은 빼고(전체 써 보기)
+    # 메모에 받은 답 · 찾은 가게가 적힌 건도(다시 처리해 답 기록과 어긋나도 — 열 번째 써 보기 중간)
+    memo_ans = {r["key"] for r in st["rows"] if ANSWER_MEMO in (r.get("memo") or "") or "[직접 찾음" in (r.get("memo") or "")}
+    asks_open = [k for k in asks if k not in answers and k not in chosen and k not in paired and k not in memo_ans]   # 답을 받았거나 계정을 고른 건은 빼고(전체 써 보기)
     todo_set = {t.key for t in todo}
     manual_open = [k for k in manual if k not in answers and rows.get(k, {}).get("status") != FOUND and k not in chosen and k not in todo_set]   # 조회할 건과 겹쳐 세지 않게
     return {"results": results, "rows": rows, "asks": asks, "asks_open": asks_open, "manual_open": len(manual_open),
@@ -5506,15 +5713,18 @@ def _merge_strangers(drop: str, keep: str) -> bool:
     """이름도 비슷하지 않고 사업자번호도 같지 않은 두 곳 — 서로 다른 사업자 같다(아홉 번째 써 보기 높음: 확인 한 번 없이 합쳐졌다).
     이름은 법인 표기 · 띄어쓰기 · 기호 · 앞 코드를 뗀 글자가 같거나 한쪽이 다른 쪽을 품으면 비슷하다고 본다."""
     from kafa import client_info as ci
-    from kafa.config_loader import client_name_core
     a = re.sub(r"\D", "", (ci.get(keep) or {}).get("bizno", ""))
     b = re.sub(r"\D", "", (ci.get(drop) or {}).get("bizno", ""))
     if len(a) == 10 and a == b:
         return False
-    x, y = (re.sub(r"[^0-9a-z가-힣]", "", client_name_core(n)) for n in (drop, keep))
-    if x and y and (x == y or (min(len(x), len(y)) >= 2 and (x in y or y in x))):
-        return False
-    return True
+    return not _names_alike(drop, keep)
+
+
+def _names_alike(one: str, two: str) -> bool:
+    """법인 표기 · 띄어쓰기 · 기호 · 앞 코드를 뗀 글자가 같거나 한쪽이 다른 쪽을 품는다."""
+    from kafa.config_loader import client_name_core
+    x, y = (re.sub(r"[^0-9a-z가-힣]", "", client_name_core(n)) for n in (one, two))
+    return bool(x and y and (x == y or (min(len(x), len(y)) >= 2 and (x in y or y in x))))
 
 
 def _merge_same_months(ctx, drop: str, keep: str) -> list[dict]:
@@ -6446,11 +6656,12 @@ def progress(ctx, period: str = "") -> dict:
         """그 달 카드 자료가 어디까지 왔나 — 끝(위하고 올림 표시) · 진행 중 · 없음 · 나오기 전(아직 처리 차례가 아닌 앞 달)."""
         if all_marks.get(p, {}).get(name):
             return "done"
-        if p > current:
-            return "future"
+        # 자료를 넣었거나 처리한 달은 다음 달이라도 '진행 중'(열 번째 써 보기 중간: 12월분 3건이 남았는데 '아직 안 나옴'이었다)
         if (name, p) in sheet_months or (folder, p) in upload_months or waiting \
                 or processed_in(p).get(name):
             return "doing"
+        if p > current:
+            return "future"
         return "none"
     def waiting_by_month(folder: str) -> dict[str, int]:
         """그 수임처의 처리 전 파일을 파일의 거래 달로 센다(2026-12-16 사용성 점검 H6 — 전에는 늘 '이번 차례' 달로 셌다).

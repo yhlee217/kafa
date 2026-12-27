@@ -250,6 +250,20 @@ def sheet_state(ctx: Ctx) -> dict:
                         "register": None if taken else register_hint(r["chosen"], got, ctx.config_dir)}
             if seen[k]:
                 r["problem"] = dict(seen[k])
+    # 가져온 수임처 계정표에 없는 기본표 계정 — 꼬리표 '수임처 표에 없음' · 업로드본 확인 창 한 줄(열 번째 써 보기 중간).
+    # 화면이 고칠 때마다 다시 볼 수 있게 수임처마다 표의 코드(client_own)도 준다
+    from kafa.payroll.people import outside_chart
+    out["client_own"] = {}
+    for c in sorted({r["client"] for r in out["rows"]}):
+        own = _client_own_codes(c)
+        if own is not None:
+            out["client_own"][c] = sorted(str(x) for x in own)
+    for r in out["rows"]:
+        if r["client"] in out["client_own"] and r["chosen"] and not r["exclude"] and not r.get("problem"):
+            with using_client(r["client"]):
+                code, _ = resolve_account_text(r["chosen"], ctx.config_dir)
+            if code is not None and outside_chart(r["client"], [code]):
+                r["outside"] = int(code)
     # 계정표를 따로 가진 수임처 — 그 수임처 건은 화면이 이 목록을 쓴다
     from kafa import client_accounts
     usage = _usage(ctx)
@@ -277,6 +291,15 @@ def sheet_state(ctx: Ctx) -> dict:
             type_restore["no_staff"].append(name)
     out["accounts"] = _accounts(ctx)
     return out
+
+
+def _client_own_codes(client: str):
+    """가져온 수임처 계정표(가져온 것 · 직접 추가)의 코드 — 표가 없으면 None(payroll.people.outside_chart 와 같은 기준)."""
+    from kafa import client_accounts
+    data = client_accounts.load(client)
+    if not data or not data.get("accounts"):
+        return None
+    return {int(c) for c in data["accounts"]} | {int(c) for c in (data.get("custom") or {}).values()}
 
 
 def register_hint(text: str, why: str, config_dir=None) -> dict | None:
@@ -588,6 +611,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
     a.record_hidden(paths, read, rep.hidden_files)
     a.record_failed(paths, ok_read,
                     {k: _plain_why(v) for k, v in rep.failures.items()})
+    _open_questions(ctx, rep, only)
     asked = None
     if rep.questions and (a.claude_auto_ready(ctx) if auto is None else auto):
         asked = a.claude_auto_ask(ctx)
@@ -595,6 +619,7 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             first = rep
             rep = prepare(ctx.base, config_dir=ctx.config_dir, clients=only)   # 답을 반영해 전표 검토를 다시 만든다
             rep.kept = max(rep.kept, first.kept)
+            _open_questions(ctx, rep, only)
     unmarked = a.release_marks_for_new_rows(ctx, known)     # '끝'으로 표시한 달에 새 건이 들어왔다 — 표시를 푼다(여섯 번째 써 보기 높음)
     return {"ok": not rep.failures, "unmarked": unmarked, "client": str(client or "").strip(), "files": rep.files, "rows": rep.rows,
             "unresolved": rep.unresolved, "ai_filled": rep.ai_filled, "kept": rep.kept,
@@ -602,8 +627,64 @@ def run_prepare(ctx: Ctx, *, auto: bool | None = None, client: str = "") -> dict
             "new_files": new_files, "new_clients": sorted(fresh_dirs), "unsupported": unsupported, "by_client": _rows_by_client(ctx, only, rep.held_clients), "split": split,
             "by_month": _rows_by_month(ctx, only), "read_files": [f.name for f in ok_read][:5], "skipped": _skipped_clients(ctx, _only(client), read),
             "held_rows": rep.held_rows, "held_clients": rep.held_clients, "dup_of_held": rep.dup_of_held,
+            "confirmed": _confirmed_back(ctx, only),
             "failures": [{"file": k, "why": _plain_why(v)} for k, v in rep.failures.items()]
             + [{"file": x.get("path") or f"{x['client']}/{x['file']}", "why": "달별로 나누지 못해 이 수임처는 처리하지 않았습니다 — " + x["why"]} for x in split["failed"]]}
+
+
+def _confirmed_back(ctx: Ctx, only) -> dict:
+    """다시 처리한 뒤 전표 검토에 '확정'으로 남은 건 {n, picked(직접 고름), asis(추천 그대로), blank(계정 비운 확정)} —
+    알림이 '이미 고친 4건'이라 했는데 실제 확정은 5건이었다(열 번째 써 보기 중간). 화면의 확정 셈(표시 · 묶은 표시)과 같은 기준."""
+    from kafa.screen import actions as a
+    from kafa.screen import reviewed_store
+    out = {"n": 0, "picked": 0, "asis": 0, "blank": 0}
+    try:
+        rows = sheet_state(ctx)["rows"]
+        marks = reviewed_store.load(a._paths(ctx).internal)
+    except Exception:  # noqa: BLE001 — 세지 못하면 알림에서 뺀다
+        return out
+    dirs = {a._client_dir_name(c) for c in only} | set(only) if only else None
+    for r in rows:
+        if dirs is not None and r["client"] not in dirs:
+            continue
+        if not a.reviewed_done(marks, r):
+            continue
+        out["n"] += 1
+        if not r["chosen"] and not r["exclude"]:
+            out["blank"] += 1
+        elif r["source"] == "없음" or (r["chosen"] or "") != (r["suggested"] or ""):
+            out["picked"] += 1
+        else:
+            out["asis"] += 1
+    return out
+
+
+def _open_questions(ctx: Ctx, rep, only) -> None:
+    """처리 결과의 '물을 것'을 전표 검토와 맞춰 다시 센다 — 이미 고르거나 확정한 건(다시 처리해 살아난 것) · 업로드본으로 간 건만 걸린
+    질문은 뺀다(열 번째 써 보기 중간: 다시 처리하면 확정한 간편결제 건까지 'AI에게 물을 것 5가지'로 셌다). 홈 · 설정과 같은 셈."""
+    from kafa.desk import QUESTION_FILE
+    from kafa.recommend.host_picks import KEY_DIR, QUESTION_ROWS
+    from kafa.screen import actions as a
+    paths = a._paths(ctx)
+    rows = a._sheet_rows_or_empty(paths)
+    if rows is None:
+        return
+    ids = a._open_question_ids(paths.claude / QUESTION_FILE, rows, paths.internal, paths.inbox)
+    if ids is None:
+        rep.questions = rep.own_questions = 0
+        return
+    rep.questions = len(ids)
+    if not only:
+        rep.own_questions = rep.questions
+        return
+    try:
+        rows_of = json.loads((paths.internal / KEY_DIR / QUESTION_ROWS).read_text(encoding="utf-8"))
+        rows_of = rows_of if isinstance(rows_of, dict) else {}
+    except (OSError, ValueError):
+        rows_of = {}
+    dirs = {a._client_dir_name(c) for c in only} | set(only)
+    mine = [q for q in ids if not rows_of.get(q) or any(str(k).split("/", 1)[0] in dirs for k in rows_of.get(q) or [])]
+    rep.own_questions = min(rep.own_questions, len(mine))
 
 
 def _plain_why(v) -> str:
@@ -883,13 +964,15 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/import-survey": lambda: a.import_survey(ctx, body.get("filename", ""), body.get("data", ""), bool(body.get("preview")),
                                                            restaurant=[str(x) for x in (body.get("restaurant") or []) if isinstance(x, str)],
                                                            into=body.get("into") if isinstance(body.get("into"), dict) else None,
-                                                           separate=[str(x) for x in (body.get("separate") or []) if isinstance(x, str)]),
+                                                           separate=[str(x) for x in (body.get("separate") or []) if isinstance(x, str)],
+                                                           trash=body.get("trash") if isinstance(body.get("trash"), dict) else None),
              "/api/personal-card": lambda: a.personal_card_add(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", ""),
                                                                preview=bool(body.get("preview")), force=bool(body.get("force"))),
              "/api/wehago-clients-preview": lambda: a.wehago_clients_preview(ctx, body.get("filename", ""), body.get("data", "")),
              "/api/wehago-clients-import": lambda: a.wehago_clients_import(ctx, body.get("filename", ""), body.get("data", ""),
                                                                          add_new=bool(body.get("add_new", True)),
-                                                                         include_closed=bool(body.get("include_closed"))),
+                                                                         include_closed=bool(body.get("include_closed")),
+                                                                         same_ok=body.get("same_ok") or []),
              "/api/discard-sheet": lambda: a.discard_sheet(ctx, body.get("client", "")),
              "/api/client-rename": lambda: a.rename_client(ctx, body.get("client", ""), body.get("new", "")),
              "/api/client-merge": lambda: a.merge_clients(ctx, body.get("drop", ""), body.get("keep", ""), type_ok=body.get("type_ok") is True,

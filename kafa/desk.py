@@ -247,16 +247,17 @@ def ingest_claude_answers(paths: Paths, *, config_dir: str | None = None) -> lis
             continue
         data = extract_answers(f.read_text(encoding="utf-8-sig", errors="replace"))
         if data is None:
-            notes.append(f"{f.name}: 답을 찾지 못했습니다(AI가 준 JSON 이 들어 있는지 확인)")
+            notes.append("넣어 둔 AI 답 하나에서 답을 찾지 못했습니다 — AI가 준 답을 처음부터 끝까지 다시 붙여넣어 주세요")
             continue
         d = ai_dir(paths.internal)
         d.mkdir(parents=True, exist_ok=True)
         (d / ANSWERS).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         res = merge_answers(paths.internal, config_dir=config_dir)
-        line = res.line() if res is not None else "반영할 답 없음"
+        # 파일 이름 · 'Claude' 없이 짧게 — 채운 것과 안 쓴 것만(열 번째 써 보기 중간)
+        line = res.short() if res is not None else "AI 답 반영: 넣을 답 없음"
         if res is not None and res.rejected:
-            line += " — 받지 않은 것은 질문지에 없던 번호이거나 허용되지 않은 계정입니다"
-        notes.append(f"{f.name}: {line}")
+            line += " — 안 쓴 답은 질문에 없던 번호이거나 계정표에 없는 계정입니다"
+        notes.append(line)
         done = paths.claude / DONE
         done.mkdir(exist_ok=True)
         shutil.move(str(f), str(done / f"{_stamp()}_{f.name}"))

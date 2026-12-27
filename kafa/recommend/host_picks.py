@@ -508,12 +508,20 @@ class MergeResult:
     unknown: int = 0                     # '모름' — 다시 묻지 않고 담당자에게 남긴다
     rejected: list[tuple[str, str]] = field(default_factory=list)
     archived: Path | None = None      # 처리한 답지를 옮겨 둔 곳
+    low: int = 0                         # 계정은 골랐지만 확신이 기준(min_confidence)보다 낮아 채우지 않는 답(accepted 에 들어 있다)
 
     def line(self) -> str:
         s = f"Claude 답 반영: 계정 {self.accepted}건 · 판단 불가 {self.unknown}건"
         if self.rejected:
             s += f" · 받지 않음 {len(self.rejected)}건"
         return s
+
+    def short(self) -> str:
+        """화면 · 처리 결과에 — 채우는 답만 '계정'으로 세고, 확신이 낮거나 받지 않은 답은 '안 씀'으로(열 번째 써 보기 중간: 같은 답을 4 · 3 · 2로 셌다)."""
+        unused = len(self.rejected) + self.low
+        return (f"AI 답 반영: 계정 {self.accepted - self.low}건"
+                + (f" · 판단 불가 {self.unknown}건" if self.unknown else "")
+                + (f" · 안 씀 {unused}건" if unused else ""))
 
 
 def merge_answers(out_dir, *, config_dir: str | None = None) -> MergeResult | None:
@@ -537,6 +545,7 @@ def merge_answers(out_dir, *, config_dir: str | None = None) -> MergeResult | No
                  if isinstance(q, dict)}
     names = account_names(config_dir)
     picks = load_picks(out_dir)
+    min_conf = settings(config_dir)["min_confidence"]
     for a in _parse_answers(data):
         qid = str(a.get("id") or "").strip()
         q = questions.get(qid)
@@ -560,6 +569,7 @@ def merge_answers(out_dir, *, config_dir: str | None = None) -> MergeResult | No
             res.unknown += 1
         else:
             res.accepted += 1
+            res.low += int(picks[qid]["confidence"] < min_conf)
     save_picks(out_dir, picks)
     res.archived = path.with_name(f"answers.{datetime.now():%Y%m%d-%H%M%S}.json")
     path.rename(res.archived)
