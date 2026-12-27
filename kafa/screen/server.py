@@ -145,11 +145,20 @@ def sheet_state(ctx: Ctx) -> dict:
         aliases = {str(k): str(v) for k, v in (load_rules(ctx.config_dir).get("account_aliases") or {}).items() if k and v}
         exempt_hint = load_rules(ctx.config_dir).get("exempt_store_hint") or {}   # 면세 가게로 보이는 세액 없는 건 — 안내만
         taxed_exempt = {k: str(v) for k, v in (load_rules(ctx.config_dir).get("taxed_exempt") or {}).items()}   # 세액 있는 카면 — 묻는 말
+        # 공제 계정으로 다시 고를 때 돌릴 유형을 화면도 같은 셈으로(deductibility.restore_type — 세액 없는 카과 DED-008 · 직원 없는 곳의 복리후생비 DED-009)
+        _nv = _ded.get("no_vat") or {}
+        _cpc = load_rules(ctx.config_dir).get("client_profile_checks") or {}
+        type_restore = {"no_vat": [str(t) for t in (_nv.get("from_types") or [])] if _nv.get("non_deductible") else [],
+                        "deduct_types": [str(k) for k, v in (_ded.get("by_type") or {}).items() if str(v) == "공제"],
+                        "welfare_codes": [str(c) for c in (_cpc.get("welfare_account_codes") or [])]
+                        if (_cpc.get("no_employee_welfare") or {}).get("non_deductible") else [], "no_staff": []}
     except Exception:  # noqa: BLE001
         nondeduct, aliases, exempt_hint, taxed_exempt = [], {}, {}, {}
+        type_restore = {"no_vat": [], "deduct_types": [], "welfare_codes": [], "no_staff": []}
+    from kafa.desk import TYPE_MINE
     out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES), "nondeduct_accounts": nondeduct, "account_aliases": aliases,
            "exempt_hint": {"keywords": [str(x) for x in (exempt_hint.get("keywords") or [])], "note": str(exempt_hint.get("note") or "")},
-           "taxed_exempt": taxed_exempt,
+           "taxed_exempt": taxed_exempt, "type_restore": type_restore, "type_mine": TYPE_MINE,
            "clients": [], "has_type": False, "has_amounts": False, "legacy": False, "reference": _reference_rows(paths)}
     from kafa.screen import reviewed_store
     try:   # '확정' 표시 — 이 PC 파일에(여섯 번째 써 보기 중간: 브라우저 저장소에만 있었다). 판은 화면이 늦게 온 옛 표시를 버리게(검토 뒤 고침)
@@ -263,6 +272,8 @@ def sheet_state(ctx: Ctx) -> dict:
         emp = ("직원 있음" if prof.get("has_employees", True) else "직원 없음") if prof.get("has_employees_by") != "default" else f"직원 모름 — {'있는' if prof.get('has_employees', True) else '없는'} 것으로 처리"
         out["clients"].append({"name": name, "rows": counts[name], "left": left[name],
                                "profile": f"{kind} · {emp}"})
+        if not prof.get("has_employees", True):
+            type_restore["no_staff"].append(name)
     out["accounts"] = _accounts(ctx)
     return out
 
@@ -339,7 +350,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
 
     from kafa.clients import resolve_account_text
     from kafa.config_loader import using_client
-    from kafa.desk import EXCLUDE_MARK, PREV_COL, SHEET, _txt, _type_labels, find_sheet
+    from kafa.desk import EXCLUDE_MARK, PREV_COL, SHEET, TYPE_MINE, ZERO_COL, _txt, _type_labels, find_sheet
     paths = _paths(ctx)
     sheet = find_sheet(paths)
     if sheet is None:
@@ -380,9 +391,9 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
             item["올리지 않음"] = EXCLUDE_MARK if ch.get("exclude") else ""
         if "memo" in ch:
             item["메모"] = str(ch.get("memo") or "")[:500]
-        if "type_prev" in ch:                                # 불공제 계정이 '일반'으로 바꾸기 전 유형(화면이 적고 지운다)
+        if "type_prev" in ch:                                # 불공제 계정이 '일반'으로 바꾸기 전 유형(화면이 적고 지운다) · 담당자가 직접 고른 유형(TYPE_MINE)
             prev = str(ch.get("type_prev") or "").strip()
-            item[PREV_COL] = prev if prev in labels else ""
+            item[PREV_COL] = prev if prev in labels or prev == TYPE_MINE else ""
         if "zero_vat" in ch:                                 # [세액 0으로 올리기] · 되돌리기(아래에서 금액과 함께)
             item["_zero"] = bool(ch.get("zero_vat"))
         if item:
@@ -396,6 +407,16 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
     if "파일" not in head or "행" not in head:
         _WB_CACHE.clear()
         raise ScreenError("전표 검토의 칸 이름이 바뀌었습니다. '처리하기'를 다시 눌러 주세요.")
+    # 이번 고침에 필요한 숨김 칸이 없는 예전 전표 검토(아홉 번째 써 보기 전에 만든 것) — 맨 뒤에 그 칸을 더한다. 다른 칸은 그대로.
+    # 칸이 없으면 [세액 0으로 올리기] · 일반 전 유형이 말없이 버려져, 화면은 세액 0 인데 업로드본은 세액째 나갔다(반박 검토)
+    for col, need in ((PREV_COL, any(it.get(PREV_COL) for it in clean.values())),
+                      (ZERO_COL, any(it.get("_zero") for it in clean.values()) and all(n in head for n in ("공급가액", "세액", "합계")))):
+        if need and col not in head:
+            from openpyxl.utils import get_column_letter
+            c = max(ws.max_column, max(head.values())) + 1
+            ws.cell(1, c).value = col
+            ws.column_dimensions[get_column_letter(c)].hidden = True
+            head[col] = c
     saved = 0
     amounts: dict = {}
     from kafa.desk import generated_row
@@ -459,6 +480,12 @@ def _settle_zero(ws, r: int, head: dict, cell, item: dict, config_dir=None) -> d
         ws.cell(r, head["공급가액"]).value, ws.cell(r, head["세액"]).value = _amount(total), 0
         return {"supply": int(total), "vat": 0, "free": True, "changed": True, "zero": True,
                 "note": str(words.get("zero_note") or "세액을 0원으로 했습니다")}
+    if want and mark and no_vat_type(vtype, config_dir):            # 이미 세액 0 — 화면이 늦게 안 것(두 번 누름)도 받아들였다고 돌려준다
+        try:
+            return {"supply": int(Decimal(cell("공급가액").replace(",", "") or 0)), "vat": 0, "free": True, "changed": False, "zero": True,
+                    "note": str(words.get("zero_note") or "세액을 0원으로 했습니다")}
+        except InvalidOperation:
+            return None
     if mark and (want is False or ("확정 유형" in item and not no_vat_type(vtype, config_dir))):
         ws.cell(r, head[ZERO_COL]).value = None
         ws.cell(r, head["공급가액"]).value, ws.cell(r, head["세액"]).value = _amount(mark[0]), _amount(mark[1])

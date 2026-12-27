@@ -4792,7 +4792,8 @@ def test_walk9_high_entertainment_then_welfare_restores_type(screen):
     p = screen.page
     names = p.evaluate("""(() => { const all = S.accounts.map((a) => a.name || a);
       return [all.find((n) => String(n).includes('접대비') && String(n).startsWith('(판)')), all.find((n) => String(n).includes('복리후생비') && String(n).startsWith('(판)'))]; })()""")
-    k = p.evaluate("visible().find((r) => !r.exclude).key")
+    # 세액 있는 건 — 세액 없는 카과는 계정 규칙이 없어도 일반(DED-008)이라 돌리지 않는다(아래, 반박 검토 뒤 고침)
+    k = p.evaluate("visible().find((r) => !r.exclude && amountNum(r.vat) > 0).key")
     p.evaluate(f"""(() => {{ S.sel = {k!r}; const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'type_chosen', '카과');
       setField(r, 'chosen', {names[0]!r}); renderDapji(); }})()""")
     p.wait_for_function("(k) => S.rows.find((r) => r.key === k).type_chosen === '일반'", arg=k)
@@ -4804,6 +4805,14 @@ def test_walk9_high_entertainment_then_welfare_restores_type(screen):
     p.evaluate(f"""(() => {{ const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'chosen', {names[0]!r});
       setField(r, 'type_chosen', '일반'); setField(r, 'chosen', {names[1]!r}); }})()""")
     assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k) == "일반"
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_prev", k) == p.evaluate("S.typeMine")
+    # 세액 없는 건 — 공제 계정으로 다시 골라도 일반 그대로, 까닭을 말한다
+    z = p.evaluate("(S.rows.find((r) => r.client === '가나상사' && !r.exclude && !amountBlank(r) && amountNum(r.vat) === 0 && amountNum(r.total) > 0) || {}).key")
+    assert z
+    p.evaluate(f"""(() => {{ S.sel = {z!r}; const r = S.rows.find((x) => x.key === {z!r}); r.type_prev = '카과'; r.type_chosen = '일반';
+      setField(r, 'chosen', {names[1]!r}); }})()""")
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", z) == "일반"
+    expect(p.locator("#banner-wrap")).to_contain_text("세액이 없어 유형은 '일반' 그대로 둡니다")
     p.evaluate("saveNow()")
     p.wait_for_function("() => !S.dirty.size && !S.saving")
     assert not screen.errors, screen.errors
@@ -4833,4 +4842,49 @@ def test_walk9_high_exempt_with_tax_asks_and_zeroes_only_on_click(screen):
     expect(p.locator("#banner-wrap")).to_contain_text("세액을 0원으로 했습니다")
     p.locator("#d-zero").get_by_role("button", name="세액 되돌리기").click()
     p.wait_for_function("([k, v]) => S.rows.find((r) => r.key === k).vat === v", arg=[k, vat])
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_review_fix_zero_vat_waits_for_server_and_old_sheet_keeps_it(screen):
+    """[세액 0으로 올리기] — 서버가 받아 금액을 돌려준 뒤에만 '세액 0원으로 올립니다'. 받지 않으면 그 전 그대로 두고 알린다.
+    이번 고침 전에 만든 전표 검토(숨김 칸 없음)도 저장하며 칸을 더해 그대로 된다(반박 검토)."""
+    import json as _json
+
+    import openpyxl
+    from kafa.desk import PREV_COL, ZERO_COL, find_sheet
+    from kafa.screen import server
+    _prepare(screen)
+    sheet = find_sheet(server._paths(screen.ctx))
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.active
+    for name in (ZERO_COL, PREV_COL):
+        ws.delete_cols(next(c.column for c in ws[1] if c.value == name))
+    wb.save(sheet)
+    server._WB_CACHE.clear()
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='all'")
+    p = screen.page
+    k = p.evaluate("(S.rows.find((r) => r.client === '가나상사' && !r.exclude && !r.gen_vat && amountNum(r.vat) > 0) || {}).key")
+    assert k
+    vat = p.evaluate("(k) => S.rows.find((r) => r.key === k).vat", k)
+    p.evaluate(f"(() => {{ S.sel = {k!r}; renderDapji(); }})()")
+    p.locator('.detail .seg button[data-t="카면"]').click()
+    p.evaluate("saveNow()")
+    p.wait_for_function("() => !S.dirty.size && !S.saving")
+    # 서버가 금액을 돌려주지 않은 저장 — 화면은 세액 그대로 · 다시 묻고 · 알린다
+    p.route("**/api/save", lambda route: route.fulfill(status=200, content_type="application/json",
+                                                     body=_json.dumps({"ok": True, "errors": [], "saved": 1, "names": {}, "amounts": {}})))
+    p.locator("#d-zero").get_by_role("button", name="세액 0으로 올리기").click()
+    expect(p.locator("#d-zero")).not_to_contain_text("세액 0원으로 올립니다")
+    p.evaluate("saveNow()")
+    p.wait_for_function("() => !S.dirty.size && !S.saving")
+    expect(p.locator("#banner-wrap")).to_contain_text("세액을 0원으로 바꾸지 못했습니다")
+    expect(p.locator("#d-zero").get_by_role("button", name="세액 0으로 올리기")).to_be_visible()
+    assert p.evaluate("(k) => { const r = S.rows.find((x) => x.key === k); return [r.vat, !!r.zero_vat, r.zeroPending]; }", k) == [vat, False, 0]
+    p.unroute("**/api/save")
+    # 예전 전표 검토라도 서버가 칸을 더해 받아들인다
+    p.locator("#d-zero").get_by_role("button", name="세액 0으로 올리기").click()
+    p.wait_for_function("(k) => S.rows.find((r) => r.key === k).vat === '0'", arg=k)
+    expect(p.locator("#d-zero")).to_contain_text("세액 0원으로 올립니다")
+    assert next(r for r in server.sheet_state(screen.ctx)["rows"] if r["key"] == k)["zero_vat"] == vat
     assert not screen.errors, screen.errors

@@ -4556,6 +4556,7 @@ def _undo_plan(ctx) -> dict:
                 elif not is_new and b.get(key) != a.get(key) and lab and lab not in item["reverts"]:
                     item["reverts"].append(lab)
         item["work"] = _work_since_import(ctx, name, renamed) if is_new else []
+        item["lost"] = _undo_lost(ctx, name) if is_new else []        # 되돌리면 휴지통에도 남지 않는 것(창이 따로 적는다)
         plan.append(item)
     return {"meta": meta, "before": before, "after": after, "now": now, "plan": plan}
 
@@ -4598,6 +4599,35 @@ def _work_since_import(ctx, name: str, renamed: dict) -> list[str]:
             out.append("계정표")
     except Exception:  # noqa: BLE001
         pass
+    out += _undo_lost(ctx, name)
+    return out
+
+
+def _undo_lost(ctx, name: str) -> list[str]:
+    """새로 더한 곳을 되돌리면 아주 지워지는 것 — 카드번호 · 위하고 기초정보 · 적어 둔 승인번호(수임처 삭제가 휴지통에도 남기지 않는 것).
+    가져온 뒤 일한 것으로 세어 묻고, 창은 아주 지워진다고 적는다(반박 검토: 가져오기 되돌리기가 묻지 않고 지웠다). 번호는 보이지 않는다(장 · 건 수만)."""
+    out = []
+    try:
+        from kafa.lookup.cards import load_cards
+        n = len(load_cards().get(name) or [])
+        if n:
+            out.append(f"카드번호 {n}장")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from kafa import client_basics
+        if client_basics.get(name):
+            out.append("위하고 기초정보")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from kafa.lookup import approvals as _ap
+        dirname = _client_dir_name(name)
+        n = sum(1 for k in _ap._read(_paths(ctx).internal) if str(k).startswith(dirname + "/"))
+        if n:
+            out.append(f"적어 둔 승인번호 {n}건")
+    except Exception:  # noqa: BLE001
+        pass
     return out
 
 
@@ -4624,7 +4654,8 @@ def import_undo(ctx, preview: bool = False, include=None) -> dict:
         it["ask"] = bool(not it["gone"] and (it["work"] or it["edited"]))
     if preview:
         return {"ok": True, "preview": True, "kind": meta.get("kind", ""), "at": meta.get("at", ""),
-                "clients": [{k: it[k] for k in ("name", "added", "work", "edited", "reverts", "gone", "line", "ask")} for it in plan]}
+                "clients": [{k: it[k] for k in ("name", "added", "work", "edited", "reverts", "gone", "line", "ask")}
+                            | {"lost": it.get("lost") or []} for it in plan]}
     chosen = {str(x) for x in (include or [])}
     removed, restored, kept, skipped = [], [], [], []
     before, after = pl["before"], pl["after"]
@@ -6476,8 +6507,8 @@ def _staff_picked(ctx, sheet_rows) -> set:
         marks = reviewed_store.load(_paths(ctx).internal)
     except Exception:  # noqa: BLE001 — 표시를 못 읽으면 직접 고른 것만
         marks = {}
-    done = {str(k) for k, v in (marks or {}).items() if not str(v).startswith("?")}
-    return {r["key"] for r in sheet_rows if r.get("chosen") and (r["key"] in done or r.get("chosen") != r.get("suggested"))}
+    # 확정 표시는 지금 값과 맞을 때만(reviewed_done — 화면 markDone 과 같은 셈): 다시 처리해 다른 거래가 같은 줄에 온 건 · 묶어 둔 '?…' 표시도 같게
+    return {r["key"] for r in sheet_rows if r.get("chosen") and (reviewed_done(marks or {}, r) or r.get("chosen") != r.get("suggested"))}
 
 
 def _ask_clients(ctx, include_chosen: bool = False):

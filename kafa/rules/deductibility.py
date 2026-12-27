@@ -257,6 +257,30 @@ def apply_no_vat_rule(c, profile: dict | None = None, *, config_dir: str | None 
     return True
 
 
+def restore_type(prev: str, *, account_code=None, amounts=None, profile: dict | None = None,
+                 config_dir: str | None = None) -> str:
+    """불공제 계정(DED-007)이 '일반'으로 바꾼 유형을 공제 계정으로 다시 고를 때 돌릴 유형(아홉 번째 써 보기 반박 검토).
+
+    계정 규칙 말고도 '일반'을 정하는 규칙에 걸리면 '일반' 그대로 — 세액 없는 카과(DED-008, amounts = (공급가액, 세액, 비과세, 합계)) ·
+    직원 없는 수임처의 복리후생비(DED-009, account_code = 새로 고른 계정 코드). 같은 config 를 읽는다. 화면 restoreType 과 같은 셈.
+    """
+    rules = load_rules(config_dir)
+    nd = rules.get("non_deductible") or {}
+    nv = nd.get("no_vat") or {}
+    label = str(prev or "").strip()
+    if (nv.get("non_deductible") and label in {str(t) for t in (nv.get("from_types") or [])}
+            and amounts is not None and no_vat_amounts(*amounts)):
+        return "일반"
+    cpc = rules.get("client_profile_checks") or {}
+    hit = _by_type(label, nd)
+    if (profile and not profile.get("has_employees", True) and account_code is not None
+            and (cpc.get("no_employee_welfare") or {}).get("non_deductible")
+            and hit is not None and hit.value == Deduct.DEDUCTIBLE
+            and int(account_code) in {int(x) for x in (cpc.get("welfare_account_codes") or [])}):
+        return "일반"
+    return label
+
+
 NO_EMPLOYEE_NOTE = "직원 없는 수임처의 복리후생비 — 공제하지 않음(유형 일반). 접대비 · 개인 건인지 확인"
 NO_EMPLOYEE_ASK = "직원 없는 수임처의 복리후생비 — 공제로 두지 마세요. 접대비 · 개인 건인지 확인"
 

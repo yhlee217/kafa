@@ -6971,7 +6971,9 @@ async function importUndoDialog(undo) {
   const picks = asked.map((c) => {
     const box = el("input", { type: "checkbox", "aria-label": `${c.name} 되돌리기` });
     box.dataset.name = c.name;
-    const what = c.added ? "고르면 휴지통으로 옮깁니다" : (c.reverts || []).length ? `고르면 가져오기가 바꾼 칸만 돌립니다: ${c.reverts.join(" · ")}` : "되돌릴 칸이 없습니다";
+    // 카드번호 · 위하고 기초정보 · 적어 둔 승인번호는 수임처 삭제처럼 휴지통에도 남지 않는다 — 고르기 전에 알린다(반박 검토)
+    const lost = (c.lost || []).map((x) => x.replace(/\s*\d+(장|건)$/, ""));
+    const what = c.added ? "고르면 휴지통으로 옮깁니다" + (lost.length ? ` — ${lost.join(" · ")}${josa(lost[lost.length - 1], "은/는")} 휴지통에 남지 않아 아주 지워집니다` : "") : (c.reverts || []).length ? `고르면 가져오기가 바꾼 칸만 돌립니다: ${c.reverts.join(" · ")}` : "되돌릴 칸이 없습니다";
     return el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin:4px 0" }, box,
       el("span", {}, c.line, el("br"), el("span", { class: "note", text: what })));
   });
@@ -8494,7 +8496,8 @@ async function viewDapji() {
   const d = await api("/api/state");
   await pgRefresh(true);
   Object.assign(S, { rows: d.rows, accounts: d.accounts, types: d.types, nondeduct: d.nondeduct_accounts || [], usedCodes: new Set(d.used_codes || []), clients: d.clients, sheet: d.sheet, hasType: d.has_type, hasAmounts: !!d.has_amounts, legacy: d.legacy,
-    codes: d.codes || {}, clientCodes: d.client_codes || {}, typeCodes: d.type_codes || {}, reference: d.reference || [], acctAliases: d.account_aliases || {}, exemptHint: d.exempt_hint || {}, taxedExempt: d.taxed_exempt || {} });
+    codes: d.codes || {}, clientCodes: d.client_codes || {}, typeCodes: d.type_codes || {}, reference: d.reference || [], acctAliases: d.account_aliases || {}, exemptHint: d.exempt_hint || {}, taxedExempt: d.taxed_exempt || {},
+    typeRestore: d.type_restore || {}, typeMine: d.type_mine || "담당자" });
   if (d.reviewed && typeof d.reviewed === "object") rvTake(d.reviewed, d.reviewed_version);   // 서버가 옮긴 표시(이름 바꾸기 · 나누기 · 되살리기)까지 — 옛 판은 버린다
   if (d.reviewed_error) banner("bad", d.reviewed_error);
   S.reviewed = loadReviewed();
@@ -9598,7 +9601,7 @@ const REF_PICK_HELP = "오픈마켓 · 배달 건은 판매자마다 계정이 �
 function refPick(r) { return !!(r && r.suggested && /^(?:AI 추정: |AI\(Claude\) 추정: |LLM 추정: )?참고\(/.test(String(r.basis || ""))); }   // AI 추정은 'AI 추정: 참고(…)'(검토 뒤 고침)
 function taxedExemptAsk(r) {
   // 위하고에서 받은 세액 있는 건을 카면으로 — kafa 가 저절로 금액을 바꾸지 않는다. 면세 물품만이면 담당자가 [세액 0으로 올리기](아홉 번째 써 보기 높음)
-  return !r.gen_vat && (r.type_chosen || "") === "카면" && !r.zero_vat && S.hasAmounts && !amountBlank(r) && amountNum(r.vat) > 0;
+  return !r.gen_vat && (r.type_chosen || "") === "카면" && !r.zero_vat && !r.zeroPending && S.hasAmounts && !amountBlank(r) && amountNum(r.vat) > 0;
 }
 function taxedExemptText(r) {
   const t = (S.taxedExempt || {}).ask || "세액 {vat}원이 있습니다 — 면세 물품만이면 '세액 0으로 올리기'를 누르세요. 과세 물품이 섞였으면 위하고에서 나눠야 합니다";
@@ -9612,7 +9615,10 @@ function taxedExemptActs(r, back) {
 function taxedExemptBox(r) {
   // 상세 칸 — 세액 있는 카면이면 묻고, 세액 0으로 올린 건이면 되돌리기. 다시 그릴 때 바꿔 끼우게 늘 같은 자리(id)
   const box = el("div", { id: "d-zero", "data-key": r.key });
-  if (taxedExemptAsk(r)) {
+  if (r.zeroPending && !r.gen_vat && (r.type_chosen || "") === "카면") {
+    // 저장해 서버가 금액을 돌려줄 때까지는 '올립니다'라 하지 않는다(반박 검토: 예전 전표 검토에서 저장되지 않았는데 세액 0 으로 보였다)
+    box.append(el("p", { class: "why", style: "margin:0", text: r.zeroPending > 0 ? "세액을 0원으로 바꾸는 중입니다…" : "세액을 되돌리는 중입니다…" }));
+  } else if (taxedExemptAsk(r)) {
     const back = r.type_suggested && r.type_suggested !== "카면" ? r.type_suggested : "카과";
     box.append(el("p", { class: "warnbox", role: "status", style: "margin:0" }, taxedExemptText(r), " ",
       ...taxedExemptActs(r, back).map((a) => el("button", { class: "btn btn-sec", type: "button", style: "margin:4px 6px 0 0", text: a.label, onclick: a.run }))));
@@ -10173,16 +10179,29 @@ function select(key, keepFocus) {
   }
   renderDapji();
 }
+function restoreType(r, acct, prev) {
+  // 공제 계정으로 다시 고를 때 돌릴 유형 — 세액 없는 카과(DED-008) · 직원 없는 곳의 복리후생비(DED-009)는 '일반' 그대로.
+  // 서버 deductibility.restore_type 과 같은 셈(업로드본 만들기도 그 함수로). [유형, 까닭]
+  const tr = S.typeRestore || {};
+  const noVat = !amountBlank(r) && String(r.vat ?? "").trim() !== "" && amountNum(r.vat) === 0 && amountNum(r.total) !== 0
+    && amountNum(r.supply) + amountNum(r.service) === amountNum(r.total);
+  if ((tr.no_vat || []).includes(prev) && noVat) return ["일반", "세액이 없어"];
+  if ((tr.deduct_types || []).includes(prev) && (tr.no_staff || []).includes(r.client) && (tr.welfare_codes || []).includes(codeOfName(r.client, acct)))
+    return ["일반", "직원 없는 곳의 복리후생비라"];
+  return [prev, ""];
+}
 function nondedAcct(v) {
   // 매입세액 불공제를 정하는 계정인가(이름에 config non_deductible.by_account 의 말) — 유형 칸이 있을 때만 뜻이 있다
   return !!(S.hasType && v && (S.nondeduct || []).some((w) => String(v).includes(w)));
 }
-function setField(r, field, value) {
+function setField(r, field, value, auto) {
   if ((field === "chosen" || field === "exclude") && !S.bulkApplying && r.key === S.sel && !S.reviewed.has(r.key)) keepVisible(r);   // 칩 목록에서 바로 사라지지 않게
   const was = r[field];
   r[field] = value;
   const d = S.dirty.get(r.key) || { file: r.file, row: r.row };
   d[field] = value;
+  // [세액 0으로 올리기] · [세액 되돌리기] — 화면 값은 서버가 금액을 돌려준 뒤에 바꾼다(showAmounts). 그때까지는 '바꾸는 중'
+  if (field === "zero_vat") { r.zero_vat = was; r.zeroPending = value ? 1 : -1; }
   // 위 저장 줄에 방금 한 일 — 업로드 제외를 체크해도 앞 건의 '… 확정'이 시각만 바뀐 채 남았다(일곱 번째 써 보기 낮음)
   if (field === "exclude" && !S.bulkApplying) S.lastConfirm = { text: `${r.vendor || "이 건"} — 업로드 제외 ${value ? "저장" : "풀기"}`, at: Date.now() };
   if (field === "memo" && !S.bulkApplying) S.lastConfirm = { text: `${r.vendor || "이 건"} — 메모 저장`, at: Date.now() };   // 무엇을 저장했는지(여덟 번째 써 보기 낮음)
@@ -10196,12 +10215,21 @@ function setField(r, field, value) {
   // 프로그램이 불공제 계정 때문에 '일반'으로 바꾼 건을 공제 계정으로 다시 고르면 바꾸기 전 유형으로(아홉 번째 써 보기 높음: 813 → 811 에도
   // 일반이 남아 불공제로 올라갔다). 담당자가 직접 고른 일반은 type_prev 가 비어 있어 그대로
   else if (field === "chosen" && value && !nondedAcct(value) && r.type_prev && r.type_chosen === "일반" && (S.types || []).includes(r.type_prev)) {
-    const prev = r.type_prev, acct = String(value).replace(/^\(.\)/, "");
-    r.type_chosen = prev; d.type_chosen = prev; r.type_prev = ""; d.type_prev = ""; r.typeRestored = prev;   // 확정 때 '유형이 바뀝니다'를 묻지 않게
-    if (!S.bulkApplying) setTimeout(() => { banner("info", `${r.vendor ? r.vendor + " — " : ""}${acct}${josa(acct, "은/는")} 공제 계정이라 유형을 ${prev}${josa(prev, "으로")} 되돌렸습니다.`); S.rowBanner = r.key; S.rowBannerEl = S.bannerNow; }, 0);
+    const [prev, why] = restoreType(r, value, r.type_prev), acct = String(value).replace(/^\(.\)/, "");
+    if (prev === "일반") {
+      // 세액 없는 카과 · 직원 없는 곳의 복리후생비 — 그 규칙대로 일반 그대로(바꾸기 전 유형은 남겨 다른 공제 계정을 고르면 그때 돌린다)
+      if (!S.bulkApplying) setTimeout(() => { banner("info", `${r.vendor ? r.vendor + " — " : ""}${acct}${josa(acct, "은/는")} 공제 계정이지만 ${why} 유형은 '일반' 그대로 둡니다.`); S.rowBanner = r.key; S.rowBannerEl = S.bannerNow; }, 0);
+    } else {
+      r.type_chosen = prev; d.type_chosen = prev; r.type_prev = ""; d.type_prev = ""; r.typeRestored = prev;   // 확정 때 '유형이 바뀝니다'를 묻지 않게
+      if (!S.bulkApplying) setTimeout(() => { banner("info", `${r.vendor ? r.vendor + " — " : ""}${acct}${josa(acct, "은/는")} 공제 계정이라 유형을 ${prev}${josa(prev, "으로")} 되돌렸습니다.`); S.rowBanner = r.key; S.rowBannerEl = S.bannerNow; }, 0);
+    }
   }
-  // 담당자가 유형을 직접 고르면 '바꾸기 전 유형'은 버린다 — 그 유형이 담당자 뜻(불공제 계정이 막은 경우는 아래에서 다시 적는다)
-  if (field === "type_chosen" && r.type_prev) { r.type_prev = ""; d.type_prev = ""; }
+  // 담당자가 유형을 직접 고르면 '바꾸기 전 유형' 대신 '담당자가 고름'(S.typeMine) — 돌릴 유형이 없고, 다시 처리해도 고른 유형이 남는다
+  // (반박 검토: 추천과 같은 일반을 고르면 흔적이 없어 다시 처리한 뒤 업로드본이 카과로 돌렸다). 불공제 계정이 막은 경우는 아래에서 다시 적는다.
+  // 프로그램이 계정 때문에 '일반'으로 맞추는 것(auto)은 담당자가 고른 것이 아니다 — 바꾸기 전 유형을 남긴다
+  if (field === "type_chosen" && auto) {
+    if (value === "일반" && was && was !== "일반" && (S.types || []).includes(was)) { r.type_prev = was; d.type_prev = was; }
+  } else if (field === "type_chosen") { r.type_prev = S.typeMine; d.type_prev = S.typeMine; }
   if (field === "type_chosen") r.typeRestored = "";
   // 불공제 계정(접대비 · 인출금 · 가수금 — config non_deductible.by_account) 건에 카과 · 카면을 고르면, 업로드본은 계정이 이겨 '일반'으로 나간다
   // (rules/deductibility.apply_account_rule). 화면도 일반으로 두고 까닭을 말한다(일곱 번째 써 보기 중간: 화면 카과 · 업로드본 일반이 말없이 달랐다)
@@ -10369,7 +10397,7 @@ async function confirmRow(r, v) {
     if (t === r && S.hasType && v.type && v.type !== t.type_chosen && !autoTyped) setField(t, "type_chosen", v.type);
     // 불공제 계정이면 업로드본은 계정이 이겨 '일반'으로 나간다 — 계정이 그대로였던 건 · 유형이 빈 건도 화면을 '일반'으로 맞춘다(검토 뒤 고침:
     // '모두 일반으로 했습니다'라 했는데 그 건들은 카과 · 빈칸으로 남았다)
-    if (!v.exclude && nondedAcct(t.chosen) && (t.type_chosen || "") !== "일반" && (S.types || []).includes("일반")) setField(t, "type_chosen", "일반");
+    if (!v.exclude && nondedAcct(t.chosen) && (t.type_chosen || "") !== "일반" && (S.types || []).includes("일반")) setField(t, "type_chosen", "일반", true);
     S.reviewed.add(t.key);
     typeConfirmed(t);
     if (S.keepVis) S.keepVis.delete(t.key);              // 확정한 건은 '고름 · 확정 전'으로 남겨 두지 않는다
@@ -10738,7 +10766,7 @@ function showAmounts(amounts, sending) {
     if ("type_chosen" in ch ? r.type_chosen !== ch.type_chosen || (newer && "type_chosen" in newer && newer.type_chosen !== ch.type_chosen)
       : !("zero_vat" in ch) || (newer && "zero_vat" in newer)) continue;
     const same = r.supply === String(am.supply) && r.vat === String(am.vat);
-    if (am.zero !== undefined) r.zero_vat = am.zero ? (amountNum(r.vat) ? r.vat : r.zero_vat) : "";   // 원래 세액(되돌리기 단추에 보인다)
+    if (am.zero !== undefined) { r.zero_vat = am.zero ? (amountNum(r.vat) ? r.vat : r.zero_vat) : ""; r.zeroPending = 0; }   // 원래 세액(되돌리기 단추에 보인다)
     r.supply = String(am.supply); r.vat = String(am.vat);
     if (am.changed === false && same) continue;                 // 화면도 이미 그 값 — 알릴 것 없다
     got.push([r, am]);
@@ -10756,6 +10784,25 @@ function showAmounts(amounts, sending) {
     S.rowBanner = r.key; S.rowBannerEl = S.bannerNow;
   } else if (got.some(([, am]) => am.zero !== undefined)) banner("info", `${got.length}건 — 세액을 고른 유형에 맞춰 다시 적었습니다(세액 0으로 올린 카면은 0원).`);
   else banner("info", `개인카드 ${got.length}건 — 세액은 프로그램이 나눈 값이라 고른 유형에 맞춰 다시 적었습니다(카면은 세액 0원).`);
+}
+// [세액 0으로 올리기] · [세액 되돌리기]를 보낸 건 — 서버가 금액을 돌려주지 않았으면 화면은 그 전 그대로 두고 까닭을 말한다(반박 검토:
+// 예전 전표 검토에서 저장되지 않았는데 화면은 세액 0 이라 확정 창도 묻지 않았다). 받아들인 건은 showAmounts 가 이미 맞췄다
+function settleZero(amounts, sending) {
+  const missed = [];
+  for (const [k, ch] of sending) {
+    if (!("zero_vat" in ch)) continue;
+    const r = (S.rows || []).find((x) => x.key === k), newer = S.dirty.get(k);
+    if (!r || (newer && "zero_vat" in newer)) continue;
+    r.zeroPending = 0;
+    const am = amounts[k];
+    if (ch.zero_vat && !(am && am.zero)) missed.push(r);
+    const zb = $("d-zero"); if (zb && zb.dataset.key === r.key) zb.replaceWith(taxedExemptBox(r));
+  }
+  if (!missed.length) return;
+  const r = missed[0], who = missed.length > 1 ? `${missed.length}건 — ` : r.vendor ? `${r.vendor} — ` : "";
+  if (missed.every((x) => (x.type_chosen || "") !== "카면")) banner("info", `${who}유형이 카면이 아니라 세액은 받은 자료 그대로 둡니다.`);
+  else banner("warn", `${who}세액을 0원으로 바꾸지 못했습니다 — 저장된 세액 그대로입니다. '처리하기'를 다시 누른 뒤 한 번 더 눌러 주세요.`);
+  S.rowBanner = r.key; S.rowBannerEl = S.bannerNow;
 }
 function scheduleSave() { setSave("고친 곳이 있습니다…"); clearTimeout(S.saveTimer); S.saveTimer = setTimeout(saveNow, 700); }
 function setSave(text, err, full) { const s = $("save"); if (!s) return; s.textContent = text; s.title = full || text || ""; s.classList.toggle("err", !!err); }   // 잘린 글은 마우스를 올리면 다 보인다
@@ -10777,6 +10824,7 @@ async function saveNow() {
       if (r && ch && r.chosen === ch.chosen && !(newer && "chosen" in newer)) { r.chosen = nm; renamed.push(r); }
     }
     showAmounts(res.amounts, sending);
+    settleZero(res.amounts || {}, sending);
     if (renamed.length && S.route === "dapji" && !(res.errors && res.errors.length)) {
       const a = document.activeElement;
       const typing = a && a.closest && a.closest("#view") && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
