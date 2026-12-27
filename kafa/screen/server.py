@@ -200,14 +200,16 @@ def sheet_state(ctx: Ctx) -> dict:
         from kafa.rules.agents import agent_of
         _groups = (_lr(ctx.config_dir).get("payment_agents") or {}).get("groups") or {}
         _ref = {g for g, spec in _groups.items() if (spec or {}).get("history_reference")}
-        _hit: dict[tuple, bool] = {}
+        _hit: dict[tuple, tuple] = {}
         for r in out["rows"]:
             k = (r["vendor"], r["업태"], r["종목"])
             if k not in _hit:
-                got = agent_of(r["vendor"], 업태=r["업태"], 종목=r["종목"], config_dir=ctx.config_dir) if _ref else None
-                _hit[k] = bool(got and got[0] in _ref)
-            if _hit[k]:
+                got = agent_of(r["vendor"], 업태=r["업태"], 종목=r["종목"], config_dir=ctx.config_dir)
+                _hit[k] = (bool(got), bool(got and got[0] in _ref))
+            if _hit[k][1]:
                 r["seller_unknown"] = True
+            elif _hit[k][0]:
+                r["agent"] = True       # 결제대행사 · 간편결제 건 — 다음 달 이력으로 쓰지 않는다(확인 창이 따로 말한다 — 여덟 번째 써 보기 낮음)
     except Exception:  # noqa: BLE001 — 표시만 — 못 읽어도 화면은 그린다
         pass
     # 업로드본 만들기에서 막힐 계정(대변 쪽 · 코드표에 없음 …)은 화면을 열 때부터 빨갛게 — 미리 고치게
@@ -950,13 +952,22 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
             "/api/remove-client": (f"담당자가 수임처 {client}{_josa(client, '을')} 지웠습니다(휴지통)" if data.get("ok") else ""),
             "/api/remove-clients": (_removed_clients_line(data.get("removed") if isinstance(data.get("removed"), list) else body.get("clients") or [])
                                     if data.get("ok") and path == "/api/remove-clients" else ""),
+            # 합치기 · 조사표 가져오기 되돌리기 · 업로드본 되돌리기도 같은 꼴로(여덟 번째 써 보기 낮음: 남지 않았다)
+            "/api/client-merge": (f"담당자가 {data.get('drop') or body.get('drop')}{_josa(str(data.get('drop') or body.get('drop') or ''), '을')} "
+                                  f"{data.get('keep') or body.get('keep')}{_josa(str(data.get('keep') or body.get('keep') or ''), '으로')} 합쳤습니다"
+                                  if data.get("ok") else ""),
+            "/api/import-undo": (f"담당자가 가져오기를 되돌렸습니다" + (f" — 새로 더했던 {data.get('removed')}곳을 휴지통으로" if data.get("removed") else "")
+                                 if data.get("ok") else ""),
+            "/api/undo-upload": (f"담당자가 {client} {_ym(str(body.get('period') or ''))} 업로드본을 되돌렸습니다(휴지통 — 전표 검토에서 다시 고릅니다)"
+                                 if data.get("ok") else ""),
             "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")
                             else f"담당자가 {client or '모든 수임처'} 업로드본 만들기를 눌렀지만 만들지 못했습니다(화면 알림의 까닭)")}.get(path)
     if line:
         try:
             # 줄에 들어간 수임처 이름(지운 것 · 휴지통에서 되살린 곳 포함)에 이 대화의 번호를 매겨 둔다 — 번호표에 있으면 목록에서
             # 빠진 뒤에도 옛 이름으로 가린다. 대화에는 이름 그대로 두고 보낼 때마다 가리는 틀은 그대로(여섯 번째 써 보기 검토 뒤)
-            for who in [client, str(data.get("client") or "")] + [str(x) for x in (body.get("clients") or [])] + [str(x) for x in (data.get("removed") if isinstance(data.get("removed"), list) else [])]:
+            for who in [client, str(data.get("client") or ""), str(body.get("drop") or ""), str(body.get("keep") or "")] \
+                    + [str(x) for x in (data.get("added") or [])] + [str(x) for x in (body.get("clients") or [])] + [str(x) for x in (data.get("removed") if isinstance(data.get("removed"), list) else [])]:
                 if who.strip():
                     conv.hold(who)
         except Exception:  # noqa: BLE001
@@ -980,9 +991,16 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
                                 if d.get("id") == p.id:
                                     d["done"], d["failed"] = p.done, False
             # 카드로 시작한 일이면 '직접 하신 일' 줄을 또 붙이지 않는다 — 카드 결과에 이미 있다(세 번째 써 보기). 비서에게는 남긴다
-            conv.turns.append({"role": "note", "text": line, "human": True, **({"card": True} if settled else {})})
+            # 같은 일은 한 번만 — 바로 앞 '직접 하신 일'과 같은 줄이면 붙이지 않는다(여덟 번째 써 보기 낮음: '업로드본을 만들었습니다'가 두 번)
+            last = next((t for t in reversed(conv.turns) if t.get("role") == "note" and t.get("human")), None)
+            if not (last and last.get("text") == line and not settled):
+                conv.turns.append({"role": "note", "text": line, "human": True, **({"card": True} if settled else {})})
         except Exception:  # noqa: BLE001
             pass
+
+
+def _ym(period: str) -> str:
+    return f"{period[:4]}년 {int(period[5:])}월분" if len(period) == 7 and period[4] == "-" and period[5:].isdigit() else period
 
 
 def _josa(word: str, particle: str) -> str:
@@ -1126,7 +1144,10 @@ def _fail(ctx: Ctx, e: Exception) -> dict:
     if not _known(e) and _stale(ctx):
         return {"ok": False, "stale": True,
                 "error": "kafa 가 새 버전으로 바뀌었는데 켜져 있는 프로그램은 옛 버전입니다 — 다시 시작합니다."}
-    return {"ok": False, "error": _say(e)}
+    out = {"ok": False, "error": _say(e)}
+    if _known(e) and getattr(e, "why", None):              # 까닭 갈래(AI 키 시험: key · permission · network · server) — 화면이 제목 · 할 일을 고른다
+        out["why"] = str(e.why)
+    return out
 
 
 def _known(e: Exception) -> bool:

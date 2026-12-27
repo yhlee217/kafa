@@ -184,7 +184,7 @@ def test_merge_with_different_human_types_asks_and_can_be_undone(tmp_path):
     assert client_profile("가상한빛", ctx.config_dir)["client_type"] == "corporate"
     assert ci.get("가상한빛").get("bizno") and not ci.get("가상푸른").get("bizno")   # 채운 칸은 되돌린다
     assert ci.get("가상푸른").get("ceo") == "가상대표"                          # 원래 값은 그대로
-    assert "그대로 있습니다" in back.get("note", "")
+    assert "옮긴" not in back.get("note", "")                                     # 옮긴 것이 없으면 그 말도 없다(여덟 번째 써 보기 낮음)
 
 
 def test_merge_with_a_guessed_type_does_not_ask(tmp_path):

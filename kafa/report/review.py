@@ -124,6 +124,9 @@ def build_review(
             reasons = "; ".join(r.review_reasons) or VERDICT_LABEL.get(r.판정유형, r.판정유형.value)
             if is_hint(r.추천근거):                           # Claude 가 판단 불가 · 낮은 확신
                 reasons += f" · {r.추천근거}"
+            # 담당자가 계정을 정한 건은 그렇다고 적는다 — 계정을 정한 대행사 건도 '확인 필요'로만 남았다(여덟 번째 써 보기 낮음)
+            if desk and r.차변계정코드 is not None and r.판정유형 != Verdict.UNRESOLVED:
+                reasons += f" — 확정함(차변 {r.차변계정코드})"
             rep.review_lines.append(f"{tag} {reasons}")
 
         # 추천 내역(근거·신뢰도)
@@ -172,13 +175,12 @@ def render_report(rep: ReviewReport) -> str:
         # 낯선 낱말 대신(여섯 번째 써 보기 낮음): 스킵 → 뺀 건, 반전 → 환불 · 취소, 의제후보 → 의제 매입 후보, 미해소 → 계정 없음
         f"총 {rep.total} | 올림 {rep.written} | 뺀 건 {rep.skipped} | "
         f"계정 없음 {rep.unresolved} | 추천 {rep.recommended} | 검토 {rep.needs_review} | "
-        f"환불 · 취소 {rep.reversals} | 의제 매입 후보 {rep.deemed_candidates}\n"
-        f"자동처리율 {rep.automation_rate:.1%} "
-        f"(자동 {rep.auto_done} / 담당자 확정 {rep.desk_done} / 확인할 것 {rep.needs_human} / 올림 {rep.written})"
+        f"환불 · 취소 {rep.reversals} | 의제 매입 후보 {rep.deemed_candidates}"
     )
+    # 제목은 '검토할 것' — 머리는 '계정 없음 0'인데 제목이 '계정 없음 · 검토(…)'였다(여덟 번째 써 보기 낮음)
     parts = [
         head,
-        _section("계정 없음 · 검토(담당자 확인 필요)", rep.review_lines),
+        _section("검토할 것", rep.review_lines),
         _section("미추천 자동 추천 내역", rep.recommendation_lines),
         _section("부가율 이상 거래처", rep.vat_anomaly_lines),
         _section("홈택스 미등록 의심 거래처", rep.suspect_vendor_lines),
@@ -200,6 +202,9 @@ def render_report(rep: ReviewReport) -> str:
         checks.append(f"미등록 의심 {len(rep.suspect_vendor_lines)}거래처 홈택스 조회")
     if checks:
         out += "\n\n☑ 체크포인트: " + " · ".join(checks)
+    # 자동처리율은 개발 지표라 맨 아래 참고로(여덟 번째 써 보기 낮음: 맨 위에 '자동처리율 0.0%')
+    out += (f"\n\n참고 — 자동처리율 {rep.automation_rate:.1%} "
+            f"(자동 {rep.auto_done} / 담당자 확정 {rep.desk_done} / 확인할 것 {rep.needs_human} / 올림 {rep.written})")
     return out
 
 

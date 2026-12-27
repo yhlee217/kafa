@@ -124,7 +124,8 @@ def test_empty_people_table_says_so():
     rc.save_month("마바상사", "2026-01", {"bill": {"accident": "90,000"}})
     r = em.build("마바상사", "2026-01")
     why = {x["kind"]: x["why"] for x in r["skipped"]}
-    assert not r["vouchers"] and "급여 계정표" in why["accident"]
+    assert not r["vouchers"] and "사원이 없어" in why["accident"] and "› 사원" in why["accident"]   # 메뉴 이름 · 한 갈래(여덟 번째 써 보기 낮음)
+    assert next(x for x in r["skipped"] if x["kind"] == "accident").get("need_people")
 
 
 def test_partial_journal_takes_each_insurance_from_a_source_that_has_all_its_items(client):
