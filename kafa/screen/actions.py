@@ -4455,8 +4455,11 @@ def pg_one_start(ctx, site: str, date: str, amount, client: str = "", card_index
 
 
 def _known_approvals(ctx) -> list[dict]:
-    """전표 검토에 적어 둔 승인번호 — 한 건 조회가 결제일 · 금액이 같은 건의 번호를 미리 채운다(열 번째 써 보기 낮음). 화면에만(이 PC)."""
-    from kafa.lookup.pg_auto import _amount, _norm_date
+    """전표 검토에 적어 둔 승인번호 — 한 건 조회가 결제일 · 금액이 같은 건의 번호를 미리 채운다(열 번째 써 보기 낮음). 화면에만(이 PC).
+    승인번호가 꼭 필요한 대행사 건마다 {결제일 · 금액 · 수임처 · 대행사 · 번호} — 번호를 안 적은 건도 no='' 로 넣는다:
+    같은 결제일 · 금액 건이 여럿이면 화면이 하나로 짐작하지 않게(반박 검토: 다른 수임처 건의 번호를 채웠다)."""
+    from kafa.lookup.pg_auto import _amount, _norm_date, needs_approval
+    from kafa.lookup.stage2 import PG_PAGE, route_for
     try:
         from kafa.screen.server import sheet_state
         rows = sheet_state(ctx)["rows"]
@@ -4465,9 +4468,11 @@ def _known_approvals(ctx) -> list[dict]:
     nos = _sheet_approvals(ctx, rows)
     out = []
     for r in rows:
-        no = nos.get(r.get("key"))
-        if no:
-            out.append({"date": _norm_date(r.get("date")), "amount": abs(_amount(r.get("total"))), "no": no})
+        route, site = route_for(r.get("vendor", ""), config_dir=ctx.config_dir)
+        if route != PG_PAGE or not site.get("driver") or not needs_approval(site):
+            continue
+        out.append({"date": _norm_date(r.get("date")), "amount": abs(_amount(r.get("total"))), "client": str(r.get("client") or ""),
+                    "site": str(site.get("창구") or ""), "no": str(nos.get(r.get("key")) or "")})
     return out
 
 
@@ -4989,11 +4994,14 @@ def remove_preview(ctx, names) -> dict:
             lst.append(word)
         if word in ("조사표 속성", "기본 정보") and word not in cur.setdefault("base", []):
             cur["base"].append(word)        # 넣은 것이 없는 곳에 무엇이 있는지 — '빈 곳' 대신 '(기본 정보 · 조사표 속성만)'(열 번째 써 보기 낮음)
-        if word not in ("조사표 속성", "기본 정보", "처리 중간 파일") and word not in cur.setdefault("more", []):
-            cur["more"].append(word)        # 그 곳에만 있는 것(속성 · 기본 정보는 세지 않는다)
+        # 그 곳에만 있는 것(속성 · 기본 정보는 세지 않는다). 아주 지워지는 것(승인번호 · 주민등록번호 · 위하고 기초정보)은 'lost' 로 따로 —
+        # 화면이 '휴지통으로:' 뒤에 적어 되살릴 수 있는 것처럼 읽혔다(열 번째 낮음 반박 검토)
+        side = "lost" if lst is lost else "more"
+        if word not in ("조사표 속성", "기본 정보", "처리 중간 파일") and word not in cur.setdefault(side, []):
+            cur[side].append(word)
     for name in names:
         dirname = _client_dir_name(name)
-        cur = {"name": name, "files": 0, "uploads": 0, "sheet": [], "cards": 0, "more": [], "base": [], "history": 0}
+        cur = {"name": name, "files": 0, "uploads": 0, "sheet": [], "cards": 0, "more": [], "lost": [], "base": [], "history": 0}
         per.append(cur)
         folder = paths.inbox / dirname
         # 휴지통 줄(_group_parts)과 같은 셈 — 창은 '넣은 파일 1개' · 휴지통은 '받은자료 1개'였고, 빈 폴더 · 기억한 이름은 창에 없었다(아홉 번째 써 보기 중간)
@@ -7868,7 +7876,7 @@ def client_accounts_preview(ctx, name: str, filename: str, data_b64: str) -> dic
             "custom_n": len(old.get("custom") or {}),
             "unused_n": int((chart.get("skipped") or {}).get("unused") or 0), "unused": chart.get("unused") or [],
             # 코드는 있는데 이름이 빈 자리('회사설정계정과목') — 말없이 빠졌다(열 번째 써 보기 낮음)
-            "blank_n": len(chart.get("blank") or []), "blank": chart.get("blank") or [],
+            "blank_n": int(chart.get("blank_n") or len(chart.get("blank") or [])), "blank": chart.get("blank") or [],   # 수는 모두(보기는 다섯 줄 — 반박 검토)
             # 직접 추가한 계정이 가져온 표의 같은 코드를 가린다 — 직접 추가가 이긴다(overlay_codes). 미리 알리고 지울지 묻는다(열 번째 써 보기 낮음)
             "custom_over": [{"name": n, "code": c, "imported": accounts[c]} for n, c in sorted((old.get("custom") or {}).items(), key=lambda kv: kv[1])
                             if c in accounts and client_accounts._norm(accounts[c]) != client_accounts._norm(n)],

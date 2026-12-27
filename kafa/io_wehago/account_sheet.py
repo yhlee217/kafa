@@ -184,6 +184,7 @@ def parse_chart(path: str | Path) -> dict:
         use_col = next((j for j, h in enumerate(heads) if "사용" in h), None)
         skipped = {"no_code": 0, "unused": 0, "same_code": 0}       # 뺀 줄 — 읽은 줄 수와 계정 수가 다를 때 까닭을 보이려고(값은 담지 않음)
         unused: list[dict] = []
+        blank_n = 0
         blank: list[dict] = []                                  # 코드는 있는데 이름이 빈 · '회사설정계정과목' 자리(열 번째 써 보기 낮음: 말없이 빠졌다)
         # 미사용 표시는 글자로만('0' 은 아님) — 2026-12-20 실화면 진단: 위하고 계정과목 표의 '사용' 칸(yn_acisuse)이 839줄 모두 0 이라
         # '0 = 미사용'으로 빼면 계정이 거의 다 빠졌다(한 수임처 계정 10개만). 그래도 모든 줄이 미사용이면 그 칸은 믿지 않는다.
@@ -196,8 +197,10 @@ def parse_chart(path: str | Path) -> dict:
             code, name = _to_code(row.iloc[code_col]), _norm(row.iloc[name_col])
             if code is None or not name or "회사설정" in name:
                 skipped["no_code"] += 1
-                if code is not None and len(blank) < 5:
-                    blank.append({"code": code, "name": name})
+                if code is not None:
+                    blank_n += 1                                 # 실제 수 — 보기(blank)는 다섯 줄만(반박 검토: '빈 자리 5줄'이 40줄이었다)
+                    if len(blank) < 5:
+                        blank.append({"code": code, "name": name})
                 continue
             if use_col is not None and _norm(row.iloc[use_col]) in UNUSED_MARKS:
                 skipped["unused"] += 1
@@ -212,7 +215,7 @@ def parse_chart(path: str | Path) -> dict:
         if accounts:
             return {"kind": "smarta" if side_col is not None else "simple", "accounts": accounts,
                     "credit": sorted(set(credit)), "rows": len(raw) - i - 1,
-                    "skipped": {k: v for k, v in skipped.items() if v}, "unused": unused, "blank": blank}
+                    "skipped": {k: v for k, v in skipped.items() if v}, "unused": unused, "blank": blank, "blank_n": blank_n}
     raise ValueError("계정과목 표를 찾지 못했습니다(코드 · 계정과목 머리글이 있는 엑셀인지 확인해 주세요)")
 
 

@@ -1432,7 +1432,9 @@ function perClientLines(per, rv) {
     const done = (c.sheet || []).filter((k) => rv[k]).length;
     const bits = [c.uploads ? `업로드본 ${c.uploads}개` : "", c.files ? `받은자료 ${c.files}개` : "",
       (c.sheet || []).length ? `전표 검토 ${c.sheet.length}건${done ? `(확정 ${done})` : ""}` : "", ...(c.more || [])].filter(Boolean);
-    const gone = c.cards ? ` / 아주 지움: 카드 ${c.cards}장` : "";
+    // 아주 지워지는 것(카드 · 승인번호 · 주민등록번호 · 위하고 기초정보)은 모두 '아주 지움' 뒤에 — '휴지통으로' 쪽에 섞여 되살릴 수 있는 것처럼 읽혔다(반박 검토)
+    const lost = [c.cards ? `카드 ${c.cards}장` : "", ...(c.lost || [])].filter(Boolean);
+    const gone = lost.length ? ` / 아주 지움: ${lost.join(" · ")}` : "";
     if (bits.length) lines.push(`  - ${c.name} — 휴지통으로: ${sheetFirst(bits.join(" · "))}${gone}`);
     else lines.push(`  - ${c.name} — 넣은 파일 · 업로드본 없음(${(c.base || []).length ? c.base.join(" · ") + "만" : "이름만"})${gone}`);
   }
@@ -2763,8 +2765,9 @@ async function doPrepare(btn, client, say) {
         banner(nf || unmHead ? "warn" : "info", (freshRead ? `새 파일 ${freshRead}개를 처리했습니다.` + (again ? " 앞서 처리한 파일은 그대로 두었습니다(고른 계정 유지)." : "") : rereadHead(r, nf))
           + (nf ? ` 읽지 못한 파일 ${nf}개는 못 했습니다(그 파일의 전표 검토 건은 그대로).` : "") + unmHead, items, aiAct);   // 일부만 실패는 노랑(세 번째 확인 — 전부 실패처럼 보였다)
         if (banner === window.banner) { foldBanner(0); S.prepBannerEl = S.bannerNow; if (S.route === "home" && document.querySelector(".home-top .todo-card:not(.shut)")) viewHome(); }
-        // 커서는 알림의 첫 단추([○○ 검토 계속 →])에 — 처리가 끝난 뒤 아무 데도 없었다(열 번째 써 보기 낮음)
-        if (banner === window.banner && S.bannerNow && !topVeil()) landOn(S.bannerNow.querySelector(":scope > div > button"));   // 처리 결과 알림 동안 '먼저 할 것'은 접는다(아홉 번째 써 보기 낮음) · 첫 줄 요약만 — 나머지는 항목 수와 상관없이 '자세히'로(세 번째 써 보기 중간: 3줄이면 접히지 않고 화면을 가렸다)
+        // 커서는 알림의 첫 단추([○○ 검토 계속 →])에 — 처리가 끝난 뒤 아무 데도 없었다(열 번째 써 보기 낮음).
+        // 커서가 다른 칸(업무 비서 글 칸 등)에 있으면 그대로 — 쓰던 글 대신 단추가 눌렸다(반박 검토)
+        if (banner === window.banner && S.bannerNow && !topVeil() && focusLost()) landOn(S.bannerNow.querySelector(":scope > div > button"));   // 처리 결과 알림 동안 '먼저 할 것'은 접는다(아홉 번째 써 보기 낮음) · 첫 줄 요약만 — 나머지는 항목 수와 상관없이 '자세히'로(세 번째 써 보기 중간: 3줄이면 접히지 않고 화면을 가렸다)
         return;
       }
       S.client = client; S.chip = ""; S.one = reviewOne(); S.find = ""; S.src = "";
@@ -3007,14 +3010,15 @@ async function viewHome() {
     lead, ...sections, otherMonths(d), cramped && !asstShut() ? null : nearSoon(asst));   // 낮은 화면에선 다가오는 일정은 비서 칸 · 달력에서만
   // 한꺼번에 할 일 — 한 줄 띠(전에는 큰 카드 석 장이 보드를 화면 아래로 밀었다)
   const bits = [];
-  // 대행사 수는 둘 다 '확정 전 · 답 없음' 기준 — 조회는 확정한 건도 세었다(열 번째 써 보기 낮음). 확정했지만 가게를 적지 않은 건은 따로
+  // 대행사 수는 둘 다 '확정 전 · 답 없음' 기준 — 조회는 확정한 건도 세었다(열 번째 써 보기 낮음). 계정을 고른(확정했거나 추천과 다르게 고른) 건은
+  // '계정 고름 · 가게 미기입'으로 따로 — '확정함'이라 했지만 확정 전 건도 들었다(반박 검토)
   const todoN = pgi ? (pgi.todo_open ?? pgi.todo ?? 0) : 0, asks = pgi ? (pgi.asks_open || pgi.asks || []).length : 0, handN = pgi ? pgi.manual_open || 0 : 0;
   const chosenN = pgi ? pgi.chosen_open || 0 : 0;
   const bit = (label, title, btn) => el("span", { class: "bi", title }, el("b", { text: label }), btn);
   const allMo = (d.sheet_months || 0) > 1 ? "(모든 달)" : "";   // 한 달뿐이면 붙이지 않는다(다섯 번째 써 보기)
   // 조회할 건이 0이면(직접 찾을 건만 남음) 단추를 강조하지 않는다 · 간편결제는 그 건에 있는 결제수단만(세 번째 써 보기 낮음)
   const pgWords = [todoN ? `대행사 조회 ${todoN}건` : "", handN ? `${todoN ? "" : "대행사 "}직접 찾을 건 ${handN}건` : "",
-    chosenN ? `${todoN || handN ? "" : "대행사 "}확정함 · 가게 미기입 ${chosenN}건` : ""].filter(Boolean).join(" · ");
+    chosenN ? `${todoN || handN ? "" : "대행사 "}계정 고름 · 가게 미기입 ${chosenN}건` : ""].filter(Boolean).join(" · ");
   if (pgWords) bits.push(bit(pgWords + allMo, "결제대행사 이름만 찍힌 건의 실제 가게를 찾습니다 — 처리할 달과 상관없이 전표 검토의 모든 달", smallBtn(todoN ? "대행사 건 목록" : "직접 찾기", () => { S.pgTab = "sheet"; go("pg"); }, !!todoN)));
   const askKinds = pgi && Array.isArray(pgi.asks_kinds) && pgi.asks_kinds.length ? pgi.asks_kinds.join(" · ") : "네이버페이 · 쿠팡 등";
   if (asks) bits.push(bit(`간편결제(${askKinds}) ${asks}건${allMo} — 수임처에 물어보기`, "네이버페이 · 쿠팡처럼 카드번호로 못 찾는 건 — 보낼 글을 만들어 드립니다", smallBtn("보낼 글", () => { S.pgTab = "ask"; go("pg"); })));
@@ -6537,17 +6541,23 @@ async function viewPgOne() {
   const [sites, st] = await Promise.all([api("/api/pg-sites"), api("/api/pg-one")]);
   const f = S.pgOne || (S.pgOne = { site: (sites.sites[0] || {}).name || "", date: "", amount: "", approval: "" });
   const apprIn = el("input", { type: "text", class: "big-in", inputmode: "numeric", placeholder: "카드사 앱 · 이용내역의 승인번호", value: f.approval || "", "aria-label": "승인번호",
-      oninput: (e) => { f.approval = e.target.value; f.apprAuto = false; drawPut(); } });
+      oninput: (e) => { f.approval = e.target.value; f.apprAuto = false; f.apprGone = false; drawPut(); } });
   // 승인번호가 꼭 필요한 곳 — 비어 있으면 알리고, 전표 검토에 적어 둔 같은 결제일 · 금액의 번호가 있으면 미리 채운다(열 번째 써 보기 낮음)
   const apprNote = el("span", { class: "note appr-note", style: "font-size:.9em" });
   const apprField = el("div", { class: "field" }, el("span", { text: "승인번호" }), el("div", { style: "display:grid;gap:4px" }, apprIn, apprNote));
   const needAppr = () => !!(sites.sites.find((x) => x.name === f.site) || {}).approval;
+  // 같은 결제일 · 금액 · 대행사(와 고른 수임처) 건이 하나뿐이고 번호가 있을 때만 채운다. 채운 번호는 맞는 건이 없어지면 지운다
+  // (반박 검토: 금액을 고쳐도 앞 번호가 남아 다른 결제의 승인번호로 조회했고, 다른 수임처 건의 번호도 채웠다)
   const fillAppr = () => {
     const amt = Number(String(f.amount || "").replace(/[^0-9]/g, "")) || 0;
-    const hit = f.date && amt ? (st.approvals || []).filter((a) => a.date === f.date && a.amount === amt) : [];
-    if (needAppr() && hit.length === 1 && (!f.approval || f.apprAuto) && f.approval !== hit[0].no) { f.approval = hit[0].no; f.apprAuto = true; apprIn.value = hit[0].no; }
-    apprNote.textContent = !needAppr() ? "" : f.approval ? (f.apprAuto ? "전표 검토에 적어 둔 같은 결제일 · 금액의 승인번호를 채웠습니다." : "")
-      : `${pgName(f.site, sites)}${josa(pgName(f.site, sites), "은/는")} 승인번호가 있어야 찾을 수 있습니다.`;
+    const pickCl = src.sel.value !== "direct" ? (src.sel.value || "|").split("|")[0] : "";
+    const same = needAppr() && f.date && amt ? (st.approvals || []).filter((a) => a.date === f.date && a.amount === amt
+      && (!a.site || a.site === f.site) && (!pickCl || !a.client || a.client === pickCl)) : [];
+    const hit = same.length === 1 && same[0].no ? same[0] : null;
+    if (hit && (!f.approval || f.apprAuto) && f.approval !== hit.no) { f.approval = hit.no; f.apprAuto = true; f.apprGone = false; apprIn.value = hit.no; }
+    else if (!hit && f.apprAuto) { f.approval = ""; f.apprAuto = false; f.apprGone = true; apprIn.value = ""; }
+    apprNote.textContent = !needAppr() ? "" : f.approval ? (f.apprAuto ? "전표 검토에 적어 둔 같은 결제일 · 금액 건의 승인번호를 채웠습니다." : "")
+      : (f.apprGone ? "결제일 · 금액에 맞는 건이 없어 채웠던 승인번호를 지웠습니다. " : "") + `${pgName(f.site, sites)}${josa(pgName(f.site, sites), "은/는")} 승인번호가 있어야 찾을 수 있습니다.`;
   };
   const manualOnly = st.automation === false;            // 직접 찾을 때는 보안문자 표시가 쓸모없다(네 번째 써 보기 낮음)
   const site = el("select", { class: "big-in", "aria-label": "대행사", onchange: (e) => { f.site = e.target.value; apprField.style.display = needAppr() ? "" : "none"; drawPut(); } },
@@ -8490,7 +8500,9 @@ function clientPanel(tab, d, card, small, refresh) {
 }
 // 위하고 기초정보 — 회계 › 기초정보에서 받은 엑셀(거래처등록 일반 · 금융 · 카드, 회사등록, 계정과목)을 한꺼번에 넣으면 알아보고 등록한다
 const BASICS_KIND = { 카드: "거래처등록 › 카드", 금융: "거래처등록 › 금융", 일반: "거래처등록 › 일반", 회사: "회사등록", 계정과목: "계정과목" };
-function basicsReport(name, r) {
+function basicsReport(name, r, extra) {
+  // extra: 덧붙일 알림 줄(noticeItem 도) — 계정과목 CSV 를 가져오며 지운 직접 추가 · 다시 확인할 건(반박 검토)
+  const more = (extra || []).filter(Boolean);
   const lines = r.report.map((x) => {
     const where = `${x.file}${x.sheet && x.sheet !== "csv" ? ` [${x.sheet}]` : ""}`;
     // 파일 이름을 문장 앞에(열 번째 써 보기 낮음: '조사표.xlsx [수임처]: 이 파일은 …' · '… · 다온_거래처등록일반.xlsx')
@@ -8520,10 +8532,13 @@ function basicsReport(name, r) {
   const bad = r.report.filter((x) => x.error).length;
   if (r.report.length && r.report.every((x) => x.kind === "계정과목" && !x.error)) {   // 계정과목 CSV 하나 — 실제로 한 일 그대로(전체 써 보기 낮음)
     const n = r.report.reduce((k, x) => k + (x.read || 0), 0);
-    return banner("info", `${name}의 계정과목 ${n}개를 가져왔습니다(${[...new Set(r.report.map((x) => x.file))].join(", ")}).`);
+    const t = `${name}의 계정과목 ${n}개를 가져왔습니다(${[...new Set(r.report.map((x) => x.file))].join(", ")}).`;
+    return more.length ? notice("info", t, more) : banner("info", t);
   }
-  if (r.report.length === 1 && !bad && ["일반", "금융", "카드"].includes(r.report[0].kind) && !r.report[0].empty) return banner("info", lines[0]);   // 표 하나면 한 줄로
-  banner(bad === r.report.length ? "bad" : "info", `${name}의 위하고 기초정보를 ${bad === r.report.length ? "가져오지 못했습니다" : "가져왔습니다"}.`, lines);
+  const moreWarn = more.some((x) => typeof x === "object" && x.level === "warn");
+  if (more.length) lines.push(...more.map((x) => (typeof x === "object" ? x.text : x)));
+  if (r.report.length === 1 && !bad && !more.length && ["일반", "금융", "카드"].includes(r.report[0].kind) && !r.report[0].empty) return banner("info", lines[0]);   // 표 하나면 한 줄로
+  banner(bad === r.report.length ? "bad" : moreWarn ? "warn" : "info", `${name}의 위하고 기초정보를 ${bad === r.report.length ? "가져오지 못했습니다" : "가져왔습니다"}.`, lines);
 }
 async function acctScriptCopy(d) {               // 위하고 계정과목및적요등록 표 읽기(읽기만) — 콘솔에 붙여 넣으면 CSV로 받는다
     try {
@@ -8960,7 +8975,7 @@ function accountsActions(d, small, refresh) {
       // 뺀 줄은 미사용 · 빈 자리 모두 이름과 함께(열 번째 써 보기 낮음: '회사설정계정과목' 줄이 말없이 빠졌다)
       const plainName = (x) => `${x.code} ${String(x.name || "").replace(/^\([^)]*\)/, "") || "이름 없음"}`;
       const dropped = [pv.unused_n ? `미사용 ${pv.unused_n}줄(${(pv.unused || []).map(plainName).join(" · ")}${pv.unused_n > (pv.unused || []).length ? " …" : ""})` : "",
-        pv.blank_n ? `빈 자리 ${pv.blank_n}줄(${(pv.blank || []).map(plainName).join(" · ")})` : ""].filter(Boolean);
+        pv.blank_n ? `빈 자리 ${pv.blank_n}줄(${(pv.blank || []).map(plainName).join(" · ")}${pv.blank_n > (pv.blank || []).length ? " …" : ""})` : ""].filter(Boolean);
       const lines = [`${d.name}에 계정 ${pv.count}개를 가져옵니다.` + (dropped.length ? ` ${dropped.join(" · ")}은 뺍니다.` : "")];
       if (pv.renamed_n) lines.push(`· 기본표와 이름이 다른 줄 ${pv.renamed_n}개 — ` + pv.renamed.map((x) => `${x.code} ${x.base} → ${x.name}`).join(" · ") + (pv.renamed_n > pv.renamed.length ? " …" : "")
         + " (이 수임처에서는 새 이름으로만 고릅니다)");
@@ -8983,18 +8998,33 @@ function accountsActions(d, small, refresh) {
       if (!(await askOk(had ? "계정표 바꾸기" : "계정표 가져오기", lines.join("\n") + "\n가져올까요?", had ? "바꾸기" : "가져오기", "plain", more))) return;
       pv.dropCustom = dropCustom && dropCustom.checked ? over : [];
     } else if (had && !(await askOk("계정표 바꾸기", `${d.name}에는 이미 가져온 계정표(${had}개)가 있습니다 — 새 파일의 표로 바꿀까요? 앞 표는 휴지통에 둡니다(관리 › 휴지통에서 되살림).`, "바꾸기", "plain"))) return;   // 묻고 바꾼다(전체 써 보기 높음)
+    // 고른 직접 추가만 지운다 — 엑셀 · CSV 어느 길로 가져와도(반박 검토: CSV 길은 지우기 전에 끝나 고른 것이 말없이 무시됐다).
+    // 지운 결과(다시 확인할 건 · 확정이 풀린 건)와 못 지운 것을 그대로 알린다(반박 검토: 실패해도 '지웠습니다'였다)
+    const dropRun = async () => {
+      const ok = [], bad = [], why = [], sum = { recheck: 0, unconfirmed: 0, restored: 0 };
+      for (const c of pv.dropCustom || []) {
+        try {
+          const y = await api("/api/client-accounts-remove", { client: d.name, name: c.name });
+          ok.push(`${c.code} ${c.name}`);
+          for (const k of Object.keys(sum)) sum[k] += Number(y[k]) || 0;
+        } catch (e) { bad.push(`${c.code} ${c.name}`); if (!why.includes(e.message)) why.push(e.message); }
+      }
+      return [ok.length ? `직접 추가한 ${ok.join(" · ")}${josa(ok[ok.length - 1], "은/는")} 지웠습니다.` : "",
+        bad.length ? noticeItem(`직접 추가한 ${bad.join(" · ")}${josa(bad[bad.length - 1], "은/는")} 지우지 못했습니다(${why.join(" · ")}) — 계정과목 표에서 다시 지워 주세요.`, "warn") : "",
+        chartBackNote(sum), noticeItem(recheckNote(sum))].filter(Boolean);
+    };
     try {
       if (/\.csv$/i.test(f.name)) {
-        basicsReport(d.name, await api("/api/basics-import", { client: d.name, files: [{ filename: f.name, data: await readB64(f) }] }));
+        const r = await api("/api/basics-import", { client: d.name, files: [{ filename: f.name, data: await readB64(f) }] });
+        basicsReport(d.name, r, await dropRun());
         refresh(); return;
       }
       const r = await api("/api/client-accounts-import", { client: d.name, filename: f.name, data: await readB64(f) });
-      for (const c of pv.dropCustom || []) { try { await api("/api/client-accounts-remove", { client: d.name, name: c.name }); } catch (x) { banner("bad", x.message); } }   // 고른 직접 추가만 지운다
+      const dropped = await dropRun();
       const x = r.accounts || { renamed: [], new: [] };
       notice("info", `${d.name}의 계정표를 가져왔습니다 — 계정 ${r.count}개(${CHART_KIND[r.kind] || r.kind}).`,
         [`기본 계정표와 이름이 다른 계정 ${x.renamed.length}개 · 기본표에 없는 계정 ${x.new.length}개 — 이 수임처 건에는 이 표의 이름으로 보입니다.`,
-         (pv.dropCustom || []).length ? `직접 추가한 ${(pv.dropCustom || []).map((c) => `${c.code} ${c.name}`).join(" · ")}${josa((pv.dropCustom || []).slice(-1)[0].name, "은/는")} 지웠습니다.` : "",
-         r.error ? noticeItem(rematchNote(r), "warn") : rematchNote(r), chartBackNote(r), noticeItem(recheckNote(r))].filter(Boolean));   // 할 일 · 실패 줄이 있으면 띠로 남는다(반박 검토)
+         ...dropped, r.error ? noticeItem(rematchNote(r), "warn") : rematchNote(r), chartBackNote(r), noticeItem(recheckNote(r))].filter(Boolean));   // 할 일 · 실패 줄이 있으면 띠로 남는다(반박 검토)
       refresh();
     } catch (x) { banner("bad", x.message); }
   } });
@@ -9501,7 +9531,7 @@ function promptDialog(d, after) {
     el("p", { class: "note", text: "이 수임처 건을 AI에게 물을 때 함께 보낼 지시입니다. 저장하면 AI에 가는 가린 글과 한 줄 요약이 상세 화면에 보입니다. 비우고 저장하면 지시를 지웁니다." }),
     ta,
     // 쓰는 창에도 탭 아래 안내만큼 — 사람 이름 · 상호는 '대표 · 외주 거래처'처럼(세 번째 써 보기 낮음: 모르는 상호는 가려지지 않는다)
-    el("p", { class: "note", text: "사람 이름 · 상호는 적지 말고 '대표' · '외주 거래처'처럼 적어 주세요. 수임처 이름 · 사업자번호 · 카드번호도 적지 마세요(적어도 이름은 '이 수임처'로, 대표 이름은 '(대표)'로, 긴 숫자는 # 으로 가려서 보냅니다)." }),
+    el("p", { class: "note", text: "사람 이름 · 상호는 적지 말고 '대표' · '외주 거래처'처럼 적어 주세요. 수임처 이름 · 사업자번호 · 카드번호도 적지 마세요(적어도 이름은 '이 수임처'로, 대표 이름은 '(대표)'로, 긴 번호는 '(번호)'로 가려서 보냅니다)." }),
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => v.remove() }), save));
   ta.focus();
 }
@@ -11991,8 +12021,14 @@ function bulkSet(rows, field, after) {
     }
     if (retyped) notes.push(`${retyped}건은 ${String(value).replace(/^\(.\)/, "")}${josa(String(value), "이/가")} 매입세액 불공제라 유형을 '일반'으로 바꿨습니다.`);
     if (restored) notes.push(`${restored}건은 ${String(value).replace(/^\(.\)/, "")}${josa(String(value), "이/가")} 공제 계정이라 유형을 '일반'으로 바꾸기 전 유형으로 되돌렸습니다.`);
+    // 정말 확정한 것만 말한다 — 유형만 바꾼 '계정 없음' 건은 확정하지 않는데 '확정'이라 했다(반박 검토)
+    const unmarked = mark.checked ? targets.filter((r) => !S.reviewed.has(r.key)) : [];
+    const marked = targets.length - unmarked.length;
+    const confirmTail = () => !unmarked.length ? "확정으로 표시했습니다."
+      : marked ? `${marked}건은 확정으로 표시했습니다. 계정을 먼저 골라야 하는 ${unmarked.length}건은 확정하지 않았습니다.`
+      : "계정을 먼저 골라야 하는 건이라 확정하지 않았습니다.";
     // 바꾼 건이 없으면 '확정으로 표시했습니다'를 따로 말하지 않는다 — 아래 '바꾼 건 없음' 한 줄에 함께(열 번째 써 보기 낮음)
-    if (mark.checked && changed) notes.push("확정으로 표시했습니다 — 한 건씩 '확정 취소'로 되돌릴 수 있습니다.");
+    if (mark.checked && changed) notes.push(unmarked.length ? confirmTail() : "확정으로 표시했습니다 — 한 건씩 '확정 취소'로 되돌릴 수 있습니다.");
     // 무엇을 바꿨는지 말로 — '확정 계정 → (판)복리후생비 : 1건'이었다(일곱 번째 써 보기 낮음). 위 저장 줄에도 같은 일
     const done = targets.filter((r) => !forced.includes(r));
     const whoDone = vendorSample(done);
@@ -12004,8 +12040,8 @@ function bulkSet(rows, field, after) {
           return `${vs}${josa(vs, "은/는")} ${a}${josa(a, "이라/라")} 일반으로 둠`; })].filter(Boolean);
       // 모두 이미 같은 값이면 짧게 — '바꾼 건 없음 — 둘 다 이미 카과 · 확정입니다'(열 번째 써 보기 낮음: 이름을 늘어놓고 다음 줄에 '확정으로 표시했습니다')
       const all = sameRows.length === targets.length;
-      if (all) return `바꾼 건 없음 — ${targets.length === 2 ? "둘 다" : targets.length === 1 ? vendorSample(targets) + josa(vendorSample(targets), "은/는") : `${targets.length}건 모두`} 이미 ${value}${mark.checked ? " · 확정" : ""}입니다.`;
-      return `바꾼 건 없음${why.length ? " — " + why.join(", ") : ""}.` + (mark.checked ? " 확정으로 표시했습니다." : "");
+      if (all) return `바꾼 건 없음 — ${targets.length === 2 ? "둘 다" : targets.length === 1 ? vendorSample(targets) + josa(vendorSample(targets), "은/는") : `${targets.length}건 모두`} 이미 ${value}${mark.checked && !unmarked.length ? " · 확정" : ""}입니다.` + (unmarked.length ? " " + confirmTail() : "");
+      return `바꾼 건 없음${why.length ? " — " + why.join(", ") : ""}.` + (mark.checked ? " " + confirmTail() : "");
     };
     banner(forced.length && changed ? "warn" : "info", changed ? `${vendorSample(changedRows)} ${changed}건의 ${what}${josa(what, "을/를")} ${value}${josa(String(value), "으로")} 바꿨습니다${same > 0 ? `(이미 같던 ${same}건은 그대로)` : ""}.`
       : none(), notes);

@@ -141,7 +141,7 @@ def test_walk10_low_kcp_with_approval_leaves_manual_counts(tmp_path, nov, home):
     keys = a.pg_results(ctx)["todo_keys"]
     assert kcp["key"] in keys
     known = a.pg_one_state(ctx)["approvals"]
-    assert {"date": "2026-11-02", "amount": 90000, "no": "30012345"} in known   # 한 건 조회가 미리 채운다
+    assert any({"date": "2026-11-02", "amount": 90000, "client": "가상상사", "no": "30012345"}.items() <= x.items() for x in known)   # 한 건 조회가 미리 채운다(수임처 · 대행사도 — 반박 검토)
 
 
 # ── 기능 5 · 6: 계정표 가져오기 미리보기 ──
