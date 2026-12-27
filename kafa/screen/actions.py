@@ -2217,6 +2217,14 @@ def _upload_spot(paths, p: Path, skip: Path | None = None) -> tuple | None:
 
 
 def _find_moved_upload(paths, m: dict, kdir: str, dirname: str, skip: Path | None = None) -> Path | None:
+    """합칠 때 옮긴 업로드본이 지금 어디 있는지(_find_moved_upload_at). m['up']: 앞 합치기로 들어왔던 파일의 원래 주인들 —
+    그 주인 폴더에 있으면 먼저 되살린 앞 주인에게 이미 돌아간 것이라 찾지 않는다(열한 번째 써 보기 반박 검토 높음)."""
+    owners = [paths.uploads / str(u) for u in m.get("up") or []] if isinstance(m.get("up"), list) else []
+    got = _find_moved_upload_at(paths, m, kdir, dirname, skip, owners)
+    return None if got is not None and any(o in got.parents for o in owners) else got
+
+
+def _find_moved_upload_at(paths, m: dict, kdir: str, dirname: str, skip: Path | None = None, owners: list | None = None) -> Path | None:
     """합칠 때 옮긴 업로드본이 지금 어디 있는지 — 남긴 쪽이 그 뒤 다시 합쳐졌거나 · 이름이 바뀌었거나 · 지워졌어도(휴지통 묶음) 찾는다.
     기록에 내용 지문이 있으면 그것으로(이름이 ' (합침)'으로 바뀌어도), 없는 예전 기록은 같은 자리 · 같은 이름으로(하나일 때만)."""
     to = str(m.get("to") or "")
@@ -2233,7 +2241,7 @@ def _find_moved_upload(paths, m: dict, kdir: str, dirname: str, skip: Path | Non
             roots += [g / "업로드본" for g in sorted(groups.iterdir()) if (g / "업로드본").is_dir() and g != skip]
         for root in roots:
             for f in sorted(root.rglob("*")):
-                if not f.is_file() or mine in f.parents:
+                if not f.is_file() or mine in f.parents or any(o in f.parents for o in owners or []):
                     continue
                 try:
                     if f.stat().st_size != want.get("size"):
@@ -2248,7 +2256,7 @@ def _find_moved_upload(paths, m: dict, kdir: str, dirname: str, skip: Path | Non
     t = Path(to)
     hits = []
     for c in sorted(paths.uploads.iterdir()) if paths.uploads.is_dir() else []:
-        if not c.is_dir() or c == mine:
+        if not c.is_dir() or c == mine or c in (owners or []):
             continue
         d = c / t.parent
         for f in sorted(d.glob(f"{t.stem}*{t.suffix}")) if d.is_dir() else []:
@@ -2366,6 +2374,65 @@ def _merge_state_record(paths, ddir: str, kdir: str, jrec: dict | None = None) -
             "recon": recon, "recon_shared": sorted(k for k in recon if k in krecon)}
 
 
+def _merge_upstream(paths, ddir: str) -> dict:
+    """합치기 전 — 없어지는 쪽(ddir)에 지금 있는 것 중 앞 합치기로 들어온 것(휴지통에 아직 있는 합치기 기록)과 그 원래 주인들.
+    {rows: {rowid: [주인 …]}, dup: {키: [..]}, recon: {거래처: [..]}, uploads: {상대 경로: [..]}} — 이번 기록에 함께 적어,
+    앞 주인을 먼저 되살렸으면 이 곳을 되살릴 때 그것을 가져오지 않는다(열한 번째 써 보기 반박 검토 높음: 이어 합친 것을 앞에서부터
+    되살리면 가운데 곳이 앞 곳의 이력 · 겹침 기록 · 업로드본을 다시 가져갔다). 값은 해시 키 · rowid · 폴더 이름뿐."""
+    import yaml
+    from kafa import progress as pg
+    from kafa.jsonstore import load_json
+    out: dict = {"rows": {}, "dup": {}, "recon": {}, "uploads": {}}
+    root = paths.internal / TRASH / CLIENT_GROUP
+    recs = []
+    for g in sorted(root.iterdir()) if root.is_dir() else []:
+        try:
+            rec = yaml.safe_load((g / GROUP_RECORD).read_text(encoding="utf-8")) or {}
+        except (OSError, ValueError, yaml.YAMLError):
+            continue
+        if isinstance(rec, dict) and rec.get("merged_into") and rec.get("dirname") and str(rec["dirname"]) != ddir:
+            recs.append(rec)
+    if not recs:
+        return out
+    st = paths.internal / ddir / "_state"
+    dup = load_json(st / "dup.json", []) or []
+    dup = {str(x) for x in dup} if isinstance(dup, list) else set()
+    recon = load_json(st / "recon.json", {}) or {}
+    recon = recon if isinstance(recon, dict) else {}
+    up_dir = paths.uploads / ddir
+    files = [f for f in sorted(up_dir.rglob("*")) if f.is_file()] if up_dir.is_dir() else []
+    here: dict = {}
+    dbp = paths.internal / "kafa.db"
+    if dbp.exists() and any(r.get("history_rows") for r in recs):
+        from kafa.store.db import VoucherStore
+        with VoucherStore(dbp) as store:
+            here = store.client_row_fps(ddir)
+    lst = lambda v: [str(x) for x in v] if isinstance(v, list) else []   # noqa: E731
+    for rec in recs:
+        owner = str(rec["dirname"])
+        hu = rec.get("history_up") if isinstance(rec.get("history_up"), dict) else {}
+        for k, fp in (rec.get("history_rows") or {}).items() if isinstance(rec.get("history_rows"), dict) else []:
+            if here.get(int(k)) == str(fp):
+                out["rows"][int(k)] = [*lst(hu.get(k, hu.get(str(k)))), owner]
+        sm = rec.get("state_moved") if isinstance(rec.get("state_moved"), dict) else {}
+        du = sm.get("dup_up") if isinstance(sm.get("dup_up"), dict) else {}
+        for k in {str(x) for x in sm.get("dup") or []} - {str(x) for x in sm.get("dup_shared") or []}:
+            if k in dup:
+                out["dup"][k] = [*lst(du.get(k)), owner]
+        ru = sm.get("recon_up") if isinstance(sm.get("recon_up"), dict) else {}
+        shared = {str(x) for x in sm.get("recon_shared") or []}
+        for k, v in (sm.get("recon") or {}).items() if isinstance(sm.get("recon"), dict) else []:
+            if str(k) not in shared and k in recon and recon[k] == v:
+                out["recon"][str(k)] = [*lst(ru.get(k)), owner]
+        for m in rec.get("uploads_moved") or []:
+            if not (isinstance(m, dict) and "sha" in m):
+                continue
+            for f in files:
+                if pg.same_file(f, m):
+                    out["uploads"][f.relative_to(up_dir).as_posix()] = [*lst(m.get("up")), owner]
+    return out
+
+
 def _merge_state_back(ctx, rec: dict, dirname: str) -> dict:
     """합쳤다가 되살린 곳 — 합칠 때 옮긴 겹침 기록 · 거래처 기준선 · 처리 이력 줄을 이 곳으로 돌려보낸다(열한 번째 써 보기 높음:
     되살린 곳은 겹침 검사가 꺼져 같은 거래 7건이 업로드본 두 개에 들어갔고, 겹침 창은 남긴 쪽 이름을 댔다).
@@ -2377,7 +2444,20 @@ def _merge_state_back(ctx, rec: dict, dirname: str) -> dict:
     into = str(rec.get("merged_into") or "")
     kdir = _client_dir_name(into) if into else ""
     mine = paths.internal / dirname / "_state"
-    dup = {str(x) for x in st.get("dup") or []}
+    held: dict = {}
+
+    def back_home(part: str, k: str) -> bool:
+        """앞 합치기로 들어왔던 것이 먼저 되살린 앞 주인에게 이미 돌아갔다 — 가져오지 않는다(되살리는 차례가 달라도 같게)."""
+        ups = (st.get(f"{part}_up") or {}).get(k) if isinstance(st.get(f"{part}_up"), dict) else None
+        for u in ups or []:
+            f = paths.internal / str(u) / "_state" / f"{part}.json"
+            if (part, u) not in held:
+                got = load_json(f, [] if part == "dup" else {}) if f.exists() else None
+                held[(part, u)] = got if isinstance(got, (list, dict)) else None
+            if held[(part, u)] is not None and k in held[(part, u)]:
+                return True
+        return False
+    dup = {str(x) for x in st.get("dup") or [] if not back_home("dup", str(x))}
     if dup:
         added = dup - {str(x) for x in st.get("dup_shared") or []}
         have = load_json(mine / "dup.json", []) or []
@@ -2396,6 +2476,7 @@ def _merge_state_back(ctx, rec: dict, dirname: str) -> dict:
                 save_json(p, sorted(keys - added))
                 break
     recon = st.get("recon") if isinstance(st.get("recon"), dict) else {}
+    recon = {k: v for k, v in recon.items() if not back_home("recon", str(k))}
     if recon:
         have = load_json(mine / "recon.json", {}) or {}
         have = have if isinstance(have, dict) else {}
@@ -2414,7 +2495,7 @@ def _merge_state_back(ctx, rec: dict, dirname: str) -> dict:
     if rows and dbp.exists():
         from kafa.store.db import VoucherStore
         with VoucherStore(dbp) as store:
-            out["history"] = store.split_client(rows, dirname)
+            out["history"] = store.split_client(rows, dirname, rec.get("history_up") if isinstance(rec.get("history_up"), dict) else None)
     return out
 
 
@@ -6255,11 +6336,13 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False, same_ok: boo
     # 이름이 바뀐 곳에서도 찾는다(반박 검토 높음)
     up_files: dict[str, dict] = {k: v for k, v in (jrec.get("files") or {}).items() if isinstance(v, dict)}
     up_renamed: dict = dict(jrec.get("renamed") or {})
+    # 앞 합치기로 ddir 에 들어와 있는 것의 원래 주인 — 앞 주인을 먼저 되살렸으면 이 곳을 되살릴 때 가져오지 않게(반박 검토 높음)
+    upstream = _merge_upstream(paths, ddir) if ddir != kdir else {"rows": {}, "dup": {}, "recon": {}, "uploads": {}}
     if ddir != kdir and (paths.uploads / ddir).is_dir():
         for f in sorted((paths.uploads / ddir).rglob("*")):
             if f.is_file():
                 rel = f.relative_to(paths.uploads / ddir).as_posix()
-                up_files[rel] = _pg.file_sig(f)
+                up_files[rel] = {**_pg.file_sig(f), **({"up": upstream["uploads"][rel]} if rel in upstream["uploads"] else {})}
                 up_renamed.pop(rel, None)                      # 지금 그 자리에 있는 파일 — 앞에서 옮긴 같은 이름 기록은 이 파일 것이 아니다
     upload_n = sum(1 for rel in up_files if rel.endswith(".xls") and rel.count("/") <= 1)
     if ddir != kdir:
@@ -6284,6 +6367,10 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False, same_ok: boo
     # 겹침 기록(dup.json — 업로드본을 만든 거래 키) · 거래처 기준선(recon.json)의 없어지는 쪽 몫 — 되살리면 돌려보낸다
     # (열한 번째 써 보기 높음: 되살린 곳은 겹침 검사가 꺼져 같은 거래가 업로드본 두 개에 들어갔다). 해시 키만 적는다
     st_rec = _merge_state_record(paths, ddir, kdir, jrec) if ddir != kdir else {}
+    for part in ("dup", "recon"):
+        got = {k: v for k, v in upstream[part].items() if k in (st_rec.get(part) or {})}
+        if got:
+            st_rec[f"{part}_up"] = {**(st_rec.get(f"{part}_up") or {}), **got}
 
     if ddir != kdir and (up_files or st_rec):
         journal(True)                                          # 옮기기 전에 적어 둔다 — 멈추면 다시 합칠 때 이어받는다
@@ -6390,6 +6477,7 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False, same_ok: boo
         undo.record["uploads_moved"] = [{"from": rel, "to": up_renamed.get(rel, rel), **sig} for rel, sig in sorted(up_files.items())]
         undo.record["state_moved"] = st_rec
         undo.record["history_rows"] = {int(k): v for k, v in history_rows.items()}
+        undo.record["history_up"] = {int(k): upstream["rows"][int(k)] for k in history_rows if int(k) in upstream["rows"]}
     filled = _merge_undo_finish(undo, keep)
     journal(False)
     # 되살리면 돌아오는 것 — 기록에 실제로 있는 것만(반박 검토 낮음: '이름 · 기본 정보 · 처리 기준 · 업로드본만'이라 해 계정과목 · 급여가 빠졌다)
