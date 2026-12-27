@@ -471,7 +471,10 @@ def add_client_folder(ctx, name: str) -> dict:
     paths = _paths(ctx)
     folder = paths.inbox / _client_dir_name(name)
     existed = folder.is_dir()
+    known = existed or _known_client(ctx, folder.name)
     folder.mkdir(parents=True, exist_ok=True)
+    if not known:                                         # 새 수임처 — 같은 이름의 예전 이름 기록 · 지운 곳을 가리키던 기록을 지운다(검토 뒤 고침)
+        _forget_renamed(ctx, folder.name)
     return {"ok": True, "client": folder.name, "created": not existed, "renamed": folder.name != str(name or "").strip()}
 
 
@@ -2203,6 +2206,7 @@ def undo_upload(ctx, client: str, period: str, name: str) -> dict:
                 reviewed_store.update(paths.internal, drop=drop)
         except reviewed_store.StoreError:
             reopened = 0
+        _drop_chart_records(ctx, drop)                  # 다시 고를 건 — 계정표가 되돌아와도 다시 확정하지 않게
     try:                                                # 되돌린 업로드본의 원본 기록도 지운다(다시 만들면 새로 적힌다)
         spath = upload_sources_path(paths, folder_name)
         sdata = load_json(spath, {}) or {}
@@ -2223,26 +2227,109 @@ def ym_text(period: str) -> str:
 RENAMED_FILE = "renamed_clients.json"     # _내부 — 이름 바꾸기 · 합치기의 옛 이름 {옛 이름: {to: 새 이름, bizno: 그때 사업자번호}}
 
 
-def _note_renamed(ctx, old: str, new: str) -> None:
+def _note_renamed(ctx, old: str, new: str, bizno: str | None = None) -> dict:
     """옛 이름 → 새 이름을 기억한다(여덟 번째 써 보기 중간: 이름을 바꾼 뒤 예전 조사표를 넣으면 같은 사업자가 두 수임처로 갈라졌다).
-    그때 사업자번호도 적어 둔다 — 그 뒤 또 바꾸거나 합쳐도 사업자번호로 지금 수임처를 찾는다. 같은 이름으로 되돌리면 그 기록은 지운다."""
+    그때 사업자번호도 적어 둔다 — 그 뒤 또 바꾸거나 합쳐도 사업자번호로 지금 수임처를 찾는다. 같은 이름으로 되돌리면 그 기록은 지운다.
+    bizno: 합치기 — 없어지는 쪽 자신의 사업자번호(없으면 ''). 합친 뒤 남기는 쪽 번호를 적으면 '사업자번호가 같은 곳'이 틀릴 수 있다(검토 뒤 고침).
+    돌려주는 것: 바꾸기 전 그 기록들 {열쇠: 앞 값 또는 None} — 합치기 되돌리기가 이것으로 되돌린다."""
     from kafa.jsonstore import load_json, save_json
     path = _paths(ctx).internal / RENAMED_FILE
     data = load_json(path, {}) or {}
-    try:
-        from kafa.client_info import get as info_get
-        bizno = re.sub(r"\D", "", str((info_get(new) or {}).get("bizno") or (info_get(old) or {}).get("bizno") or ""))
-    except Exception:  # noqa: BLE001
-        bizno = ""
+    if bizno is None:
+        try:
+            from kafa.client_info import get as info_get
+            bizno = str((info_get(new) or {}).get("bizno") or (info_get(old) or {}).get("bizno") or "")
+        except Exception:  # noqa: BLE001
+            bizno = ""
+    bizno = re.sub(r"\D", "", str(bizno or ""))
+    prev: dict = {}
     for k, v in list(data.items()):
         if isinstance(v, dict) and v.get("to") == old:
+            prev[k] = dict(v)
             data[k] = {**v, "to": new}
+    prev[old] = data.get(old) if isinstance(data.get(old), dict) else None
+    prev[new] = data.get(new) if isinstance(data.get(new), dict) else None
     data[old] = {"to": new, **({"bizno": bizno} if bizno else {})}
     data.pop(new, None)
     try:
         save_json(path, data)
     except OSError:
         pass
+    return prev
+
+
+def _forget_renamed(ctx, name: str, *, target: bool = True, source: bool = True) -> dict:
+    """예전 이름 기록에서 그 이름을 뺀다 — target: 그 이름을 가리키던 기록(수임처를 지웠다 · 같은 이름을 새로 만들었다),
+    source: 그 이름 자신의 기록(예전 이름과 같은 이름으로 따로 새 수임처를 만들었다). 뺀 기록 {열쇠: 값}(되살리기용)."""
+    from kafa.jsonstore import load_json, save_json
+    name = str(name or "").strip()
+    path = _paths(ctx).internal / RENAMED_FILE
+    data = load_json(path, {}) or {}
+    out = {k: v for k, v in data.items() if (target and isinstance(v, dict) and v.get("to") == name) or (source and k == name)}
+    if out:
+        for k in out:
+            data.pop(k, None)
+        try:
+            save_json(path, data)
+        except OSError:
+            pass
+    return out
+
+
+def _put_back_renamed(ctx, recs: dict) -> None:
+    """수임처를 되살릴 때 — 그 수임처를 가리키던 예전 이름 기록을 돌려놓는다(그 사이 같은 열쇠가 새로 생겼거나 그 이름이 지금 수임처면 그대로)."""
+    from kafa.jsonstore import load_json, save_json
+    path = _paths(ctx).internal / RENAMED_FILE
+    data = load_json(path, {}) or {}
+    now = {c["name"] for c in clients_overview(ctx)}
+    more = {str(k): {**v, **({"bizno": re.sub(r"\D", "", str(v["bizno"]))} if v.get("bizno") else {})}
+            for k, v in (recs or {}).items() if isinstance(v, dict) and str(k) not in data and str(k) not in now}
+    if more:
+        try:
+            save_json(path, {**data, **more})
+        except OSError:
+            pass
+
+
+def _undo_merge_renamed(ctx, drop: str, keep: str, before: dict) -> None:
+    """합치기 되돌리기 — 합칠 때 바꾼 예전 이름 기록(없어진 쪽 → 남긴 쪽, 없어진 쪽을 가리키던 것)을 합치기 전으로.
+    그 뒤 다른 곳으로 바뀐 기록은 그대로 둔다."""
+    from kafa.jsonstore import load_json, save_json
+    path = _paths(ctx).internal / RENAMED_FILE
+    data = load_json(path, {}) or {}
+    changed = False
+    for k, prev in (before or {}).items():
+        k = str(k)
+        cur = data.get(k)
+        if k == keep:
+            continue
+        if not (isinstance(cur, dict) and cur.get("to") == keep):
+            continue
+        if isinstance(prev, dict):
+            data[k] = prev
+        else:
+            data.pop(k, None)
+        changed = True
+    if changed:
+        try:
+            save_json(path, data)
+        except OSError:
+            pass
+
+
+def _known_client(ctx, name: str) -> bool:
+    """이미 있는 수임처 이름인가(조사표 속성 · 받은자료 폴더 · 기본 정보) — 새로 만드는지 가를 때."""
+    name = str(name or "").strip()
+    if (_paths(ctx).inbox / _client_dir_name(name)).is_dir():
+        return True
+    try:
+        _, _, profiles = _client_store()
+        if name in profiles:
+            return True
+        from kafa.client_info import load_all as _infos
+        return name in (_infos() or {})
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _renamed_to(ctx, names: list[str]) -> dict:
@@ -2405,22 +2492,26 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
     into = {str(k): str(v) for k, v in (into or {}).items() if str(k) in renamed and str(v) == renamed[str(k)]["to"]}
     separate = {str(x) for x in (separate or []) if str(x) in renamed}
     held_renamed = []
+    gone = _removed_clients(ctx)
+    # 예전 이름 줄을 지금 수임처에 넣을 때 — 같은 조사표에 지금 이름 줄도 있으면 그 줄이 이기고 예전 줄은 빈 칸만 채운다
+    # (검토 뒤 고침: 예전 줄이 지금 이름 줄을 덮어 법인 → 개인 · 직원 있음 → 없음으로 바뀌었다). 미리보기도 같은 셈으로 보인다
+    own_rows = {n: dict(v) for n, v in profiles.items() if n not in renamed}
     if not preview:
         for n in list(profiles):
             if n not in renamed or n in separate:
                 continue
             prof = profiles.pop(n)
             if n in into:
-                profiles[into[n]] = {**profiles.get(into[n], {}), **prof}
+                profiles[into[n]] = {**prof, **profiles.get(into[n], {})}     # 이미 있는 줄(지금 이름 줄 · 먼저 넣은 예전 줄)이 이긴다
             else:
                 held_renamed.append(f"{n}(지금 {renamed[n]['to']})")
         if not profiles:
             return {"ok": True, "clients": 0, "individual": 0, "corporate": 0, "employees": 0, "no_employees": 0, "issues": len(issues),
                     "skipped_removed": [], "name_only": len(name_only), "industry_filled": 0, "restaurant_on": [], "held_renamed": held_renamed}
-    gone = _removed_clients(ctx)
-    skipped = sorted(n for n in profiles if n in gone)     # kafa 에서 지운 수임처 — 조사표에 남아 있어도 다시 더하지 않는다
-    profiles = {n: v for n, v in profiles.items() if n not in gone or (preview and n in renamed)}   # 합쳐서 없어진 이름은 미리보기에서 '예전 이름'으로
-    skipped = [n for n in skipped if not (preview and n in renamed)]
+    # kafa 에서 지운 수임처 — 조사표에 남아 있어도 다시 더하지 않는다. 예전 이름 줄을 '따로 새로 더하기'로 고른 것은 담당자가 고른 대로 다시 만든다
+    # (검토 뒤 고침: 합쳐서 없어진 이름은 고른 뒤에도 말없이 빠졌다). 합쳐서 없어진 이름은 미리보기에서 '예전 이름'으로
+    skipped = sorted(n for n in profiles if n in gone and n not in separate and not (preview and n in renamed))
+    profiles = {n: v for n, v in profiles.items() if n not in gone or n in separate or (preview and n in renamed)}
     if not profiles:
         raise ActionError("조사표의 수임처가 모두 kafa 에서 지운 곳입니다. 다시 쓰려면 '새 수임처'로 더하세요.")
     industries = pop_industry(profiles)                    # 업종은 속성이 아니라 기본 정보 업종(종목) 빈 칸에(다섯 번째 써 보기 낮음)
@@ -2439,26 +2530,43 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
         words = [str(w) for w in ((load_rules(ctx.config_dir).get("restaurant_deemed_credit") or {}).get("survey_keywords") or []) if w]
     except Exception:  # noqa: BLE001
         words = []
+
+    def now_of(n):                                     # 미리보기의 예전 이름 줄은 넣을 곳(지금 수임처)의 값으로 본다
+        return renamed[n]["to"] if preview and n in renamed else n
     eatery = [n for n, p in profiles.items() if any(w in str(p.get("note") or "") + " " + industries.get(n, "") for w in words)
-              and not (existing.get(n) or {}).get("restaurant") and not p.get("restaurant")]
+              and not (existing.get(now_of(n)) or {}).get("restaurant") and not p.get("restaurant")]
     if preview:                                        # 넣기 전에 무엇이 바뀌는지만(전체 써 보기 높음 — 묻지 않고 넣었다)
         changed = [n for n in profiles if n not in new and (n in fill or any((existing.get(n) or {}).get(k) != v for k, v in profiles[n].items()))]   # 폴더만 있고 속성이 없던 곳도(검토 후속)
 
         def detail(n):
             d = _survey_diff(existing.get(n) or {}, profiles[n]) if any((existing.get(n) or {}).get(k) != v for k, v in profiles[n].items()) else ""
             return " · ".join(x for x in (d, f"업종 {fill[n]}" if n in fill else "") if x) or "값 바뀜"
-        was = [{"name": n, "to": renamed[n]["to"], "why": renamed[n]["why"],
-                "diff": _survey_diff(existing.get(renamed[n]["to"]) or {}, profiles[n]) if any((existing.get(renamed[n]["to"]) or {}).get(k) != v for k, v in profiles[n].items()) else ""}
-               for n in profiles if n in renamed]
         new = [n for n in new if n not in renamed]
         changed = [n for n in changed if n not in renamed]
+
+        def was_row(n):
+            # '그쪽에 넣기'를 고르면 실제로 저장되는 값만 — 지금 이름 줄이 같은 조사표에 있으면 그 줄이 이기고 이 줄은 빈 칸만 채운다
+            to = renamed[n]["to"]
+            cur = own_rows.get(to) or {}
+            eff = {k: v for k, v in profiles[n].items() if k not in cur}
+            have = {**(existing.get(to) or {}), **cur}
+            out = {"name": n, "to": to, "why": renamed[n]["why"],
+                   "diff": _survey_diff(have, eff) if any(have.get(k) != v for k, v in eff.items()) else "",
+                   "counted": to in changed or to in new,       # 지금 이름 줄로 이미 '바뀔 곳'에 센 곳 — 확인 창이 두 번 세지 않게
+                   "gone": n in gone}                            # 합쳐서 없어진 이름 — '따로 새로 더하기'는 그 이름을 새로 만든다
+            clash = {k: v for k, v in cur.items() if k in profiles[n] and profiles[n][k] != v}
+            if clash:
+                out["conflict"] = _survey_diff({k: profiles[n][k] for k in clash}, clash)
+            return out
+        was = [was_row(n) for n in profiles if n in renamed]
         return {"ok": True, "preview": True, "clients": len(profiles), "new": new[:30], "new_count": len(new), "renamed": was[:30],
                 "changed": changed[:30], "changed_count": len(changed),
                 "changed_detail": [f"{n}({detail(n)})" for n in changed[:30]],   # 무엇이 바뀌나(두 번째 써 보기 낮음)
                 "issues": [f"{_ordinal(r)} 줄 {c} 칸 '{v}'" for r, c, v in issues[:10]],
                 "skipped_removed": skipped, "restaurant_ask": eatery[:30], "name_only": len(name_only),
                 "emp_conflict": _emp_conflict(ctx, profiles)}
-    for n in restaurant or []:                             # 미리보기에서 [켜기]를 누른 곳만
+    restaurant = list(dict.fromkeys(into.get(str(n), str(n)) for n in restaurant or []))   # 미리보기는 예전 이름으로 물었다 — 넣은 곳 이름으로(검토 뒤 고침)
+    for n in restaurant:                                   # 미리보기에서 [켜기]를 누른 곳만
         if n in eatery:
             profiles[n] = {**profiles[n], "restaurant": True}
     undo = _undo_start("조사표")                            # '가져오기 되돌리기'로 돌릴 수 있게
@@ -2467,6 +2575,10 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
     filled = fill_blank("biz_item", fill)
     for name in profiles:
         (paths.inbox / name).mkdir(parents=True, exist_ok=True)
+    for name in dict.fromkeys([*new, *(n for n in separate if n in profiles)]):   # 새로 만든 곳 · 따로 더한 예전 이름 — 그 이름의 예전 기록 · 삭제 기록은 이제 이 곳이 아니다(검토 뒤 고침)
+        _forget_renamed(ctx, name)
+        if name in gone:
+            _set_removed(ctx, name, False)
     _undo_added(undo, new)
 
     def n(key, val):
@@ -4239,6 +4351,17 @@ def _remove_client_traces(ctx, name: str, dirname: str, group: "_ClientTrash") -
             group.save()
             sp.write_text(json.dumps(keep, ensure_ascii=False, indent=1), encoding="utf-8")
             done.append("대행사 조회 기록")
+    from kafa.jsonstore import load_json as _lj2
+    recs = {k: v for k, v in (_lj2(paths.internal / CHART_UNCONFIRMED, {}) or {}).items() if k.startswith(dirname + "/")}
+    if recs:                                                  # 계정표로 거둔 확정 기록 — 묶음에 먼저 적고 뺀다(되살리면 돌려놓는다)
+        group.record["chart_unconfirmed"] = recs
+        group.save()
+        _move_chart_records(ctx, dirname, None)
+    renamed_recs = _forget_renamed(ctx, name, target=True)
+    if renamed_recs:                                          # 이 수임처를 가리키던 예전 이름 기록 — 다시 만든 같은 이름 수임처를 가리키지 않게(되살리면 돌려놓는다)
+        dash = lambda b: f"{b[:3]}-{b[3:5]}-{b[5:]}" if len(b) == 10 else b   # noqa: E731 — 기록.yaml 의 다른 사업자번호와 같은 모양으로
+        group.record["renamed"] = {k: {**v, **({"bizno": dash(str(v["bizno"]))} if v.get("bizno") else {})} for k, v in renamed_recs.items()}
+        group.save()
     return done
 
 
@@ -4525,6 +4648,10 @@ def rename_client(ctx, old: str, new: str) -> dict:
         reviewed_store.move_prefix(paths.internal, old_dir, new_dir)   # '확정' 표시도 새 파일 경로로(여섯 번째 써 보기 중간: 이름을 바꾸면 확정 0)
     except reviewed_store.StoreError:
         pass                                                    # 표시 파일을 못 읽으면 건드리지 않는다(지우지 않게 — 검토 뒤 고침)
+    try:                                                        # 계정표로 거둔 확정 기록도 새 파일 경로로(여덟 번째 써 보기 검토 뒤)
+        _move_chart_records(ctx, old_dir, new_dir)
+    except OSError:
+        pass
     from kafa.progress import load_marks
     marks = load_marks(paths.internal)                          # 위하고 올림 표시도 새 이름으로(바꾼 뒤 빠진 건 알림이 다시 떴다 — 다섯 번째 써 보기 검토)
     if any(old in m for m in marks.values()):
@@ -4876,7 +5003,9 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False) -> dict:
     _move_client_traces(ctx, drop, keep, ddir, kdir, renamed)
     _set_removed(ctx, drop, True)                             # 이력만으로 drop 이름이 되살아나지 않게
     load_clients.cache_clear()
-    _note_renamed(ctx, drop, keep)                            # 합친 이름으로 조사표를 넣으면 keep 으로 넣을지 묻는다
+    renamed_before = _note_renamed(ctx, drop, keep, bizno=b)   # 합친 이름으로 조사표를 넣으면 keep 으로 넣을지 묻는다 — 사업자번호는 없어진 쪽 것(없으면 비움)
+    if undo is not None:                                      # 합치기를 되돌리면 이 기록도 합치기 전으로
+        undo.record["renamed_before"] = renamed_before
     _assistant_follow(ctx, drop, keep)
     note = _type_change_note(type_before, client_profile(keep, ctx.config_dir))
     if undo is not None:                                      # 되살릴 때 '옮긴 것'을 실제로 있던 것만 적게(여덟 번째 써 보기 낮음)
@@ -4967,6 +5096,10 @@ def _move_client_traces(ctx, drop: str, keep: str, ddir: str, kdir: str, renamed
         reviewed_store.move_prefix(_paths(ctx).internal, ddir, kdir, merge=True, renamed=renamed)
     except reviewed_store.StoreError:
         pass                                                       # 표시 파일을 못 읽으면 건드리지 않는다(지우지 않게)
+    try:                                                           # 계정표로 거둔 확정 기록도 같은 길로(여덟 번째 써 보기 검토 뒤)
+        _move_chart_records(ctx, ddir, kdir, renamed, merge=True)
+    except OSError:
+        pass
     from kafa.lookup.pg_auto import store_path
     from kafa.progress import load_marks
     paths = _paths(ctx)
@@ -5274,6 +5407,7 @@ def basics_import(ctx, name: str, files: list) -> dict:
         raise ActionError("가져올 파일을 골라 주세요.")
     from kafa import client_accounts as _ca
     chart_before = _ca.load(name)                              # 계정과목이 들어 있어 바뀌면 앞 표를 휴지통에(아래, 바뀐 때만)
+    before_ok = _ok_keys(ctx, name)
     tmps: list[tuple[str, Path]] = []
     try:
         for f in files[:20]:
@@ -5304,9 +5438,11 @@ def basics_import(ctx, name: str, files: list) -> dict:
                 pass
     from kafa.config_loader import load_clients
     load_clients.cache_clear()
+    out = {"ok": True, "report": report, "basics": _basics_summary(name)}
     if any(x.get("kind") == "계정과목" and not x.get("error") for x in report):
         _backup_chart(ctx, name, chart_before)                     # 계정표가 바뀐 때만 앞 표를 휴지통에(검토 후속)
-    return {"ok": True, "report": report, "basics": _basics_summary(name)}
+        out = _with_changed(out, _unconfirm_broken(ctx, name, before_ok))   # 계정표를 바꾸는 길은 모두 — 거둔 확정 기록은 여기서 되살리거나 지운다
+    return out
 
 
 def _traces(ctx) -> set[str]:
@@ -6368,61 +6504,116 @@ def _chart_impact(ctx, name: str, after: dict, chart: dict | None = None) -> dic
 
 
 # 계정표를 바꿔 '확정' 표시를 거둔 건의 기록 — 계정표가 되돌아오면 그 건만 다시 확정으로(여덟 번째 써 보기 중간).
-# {열쇠: {mark: 거둔 표시, code: 그때 고른 계정의 코드, chosen · type_chosen · exclude · suggested · type_suggested: 계정표를 바꾸기 전 값}}
+# {열쇠: {mark: 거둔 표시, code: 그때 고른 계정의 코드, fp: 기록한 뒤 계정표의 지문,
+#        chosen · type_chosen · exclude · suggested · type_suggested: 계정표를 바꾸기 전 값}}
+# 기록은 다음 계정표 바꾸기까지만 — 바꿀 때마다(가져오기 · 직접 추가 · 지우기 · 기본으로 · 휴지통 되살리기 · 기초정보) 그 자리에서
+# 되살리거나 지운다. 바꾸기 전 계정표 지문이 기록의 fp 와 다르면(기록을 쓰지 않은 길로 계정표가 바뀌었다) 짐작하지 않고 지운다.
+# 담당자가 그 건을 확정하거나 확정을 풀면(/api/reviewed) 그 건의 기록은 지운다 — 담당자가 고른 것이 늘 이긴다(검토 뒤 고침)
 CHART_UNCONFIRMED = "chart_unconfirmed.json"
 _SNAP = ("chosen", "type_chosen", "exclude", "suggested", "type_suggested")
 
 
-def _ok_keys(ctx, name: str) -> dict:
-    """계정표를 바꾸기 전 — 고를 수 있는 계정이 든 건 {열쇠: 그때 값(코드 · 고른 계정 · 유형 · 제외 · 추천)}. 거둔 확정을 되살릴 때 견준다."""
-    from kafa.clients import resolve_account_text
-    from kafa.config_loader import using_client
-    out: dict = {}
-    rows = [r for r in _sheet_client_rows(ctx, name) if not r.get("problem")]
-    if not rows:
-        return out
-    from kafa.config_loader import load_account_codes, unusable_debit_codes
+def _chart_now(ctx, name: str) -> tuple[dict, set, str]:
+    """그 수임처의 지금 계정표 — (이름 → 코드, 차변에 못 쓰는 코드, 지문)."""
+    import hashlib
+
+    from kafa.config_loader import load_account_codes, unusable_debit_codes, using_client
     with using_client(name):
-        codes, credit = load_account_codes(ctx.config_dir), unusable_debit_codes(ctx.config_dir)   # 한 번만 읽는다(건마다 읽으면 느리다)
-        for r in rows:
+        codes, credit = load_account_codes(ctx.config_dir), unusable_debit_codes(ctx.config_dir)
+    raw = json.dumps([sorted((str(k), str(v)) for k, v in codes.items()), sorted(str(c) for c in credit)], ensure_ascii=False)
+    return codes, credit, hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+def _ok_keys(ctx, name: str) -> dict:
+    """계정표를 바꾸기 전 — {fp: 그때 계정표 지문, rows: 고를 수 있는 계정이 든 건 {열쇠: 그때 값(코드 · 고른 계정 · 유형 · 제외 · 추천)}}.
+    거둔 확정을 되살릴 때 견준다."""
+    from kafa.clients import resolve_account_text
+    codes, credit, fp = _chart_now(ctx, name)          # 한 번만 읽는다(건마다 읽으면 느리다)
+    out: dict = {}
+    for r in _sheet_client_rows(ctx, name):
+        if not r.get("problem"):
             out[r["key"]] = {"code": resolve_account_text(r["chosen"], ctx.config_dir, codes=codes, credit=credit)[0], **{k: r.get(k) for k in _SNAP}}
+    return {"fp": fp, "rows": out}
+
+
+def _drop_chart_records(ctx, keys) -> None:
+    """그 건들의 '계정표로 거둔 확정' 기록을 지운다 — 담당자가 확정 · 확정 취소를 했다(그 뜻이 이긴다)."""
+    from kafa.jsonstore import load_json, save_json
+    keys = [str(k) for k in keys or []]
+    if not keys:
+        return
+    path = _paths(ctx).internal / CHART_UNCONFIRMED
+    recs = load_json(path, {}) or {}
+    if any(k in recs for k in keys):
+        for k in keys:
+            recs.pop(k, None)
+        try:
+            save_json(path, recs)
+        except OSError:
+            pass
+
+
+def _move_chart_records(ctx, old_dir: str, new_dir: str | None, renamed: dict | None = None, *, merge: bool = False) -> dict:
+    """'옛폴더/…' 기록을 '새폴더/…'로(이름 바꾸기 · 합치기 — reviewed_store.move_prefix 와 같게). new_dir 이 None 이면 빼서 돌려준다
+    (수임처 삭제 — 휴지통 묶음에 두었다가 되살리면 돌려놓는다)."""
+    from kafa.jsonstore import load_json, save_json
+    from kafa.screen.reviewed_store import _new_key
+    if not old_dir or old_dir == new_dir:
+        return {}
+    path = _paths(ctx).internal / CHART_UNCONFIRMED
+    recs = load_json(path, {}) or {}
+    pre = old_dir + "/"
+    olds = [k for k in recs if k.startswith(pre)]
+    if not olds:
+        return {}
+    out = {}
+    for k in olds:
+        v = recs.pop(k)
+        if new_dir is None:
+            out[k] = v
+            continue
+        nk = new_dir + "/" + _new_key(k[len(pre):], renamed)
+        if merge and nk in recs:
+            continue
+        recs[nk] = v
+    save_json(path, recs)
     return out
 
 
-def _restore_unconfirmed(ctx, name: str, marks: dict) -> dict:
+def _restore_unconfirmed(ctx, name: str, marks: dict, fp_before: str, fp_after: str) -> dict:
     """앞서 계정표를 바꿔 거둔 '확정' 표시 — 그 건이 지금 다시 고를 수 있고(고칠 곳 아님) 고른 계정이 그때와 같은 코드이며,
     고른 계정 · 유형 · 제외 · 추천 · 날짜 · 합계가 그때 그대로이고, 지금 표시가 없을 때만 되살린다. 짐작하지 않는다 — 하나라도 다르면 되살리지 않는다.
-    값이 바뀐 건 · 없어진 건 · 이미 다시 확정한 건의 기록은 지운다. {열쇠: 되살린 표시}."""
+    기록은 바로 앞 계정표(fp_before)에서 적은 것만 쓴다 — 그 사이 기록을 쓰지 않은 길로 계정표가 바뀌었으면 지운다.
+    아직 고를 수 없는 건의 기록만 새 계정표 지문(fp_after)으로 남기고 나머지는 지운다. {열쇠: 되살린 표시}."""
     from kafa.clients import resolve_account_text
-    from kafa.config_loader import using_client
     from kafa.jsonstore import load_json, save_json
     path = _paths(ctx).internal / CHART_UNCONFIRMED
     recs = load_json(path, {}) or {}
     pre = _client_dir_name(name) + "/"
-    mine = {k: v for k, v in recs.items() if k.startswith(pre) and isinstance(v, dict)}
+    mine = {k: v for k, v in recs.items() if k.startswith(pre)}
     if not mine:
         return {}
     from kafa.screen.server import sheet_state
     try:
         rows = {r["key"]: r for r in sheet_state(ctx)["rows"] if r.get("key") in mine}
-    except Exception:  # noqa: BLE001 — 전표 검토를 못 읽으면 되살리지 않는다(기록은 그대로)
-        return {}
+    except Exception:  # noqa: BLE001 — 전표 검토를 못 읽으면 되살리지 않는다 — 기록도 지운다(다음 계정표까지만)
+        rows = None
     back: dict = {}
-    from kafa.config_loader import load_account_codes, unusable_debit_codes
-    with using_client(name):
-        codes, credit = load_account_codes(ctx.config_dir), unusable_debit_codes(ctx.config_dir)
-        for k, rec in mine.items():
-            r = rows.get(k)
-            if r is None or k in marks or any(r.get(f) != rec.get(f) for f in _SNAP):
-                recs.pop(k, None)                       # 없어졌거나 · 이미 다시 확정했거나 · 값이 바뀌었다 — 되살리지 않는다
-                continue
-            if r.get("problem") or not r.get("chosen") or r.get("exclude"):
-                continue                                # 아직 고를 수 없는 계정 — 기록은 남긴다(다음에 되돌아오면)
-            if resolve_account_text(r["chosen"], ctx.config_dir, codes=codes, credit=credit)[0] != rec.get("code") or not reviewed_done({k: rec.get("mark") or ""}, r):
-                recs.pop(k, None)                       # 같은 이름이 다른 코드가 됐거나 날짜 · 합계가 달라졌다
-                continue
-            back[k] = rec["mark"]
-            recs.pop(k, None)
+    codes, credit, _ = _chart_now(ctx, name)
+    for k, rec in mine.items():
+        r = rows.get(k) if rows is not None else None
+        if (r is None or not isinstance(rec, dict) or rec.get("fp") != fp_before or k in marks
+                or any(r.get(f) != rec.get(f) for f in _SNAP)):
+            recs.pop(k, None)                           # 없어졌거나 · 그 사이 계정표가 다른 길로 바뀌었거나 · 이미 다시 확정했거나 · 값이 바뀌었다
+            continue
+        if r.get("problem") or not r.get("chosen") or r.get("exclude"):
+            recs[k] = {**rec, "fp": fp_after}           # 아직 고를 수 없는 계정 — 이 계정표까지 기록을 이어 둔다
+            continue
+        if resolve_account_text(r["chosen"], ctx.config_dir, codes=codes, credit=credit)[0] != rec.get("code") or not reviewed_done({k: rec.get("mark") or ""}, r):
+            recs.pop(k, None)                           # 같은 이름이 다른 코드가 됐거나 날짜 · 합계가 달라졌다
+            continue
+        back[k] = rec["mark"]
+        recs.pop(k, None)
     save_json(path, recs)
     if back:
         from kafa.screen import reviewed_store
@@ -6433,19 +6624,27 @@ def _restore_unconfirmed(ctx, name: str, marks: dict) -> dict:
     return back
 
 
-def _unconfirm_broken(ctx, name: str, before_ok: dict) -> dict:
+def _unconfirm_broken(ctx, name: str, before: dict) -> dict:
     """계정표를 바꾼 뒤 — 전에는 고를 수 있던 계정이 이제 계정표에 없는 건의 '확정' 표시를 거둔다(다시 확인할 건 · 상세와 건수가 같게).
     거둔 표시는 기록해 두고, 계정표가 되돌아와 그 건을 그대로 다시 고를 수 있으면 되살린다(_restore_unconfirmed — 여덟 번째 써 보기 중간).
+    before: 바꾸기 전 _ok_keys. 계정표를 바꾸는 길은 모두 이것을 부른다 — 앞 기록은 여기서 되살리거나 지운다(다음 계정표까지만, 검토 뒤 고침).
     {keys: 그 건들(화면이 changed_keys 로 받아 그 자리에서 거둔다), confirmed: 그중 확정했던 수, restored: {되살린 열쇠: 표시}}."""
     from kafa.jsonstore import load_json, save_json
     from kafa.screen import reviewed_store
     name = str(name or "").strip()
-    rows = [r for r in _sheet_client_rows(ctx, name) if r["key"] in before_ok and r.get("problem")]
+    before = before if isinstance(before, dict) else {}
+    ok_rows = before.get("rows") or {}
+    rows = [r for r in _sheet_client_rows(ctx, name) if r["key"] in ok_rows and r.get("problem")]
     done = 0
     try:
         marks = reviewed_store.load(_paths(ctx).internal)
     except reviewed_store.StoreError:
         return {"keys": [r["key"] for r in rows], "confirmed": 0, "restored": {}}
+    _, _, fp_after = _chart_now(ctx, name)
+    try:
+        restored = _restore_unconfirmed(ctx, name, marks, str(before.get("fp") or ""), fp_after)
+    except OSError:
+        restored = {}
     if rows:
         had = [r for r in rows if reviewed_done(marks, r)]
         done = len(had)
@@ -6454,19 +6653,13 @@ def _unconfirm_broken(ctx, name: str, before_ok: dict) -> dict:
                 path = _paths(ctx).internal / CHART_UNCONFIRMED
                 recs = load_json(path, {}) or {}
                 for r in had:
-                    snap = before_ok.get(r["key"]) if isinstance(before_ok, dict) else None
+                    snap = ok_rows.get(r["key"])
                     if isinstance(snap, dict):
-                        recs[r["key"]] = {"mark": marks[f"{r.get('file') or ''}#{r.get('row')}"], **snap}
+                        recs[r["key"]] = {"mark": marks[f"{r.get('file') or ''}#{r.get('row')}"], "fp": fp_after, **snap}
                 save_json(path, recs)
             reviewed_store.update(_paths(ctx).internal, drop=[r["key"] for r in rows])
-            for r in rows:
-                marks.pop(r["key"], None)
         except (reviewed_store.StoreError, OSError):
             done = 0
-    try:
-        restored = _restore_unconfirmed(ctx, name, marks)
-    except OSError:
-        restored = {}
     return {"keys": [r["key"] for r in rows], "confirmed": done, "restored": restored}
 
 
@@ -6597,14 +6790,19 @@ def reviewed_update(ctx, put=None, drop=None, migrate=None) -> dict:
     from kafa.screen import reviewed_store
     internal = _paths(ctx).internal
     clean = lambda m: {str(k): v for k, v in (m or {}).items() if isinstance(v, str) and v and len(str(k)) < 600} if isinstance(m, dict) else {}
+    drops = [str(k) for k in (drop or []) if isinstance(k, str)]
     try:
         if migrate:
             reviewed_store.update(internal, clean(migrate), only_new=True)
-        marks, ver = reviewed_store.update_versioned(internal, clean(put), [str(k) for k in (drop or []) if isinstance(k, str)])
+        had = reviewed_store.load(internal)
+        marks, ver = reviewed_store.update_versioned(internal, clean(put), drops)
     except reviewed_store.StoreError as e:
         raise ActionError(str(e)) from None
     except OSError as e:
         raise ActionError("'확정' 표시를 저장하지 못했습니다(_내부 폴더를 쓸 수 없습니다) — 다시 해 주세요.") from e
+    # 담당자가 확정하거나 확정을 푼 건 — 계정표로 거둔 확정 기록은 지운다(그 뒤 계정표가 되돌아와도 담당자 뜻대로 — 검토 뒤 고침).
+    # 서버가 이미 거둔 표시를 화면이 따라 지우는 것(이미 없는 열쇠)은 담당자 뜻이 아니다 — 기록은 그대로
+    _drop_chart_records(ctx, list(clean(put)) + [k for k in drops if k in had])
     return {"ok": True, "count": len(marks), "version": ver, **({"marks": marks} if migrate else {})}
 
 
@@ -6873,6 +7071,8 @@ def client_save(ctx, name: str, fields: dict, *, new: bool = False) -> dict:
     profiles[name] = prof
     _save(out, profiles, defaults)
     folder.mkdir(parents=True, exist_ok=True)
+    if new:                                                # 예전 이름 · 지운 곳의 이름으로 새로 만들었다 — 그 이름의 옛 기록이 이 곳을 가리키지 않게(검토 뒤 고침)
+        _forget_renamed(ctx, name)
     return {"ok": True, **client_detail(ctx, name)}
 
 
@@ -7493,7 +7693,12 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False,
         for name in data:
             if client_accounts.load(name) and not replace:
                 raise ActionError(f"{name}에 지금 계정표가 있어 되살리지 않았습니다. 지금 표를 휴지통으로 보내고 바꾸려면 '바꿔 되살리기'를 누르세요.")
+        befores = {}
         for name, chart in data.items():
+            try:
+                befores[name] = _ok_keys(ctx, name)       # 거둔 확정 기록은 이 바꾸기에서 되살리거나 지운다(검토 뒤 고침)
+            except Exception:  # noqa: BLE001
+                befores[name] = {}
             now = client_accounts.load(name)
             if now:                                       # 지금 표는 먼저 휴지통에(되살릴 수 있게) — 그다음 바꾼다
                 keep = _trash(ctx, "계정과목") / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{_client_dir_name(name)}_바꾸기전.yaml"
@@ -7503,18 +7708,26 @@ def trash_restore(ctx, item_id: str, replace: bool = False, merge: bool = False,
             client_accounts.save(name, chart)
         src.unlink()
         changed: list = []
+        back: dict = {}
         for name in data:                                 # 계정표가 바뀌었다 — 전표 검토를 다시 맞춘다(고친 칸은 그대로 — 기본으로 · 가져오기와 같게)
             try:
-                changed += rematch_after_chart(ctx, name, locked=True).get("changed_keys") or []   # 휴지통 되살리기는 무거운 길(잠금을 잡고 온다)
+                res = rematch_after_chart(ctx, name, locked=True)   # 휴지통 되살리기는 무거운 길(잠금을 잡고 온다)
             except Exception:  # noqa: BLE001 — 맞추기는 다음 처리하기 때도 된다
+                res = {}
+            try:                                          # 이 표로 고를 수 없게 된 확정은 거두고, 앞서 거둔 확정은 되살리거나 기록을 지운다
+                res = _with_changed(res, _unconfirm_broken(ctx, name, befores.get(name) or {}))
+            except Exception:  # noqa: BLE001
                 pass
+            changed += res.get("changed_keys") or []
+            back.update(res.get("reviewed_back") or {})
         inside = []
         for name, chart in data.items():
             custom = len((chart or {}).get("custom") or {}) if isinstance(chart, dict) else 0
             total = len((chart or {}).get("accounts") or {}) if isinstance(chart, dict) else 0
             inside.append(f"직접 추가한 계정 {custom}개" if custom else f"계정 {total}개" if total else "")
         inside = [x for x in inside if x]
-        return {"ok": True, "what": f"{', '.join(data)} 계정과목", "where": "수임처 계정표", "changed_keys": changed,
+        return {"ok": True, "what": f"{', '.join(data)} 계정과목", "where": "수임처 계정표", "changed_keys": sorted(set(changed)),
+                **({"reviewed_back": back} if back else {}),
                 "client": next(iter(data), ""),
                 "say": f"{', '.join(data)} 계정표를 되살렸습니다" + (f" — {' · '.join(inside)}" if inside else ""),
                 **({"note": "바꾸기 전 지금 표는 휴지통에 두었습니다."} if swapped else {})}
@@ -7748,6 +7961,18 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
             if isinstance(v, dict):
                 gdata.setdefault(f"{dirname}/{v.get('period') or ''}/{v.get('name') or ''}", {**v, "client": dirname})
         _sj1(_gap_path(paths), gdata)
+    if rec.get("chart_unconfirmed"):                           # 계정표로 거둔 확정 기록 — 지금 기록이 있는 열쇠는 그대로
+        from kafa.jsonstore import load_json as _lj3
+        from kafa.jsonstore import save_json as _sj3
+        cpath = paths.internal / CHART_UNCONFIRMED
+        cdata = _lj3(cpath, {}) or {}
+        for k, v in rec["chart_unconfirmed"].items():
+            cdata.setdefault(str(k), v)
+        _sj3(cpath, cdata)
+    if rec.get("renamed"):                                     # 이 수임처를 가리키던 예전 이름 기록
+        _put_back_renamed(ctx, rec["renamed"])
+    if rec.get("merged_into") and isinstance(rec.get("renamed_before"), dict):   # 합치기 되돌리기 — 예전 이름 기록을 합치기 전으로
+        _undo_merge_renamed(ctx, name, rec["merged_into"], rec["renamed_before"])
     if rec.get("marks"):
         marks = load_marks(paths.internal)
         for period, t in rec["marks"].items():
@@ -7980,6 +8205,7 @@ def _register_basics(ctx, name: str, paths: list) -> dict:
     calias = {k: str(v) for k, v in ((wc_settings(ctx.config_dir).get("fields") or {}).items()) if str(v) in KEYS}
     from kafa import client_accounts as _ca
     chart_before = _ca.load(name)
+    before_ok = _ok_keys(ctx, name)
     report = client_basics.import_files(name, [(Path(p).name, Path(p)) for p in paths], config_dir=ctx.config_dir,
                                         company_alias=calias, on_company=_company_to_info)
     load_clients.cache_clear()
@@ -7990,7 +8216,7 @@ def _register_basics(ctx, name: str, paths: list) -> dict:
     note = " · ".join(dict.fromkeys(kinds)) + (f" (못 읽은 것 {bad})" if bad else "")
     out = {"report": report, "note": note}
     if any(x.get("kind") == "계정과목" and not x.get("error") for x in report):
-        out.update(rematch_after_chart(ctx, name))                # 새 계정표로 그 수임처 전표 검토를 다시 맞춘다(2026-12-20 사용자)
+        out.update(_with_changed(rematch_after_chart(ctx, name), _unconfirm_broken(ctx, name, before_ok)))   # 새 계정표로 다시 맞춘다(2026-12-20 사용자) · 거둔 확정 기록도 여기서
     return out
 
 

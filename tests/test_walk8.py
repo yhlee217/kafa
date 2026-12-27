@@ -589,3 +589,177 @@ def test_rename_history_follows_chain_and_bizno(tmp_path):
     a.rename_client(ctx, "가상다", "가상가")                              # 처음 이름으로 되돌리면 그 이름은 예전 이름이 아니다
     got = a._renamed_to(ctx, ["가상가", "가상나"])
     assert "가상가" not in got and got["가상나"]["to"] == "가상가"
+
+
+# ── 중간 고침 검토 뒤(2026-12-27 반박 검토 — 84e86f6) ──
+
+def _records(internal):
+    p = internal / a.CHART_UNCONFIRMED
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+def test_user_unconfirm_wins_over_old_chart_record(tmp_path, nov):
+    """[중간] 계정표를 되돌린 길이 기록을 쓰지 않았고(맞추기만) 담당자가 그 건을 확정했다 풀었으면 — 뒤의 상관없는 계정 추가가 되살리지 않는다."""
+    from kafa import client_accounts
+    from kafa.screen import reviewed_store
+    ctx, internal, moved, done = _chart_case(tmp_path)
+    client_accounts.remove_custom("다온인쇄", done["name"])            # 기록을 쓰지 않는 길로 계정표가 되돌아왔다
+    a.rematch_after_chart(ctx, "다온인쇄")
+    k0 = moved[0]["key"]
+    fp0 = f"{moved[0]['date']}|{moved[0]['total']}"
+    a.reviewed_update(ctx, put={k0: fp0})                               # 담당자가 확정했다가
+    a.reviewed_update(ctx, drop=[k0])                                   # 풀었다
+    assert k0 not in _records(internal)
+    other = a.client_accounts_add(ctx, "다온인쇄", "가상촬영비", "959")
+    assert not other.get("restored")
+    marks = reviewed_store.load(internal)
+    assert k0 not in marks and moved[1]["key"] not in marks             # 지문이 다른 계정표에서 적은 기록은 쓰지 않는다
+    assert not _records(internal)
+
+
+def test_echo_drop_from_screen_keeps_chart_record(tmp_path, nov):
+    """화면이 서버가 거둔 표시를 따라 지우는 것(이미 없는 열쇠)은 담당자 뜻이 아니다 — 기록은 그대로 두고 되돌리면 되살린다."""
+    ctx, internal, moved, done = _chart_case(tmp_path)
+    a.reviewed_update(ctx, drop=[r["key"] for r in moved])
+    assert len(_records(internal)) == 2
+    back = a.client_accounts_remove_custom(ctx, "다온인쇄", done["name"])
+    assert back["restored"] == 2
+
+
+def test_trash_restore_of_chart_consumes_records(tmp_path, nov):
+    """휴지통에서 계정표를 되살려 계정표가 되돌아오면 — 그 자리에서 되살린다(맞추기만 하고 기록을 남기지 않는다)."""
+    from kafa.screen import reviewed_store
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "다온인쇄")
+    a.client_accounts_add(ctx, "다온인쇄", "가상촬영비", "959")         # 처음 표 — 직접 추가한 계정 하나
+    _xlsx(base / "1_받은자료" / "다온인쇄" / "11월.xlsx",
+          [_todo("가상문구", "222-22-22227", "11-05", 22000), _todo("가상종이", "333-33-33336", "11-08", 5500)])
+    run_prepare(ctx)
+    rows = sheet_state(ctx)["rows"]
+    save_changes(ctx, [{"file": r["file"], "row": r["row"], "chosen": "(판)소모품비"} for r in rows])
+    rows = sheet_state(ctx)["rows"]
+    internal = a._paths(ctx).internal
+    reviewed_store.update(internal, put={r["key"]: f"{r['date']}|{r['total']}" for r in rows})
+    a.client_accounts_reset(ctx, "다온인쇄")                             # 처음 표는 휴지통에
+    assert a.client_accounts_add(ctx, "다온인쇄", "인쇄재료비", "830", force=True)["unconfirmed"] == 2
+    item = next(i for i in a.trash_list(ctx)["items"] if i.get("sub") == "계정과목")
+    back = a.trash_restore(ctx, item["id"], replace=True)
+    assert set(back.get("reviewed_back") or {}) == {r["key"] for r in rows}
+    assert not set(back.get("changed_keys") or []) & {r["key"] for r in rows}
+    assert all(r["key"] in reviewed_store.load(internal) for r in rows)
+    assert not _records(internal)
+
+
+def test_chart_records_follow_rename_merge_and_delete(tmp_path, nov):
+    """[낮음] 거둔 확정 기록의 열쇠도 이름 바꾸기 · 삭제(휴지통 묶음 — 되살리면 돌아온다)를 따라간다."""
+    ctx, internal, moved, done = _chart_case(tmp_path)
+    a.rename_client(ctx, "다온인쇄", "다온프린트")
+    assert {k.split("/")[0] for k in _records(internal)} == {"다온프린트"}
+    back = a.client_accounts_remove_custom(ctx, "다온프린트", done["name"])
+    assert back["restored"] == 2                                        # 이름을 바꾼 뒤에도 되살린다
+    again = a.client_accounts_add(ctx, "다온프린트", "인쇄재료비", "830", force=True)
+    assert again["unconfirmed"] == 2 and len(_records(internal)) == 2
+    a.remove_client(ctx, "다온프린트")
+    assert not _records(internal)
+    grp = next(i for i in a.trash_list(ctx)["items"] if i.get("kind") == "수임처")
+    a.trash_restore(ctx, grp["id"])
+    assert {k.split("/")[0] for k in _records(internal)} == {"다온프린트"}
+
+
+def test_chart_records_follow_merge(tmp_path):
+    """합치기 — 기록 열쇠도 남기는 쪽 폴더로(전표 검토 건이 없을 때만 합친다 — 기록은 남아 있을 수 있다)."""
+    from kafa.jsonstore import save_json
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상가", {"client_type": "individual"}, new=True)
+    a.client_save(ctx, "가상나", {"client_type": "individual"}, new=True)
+    internal = a._paths(ctx).internal
+    save_json(internal / a.CHART_UNCONFIRMED, {"가상가/11월.xlsx#2": {"mark": "x", "fp": "f"}})
+    a.merge_clients(ctx, "가상가", "가상나", type_ok=True)
+    assert list(_records(internal)) == ["가상나/11월.xlsx#2"]
+
+
+def test_old_survey_row_does_not_override_current_name_row(tmp_path):
+    """[중간] 같은 조사표에 예전 이름 줄 · 지금 이름 줄이 함께 있으면 — 지금 이름 줄이 이기고 예전 줄은 빈 칸만. 미리보기도 그대로 보인다."""
+    from kafa import client_info
+    from kafa.config_loader import load_clients
+    ctx, base = _ctx(tmp_path)
+    a.import_survey(ctx, "s.xlsx", _survey_b64([["가상인쇄", "법인", "예", "", ""]]))
+    client_info.save("가상인쇄", {"bizno": "222-22-22227"})
+    a.rename_client(ctx, "가상인쇄", "가상프린트")
+    both = _survey_b64([["가상프린트", "법인", "예", "", ""], ["가상인쇄", "개인", "아니오", "", "가족"]])
+    pv = a.import_survey(ctx, "both.xlsx", both, preview=True)
+    was = pv["renamed"][0]
+    assert was["to"] == "가상프린트" and "개인→법인" in was["conflict"] and "없음→있음" in was["conflict"]
+    assert "개인" not in was["diff"] and "가족" in was["diff"]           # 실제로 저장될 값(빈 칸 채움)만
+    r = a.import_survey(ctx, "both.xlsx", both, into={"가상인쇄": "가상프린트"})
+    assert r["into"] == ["가상인쇄 → 가상프린트"]
+    load_clients.cache_clear()
+    got = load_clients()["clients"]["가상프린트"]
+    assert got["client_type"] == "corporate" and got["has_employees"] is True and got.get("note") == "가족"
+
+
+def test_restaurant_choice_for_old_name_row_follows_into(tmp_path):
+    """[낮음] 미리보기가 예전 이름으로 물은 '음식점 표시 켜기' — 지금 수임처에 넣으면 그곳에 켠다."""
+    from kafa.config_loader import load_clients
+    ctx, base = _ctx(tmp_path)
+    a.import_survey(ctx, "s.xlsx", _survey_b64([["가상분식", "개인", "예", "", ""]]))
+    a.rename_client(ctx, "가상분식", "가상김밥")
+    old = _survey_b64([["가상분식", "개인", "예", "음식점", ""]])
+    pv = a.import_survey(ctx, "old.xlsx", old, preview=True)
+    assert pv["restaurant_ask"] == ["가상분식"]
+    r = a.import_survey(ctx, "old.xlsx", old, into={"가상분식": "가상김밥"}, restaurant=pv["restaurant_ask"])
+    assert r["restaurant_on"] == ["가상김밥"]
+    load_clients.cache_clear()
+    assert load_clients()["clients"]["가상김밥"].get("restaurant") is True
+
+
+def test_separate_choice_for_merged_away_name_recreates_it(tmp_path):
+    """[낮음] 합쳐서 없어진 이름을 '따로 새로 더하기'로 고르면 — 말없이 빠지지 않고 다시 만든다(확인 창의 셈과 같게)."""
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상가", {"client_type": "individual"}, new=True)
+    a.client_save(ctx, "가상나", {"client_type": "individual"}, new=True)
+    _xlsx(base / "1_받은자료" / "가상가" / "11월.xlsx", [_todo("가상문구", "222-22-22227", "11-01", 33000)])
+    run_prepare(ctx)
+    run_finish(ctx)
+    a.merge_clients(ctx, "가상가", "가상나", type_ok=True)
+    old = _survey_b64([["가상가", "법인", "예", "", ""]])
+    pv = a.import_survey(ctx, "old.xlsx", old, preview=True)
+    assert pv["renamed"][0]["gone"] is True and pv["renamed"][0]["to"] == "가상나"
+    r = a.import_survey(ctx, "old.xlsx", old, separate=["가상가"])
+    assert r["clients"] == 1 and not r["skipped_removed"]
+    assert "가상가" in {c["name"] for c in a.clients_overview(ctx)}
+    assert "가상가" not in a._renamed_to(ctx, ["가상가"])
+
+
+def test_rename_records_cleaned_on_delete_recreate_and_merge_undo(tmp_path):
+    """[낮음] 예전 이름 기록 — 가리키던 곳을 지우면 빼고(되살리면 돌려놓는다), 같은 이름을 새로 만들면 빼고, 합치기를 되돌리면 합치기 전으로.
+    합치기는 없어지는 쪽 자신의 사업자번호만 적는다."""
+    from kafa import client_info
+    from kafa.jsonstore import load_json
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상가", {"client_type": "individual"}, new=True)
+    a.rename_client(ctx, "가상가", "가상나")
+    a.remove_client(ctx, "가상나")
+    assert "가상가" not in (load_json(a._paths(ctx).internal / a.RENAMED_FILE, {}) or {})
+    grp = next(i for i in a.trash_list(ctx)["items"] if i.get("kind") == "수임처")
+    a.trash_restore(ctx, grp["id"])                                    # 되살리면 기록이 돌아온다
+    assert a._renamed_to(ctx, ["가상가"]).get("가상가", {}).get("to") == "가상나"
+    a.remove_client(ctx, "가상나")
+    a.client_save(ctx, "가상나", {"client_type": "individual"}, new=True)   # 같은 이름의 다른 곳
+    assert a._renamed_to(ctx, ["가상가"]) == {}
+    a.client_save(ctx, "가상바", {"client_type": "individual"}, new=True)
+    a.rename_client(ctx, "가상바", "가상사")
+    a.add_client_folder(ctx, "가상바")                                  # 예전 이름으로 새 곳을 만들었다 — 그 이름의 기록은 뺀다
+    assert "가상바" not in (load_json(a._paths(ctx).internal / a.RENAMED_FILE, {}) or {})
+    # 합치기 — 없어지는 쪽 번호 없음, 남기는 쪽 번호 있음 → '사업자번호가 같은 곳'이라 하지 않는다
+    a.client_save(ctx, "가상다", {"client_type": "individual"}, new=True)
+    a.client_save(ctx, "가상라", {"client_type": "individual"}, new=True)
+    client_info.save("가상라", {"bizno": "333-33-33336"})
+    a.rename_client(ctx, "가상다", "가상마")
+    a.merge_clients(ctx, "가상마", "가상라", type_ok=True)
+    got = a._renamed_to(ctx, ["가상마", "가상다"])
+    assert got["가상마"] == {"to": "가상라", "why": "이름을 바꾼 곳"} and got["가상다"]["to"] == "가상라"
+    grp = next(i for i in a.trash_list(ctx)["items"] if i.get("kind") == "수임처" and i.get("kind_label", "").startswith("합침"))
+    a.trash_restore(ctx, grp["id"])                                    # 합치기 되돌리기
+    data = load_json(a._paths(ctx).internal / a.RENAMED_FILE, {}) or {}
+    assert "가상마" not in data and data["가상다"]["to"] == "가상마"

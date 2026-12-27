@@ -4346,6 +4346,32 @@ def test_walk8_mid_same_vendor_nondeduct_names_changed_types(screen):
     assert not screen.errors, screen.errors
 
 
+def test_walk8_review_same_vendor_nondeduct_sets_every_row_general(screen):
+    """검토 뒤 — 같은 거래처 모두 적용 + 불공제 계정: 계정이 이미 그 계정이던 건 · 유형이 빈 건도 '일반'으로(알림이 말한 대로), 알림은 바꾼 건만 센다."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    got = p.evaluate("""() => {
+      const rows = S.rows.filter((x) => x.client === '가나상사' && inMonth(x) && !x.exclude).slice(0, 3);
+      if (rows.length < 3) return { n: rows.length };
+      const nd = (S.nondeduct || ['접대비'])[0];
+      const acct = acctEntries('가나상사').find((a) => a.name.includes(nd)).name;
+      rows[1].vendor = rows[0].vendor; rows[2].vendor = rows[0].vendor;
+      rows[0].type_chosen = '카과'; rows[1].type_chosen = '카과'; rows[1].chosen = acct; rows[2].type_chosen = '';
+      S.sel = rows[0].key; renderDapji();
+      window._done = false;
+      confirmRow(rows[0], { chosen: acct, type: '카과', memo: rows[0].memo || '', exclude: false, all: true, blank: false }).then(() => { window._done = true; });
+      return { n: 3, keys: rows.map((x) => x.key) };
+    }""")
+    assert got["n"] == 3, got
+    p.wait_for_function("() => window._done", timeout=8000)
+    types = p.evaluate(f"{got['keys']!r}.map((k) => S.rows.find((x) => x.key === k).type_chosen)")
+    assert types == ["일반", "일반", "일반"], types
+    b = p.locator("#banner-wrap")
+    expect(b).to_contain_text("3건 모두 유형을 '일반'으로 했습니다(바꾼 3건:")
+    assert not screen.errors, screen.errors
+
+
 def test_walk8_mid_uploads_list_fits_1280_and_marked_row_says_do_not_reupload(screen):
     """같은 달 업로드본 둘(하나 올림) — 1280 에서 표가 옆으로 굴러가지 않고, 아래 안내는 '아직 안 올린 것만'."""
     from kafa import progress as pg
@@ -4380,6 +4406,20 @@ def test_walk8_mid_survey_old_name_asks_three_ways(screen):
     expect(veil).to_contain_text("법인→개인")
     veil.get_by_role("button", name="넣지 않기").click()
     p.wait_for_function("() => window._got === 'skip'")
+    assert not screen.errors, screen.errors
+
+
+
+def test_walk8_review_survey_old_name_shows_conflict_and_recreate(screen):
+    """검토 뒤 — 같은 조사표에 지금 이름 줄도 있으면 그 줄이 이긴다고 보이고, 합쳐서 없앤 이름은 '따로 새로 더하기'가 다시 만든다고 말한다."""
+    p = screen.page
+    _open(screen, "clients")
+    p.evaluate("() => { window._got = null; surveyRenamedAsk({ name: '가상인쇄', to: '가상프린트', why: '이름을 바꾼 곳', diff: '비고 가족', conflict: '개인→법인', gone: true }).then((x) => { window._got = x; }); }")
+    veil = p.locator(".veil").last
+    expect(veil).to_contain_text("조사표에 '가상프린트' 줄도 있어 그 줄 값을 씁니다 — 이 줄과 다른 칸: 개인→법인")
+    expect(veil).to_contain_text("'가상인쇄'를 새 수임처로 다시 만듭니다")
+    veil.get_by_role("button", name="따로 새로 더하기").click()
+    p.wait_for_function("() => window._got === 'separate'")
     assert not screen.errors, screen.errors
 
 
