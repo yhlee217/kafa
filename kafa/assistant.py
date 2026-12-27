@@ -753,10 +753,14 @@ def _look(ctx, a: dict) -> dict:
         by: dict[tuple, dict] = {}
         for u in rows:
             k = (u.get("display") or u.get("client") or "", u.get("period") or "")
-            d = by.setdefault(k, {"client": k[0], "period": k[1], "files": 0, "uploaded_to_wehago": False})
+            d = by.setdefault(k, {"client": k[0], "period": k[1], "files": 0, "uploaded_to_wehago": False, "do_not_upload": 0})
+            if u.get("foreign"):                            # 합쳤다가 되살린 다른 곳의 업로드본 — 화면 · 보드처럼 세지 않는다(반박 검토 낮음)
+                d["do_not_upload"] += 1
+                continue
             d["files"] += 1
             d["uploaded_to_wehago"] = d["uploaded_to_wehago"] or bool(u.get("marked"))
-        return {"uploads": _known_rows(ctx, list(by.values()))[:60]}
+        return {"uploads": _known_rows(ctx, list(by.values()))[:60],
+                "note": "do_not_upload — 합쳤다가 되살린 다른 수임처의 업로드본(화면에 '올리지 마세요'). 이 곳 위하고에 올리면 안 되고 files 에 세지 않았다"}
     if what == "accounts":
         q = re.sub(r"\s+", "", str(a.get("q") or ""))[:20]
         rows = A.account_chart(ctx, client)["rows"]

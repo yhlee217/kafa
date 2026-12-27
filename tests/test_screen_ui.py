@@ -5503,7 +5503,75 @@ def test_walk10_high_foreign_upload_is_red_and_not_counted(screen):
     card = p.locator('.bcard[data-client="다온인쇄"]')
     expect(card.locator("[data-foreign]")).to_contain_text("가나물산에서 합쳐 온 업로드본 1개 — 올리지 마세요")
     expect(card).not_to_contain_text("모두 위하고에 올리기")
-    words = p.evaluate("mergeUndoWords('가나물산', '다온인쇄', { upload_files: 1, inbox_files: 1, history: 7 })")
-    assert words == ("합치기는 모두 되돌릴 수 없습니다 — 휴지통에서 '가나물산'을 되살리면 이름 · 기본 정보 · 처리 기준 · 업로드본 1개만 "
-                     "'가나물산'으로 돌아오고, 넣은 파일 1개 · 처리 이력 7건은 '다온인쇄'에 남습니다.")
+    words = p.evaluate("mergeUndoWords('가나물산', '다온인쇄', { upload_files: 1, inbox_files: 1, history: 7, undo_back: ['이름 · 기본 정보 · 처리 기준', '계정과목'] })")
+    # 돌아오는 것은 기록대로(계정과목 등 — 반박 검토 낮음: '…만'이라 해 빠졌다), 같은 이름이 있으면 표시만 남는다는 것도
+    assert words == ("합치기는 모두 되돌릴 수 없습니다 — 휴지통에서 '가나물산'을 되살리면 이름 · 기본 정보 · 처리 기준 · 계정과목 · 업로드본 1개가 "
+                     "'가나물산'으로 돌아오고, 넣은 파일 1개 · 처리 이력 7건은 '다온인쇄'에 남습니다. "
+                     "업로드본은 '가나물산'에 같은 이름 파일이 있으면 '다온인쇄'에 '올리지 마세요' 표시만 남깁니다.")
+    assert not screen.errors, screen.errors
+
+
+def test_walk10_review_type_digit_keeps_account_filled_without_redraw(screen):
+    """계정 칸의 숫자 하나 + Enter(유형 바꾸기) — 다시 그리지 않고 채운 계정(표 · 업로드 제외 풀기)이어도 그 계정을 지우지 않는다(반박 검토 높음)."""
+    from kafa.screen import server
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='all'")
+    p = screen.page
+    k = p.evaluate("(S.rows.find((r) => r.client === '가나상사' && !r.exclude && r.chosen && codeOfName(r.client, r.chosen)) || {}).key")
+    assert k
+    name = p.evaluate("(k) => S.rows.find((r) => r.key === k).chosen", k)
+    p.evaluate(f"(() => {{ const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'chosen', ''); S.sel = {k!r}; renderDapji(); }})()")
+    p.wait_for_function("() => !S.dirty.size && !S.saving")
+    a = p.locator("#d-acct")
+    expect(a).to_have_value("")
+    # 다시 그리지 않고 계정을 채운다(표에서 고른 것처럼 — 커서는 상세 칸 밖) — 상세 칸은 syncDetail 로 값만 바뀐다
+    p.evaluate(f"(() => {{ document.activeElement && document.activeElement.blur(); const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'chosen', {name!r}); }})()")
+    p.wait_for_function("() => !S.dirty.size && !S.saving")
+    expect(a).to_have_value(name)
+    a.click(); a.fill("2"); p.keyboard.press("Enter")
+    expect(a).to_have_value(name)
+    p.keyboard.press("Tab")
+    p.wait_for_function("() => !S.dirty.size && !S.saving")
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).chosen", k) == name
+    assert next(r for r in server.sheet_state(screen.ctx)["rows"] if r["key"] == k)["chosen"] == name
+    assert not screen.errors, screen.errors
+
+
+def test_walk10_review_cleared_confirmed_row_stays_in_done_chip(screen):
+    """'확정' 칩에서 확정한 줄의 계정을 비워도 고치던 줄이 목록에서 사라지지 않는다(반박 검토 낮음)."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    k = p.evaluate("(visible().find((r) => !r.exclude && r.chosen) || {}).key")
+    assert k
+    p.evaluate(f"(() => {{ S.reviewed.add({k!r}); saveReviewed(); S.chip = 'done'; S.sel = {k!r}; renderDapji(); }})()")
+    assert p.evaluate(f"visible().some((r) => r.key === {k!r})")
+    p.evaluate(f"(() => {{ setField(S.rows.find((x) => x.key === {k!r}), 'chosen', ''); renderDapji(); }})()")
+    p.wait_for_function("() => !S.dirty.size && !S.saving")
+    assert p.evaluate(f"visible().some((r) => r.key === {k!r})")
+    expect(p.locator(f'tr[data-key="{k}"]')).to_have_count(1)
+    assert not screen.errors, screen.errors
+
+
+def test_walk10_review_personal_card_other_client_defaults_to_skip(screen):
+    """개인카드 미리보기 — 대부분 다른 수임처 자료와 겹치면 [넣지 않기]가 기본(넣기 창과 같게, 반박 검토 중간)."""
+    _open(screen, "home")
+    p = screen.page
+    p.evaluate("""(() => {
+      window._realApi = api;
+      api = async (path, body) => path === '/api/personal-card' && body && body.preview
+        ? { ok: true, rows: 30, cancels: 0, total: '300000', months: ['2026-11'], ocr: false, pages: 0, sample: [],
+            duplicate: { rows: 30, new: 5, new_names: ['가상가게'], other_any: true, other_client: true,
+                         found: [{ kind: 'done', client: '가나상사', rows: 25 }] } }
+        : window._realApi(path, body);
+      window._pc = putPersonalCard('다온인쇄', new File(['x'], '이용내역.xlsx'));
+    })()""")
+    box = p.locator(".veil").last
+    expect(box).to_contain_text("대부분 다른 수임처 자료에 있는 거래입니다")
+    expect(box.get_by_role("button", name="넣지 않기")).to_be_focused()
+    p.keyboard.press("Enter")
+    expect(p.locator("#banner-wrap")).to_contain_text("새 거래 5건도 넣지 않았습니다")
+    p.evaluate("() => { api = window._realApi; }")
     assert not screen.errors, screen.errors
