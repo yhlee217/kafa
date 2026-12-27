@@ -5204,7 +5204,7 @@ def test_walk9_high_entertainment_then_welfare_restores_type(screen):
     p.evaluate(f"""(() => {{ S.sel = {z!r}; const r = S.rows.find((x) => x.key === {z!r}); r.type_prev = '카과'; r.type_chosen = '일반';
       setField(r, 'chosen', {names[1]!r}); }})()""")
     assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", z) == "일반"
-    expect(p.locator("#banner-wrap")).to_contain_text("세액이 없어 유형은 '일반' 그대로 둡니다")
+    expect(p.locator("#float-note")).to_contain_text("세액이 없어 유형은 '일반' 그대로 둡니다")
     p.evaluate("saveNow()")
     p.wait_for_function("() => !S.dirty.size && !S.saving")
     assert not screen.errors, screen.errors
