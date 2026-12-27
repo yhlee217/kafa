@@ -1370,7 +1370,7 @@ function banner(kind, title, items, acts) {
   const b = el("div", { class: "banner" + (kind === "info" ? " info" : kind === "warn" ? " warn" : ""), role: kind === "info" ? "status" : "alert" }, close, el("strong", { text: title }));
   if (items.length) b.append(el("ul", {}, items.map((t) => el("li", { text: t }))));
   if ((acts || []).length) b.append(el("div", { style: "display:flex;gap:6px;margin-top:6px" },
-    acts.map((x) => el("button", { class: "btn btn-sec btn-sm", type: "button", text: x.label, "data-month": x.month || null, "data-plain": x.plain || null, onclick: () => { banner(); x.run(); } }))));
+    acts.map((x) => el("button", { class: "btn btn-sec btn-sm", type: "button", text: x.label, "data-month": x.month || null, "data-plain": x.plain || null, "data-act": x.act || null, onclick: () => { banner(); x.run(); } }))));
   wrap.append(el("div", { style: "padding:12px 28px 0" }, b));
   S.bannerNow = b;                                       // 지금 띠 — 걷을 때 남의 띠를 지우지 않게(검토 후속)
   b._at = Date.now(); b._kind = kind;
@@ -4914,7 +4914,7 @@ async function runInfo(r, after) {
   const f = v.querySelector(".row .btn-pri") || v.querySelector(".row .btn-sec");
   if (f) f.focus();
 }
-// 다른 곳에서 '위하고 올림' 표시를 풀면 앞의 '표시했습니다 [되돌리기]' 띠를 걷는다(다섯 번째 써 보기 중간: 반대말이 남았다)
+// 다른 곳에서 '위하고 올림' 표시를 풀면 앞의 '표시했습니다 [올림 표시 풀기]' 띠를 걷는다(다섯 번째 써 보기 중간: 반대말이 남았다)
 function clearMarkBanner(client, period) {
   const m = S.markBanner;
   if (!m || m.period !== period || !m.clients.includes(client)) return;
@@ -4980,7 +4980,7 @@ function markDialog(period, clients, after) {
   // 위하고에 올리고 전송한 수임처를 표시 — kafa는 알 수 없어 직접. 한 곳이면 확인만, 여럿이면 고르기(사용성 점검 6차)
   const done = () => (after || viewHome)();
   const mark = async (list, all) => {
-    const ok = [], bad = [], files = {};                 // 이번에 '올렸음'으로 표시한 파일 — [되돌리기]는 그 파일만 푼다(앞서 올린 파일은 그대로 — 일곱 번째 써 보기 높음)
+    const ok = [], bad = [], files = {};                 // 이번에 '올렸음'으로 표시한 파일 — [올림 표시 풀기]는 그 파일만 푼다(앞서 올린 파일은 그대로 — 일곱 번째 써 보기 높음)
     let left = 0;                                        // 파일 하나만 표시했을 때 같은 달에 남은 파일 수
     await sameView(async () => {                         // 여러 곳이면 한 곳씩 — 그동안 화면 위에 '표시하는 중…'
       for (const c of list) {
@@ -4990,8 +4990,8 @@ function markDialog(period, clients, after) {
     }, list.length > 1 ? `${list.length}곳 표시하는 중…` : "표시하는 중…");
     // 실패를 성공 알림이 덮지 않게 — 실패가 있으면 그것을 먼저, 성공은 한 줄 더한다
     if (bad.length) banner("bad", `${bad.length}곳은 표시하지 못했습니다.`, bad);
-    // 알림에 [되돌리기] — 잘못 눌렀을 때 진행표를 찾아가지 않아도(세 번째 써 보기 낮음)
-    const undo = [{ label: "올림 표시 풀기", run: async () => {
+    // 알림에 [올림 표시 풀기] — 잘못 눌렀을 때 진행표를 찾아가지 않아도(세 번째 써 보기 낮음)
+    const undo = [{ label: "올림 표시 풀기", act: "unmark", run: async () => {
       const back = [];
       for (const n of ok) { try { await api("/api/progress-mark", { client: n, period, on: false, names: files[n] || [] }); back.push(n); } catch (x) { /* 못 푼 곳은 아래에서 알린다 */ } }
       try { await done(); } catch (x) { /* 화면은 다음에 다시 읽는다 */ }
@@ -5034,10 +5034,11 @@ function markDialog(period, clients, after) {
       } })));
 }
 function markLand(names) {
-  // '올렸음 표시' 뒤 — 커서는 띠의 [되돌리기], 옮겨 간 카드는 칸 안 · 화면 안으로 굴려 잠깐 밝힌다(열한 번째 써 보기 중간:
+  // '올렸음 표시' 뒤 — 커서는 띠의 [올림 표시 풀기], 옮겨 간 카드는 칸 안 · 화면 안으로 굴려 잠깐 밝힌다(열한 번째 써 보기 중간:
   // 커서가 맨 앞 칸 다른 수임처 단추로 가 Enter 한 번에 그 수임처가 열렸다 · 작업 화면은 맨 위 ①칸 단추로 갔다)
   const b = S.bannerNow;
-  const undo = b && b.isConnected ? [...b.querySelectorAll("button")].find((x) => x.textContent.trim() === "되돌리기") : null;
+  // 단추 글이 아니라 data-act 로 찾는다 — 이름을 [올림 표시 풀기]로 바꾸자 글로 찾던 것이 빗나갔다(열한 번째 중간 반박 검토)
+  const undo = b && b.isConnected ? b.querySelector('button[data-act="unmark"]') : null;
   if (undo && !topVeil()) undo.focus({ preventScroll: true });
   const card = [...document.querySelectorAll("#view .bcard")].find((c) => names.includes(c.dataset.client));
   if (!card) return;
@@ -5148,8 +5149,8 @@ async function progressDialog(period) {
         if (!await choose("'위하고에 올림' 표시 풀기", unmarkAllText(c.client, d.period, c.uploads_done || 0), "이 달 전체 풀기")) { e.target.checked = true; return; }
         try {
           await setMark(false);
-          clearMarkBanner(c.client, d.period);   // 앞의 '위하고 올림으로 표시했습니다 [되돌리기]' 띠가 반대말로 남지 않게(다섯 번째 써 보기 중간)
-          // 풀었을 때는 [되돌리기] — 창 안 알림 줄에(네 번째 써 보기 중간: 위 띠에만 있어 창을 닫아야 눌렀고, 눌러도 보드가 그대로였다)
+          clearMarkBanner(c.client, d.period);   // 앞의 '위하고 올림으로 표시했습니다 [올림 표시 풀기]' 띠가 반대말로 남지 않게(다섯 번째 써 보기 중간)
+          // 풀었을 때는 [다시 표시] — 창 안 알림 줄에(네 번째 써 보기 중간: 위 띠에만 있어 창을 닫아야 눌렀고, 눌러도 보드가 그대로였다)
           said.replaceChildren(el("span", { text: `${c.client} ${ym(d.period)}의 '위하고에 올림' 표시를 풀었습니다. ` }),
             el("button", { class: "link", type: "button", text: "다시 표시", onclick: async (ev) => {
               ev.currentTarget.disabled = true;
@@ -6251,6 +6252,7 @@ async function aiSettingsParts() {
       el("div", { class: "card" }, el("h3", { text: `1. 질문 파일을 AI에 올립니다 — 물을 것 ${c.questions}가지` }),
         // 파일에만 있는 것을 까닭대로 — 답을 받아 둔 것과 담당자가 정한 것(열한 번째 써 보기 중간: 방금 답을 받은 2가지를 '이미 확정한'이라 했다)
         c.answered_in_file ? el("p", { class: "note", text: `파일에는 AI 답을 받아 둔 ${c.answered_in_file}가지도 들어 있습니다 — 아직 전표 검토에 채우지 않았습니다. 처리하기를 누르면 채워집니다.` }) : null,
+        c.unknown_in_file ? el("p", { class: "note", text: `AI가 '모름'이라 답한 ${c.unknown_in_file}가지는 채우지 않습니다 — 전표 검토에서 직접 고르세요.` }) : null,
         c.decided_in_file ? el("p", { class: "note", text: `파일에는 이미 고르거나 확정한 ${c.decided_in_file}가지도 들어 있습니다 — 그 답은 이미 정한 건을 바꾸지 않습니다.` }) : null,   // 홈 · 관리와 같은 수(다섯 번째 써 보기 중간)
         // 확장자(.json)는 빼고 — 탐색기에서 보이는 이름대로(열 번째 써 보기 낮음)
         el("p", { class: "note", text: `폴더를 열고 '${String(c.question_file || "").replace(/\.json$/i, "")}' 파일을 AI 앱 대화창에 끌어다 놓으세요.`
@@ -7384,8 +7386,9 @@ async function openFixList(client, period) {
     tb.append(tr);
   }
   if (!d.items.length) {
-    const all = !c.missing && !c.no_kafa && !c.only_after;
-    const tr = E("tr"); tr.append(E("td", all ? "고칠 줄이 없습니다 — 위하고가 kafa 값과 같습니다." : "고칠 줄 0 — 위 요약의 남은 줄(못 찾음 · 계정 없음 · kafa가 모르는 줄)은 따로 보세요.", { colSpan: heads.length }));
+    // 위하고에서 채운 줄도 확인할 줄이다 — kafa에 계정이 없던 줄이라 '위하고가 kafa 값과 같습니다'가 아니다(열한 번째 중간 반박 검토)
+    const left = [c.missing ? "못 찾음" : "", c.wehago_filled ? "위하고에서 채움" : "", c.no_kafa ? "계정 없음" : "", c.only_after ? "kafa가 모르는 줄" : ""].filter(Boolean);
+    const tr = E("tr"); tr.append(E("td", !left.length ? "고칠 줄이 없습니다 — 위하고가 kafa 값과 같습니다." : `고칠 줄 0 — 확인할 줄이 남았습니다(${left.join(" · ")}). 위 요약을 보세요.`, { colSpan: heads.length }));
     tb.append(tr);
   }
   doc.body.append(tbl);
@@ -7544,9 +7547,9 @@ async function compareSent(client, period, d) {
   if (left && !await choose("전송했어요", `대조표에 kafa와 다른 줄이 ${left}줄 남아 있습니다. 그 줄도 위하고에서 확인하고 전송하셨으면 '그래도 끝으로'를 누르세요.`, "그래도 끝으로")) return;
   try {
     const r = await api("/api/progress-mark", { client, period, on: true, left });   // 남은 다름 줄 수 — 끝 카드에 '대조표 다름 N줄 — 그래도 끝으로 함'
-    const files = (r && r.files) || [];                 // 이번에 '올렸음'으로 표시한 업로드본만 — [되돌리기]는 그 파일만 푼다(앞서 올린 파일은 그대로 — 검토 뒤 고침)
+    const files = (r && r.files) || [];                 // 이번에 '올렸음'으로 표시한 업로드본만 — [올림 표시 풀기]는 그 파일만 푼다(앞서 올린 파일은 그대로 — 검토 뒤 고침)
     await viewCompare();
-    banner("info", `${client} ${ym(period)}을 '위하고에 올림'으로 표시했습니다.`, [], [{ label: "올림 표시 풀기", run: () => compareUnsent(client, period, files) }]);
+    banner("info", `${client} ${ym(period)}을 '위하고에 올림'으로 표시했습니다.`, [], [{ label: "올림 표시 풀기", act: "unmark", run: () => compareUnsent(client, period, files) }]);
   } catch (x) { banner("bad", x.message); }
 }
 async function compareUnsent(client, period, names) {
@@ -12868,6 +12871,13 @@ async function alreadyUp(clients, months) {
   }
   return { el: lines.length ? el("p", { class: "warnbox", "data-already": "1", text: lines.join(" ") }) : null, marked };
 }
+function emptyNote(x) {
+  // 업로드본을 쓰지 않은 파일 — 뺀 까닭을 나눠 적는다. '뺀 건'에는 겹친 건 · 전표확정 · 올리지 않음이 함께 든다
+  // (열한 번째 중간 반박 검토: 모두 '올리지 않음'으로 뺀 파일을 '모두 다른 파일과 같아'라 했다)
+  const dup = Number(x.dup) || 0, ref = Number(x.ref) || 0, rest = Math.max(0, (Number(x.skipped) || 0) - dup - ref);
+  const parts = [dup ? `다른 파일 · 앞 업로드본과 같은 건 ${dup}건` : "", ref ? `위하고에서 전표확정한 건 ${ref}건` : "", rest ? `올리지 않는 건 ${rest}건` : ""].filter(Boolean);
+  return `${x.file} — 올릴 거래가 없어 업로드본을 만들지 않았습니다` + (parts.length ? `(${parts.join(" · ")})` : "");
+}
 function finishCount(o) {
   // 결과 표의 건수 칸 — '7건 모두 들어감' · '9건 중 7건 들어감(뺀 건 2)', 안 맞으면 대사 글 그대로(열 번째 써 보기 낮음)
   if (!/^대사 OK/.test(o.integrity || "")) return String(o.integrity || "").replace(/^대사 불일치 — /, "").replace(/스킵/g, "뺀 건");
@@ -12922,7 +12932,7 @@ function showFinish(r, back, nextUp) {
     r.uploads ? el("p", { text: `업로드본 ${r.uploads}개를 만들었습니다. 위하고 '신용카드 매입 엑셀 업로드'에서 올리고, 확인한 뒤 전송하세요.` }) : null,
     // 거래가 0건인 파일은 업로드본을 쓰지 않는다 — 빈 파일까지 '모두 올리세요'라 했다(열한 번째 써 보기 중간)
     r.refreshed ? el("p", { class: "note", "data-refreshed": String(r.refreshed), text: `남은 달 건 ${r.refreshed}건에 방금 확정한 계정으로 추천을 붙였습니다.` }) : null,
-    (r.empty || []).length ? el("p", { class: "note", text: r.empty.map((x) => `${x.file} — ${x.skipped ? `${x.skipped}건 모두 다른 파일과 같아` : "올릴 거래가 없어"} 업로드본을 만들지 않았습니다`).join(" · ") + "." }) : null,
+    (r.empty || []).length ? el("p", { class: "note", "data-empty": "1", text: r.empty.map(emptyNote).join(" · ") + "." }) : null,
     // 같은 달 파일 수 — '1개를 만들었습니다'뿐이라 그 달 업로드본이 몇 개인지 몰랐다(일곱 번째 써 보기 낮음)
     (r.month_files || []).some((m) => m.files > m.new) ? el("p", { class: "note", text: r.month_files.filter((m) => m.files > m.new)
       .map((m) => `이제 ${m.client} ${ym(m.period).replace(/^\d{4}년 /, "")} 업로드본은 ${m.files}개입니다(새로 만든 것 ${m.new}개)`).join(" · ") + "." }) : null,

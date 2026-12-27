@@ -909,18 +909,27 @@ def _refresh_left_rows(ctx: Ctx, rep) -> tuple[int, list]:
         rows = sheet_state(ctx)["rows"]
     except Exception:  # noqa: BLE001 — 전표 검토를 못 읽으면 그대로
         return 0, []
-    want = sorted({r["client"] for r in rows if not r.get("chosen") and not r.get("exclude") and not r.get("suggested")
-                   and a._client_dir_name(r["client"]) in made})
+    from kafa.screen import reviewed_store
+    try:
+        marks = reviewed_store.load(a._paths(ctx).internal)
+    except Exception:  # noqa: BLE001 — 확정 표시를 못 읽으면 다시 맞추지 않는다(확정한 건을 건드릴 수 있다)
+        return 0, []
+    # 손대지 않은 건만 — 계정 · 추천이 없고, 올리지 않음도 확정 표시도 없는 건. 나머지(빈 채 확정 · 추천 확정 · 고른 계정 · 올리지 않음)는
+    # 앞 줄 그대로 둔다(열한 번째 중간 반박 검토: 다른 달 업로드본을 만들자 '계정 비워 두고 확정'한 건에 추천이 붙고 확정이 풀렸다)
+    def bare(r: dict) -> bool:
+        return not r.get("chosen") and not r.get("exclude") and not r.get("suggested") and not marks.get(r["key"])
+    want = sorted({r["client"] for r in rows if bare(r) and a._client_dir_name(r["client"]) in made})
     if not want:
         return 0, []
-    empty_before = {r["key"] for r in rows if not r.get("suggested")}
+    empty_before = {r["key"] for r in rows if bare(r)}
     changed: list = []
     for c in want:
+        keep = {(r["file"], int(r["row"])) for r in rows if r["client"] == c and not bare(r)}
         try:
-            got = a.rematch_after_chart(ctx, c, locked=True)
+            got = a.rematch_after_chart(ctx, c, locked=True, keep=keep)
         except Exception:  # noqa: BLE001 — 다시 맞추지 못해도 업로드본은 만들었다
             continue
-        changed += list(got.get("changed_keys") or [])
+        changed += [k for k in (got.get("changed_keys") or []) if k in empty_before]   # 확정 표시를 거둘 건은 손대지 않은 건뿐
     try:
         now = {r["key"]: r for r in sheet_state(ctx)["rows"]}
     except Exception:  # noqa: BLE001

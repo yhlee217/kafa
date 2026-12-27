@@ -95,7 +95,7 @@ def _focus(p):
 
 
 def test_walk11_mid2_mark_uploaded_puts_cursor_on_undo_and_shows_the_card(screen):
-    """[올렸음 표시] 뒤 커서는 띠의 [되돌리기], 옮겨 간 카드는 화면 안으로 굴려 밝힌다. 되돌린 뒤에는 그 카드 단추에 — 화면 안에서."""
+    """[올렸음 표시] 뒤 커서는 띠의 [올림 표시 풀기], 옮겨 간 카드는 화면 안으로 굴려 밝힌다. 되돌린 뒤에는 그 카드 단추에 — 화면 안에서."""
     from kafa.desk import finish
     _prepare(screen)
     finish(screen.base)
@@ -111,10 +111,10 @@ def test_walk11_mid2_mark_uploaded_puts_cursor_on_undo_and_shows_the_card(screen
     _settled(screen)
     p.wait_for_timeout(400)
     f = _focus(p)
-    assert f["banner"] and f["text"] == "되돌리기", f
+    assert f["banner"] and f["text"] == "올림 표시 풀기", f
     moved = p.locator(f".bcol[data-col=done] .bcard[data-client='{who}']")
     expect(moved).to_be_in_viewport()
-    p.keyboard.press("Enter")                                               # [되돌리기]
+    p.keyboard.press("Enter")                                               # [올림 표시 풀기]
     _settled(screen)
     p.wait_for_timeout(400)
     f = _focus(p)
@@ -124,7 +124,7 @@ def test_walk11_mid2_mark_uploaded_puts_cursor_on_undo_and_shows_the_card(screen
 
 
 def test_walk11_mid2_work_screen_mark_puts_cursor_on_undo(screen):
-    """작업 화면 ④ [위하고에 올렸음 표시] 뒤 커서는 띠의 [되돌리기] — 맨 위 ①칸 단추가 아니다."""
+    """작업 화면 ④ [위하고에 올렸음 표시] 뒤 커서는 띠의 [올림 표시 풀기] — 맨 위 ①칸 단추가 아니다."""
     from kafa.desk import finish
     _prepare(screen)
     finish(screen.base)
@@ -136,7 +136,7 @@ def test_walk11_mid2_work_screen_mark_puts_cursor_on_undo(screen):
     _settled(screen)
     p.wait_for_timeout(400)
     f = _focus(p)
-    assert f["banner"] and f["text"] == "되돌리기", f
+    assert f["banner"] and f["text"] == "올림 표시 풀기", f
     assert not screen.errors, screen.errors
 
 
