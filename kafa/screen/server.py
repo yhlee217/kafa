@@ -21,6 +21,7 @@ import threading
 import time
 from collections import Counter
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
@@ -143,10 +144,12 @@ def sheet_state(ctx: Ctx) -> dict:
         # 계정 찾기의 다른 이름(식대 → 복리후생비) — 찾기 도움만(config/rules.yaml account_aliases, 세 번째 써 보기 낮음)
         aliases = {str(k): str(v) for k, v in (load_rules(ctx.config_dir).get("account_aliases") or {}).items() if k and v}
         exempt_hint = load_rules(ctx.config_dir).get("exempt_store_hint") or {}   # 면세 가게로 보이는 세액 없는 건 — 안내만
+        taxed_exempt = {k: str(v) for k, v in (load_rules(ctx.config_dir).get("taxed_exempt") or {}).items()}   # 세액 있는 카면 — 묻는 말
     except Exception:  # noqa: BLE001
-        nondeduct, aliases, exempt_hint = [], {}, {}
+        nondeduct, aliases, exempt_hint, taxed_exempt = [], {}, {}, {}
     out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES), "nondeduct_accounts": nondeduct, "account_aliases": aliases,
            "exempt_hint": {"keywords": [str(x) for x in (exempt_hint.get("keywords") or [])], "note": str(exempt_hint.get("note") or "")},
+           "taxed_exempt": taxed_exempt,
            "clients": [], "has_type": False, "has_amounts": False, "legacy": False, "reference": _reference_rows(paths)}
     from kafa.screen import reviewed_store
     try:   # '확정' 표시 — 이 PC 파일에(여섯 번째 써 보기 중간: 브라우저 저장소에만 있었다). 판은 화면이 늦게 온 옛 표시를 버리게(검토 뒤 고침)
@@ -168,8 +171,9 @@ def sheet_state(ctx: Ctx) -> dict:
         i = head.get(name)
         return _txt(row[i]) if i is not None and i < len(row) else ""
 
-    from kafa.desk import _EXCLUDE_WORDS
+    from kafa.desk import _EXCLUDE_WORDS, PREV_COL, ZERO_COL
     from kafa.desk import generated_row as _gen
+    from kafa.desk import zero_amounts as _zero
     for n, row in enumerate(cells[1:], start=2):           # n: 엑셀 행 번호(오류 문구의 'N행')
         f, r = get(row, "파일"), get(row, "행")
         if not f or not r:
@@ -192,7 +196,9 @@ def sheet_state(ctx: Ctx) -> dict:
             "type_chosen": get(row, "확정 유형"),
             "exclude": get(row, "올리지 않음").lower() in _EXCLUDE_WORDS,
             "memo": get(row, "메모"),
-            "gen_vat": _gen(get(row, "만든 세액"), basis)})   # 개인카드 건 — 세액은 kafa 가 나눈 값(카면이면 0 으로 — 여덟 번째 써 보기 높음)
+            "gen_vat": _gen(get(row, "만든 세액"), basis),   # 개인카드 건 — 세액은 kafa 가 나눈 값(카면이면 0 으로 — 여덟 번째 써 보기 높음)
+            # [세액 0으로 올리기]를 누른 카면 건의 원래 세액(아홉 번째 써 보기 높음) · 불공제 계정이 '일반'으로 바꾸기 전 유형
+            "zero_vat": (_zero(get(row, ZERO_COL)) or ("", ""))[1], "type_prev": get(row, PREV_COL)})
     # 오픈마켓 · 배달처럼 이력이 참고로만 쓰이는 갈래(config payment_agents.groups 의 history_reference) — 업로드본 확인 창이
     # '다음 달부터 자동으로 쓰입니다'에서 따로 말한다(일곱 번째 써 보기 중간)
     try:
@@ -333,7 +339,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
 
     from kafa.clients import resolve_account_text
     from kafa.config_loader import using_client
-    from kafa.desk import EXCLUDE_MARK, SHEET, _txt, _type_labels, find_sheet
+    from kafa.desk import EXCLUDE_MARK, PREV_COL, SHEET, _txt, _type_labels, find_sheet
     paths = _paths(ctx)
     sheet = find_sheet(paths)
     if sheet is None:
@@ -374,6 +380,11 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
             item["올리지 않음"] = EXCLUDE_MARK if ch.get("exclude") else ""
         if "memo" in ch:
             item["메모"] = str(ch.get("memo") or "")[:500]
+        if "type_prev" in ch:                                # 불공제 계정이 '일반'으로 바꾸기 전 유형(화면이 적고 지운다)
+            prev = str(ch.get("type_prev") or "").strip()
+            item[PREV_COL] = prev if prev in labels else ""
+        if "zero_vat" in ch:                                 # [세액 0으로 올리기] · 되돌리기(아래에서 금액과 함께)
+            item["_zero"] = bool(ch.get("zero_vat"))
         if item:
             clean[key] = item
     if not clean:
@@ -401,6 +412,9 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
             if name in head:
                 ws.cell(r, head[name]).value = value or None
         cell = lambda name, r=r: _txt(ws.cell(r, head[name]).value) if name in head else ""
+        got = _settle_zero(ws, r, head, cell, item, ctx.config_dir)
+        if got is not None:
+            amounts[f"{f}#{ri}"] = got
         if "확정 유형" in item and "세액" in head and "공급가액" in head and "합계" in head \
                 and generated_row(cell("만든 세액"), cell("근거"), ctx.config_dir):
             # 개인카드 건 — 세액은 kafa 가 나눈 값이다. 카면이면 세액 0 · 공급가액 = 합계, 다시 카과면 10/110(여덟 번째 써 보기 높음)
@@ -418,6 +432,39 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
         raise ScreenError("전표 검토 파일이 엑셀에서 열려 있습니다. 엑셀을 닫고 다시 저장해 주세요.") from e
     _remember_sheet(sheet, wb)
     return {"ok": not errors, "errors": errors, "saved": saved, "names": names, "amounts": amounts}
+
+
+def _settle_zero(ws, r: int, head: dict, cell, item: dict, config_dir=None) -> dict | None:
+    """위하고에서 받은 세액 있는 건의 [세액 0으로 올리기](아홉 번째 써 보기 높음) — 담당자가 누른 때만 바꾼다(저절로 바꾸지 않는다).
+    누르면 원래 '공급가액/세액'을 숨김 칸(desk.ZERO_COL)에 두고 공급가액 = 합계 - 비과세 · 세액 0. 되돌리기를 누르거나 확정 유형이 카면이 아니게
+    되면 원래 금액으로 돌리고 칸을 비운다. 개인카드 건(세액을 kafa 가 나눈 건)은 _settle_generated 가 따로 맞춘다.
+    바꿨으면 {supply, vat, free, changed, note}, 아니면 None."""
+    from kafa.config_loader import load_rules
+    from kafa.desk import ZERO_COL, _amount, generated_row, no_vat_type, zero_amounts
+    if not all(n in head for n in (ZERO_COL, "공급가액", "세액", "합계")) or generated_row(cell("만든 세액"), cell("근거"), config_dir):
+        return None
+    want = item.get("_zero")
+    vtype = cell("확정 유형") or cell("추천 유형")
+    mark = zero_amounts(cell(ZERO_COL))
+    words = load_rules(config_dir).get("taxed_exempt") or {}
+    if want and not mark and no_vat_type(vtype, config_dir):
+        try:
+            vat = Decimal(cell("세액").replace(",", "") or 0)
+            total = Decimal(cell("합계").replace(",", "") or 0) - Decimal(cell("비과세").replace(",", "") or 0)
+        except InvalidOperation:
+            return None
+        if vat == 0:
+            return None
+        ws.cell(r, head[ZERO_COL]).value = f"{_amount(cell('공급가액'))}/{_amount(vat)}"
+        ws.cell(r, head["공급가액"]).value, ws.cell(r, head["세액"]).value = _amount(total), 0
+        return {"supply": int(total), "vat": 0, "free": True, "changed": True, "zero": True,
+                "note": str(words.get("zero_note") or "세액을 0원으로 했습니다")}
+    if mark and (want is False or ("확정 유형" in item and not no_vat_type(vtype, config_dir))):
+        ws.cell(r, head[ZERO_COL]).value = None
+        ws.cell(r, head["공급가액"]).value, ws.cell(r, head["세액"]).value = _amount(mark[0]), _amount(mark[1])
+        return {"supply": int(Decimal(mark[0])), "vat": int(Decimal(mark[1])), "free": False, "changed": True, "zero": False,
+                "note": str(words.get("undo_note" if want is False else "back_note") or "세액을 원래대로 되돌렸습니다")}
+    return None
 
 
 def _settle_generated(cell, vtype: str, config_dir=None) -> dict | None:
@@ -787,7 +834,8 @@ def _post_routes(ctx: Ctx, body: dict):
                                                                          include_closed=bool(body.get("include_closed"))),
              "/api/discard-sheet": lambda: a.discard_sheet(ctx, body.get("client", "")),
              "/api/client-rename": lambda: a.rename_client(ctx, body.get("client", ""), body.get("new", "")),
-             "/api/client-merge": lambda: a.merge_clients(ctx, body.get("drop", ""), body.get("keep", ""), type_ok=body.get("type_ok") is True),
+             "/api/client-merge": lambda: a.merge_clients(ctx, body.get("drop", ""), body.get("keep", ""), type_ok=body.get("type_ok") is True,
+                                                        same_ok=body.get("same_ok") is True),
              "/api/claude-auto": lambda: run_prepare(ctx, auto=True),
              "/api/update-apply": lambda: a.update_apply(ctx),
              # 여러 달이 한 업로드본으로 묶인 것 되돌리기 — 받은자료 · 중복 기록 · 처리 이력을 바꾸니 잠금 안에서
@@ -810,7 +858,7 @@ def _post_routes(ctx: Ctx, body: dict):
                                                           body.get("name", "")),
              "/api/remove-client": lambda: a.remove_client(ctx, body.get("client", ""), reviewed=body.get("reviewed")),
              "/api/remove-clients": lambda: a.remove_clients(ctx, body.get("clients") or [], reviewed=body.get("reviewed")),
-             "/api/import-undo": lambda: a.import_undo(ctx),
+             "/api/import-undo": lambda: a.import_undo(ctx, preview=body.get("preview") is True, include=body.get("include") or []),
              "/api/client-save": lambda: a.client_save(ctx, body.get("client", ""), body.get("fields") or {}),
              "/api/client-accounts-preview": lambda: a.client_accounts_preview(ctx, body.get("client", ""), body.get("filename", ""), body.get("data", "")),
              "/api/client-accounts-import": lambda: a.client_accounts_import(ctx, body.get("client", ""), body.get("filename", ""),
@@ -956,8 +1004,11 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
             "/api/client-merge": (f"담당자가 {data.get('drop') or body.get('drop')}{_josa(str(data.get('drop') or body.get('drop') or ''), '을')} "
                                   f"{data.get('keep') or body.get('keep')}{_josa(str(data.get('keep') or body.get('keep') or ''), '으로')} 합쳤습니다"
                                   if data.get("ok") else ""),
-            "/api/import-undo": (f"담당자가 가져오기를 되돌렸습니다" + (f" — 새로 더했던 {data.get('removed')}곳을 휴지통으로" if data.get("removed") else "")
-                                 if data.get("ok") else ""),
+            "/api/import-undo": ("" if data.get("preview") else
+                                 ("담당자가 가져오기를 되돌렸습니다" + (f" — 새로 더했던 {data.get('removed')}곳을 휴지통으로"
+                                                               + (f"({', '.join(data.get('removed_names') or [])})" if data.get("removed_names") else "")
+                                                               if data.get("removed") else "")
+                                  if data.get("ok") else "")),
             "/api/undo-upload": (f"담당자가 {client} {_ym(str(body.get('period') or ''))} 업로드본을 되돌렸습니다(휴지통 — 전표 검토에서 다시 고릅니다)"
                                  if data.get("ok") else ""),
             "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")

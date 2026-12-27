@@ -14,7 +14,7 @@ from kafa.agent.recon import VendorBaseline
 from kafa.config_loader import load_credit_side_codes
 from kafa.dup_guard import SKIP_REASON, DupGuard, make_key
 from kafa.rules.deductibility import (apply_account_rule, apply_no_employee_welfare, apply_no_vat_rule,
-                                      apply_restaurant_checks)
+                                      apply_restaurant_checks, flag_staff_taxed_exempt)
 from kafa.recommend.host_picks import is_hint
 from kafa.recommend.recommender import Recommender, SeedRecommender
 from kafa.recommend.seed import SeedIndex, build_seed_from_inputrows
@@ -48,6 +48,39 @@ def _client_meal_account(profile: dict | None, row, code, config_dir) -> int | N
         return int(profile["meal_account"])
     except (TypeError, ValueError):
         return None
+
+
+def _hint_only_agent(c, config_dir) -> bool:
+    """결제대행 · 간편결제 건(config payment_agents.history_hint_groups) — 대행사 사업자번호의 이력으로 계정을 채우지 않는 갈래인가."""
+    from kafa.config_loader import load_rules
+    if not getattr(c, "is_agent", False):
+        return False
+    groups = (load_rules(config_dir).get("payment_agents") or {}).get("history_hint_groups") or []
+    return getattr(c, "agent_group", "") in {str(g) for g in groups}
+
+
+def _recommend(recommender, c, row, config_dir):
+    """미추천 행의 추천 — 결제대행 · 간편결제 건은 대행사 사업자번호 · 이름 · 업종의 이력으로 채우지 않는다(아홉 번째 써 보기 높음).
+    찾은 가게가 있으면 그 가게 이름으로만 찾고(사업자번호 · 업종은 대행사 것이라 뺀다), 없으면 이력의 계정을 근거 칸에 참고로만 남긴다."""
+    if not _hint_only_agent(c, config_dir):
+        return recommender.recommend_for(row)
+    from dataclasses import replace as _replace
+
+    from kafa.recommend.recommender import Recommendation
+    shop = str(getattr(row, "실제가맹점", "") or "").strip()
+    product = str(getattr(row, "실제품목", "") or "").strip()
+    if shop or product:
+        return recommender.recommend_for(_replace(row, 거래처=shop, 사업자등록번호="", 업태="", 종목=""))
+    rec = recommender.recommend_for(row)
+    if not rec.resolved or rec.account_code is None:
+        return rec
+    from kafa.config_loader import load_rules
+    from kafa.recommend.host_picks import account_names
+    name = account_names(config_dir).get(rec.account_code) or str(rec.account_code)
+    label = f"{name}({rec.account_code})" if str(rec.account_code) not in name else name
+    tmpl = str((load_rules(config_dir).get("payment_agents") or {}).get("history_hint_note")
+               or "참고: 전에 같은 결제대행사 건에 고른 계정은 {account}입니다")
+    return Recommendation(None, 0.0, tmpl.replace("{account}", label), resolved=False)
 
 
 def _settle_agent_review(c, confidence, config_dir) -> None:
@@ -281,7 +314,7 @@ def classify_rows(rows: list[InputRow], *,
         if (c.판정유형 == Verdict.UNRESOLVED and c.차변계정코드 is None
                 and not (row.차변계정 or "").strip()
                 and (row.전표상태 or "").strip() != blank_status):
-            rec = recommender.recommend_for(row)
+            rec = _recommend(recommender, c, row, config_dir)
             if rec.resolved and rec.account_code in load_credit_side_codes(config_dir):
                 rec.resolved = False                 # 대변 쪽 계정은 차변으로 추천하지 않는다(이력 · 답 어디서 왔든)
             if rec.resolved:
@@ -298,8 +331,8 @@ def classify_rows(rows: list[InputRow], *,
                 if meal is not None:
                     c.add_rule(RULE_CLIENT_MEAL)
                 _settle_agent_review(c, rec.confidence, config_dir)
-            elif is_hint(rec.basis):
-                c.추천근거 = rec.basis          # Claude 가 판단 불가 · 낮은 확신 — 담당자 참고용
+            elif is_hint(rec.basis) or (_hint_only_agent(c, config_dir) and str(rec.basis or "").startswith("참고:")):
+                c.추천근거 = rec.basis          # Claude 가 판단 불가 · 낮은 확신 · 결제대행사 이력(참고) — 담당자 참고용
         _settle_found_agent(c, row, config_dir, for_upload=for_upload)
         _cap_reference_pick(c, row, config_dir)
         # 유형 기준표(담당자 기준, 켜져 있을 때만) — 위하고 기본 유형 대신 계정·수임처·세액으로.
@@ -320,6 +353,8 @@ def classify_rows(rows: list[InputRow], *,
         settle_generated_vat(c, config_dir)
         # 음식점 — 과세 · 면세 섞인 결제 확인 표시(VAT-MIX), 카면 의제 후보(수임처 속성으로) — 유형이 다 정해진 뒤에
         apply_restaurant_checks(c, profile, config_dir=config_dir)
+        # 담당자가 카면으로 고른 건에 세액이 남았으면 확인 표시만(금액은 그대로 — 아홉 번째 써 보기 높음)
+        flag_staff_taxed_exempt(c, config_dir=config_dir)
         finalize_reversal(c)
         classified.append(c)
 

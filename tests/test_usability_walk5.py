@@ -344,7 +344,7 @@ def test_upload_gap_follows_rename_merge_and_delete(tmp_path):
     it = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "업로드본")
     assert it["client"] == "가상상사2"                                      # 휴지통의 지운 업로드본도 새 이름으로 — 되살리면 알림이 걷힌다
     a.client_save(ctx, "가상본점", {"client_type": "individual"}, new=True)
-    a.merge_clients(ctx, "가상상사2", "가상본점")
+    a.merge_clients(ctx, "가상상사2", "가상본점", same_ok=True)
     assert [(g["client"], g["rows"]) for g in a.upload_gaps(ctx)] == [("가상본점", 1)]
     a.remove_client(ctx, "가상본점")
     assert a.upload_gaps(ctx) == []

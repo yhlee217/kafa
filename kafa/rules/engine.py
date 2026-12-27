@@ -79,7 +79,12 @@ def classify_row(
     prefilled_code = label_to_code(row.유형, config_dir=config_dir)
 
     # 1.1 유형코드
-    if ded.value == Deduct.NON_DEDUCTIBLE:
+    if shown and row.유형.strip() and prefilled_code is not None:
+        # 담당자가 정한 행(전표 검토 · 전표확정) — 담당자가 고른 유형 그대로. 국세청 칸이 '불공제'여도 카면을 일반으로 바꾸지 않는다
+        # (아홉 번째 써 보기 높음). 공제여부 칸은 위 판정 그대로 — 카면의 공제여부 규칙은 담당자 확인 전(docs/domain_notes.md).
+        # 불공제 계정(접대비 …)은 아래 계정 규칙이 그대로 '일반'으로 맞춘다
+        vt = map_prefilled(row.유형, config_dir=config_dir)
+    elif ded.value == Deduct.NON_DEDUCTIBLE:
         # 불공제 확정 → 유형 일반(3)으로 오버라이드 (전용 코드 없음)
         vt = derive_vat_type(taxation, Deduct.NON_DEDUCTIBLE, config_dir=config_dir)
     elif row.유형.strip() and prefilled_code is not None:

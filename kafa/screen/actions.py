@@ -2594,6 +2594,7 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
         if name in gone:
             _set_removed(ctx, name, False)
     _undo_added(undo, new)
+    _undo_finish(undo)
 
     def n(key, val):
         return sum(1 for p in profiles.values() if p.get(key) == val)
@@ -2693,6 +2694,7 @@ def wehago_clients_import(ctx, filename: str, data_b64: str, *, add_new: bool = 
             added += 1
     if links:
         wehago_clients.save_links(links)
+    _undo_finish(undo)
     return {"ok": True, "filled": filled, "added": added, "kind_set": kind_set, "closed_left": closed_left,
             "not_added": 0 if add_new else len(p.new), "differ": differ, "failed": failed}
 
@@ -3094,7 +3096,7 @@ def pg_results(ctx) -> dict:
     job = ctx.pg_job
     from kafa.lookup import approvals as _ap
     approvals = _ap.for_rows(_paths(ctx).internal, [r for r in st["rows"] if r["key"] in manual])   # 승인번호(이 PC 에만, 결제일 · 금액이 맞는 것만)
-    chosen = {r["key"] for r in st["rows"] if r.get("chosen")}
+    chosen = _staff_picked(ctx, st["rows"])                    # 담당자가 확정했거나 직접 고른 건만(확인 요청 탭과 같은 기준 — 아홉 번째 써 보기 높음)
     paired = _refund_pairs([r for r in st["rows"] if r["key"] in set(asks)])   # 같은 달 결제 · 환불 짝은 묻지 않는다(확인 요청 탭과 같게 — 검토 후속)
     asks_open = [k for k in asks if k not in answers and k not in chosen and k not in paired]   # 답을 받았거나 계정을 고른 건은 빼고(전체 써 보기)
     todo_set = {t.key for t in todo}
@@ -4417,8 +4419,16 @@ def remove_clients(ctx, names: list, reviewed=None) -> dict:
 
 
 # ── 가져오기 되돌리기(위하고 · 조사표) ──
-# 가져오기 직전의 수임처 속성(clients.yaml) · 기본 정보(client_info.yaml)를 ~/.kafa/import-undo/ 에 남기고, 새로 더한 수임처를 적어 둔다.
-# '되돌리기'는 마지막 가져오기 하나만 — 두 파일을 그때로 돌리고, 그때 새로 생긴 수임처의 받은자료 폴더는 휴지통으로 옮긴다.
+# 가져오기 직전 · 직후의 수임처 속성(clients.yaml) · 기본 정보(client_info.yaml) · 위하고 바로가기를 ~/.kafa/import-undo/ 에 남기고(직후는 after/),
+# 새로 더한 수임처를 적어 둔다. '되돌리기'는 마지막 가져오기 하나만 — 가져오기가 한 것만 되돌린다(아홉 번째 써 보기 높음: 파일을 통째로
+# 그때로 돌려 그 사이 고친 칸 · 조사표에 없던 곳의 값까지 돌아가고, 지운 곳의 속성 · 기본 정보는 휴지통에도 남지 않았다).
+# - 가져오기가 바꾼 칸 가운데 그 뒤로 그대로인 칸만 가져오기 전 값으로. 그 뒤 고친 칸(구분 포함)은 그대로 둔다.
+# - 새로 더한 곳은 수임처 삭제와 같이 휴지통 묶음으로(조사표 속성 · 기본 정보 · 받은자료 폴더 — 되살리면 함께 돌아온다).
+# - 그 뒤 한 일(업로드본 · 처리 이력 · 넣은 파일 · 전표 검토 · 사원 · 계정표 · 합친 곳 · 고친 칸)이 있는 곳은 담당자가 고른 곳만.
+# - 합치기 · 이름 바꾸기 · 삭제로 없어진 곳, 가져오기에 없던 곳은 건드리지 않는다.
+
+UNDO_AFTER = "after"
+
 
 def _undo_dir() -> Path:
     from kafa.config_loader import local_clients_path
@@ -4432,20 +4442,25 @@ def _undo_files() -> dict:
     return {"clients.yaml": _out_path(None), "client_info.yaml": info_path(), "wehago_links.yaml": links_path()}
 
 
-def _undo_start(kind: str) -> Path:
-    d = _undo_dir()
-    if d.exists():
-        shutil.rmtree(d, ignore_errors=True)               # 되돌리기는 마지막 한 번만
-    d.mkdir(parents=True, exist_ok=True)
+def _undo_copy(dest_dir: Path) -> dict:
+    dest_dir.mkdir(parents=True, exist_ok=True)
     had = {}
     for name, src in _undo_files().items():
         had[name] = src.exists()
         if src.exists():
-            shutil.copy2(src, d / name)
+            shutil.copy2(src, dest_dir / name)
             try:
-                os.chmod(d / name, 0o600)                 # 주민등록번호가 들어 있을 수 있다
+                os.chmod(dest_dir / name, 0o600)              # 주민등록번호가 들어 있을 수 있다
             except OSError:
                 pass
+    return had
+
+
+def _undo_start(kind: str) -> Path:
+    d = _undo_dir()
+    if d.exists():
+        shutil.rmtree(d, ignore_errors=True)               # 되돌리기는 마지막 한 번만
+    had = _undo_copy(d)
     (d / "undo.json").write_text(json.dumps({"kind": kind, "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
                                               "had": had, "added": []}, ensure_ascii=False), encoding="utf-8")
     return d
@@ -4455,6 +4470,14 @@ def _undo_added(d: Path, names: list) -> None:
     meta = json.loads((d / "undo.json").read_text(encoding="utf-8"))
     meta["added"] = sorted(set(meta.get("added", [])) | {str(n) for n in names})
     (d / "undo.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+
+def _undo_finish(d: Path) -> None:
+    """가져오기가 끝난 뒤의 모양 — 되돌리기가 '가져오기가 바꾼 칸'과 '그 뒤 고친 칸'을 가른다."""
+    after = d / UNDO_AFTER
+    if after.exists():
+        shutil.rmtree(after, ignore_errors=True)
+    _undo_copy(after)
 
 
 def import_undo_state() -> dict | None:
@@ -4468,30 +4491,200 @@ def import_undo_state() -> dict | None:
     return {"kind": meta.get("kind", ""), "at": meta.get("at", ""), "added": len(meta.get("added") or [])}
 
 
-def import_undo(ctx) -> dict:
-    """마지막 가져오기를 되돌린다 — 그 뒤에 고친 수임처 속성 · 기본 정보도 그때로 돌아간다(화면이 미리 알린다)."""
-    from kafa.config_loader import load_clients
+def _undo_maps(folder: Path | None) -> dict:
+    """{'attrs': {이름: 속성}, 'info': {이름: 기본 정보}, 'links': {이름: 바로가기}} — folder 가 None 이면 지금 파일."""
+    import yaml
+    files = _undo_files()
+    out = {}
+    for key, fname in (("attrs", "clients.yaml"), ("info", "client_info.yaml"), ("links", "wehago_links.yaml")):
+        p = files[fname] if folder is None else folder / fname
+        data = {}
+        if p.exists():
+            try:
+                data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+            except yaml.YAMLError:
+                data = {}
+        out[key] = {str(k): dict(v or {}) for k, v in ((data.get("clients") if isinstance(data, dict) else None) or {}).items()}
+    return out
+
+
+_ATTR_LABEL = {"client_type": "구분", "client_type_by": "", "has_employees": "직원", "note": "비고", "restaurant": "음식점",
+               "vat_cycle": "신고 주기", "prompt": "AI 지시"}
+
+
+def _field_label(kind: str, key: str) -> str:
+    from kafa.client_info import LABEL
+    if kind == "attrs":
+        return _ATTR_LABEL.get(key, "수임처 속성")
+    if kind == "info":
+        return LABEL.get(key, "기본 정보")
+    return "위하고 바로가기"
+
+
+def _undo_plan(ctx) -> dict:
+    """되돌리기 계획 — 곳마다 무엇을 되돌리고 무엇이 그 뒤 바뀌었나. 읽기만 한다."""
     d = _undo_dir()
     p = d / "undo.json"
     if not p.exists():
         raise ActionError("되돌릴 가져오기가 없습니다.")
     meta = json.loads(p.read_text(encoding="utf-8"))
-    for name, dest in _undo_files().items():
-        if (d / name).exists():
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(d / name, dest)
-        elif not (meta.get("had") or {}).get(name) and dest.exists():
-            _to_trash(ctx, dest, "가져오기_되돌리기")       # 가져오기 전에는 없던 파일
-    moved = 0
-    inbox = _paths(ctx).inbox
-    for name in meta.get("added") or []:
-        folder = inbox / _client_dir_name(name)
-        if folder.is_dir():
-            _to_trash(ctx, folder, "수임처")
-            moved += 1
-    shutil.rmtree(d, ignore_errors=True)
+    before, now = _undo_maps(d), _undo_maps(None)
+    after = _undo_maps(d / UNDO_AFTER) if (d / UNDO_AFTER).is_dir() else now   # 예전 되돌리기 자료(직후 모양 없음) — 지금을 직후로 본다
+    added = [str(x) for x in meta.get("added") or []]
+    touched = list(dict.fromkeys([*added, *(n for kind in after for n in set(before[kind]) | set(after[kind])
+                                            if before[kind].get(n) != after[kind].get(n))]))
+    from kafa.assistant import _josa
+    from kafa.jsonstore import load_json
+    renamed = load_json(_paths(ctx).internal / RENAMED_FILE, {}) or {}
+    current = {c["name"] for c in clients_overview(ctx)}
+    plan = []
+    for name in touched:
+        is_new = name in added
+        item = {"name": name, "added": is_new, "work": [], "edited": [], "reverts": [], "gone": ""}
+        if name not in current and name not in now["attrs"]:
+            to = (renamed.get(name) or {}).get("to") if isinstance(renamed.get(name), dict) else ""
+            item["gone"] = f"가져온 뒤 {to}{_josa(to, '으로')} 합치거나 이름을 바꿨습니다" if to else "가져온 뒤 삭제했습니다"
+            plan.append(item)
+            continue
+        for kind in ("attrs", "info", "links"):
+            b, a, n = before[kind].get(name) or {}, after[kind].get(name) or {}, now[kind].get(name) or {}
+            for key in sorted(set(b) | set(a) | set(n)):
+                lab = _field_label(kind, key)
+                if a.get(key) != n.get(key):
+                    if lab and lab not in item["edited"]:
+                        item["edited"].append(lab)
+                elif not is_new and b.get(key) != a.get(key) and lab and lab not in item["reverts"]:
+                    item["reverts"].append(lab)
+        item["work"] = _work_since_import(ctx, name, renamed) if is_new else []
+        plan.append(item)
+    return {"meta": meta, "before": before, "after": after, "now": now, "plan": plan}
+
+
+def _work_since_import(ctx, name: str, renamed: dict) -> list[str]:
+    """새로 더한 곳에 그 뒤 한 일 — '업로드본 3개' · '처리 이력 4건' · '넣은 파일 2개' …(이름 · 개수만)."""
+    from kafa import client_accounts
+    from kafa.payroll import store as payroll_store
+    paths = _paths(ctx)
+    dirname = _client_dir_name(name)
+    out = []
+    up = paths.uploads / dirname
+    n = sum(1 for f in up.rglob("*.xls") if f.is_file()) if up.is_dir() else 0
+    if n:
+        out.append(f"업로드본 {n}개")
+    db = paths.internal / "kafa.db"
+    if db.exists():
+        from kafa.store.db import VoucherStore
+        with VoucherStore(db) as store:
+            n = store.count(dirname)
+        if n:
+            out.append(f"처리 이력 {n}건")
+    folder = paths.inbox / dirname
+    n = len(_waiting(folder)) if folder.is_dir() else 0
+    if n:
+        out.append(f"넣은 파일 {n}개")
+    try:
+        n = _client_sheet_stats(ctx, name)["rows"]
+    except Exception:  # noqa: BLE001
+        n = 0
+    if n:
+        out.append(f"전표 검토 {n}건")
+    merged = [k for k, v in renamed.items() if isinstance(v, dict) and v.get("to") == name]
+    if merged:
+        out.append(f"합친 곳 {len(merged)}곳")
+    if payroll_store.path_for(name).exists():
+        out.append("사원 · 급여")
+    try:
+        if client_accounts.load(name):
+            out.append("계정표")
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _undo_line(item: dict) -> str:
+    """'푸른상사 — 업로드본 3개 · 처리 이력 4건 · 가져온 뒤 고친 칸: 구분 · 대표자 이름'."""
+    bits = list(item.get("work") or [])
+    if item.get("edited"):
+        bits.append("가져온 뒤 고친 칸: " + " · ".join(item["edited"]))
+    return f"{item['name']} — " + " · ".join(bits) if bits else item["name"]
+
+
+def import_undo(ctx, preview: bool = False, include=None) -> dict:
+    """마지막 가져오기를 되돌린다 — 가져오기가 한 것만(위 설명). preview=True 면 곳마다 할 일만 알려 준다.
+    include: 그 뒤 한 일 · 고친 칸이 있는 곳 가운데 되돌릴 곳(담당자가 고른 곳). 그런 곳은 고르지 않으면 그대로 둔다."""
+    from kafa.client_info import _save_all as save_info
+    from kafa.client_info import load_all as load_info
+    from kafa.clients_cli import _save
+    from kafa.config_loader import load_clients
+    from kafa.screen import wehago_clients
+    pl = _undo_plan(ctx)
+    meta, plan = pl["meta"], pl["plan"]
+    for it in plan:
+        it["line"] = _undo_line(it)
+        it["ask"] = bool(not it["gone"] and (it["work"] or it["edited"]))
+    if preview:
+        return {"ok": True, "preview": True, "kind": meta.get("kind", ""), "at": meta.get("at", ""),
+                "clients": [{k: it[k] for k in ("name", "added", "work", "edited", "reverts", "gone", "line", "ask")} for it in plan]}
+    chosen = {str(x) for x in (include or [])}
+    removed, restored, kept, skipped = [], [], [], []
+    before, after = pl["before"], pl["after"]
+    out, defaults, profiles = _client_store()
+    infos, links = load_info(), wehago_clients.load_links()
+    changed = {"attrs": False, "info": False, "links": False}
+    for it in plan:
+        name = it["name"]
+        if it["gone"]:
+            skipped.append(f"{name}({it['gone']})")
+            continue
+        if it["ask"] and name not in chosen:
+            kept.append(name)
+            continue
+        if it["added"]:
+            continue                                             # 아래에서 수임처 삭제와 같게(휴지통 묶음)
+        stores = {"attrs": profiles, "info": infos, "links": links}
+        for kind, store in stores.items():
+            b, a = before[kind].get(name) or {}, after[kind].get(name) or {}
+            cur = dict(store.get(name) or {})
+            for key in set(b) | set(a):
+                if b.get(key) == a.get(key) or cur.get(key) != a.get(key):
+                    continue                                     # 가져오기가 바꾸지 않았거나 그 뒤 고친 칸 — 그대로
+                if key in b:
+                    cur[key] = b[key]
+                else:
+                    cur.pop(key, None)
+                changed[kind] = True
+            if cur or name in store:
+                if cur or kind == "attrs":
+                    store[name] = cur
+                else:
+                    store.pop(name, None)
+        restored.append(name)
+    if changed["attrs"]:
+        _save(out, profiles, defaults)
+    if changed["info"]:
+        save_info(infos)
+    if changed["links"]:
+        wehago_clients.write_links(links)
     load_clients.cache_clear()
-    return {"ok": True, "kind": meta.get("kind", ""), "removed": len(meta.get("added") or []), "folders": moved,
+    for it in plan:
+        name = it["name"]
+        if not it["added"] or it["gone"] or (it["ask"] and name not in chosen):
+            continue
+        try:
+            remove_client(ctx, name)                              # 조사표 속성 · 기본 정보 · 받은자료 폴더 → 휴지통 묶음
+        except ActionError as e:
+            kept.append(name)
+            skipped.append(f"{name}({e})")
+            continue
+        try:
+            _set_removed(ctx, name, False)                        # 가져오기 전처럼 — 다음 가져오기가 이 이름을 다시 더할 수 있게
+        except Exception:  # noqa: BLE001
+            pass
+        removed.append(name)
+    shutil.rmtree(_undo_dir(), ignore_errors=True)
+    load_clients.cache_clear()
+    return {"ok": True, "kind": meta.get("kind", ""), "removed": len(removed), "removed_names": removed,
+            "restored": restored, "kept": kept, "skipped": skipped, "folders": len(removed),
             "added": [str(x) for x in meta.get("added") or []]}
 
 
@@ -4797,7 +4990,47 @@ def merge_preview(ctx, drop: str, keep: str) -> dict:
     conflict = _type_conflict(dp, kp)
     return {"changes": out + ([type_note] if type_note else []) + info_lines, "blocked": blocked,
             **({"type_conflict": conflict} if conflict else {}),
+            "strangers": _merge_strangers(drop, keep),
+            "same_months": _merge_same_months(ctx, drop, keep),
             "sizes": {n: _client_size(ctx, n) for n in (drop, keep) if n}}
+
+
+def _merge_strangers(drop: str, keep: str) -> bool:
+    """이름도 비슷하지 않고 사업자번호도 같지 않은 두 곳 — 서로 다른 사업자 같다(아홉 번째 써 보기 높음: 확인 한 번 없이 합쳐졌다).
+    이름은 법인 표기 · 띄어쓰기 · 기호 · 앞 코드를 뗀 글자가 같거나 한쪽이 다른 쪽을 품으면 비슷하다고 본다."""
+    from kafa import client_info as ci
+    from kafa.config_loader import client_name_core
+    a = re.sub(r"\D", "", (ci.get(keep) or {}).get("bizno", ""))
+    b = re.sub(r"\D", "", (ci.get(drop) or {}).get("bizno", ""))
+    if len(a) == 10 and a == b:
+        return False
+    x, y = (re.sub(r"[^0-9a-z가-힣]", "", client_name_core(n)) for n in (drop, keep))
+    if x and y and (x == y or (min(len(x), len(y)) >= 2 and (x in y or y in x))):
+        return False
+    return True
+
+
+def _merge_same_months(ctx, drop: str, keep: str) -> list[dict]:
+    """두 곳 모두 넣은 파일(받은자료 · 보관함)이 있는 달 [{month, files}] — 합치면 그 달 파일이 한 곳에 여럿이 된다고 미리 알린다."""
+    paths = _paths(ctx)
+
+    def months(name: str) -> dict[str, int]:
+        d = _client_dir_name(name)
+        out: dict[str, int] = {}
+        for root in (paths.inbox / d, paths.internal / "_archive" / d):
+            if not root.is_dir():
+                continue
+            for f in root.iterdir():
+                if f.is_file() and f.suffix.lower() in DATA_EXT and not f.name.startswith("~$"):
+                    m = file_month(paths, f)
+                    if m:
+                        out[m] = out.get(m, 0) + 1
+        return out
+    try:
+        a, b = months(drop), months(keep)
+    except Exception:  # noqa: BLE001 — 미리 알리는 말일 뿐, 못 세면 말하지 않는다
+        return []
+    return [{"month": m, "files": a[m] + b[m]} for m in sorted(set(a) & set(b))]
 
 
 def _type_conflict(dp: dict, kp: dict) -> dict | None:
@@ -4879,10 +5112,12 @@ def _merged_profile(dp: dict, kp: dict, keep: str) -> dict:
     return kp
 
 
-def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False) -> dict:
+def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False, same_ok: bool = False) -> dict:
     """같은 수임처가 두 이름으로 갈라진 것을 keep 하나로 — drop 의 받은자료 · 내부 · 보관함 · 업로드본 폴더, 지금 전표 검토의 건,
     처리 이력, 조사표 속성(빈 것만), 기본 정보(빈 칸만 — 사업자번호 등), 카드(겹친 번호는 하나로), 계정과목 · 위하고 기초정보 ·
-    위하고 바로가기(keep 에 없을 때)를 옮기고 drop 은 없앤다. 사업자번호가 서로 다르면 합치지 않는다."""
+    위하고 바로가기(keep 에 없을 때)를 옮기고 drop 은 없앤다. 사업자번호가 서로 다르면 합치지 않는다.
+    이름도 비슷하지 않고 사업자번호도 같지 않으면(_merge_strangers) 화면이 '정말 같은 사업자입니까?'를 물은 뒤(same_ok,
+    또는 개인 · 법인이 달라 물은 type_ok)에만 합친다(아홉 번째 써 보기 높음)."""
     from kafa import client_accounts, client_basics
     from kafa import client_info as ci
     from kafa.clients_cli import _save
@@ -4910,6 +5145,9 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False) -> dict:
         from kafa.assistant import _josa
         raise ActionError(f"'{drop}'{_josa(drop, '은')} {conflict['drop']}, '{keep}'{_josa(keep, '은')} {conflict['keep']}으로 정해져 있어 합치지 않았습니다"
                           " — 같은 사업자가 맞는지 확인한 뒤 다시 합쳐 주세요.")
+    if not (same_ok or type_ok) and _merge_strangers(drop, keep):
+        raise ActionError(f"'{drop}' · '{keep}' 두 곳은 이름도 사업자번호도 달라 서로 다른 곳 같아 합치지 않았습니다."
+                          " 같은 사업자가 맞으면 확인한 뒤 다시 합쳐 주세요.")
     paths = _paths(ctx)
     ddir, kdir = _client_dir_name(drop), _client_dir_name(keep)
     # 1) 지금 전표 검토에 drop 건이 있으면 합치지 않는다 — 같은 이름 파일이 겹치면 검토한 답이 다른 건에 붙을 수 있다(2026-12-16 검토)
@@ -6219,13 +6457,27 @@ def _asks_from_rows(ctx, sheet_rows, include_chosen: bool = False):
     업로드 제외 건은 빼고, 기본은 계정을 아직 안 고른 건만. 수임처가 이미 답한 건도 뺀다."""
     from kafa.lookup.ask import collect_rows
     answered = _answers_linked(ctx, sheet_rows)
+    picked = _staff_picked(ctx, sheet_rows)
     rows = []
     for r in sheet_rows:
-        if r.get("exclude") or (r.get("chosen") and not include_chosen) or r["key"] in answered:
+        # '계정을 이미 고른 건'은 담당자가 확정했거나 직접 고른 건만 — 이력 · AI 가 미리 채운 계정은 아직 고른 것이 아니다
+        # (아홉 번째 써 보기 높음: 네이버페이 건이 이력 추천으로 채워져 확인 요청에서 빠졌다)
+        if r.get("exclude") or (r["key"] in picked and not include_chosen) or r["key"] in answered:
             continue
         rows.append({"client_id": r["client"], "수임처": r["client"], "거래일자": r.get("date", ""),
                      "합계": r.get("total", ""), "대행사": r.get("vendor", "")})
     return collect_rows(rows, config_dir=ctx.config_dir)
+
+
+def _staff_picked(ctx, sheet_rows) -> set:
+    """담당자가 계정을 정한 전표 검토 건 — '확정'을 눌렀거나(이 PC 의 확정 표시) 추천과 다른 계정을 직접 골랐다. 계정이 빈 건은 뺀다."""
+    from kafa.screen import reviewed_store
+    try:
+        marks = reviewed_store.load(_paths(ctx).internal)
+    except Exception:  # noqa: BLE001 — 표시를 못 읽으면 직접 고른 것만
+        marks = {}
+    done = {str(k) for k, v in (marks or {}).items() if not str(v).startswith("?")}
+    return {r["key"] for r in sheet_rows if r.get("chosen") and (r["key"] in done or r.get("chosen") != r.get("suggested"))}
 
 
 def _ask_clients(ctx, include_chosen: bool = False):
