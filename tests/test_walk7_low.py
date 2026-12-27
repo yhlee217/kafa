@@ -293,7 +293,7 @@ def test_merge_undo_keeps_rrn_typed_after_merge(tmp_path):
     a.client_save(ctx, "가상푸른", {"client_type": "individual"}, new=True)
     a.client_save(ctx, "가상한빛", {"client_type": "individual"}, new=True)
     ci.save("가상한빛", {"ceo_rrn": "000101-3000000"})                          # 합성 값
-    a.merge_clients(ctx, "가상한빛", "가상푸른")
+    a.merge_clients(ctx, "가상한빛", "가상푸른", same_ok=True)
     rec_text = "".join(p.read_text(encoding="utf-8") for p in base.rglob("*.yaml") if "휴지통" in str(p))
     assert "rrn_copied_hash" in rec_text and "3000000" not in rec_text and "0001013000000" not in rec_text
     ci.save("가상푸른", {**ci.get("가상푸른"), "ceo_rrn": "000202-4000000"})     # 합친 뒤 새로 적음
@@ -311,7 +311,7 @@ def test_merge_undo_still_clears_the_same_copied_rrn(tmp_path):
     a.client_save(ctx, "가상푸른", {"client_type": "individual"}, new=True)
     a.client_save(ctx, "가상한빛", {"client_type": "individual"}, new=True)
     ci.save("가상한빛", {"ceo_rrn": "000101-3000000"})
-    a.merge_clients(ctx, "가상한빛", "가상푸른")
+    a.merge_clients(ctx, "가상한빛", "가상푸른", same_ok=True)
     ci.save("가상푸른", {**ci.get("가상푸른"), "ceo_rrn": "0001013000000"})
     group = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
     a.trash_restore(ctx, group["id"])
@@ -360,7 +360,7 @@ def test_merge_moves_mark_notes(tmp_path, nov):
     a.client_save(ctx, "가상푸른", {"client_type": "individual"}, new=True)
     a.client_save(ctx, "가상한빛", {"client_type": "individual"}, new=True)
     a.progress_mark(ctx, "가상한빛", "2026-11", True, left=2)
-    a.merge_clients(ctx, "가상한빛", "가상푸른")
+    a.merge_clients(ctx, "가상한빛", "가상푸른", same_ok=True)
     notes = pg.load_mark_notes(base / "_내부")
     assert "가상한빛" not in (notes.get("2026-11") or {})
     assert "대조표 다름 2줄" in pg.mark_note(notes, pg.load_marks(base / "_내부"), "2026-11", "가상푸른")

@@ -3986,6 +3986,100 @@ def test_walk7_mid_merge_with_different_types_asks_first(screen):
     assert not screen.errors, screen.errors
 
 
+# ── 아홉 번째 써 보기 높음(화면) ──
+
+def test_walk9_progress_check_asks_first_and_keeps_the_row(screen):
+    """진행표 '위하고 올림' 체크 — 보드와 같은 확인 창을 거치고, 창을 연 동안 줄 순서는 그대로, 그 줄에 '방금 표시함 · 풀기'."""
+    from kafa.desk import finish
+    _prepare(screen)
+    finish(screen.base)                                                       # 업로드본까지
+    _open(screen, "home")
+    p = screen.page
+    p.locator("#vh select.pick-sel").select_option("2026-11")
+    _settled(screen)
+    p.get_by_role("button", name="수임처별로 보기").first.click()
+    table = p.locator(".veil .prog-t")
+    expect(table.locator("tbody tr")).to_have_count(2)
+    names = lambda: table.locator("tbody tr td:first-child").all_inner_texts()   # noqa: E731
+    before = names()
+    who = before[0]
+    marked = lambda: p.evaluate(f"(async () => (await api('/api/progress?period=2026-11')).clients.find(c => c.client === {who!r}).marked)()")   # noqa: E731
+    box = table.get_by_label(f"{who} 위하고에 올림")
+    box.click()
+    ask = p.locator(".veil").last
+    expect(ask).to_contain_text(f"{who} 2026년 11월분을 위하고")
+    expect(ask).to_contain_text("전송까지 하셨나요")
+    expect(box).not_to_be_checked()                                          # 묻는 동안은 비워 둔다
+    ask.get_by_role("button", name="취소").click()
+    expect(box).not_to_be_checked()
+    assert not marked()
+    box.click()
+    p.locator(".veil").last.get_by_role("button", name="올렸음 표시").click()
+    row = table.locator("tr", has=p.locator("button.link", has_text=who))
+    expect(row.locator(".just-mark")).to_contain_text("방금 표시함")
+    assert marked()
+    assert names() == before                                                 # 맨 아래로 가지 않는다
+    row.locator(".just-mark").get_by_role("button", name="풀기").click()
+    expect(row.locator(".just-mark")).to_have_count(0)
+    assert not marked() and names() == before
+    box = table.get_by_label(f"{who} 위하고에 올림")
+    box.click()
+    p.locator(".veil").last.get_by_role("button", name="올렸음 표시").click()
+    expect(row.locator(".just-mark")).to_be_visible()
+    table.get_by_label(f"{who} 위하고에 올림").click()                        # 풀기도 묻는다
+    expect(p.locator(".veil").last.locator("h2")).to_have_text("'위하고에 올림' 표시 풀기")
+    p.locator(".veil").last.get_by_role("button", name="취소").click()
+    assert marked()
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_merge_of_different_places_asks_first(screen):
+    """이름도 사업자번호도 다른 두 곳 — '정말 같은 사업자입니까?'를 먼저, 창마다 커서는 [취소], 되돌릴 수 없는 것을 굵게 앞에, 같은 달 파일이 겹친다고."""
+    _open(screen, "clients")
+    p = screen.page
+    p.evaluate("setTimeout(() => mergePickDialog('가나상사', '다온인쇄', '고른 2곳 합치기'), 0)")
+    ask = p.locator(".veil").last
+    expect(ask.locator("h2")).to_have_text("서로 다른 곳 같습니다")
+    expect(ask).to_contain_text("정말 같은 사업자입니까?")
+    expect(ask.get_by_role("button", name="취소")).to_be_focused()
+    ask.get_by_role("button", name="같은 사업자 — 계속").click()
+    pick = p.locator(".veil").last
+    expect(pick).to_contain_text("어느 이름을 남길까요?")
+    expect(pick.get_by_role("button", name="취소")).to_be_focused()
+    pick.locator(".btn-pri").click()
+    sure = p.locator(".veil").last
+    expect(sure.locator("h2")).to_have_text("같은 수임처 합치기")
+    expect(sure).not_to_contain_text("정말 같은 사업자입니까?")                  # 이미 답했다 — 두 번 묻지 않는다
+    bold = sure.locator("p").first
+    expect(bold).to_have_text("합치면 넣은 파일 · 처리 이력은 되살려도 돌아오지 않습니다.")
+    assert p.evaluate("getComputedStyle(document.querySelectorAll('.veil')[document.querySelectorAll('.veil').length - 1].querySelector('.box p')).fontWeight") == "700"
+    expect(sure).to_contain_text("11월분 파일이 2개가 됩니다")
+    expect(sure.get_by_role("button", name="취소")).to_be_focused()
+    sure.get_by_role("button", name="취소").click()
+    assert {c["name"] for c in p.evaluate("api('/api/clients')")["clients"]} >= {"가나상사", "다온인쇄"}
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_work_step1_says_not_yet_for_a_future_month(screen):
+    """작업 화면 ① — 앞으로 올 달은 '아직 차례가 아닙니다'와 이번 차례 화면으로 가는 단추, 지난 신고 기간만 '이미 신고한 기간'."""
+    _open(screen, "home")
+    p = screen.page
+    _go(screen, "work", "S.cSel = '가나상사'; S.progPeriod = '2026-12'")
+    step1 = p.locator('.steps-w li[data-step="1"]')
+    expect(step1).to_contain_text("12월분은 아직 차례가 아닙니다")
+    expect(step1).to_contain_text("1월에 처리합니다")
+    expect(step1).not_to_contain_text("이미 신고한")
+    assert step1.locator(".sw").inner_text() in ("아직 차례 아님", "넣은 자료 있음")
+    step1.get_by_role("button", name="11월분 화면으로").click()
+    _settled(screen)
+    expect(p.locator('.steps-w li[data-step="1"] .dropzone')).to_be_visible()
+    _go(screen, "work", "S.cSel = '가나상사'; S.progPeriod = '2026-03'")       # 개인 1기(1~6월) — 기한이 지난 신고 기간
+    step1 = p.locator('.steps-w li[data-step="1"]')
+    expect(step1).to_contain_text("3월분은 이미 신고한 기간의 달입니다")
+    expect(step1).not_to_contain_text("아직 차례")
+    assert not screen.errors, screen.errors
+
+
 # ── 일곱 번째 써 보기 중간 — 검토 뒤 고침 ──
 
 def test_walk7_fix_select_all_then_keys_do_not_reach_the_open_row(screen):

@@ -141,7 +141,7 @@ def test_merge_keeps_the_kept_lifecycle_and_lists_filled_info(tmp_path):
     assert "수임 여부" in said and "옮기지 않습니다" in said and "해지 일자" in said
     assert "사업자등록번호" in said and "123-45-67891" not in said             # 가려서
     assert "대표자 이름" in said and not pv["blocked"]
-    a.merge_clients(ctx, "한빛상사", "푸른상사")
+    a.merge_clients(ctx, "한빛상사", "푸른상사", same_ok=True)
     kept = ci.get("푸른상사")
     assert not kept.get("engaged") and not kept.get("terminated_on")          # '해지'가 옮겨 오지 않는다
     assert kept["bizno"] and kept["ceo"] == "가상대표"
@@ -261,7 +261,7 @@ def test_merge_moves_marks_to_the_renamed_clash_file(tmp_path):
     _xlsx(base / "1_받은자료" / "가상B" / "11월.xlsx", [_todo("가상약국", "333-33-33336", "11-06", 5500)])
     internal = a._paths(ctx).internal
     reviewed_store.update(internal, {"가상B/11월.xlsx#2": "?2026-11-06|5500|소모품비|0|", "가상A/11월.xlsx#2": "2026-11-05|22000"})
-    a.merge_clients(ctx, "가상B", "가상A")
+    a.merge_clients(ctx, "가상B", "가상A", same_ok=True)
     assert (base / "1_받은자료" / "가상A" / "11월 (합침).xlsx").exists()
     assert reviewed_store.load(internal) == {"가상A/11월.xlsx#2": "2026-11-05|22000",
                                              "가상A/11월 (합침).xlsx#2": "?2026-11-06|5500|소모품비|0|"}

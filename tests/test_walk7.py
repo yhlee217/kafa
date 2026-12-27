@@ -166,7 +166,7 @@ def test_file_marks_follow_rename_and_merge_and_undo_uses_the_file(tmp_path, nov
     a.progress_mark(ctx, "가상B", "2026-11", True)
     a.rename_client(ctx, "가상B", "가상C")
     assert all(_ups(ctx, "가상C").values()) and _ups(ctx, "가상C")
-    a.merge_clients(ctx, "가상C", "가상A")
+    a.merge_clients(ctx, "가상C", "가상A", same_ok=True)
     marks = _ups(ctx, "가상A")
     assert len(marks) == 2 and sum(1 for v in marks.values() if v) == 1   # 가상C 에서 온 파일만 '올렸음'
     done = next(n for n, v in marks.items() if v)
@@ -333,7 +333,7 @@ def test_merge_keeps_both_sides_legacy_month_marks(tmp_path, nov):
     # 남길 쪽(A)은 11-21, 없앨 쪽(B)은 11-28 에 달로만 표시 — 합친 뒤 A 의 표시만 남으면 B 파일(11-27 만듦)이 '올리세요'로 돌아갔다
     _set_json(internal / "progress.json", {"2026-11": {"가상A": "2026-11-21 09:00", "가상B": "2026-11-28 09:00"}})
     assert _ups(ctx, "가상A")[na] and _ups(ctx, "가상B")[nb]
-    a.merge_clients(ctx, "가상B", "가상A")
+    a.merge_clients(ctx, "가상B", "가상A", same_ok=True)
     marks = _ups(ctx, "가상A")
     assert set(marks) == {na, nb} and all(marks.values())
 

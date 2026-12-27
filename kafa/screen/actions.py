@@ -4990,7 +4990,47 @@ def merge_preview(ctx, drop: str, keep: str) -> dict:
     conflict = _type_conflict(dp, kp)
     return {"changes": out + ([type_note] if type_note else []) + info_lines, "blocked": blocked,
             **({"type_conflict": conflict} if conflict else {}),
+            "strangers": _merge_strangers(drop, keep),
+            "same_months": _merge_same_months(ctx, drop, keep),
             "sizes": {n: _client_size(ctx, n) for n in (drop, keep) if n}}
+
+
+def _merge_strangers(drop: str, keep: str) -> bool:
+    """이름도 비슷하지 않고 사업자번호도 같지 않은 두 곳 — 서로 다른 사업자 같다(아홉 번째 써 보기 높음: 확인 한 번 없이 합쳐졌다).
+    이름은 법인 표기 · 띄어쓰기 · 기호 · 앞 코드를 뗀 글자가 같거나 한쪽이 다른 쪽을 품으면 비슷하다고 본다."""
+    from kafa import client_info as ci
+    from kafa.config_loader import client_name_core
+    a = re.sub(r"\D", "", (ci.get(keep) or {}).get("bizno", ""))
+    b = re.sub(r"\D", "", (ci.get(drop) or {}).get("bizno", ""))
+    if len(a) == 10 and a == b:
+        return False
+    x, y = (re.sub(r"[^0-9a-z가-힣]", "", client_name_core(n)) for n in (drop, keep))
+    if x and y and (x == y or (min(len(x), len(y)) >= 2 and (x in y or y in x))):
+        return False
+    return True
+
+
+def _merge_same_months(ctx, drop: str, keep: str) -> list[dict]:
+    """두 곳 모두 넣은 파일(받은자료 · 보관함)이 있는 달 [{month, files}] — 합치면 그 달 파일이 한 곳에 여럿이 된다고 미리 알린다."""
+    paths = _paths(ctx)
+
+    def months(name: str) -> dict[str, int]:
+        d = _client_dir_name(name)
+        out: dict[str, int] = {}
+        for root in (paths.inbox / d, paths.internal / "_archive" / d):
+            if not root.is_dir():
+                continue
+            for f in root.iterdir():
+                if f.is_file() and f.suffix.lower() in DATA_EXT and not f.name.startswith("~$"):
+                    m = file_month(paths, f)
+                    if m:
+                        out[m] = out.get(m, 0) + 1
+        return out
+    try:
+        a, b = months(drop), months(keep)
+    except Exception:  # noqa: BLE001 — 미리 알리는 말일 뿐, 못 세면 말하지 않는다
+        return []
+    return [{"month": m, "files": a[m] + b[m]} for m in sorted(set(a) & set(b))]
 
 
 def _type_conflict(dp: dict, kp: dict) -> dict | None:
@@ -5072,10 +5112,12 @@ def _merged_profile(dp: dict, kp: dict, keep: str) -> dict:
     return kp
 
 
-def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False) -> dict:
+def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False, same_ok: bool = False) -> dict:
     """같은 수임처가 두 이름으로 갈라진 것을 keep 하나로 — drop 의 받은자료 · 내부 · 보관함 · 업로드본 폴더, 지금 전표 검토의 건,
     처리 이력, 조사표 속성(빈 것만), 기본 정보(빈 칸만 — 사업자번호 등), 카드(겹친 번호는 하나로), 계정과목 · 위하고 기초정보 ·
-    위하고 바로가기(keep 에 없을 때)를 옮기고 drop 은 없앤다. 사업자번호가 서로 다르면 합치지 않는다."""
+    위하고 바로가기(keep 에 없을 때)를 옮기고 drop 은 없앤다. 사업자번호가 서로 다르면 합치지 않는다.
+    이름도 비슷하지 않고 사업자번호도 같지 않으면(_merge_strangers) 화면이 '정말 같은 사업자입니까?'를 물은 뒤(same_ok,
+    또는 개인 · 법인이 달라 물은 type_ok)에만 합친다(아홉 번째 써 보기 높음)."""
     from kafa import client_accounts, client_basics
     from kafa import client_info as ci
     from kafa.clients_cli import _save
@@ -5103,6 +5145,9 @@ def merge_clients(ctx, drop: str, keep: str, type_ok: bool = False) -> dict:
         from kafa.assistant import _josa
         raise ActionError(f"'{drop}'{_josa(drop, '은')} {conflict['drop']}, '{keep}'{_josa(keep, '은')} {conflict['keep']}으로 정해져 있어 합치지 않았습니다"
                           " — 같은 사업자가 맞는지 확인한 뒤 다시 합쳐 주세요.")
+    if not (same_ok or type_ok) and _merge_strangers(drop, keep):
+        raise ActionError(f"'{drop}' · '{keep}' 두 곳은 이름도 사업자번호도 달라 서로 다른 곳 같아 합치지 않았습니다."
+                          " 같은 사업자가 맞으면 확인한 뒤 다시 합쳐 주세요.")
     paths = _paths(ctx)
     ddir, kdir = _client_dir_name(drop), _client_dir_name(keep)
     # 1) 지금 전표 검토에 drop 건이 있으면 합치지 않는다 — 같은 이름 파일이 겹치면 검토한 답이 다른 건에 붙을 수 있다(2026-12-16 검토)

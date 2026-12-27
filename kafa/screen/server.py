@@ -834,7 +834,8 @@ def _post_routes(ctx: Ctx, body: dict):
                                                                          include_closed=bool(body.get("include_closed"))),
              "/api/discard-sheet": lambda: a.discard_sheet(ctx, body.get("client", "")),
              "/api/client-rename": lambda: a.rename_client(ctx, body.get("client", ""), body.get("new", "")),
-             "/api/client-merge": lambda: a.merge_clients(ctx, body.get("drop", ""), body.get("keep", ""), type_ok=body.get("type_ok") is True),
+             "/api/client-merge": lambda: a.merge_clients(ctx, body.get("drop", ""), body.get("keep", ""), type_ok=body.get("type_ok") is True,
+                                                        same_ok=body.get("same_ok") is True),
              "/api/claude-auto": lambda: run_prepare(ctx, auto=True),
              "/api/update-apply": lambda: a.update_apply(ctx),
              # 여러 달이 한 업로드본으로 묶인 것 되돌리기 — 받은자료 · 중복 기록 · 처리 이력을 바꾸니 잠금 안에서

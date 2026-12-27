@@ -171,7 +171,7 @@ def test_merge_with_different_human_types_asks_and_can_be_undone(tmp_path):
     pv = a.merge_preview(ctx, "가상한빛", "가상푸른")
     assert pv["type_conflict"] == {"drop": "법인", "keep": "개인"}
     with pytest.raises(a.ActionError, match="같은 사업자"):
-        a.merge_clients(ctx, "가상한빛", "가상푸른")
+        a.merge_clients(ctx, "가상한빛", "가상푸른", same_ok=True)
     r = a.merge_clients(ctx, "가상한빛", "가상푸른", type_ok=True)
     assert "사업자등록번호" in " ".join(r["filled"]) and r["undo"] is True
     assert client_profile("가상푸른", ctx.config_dir)["client_type"] == "individual"   # 남기는 쪽 구분 그대로
@@ -287,7 +287,7 @@ def test_merge_undo_clears_the_copied_rrn(tmp_path):
     a.client_save(ctx, "가상한빛", {"client_type": "individual"}, new=True)
     ci.save("가상푸른", {"ceo": "가상대표"})
     ci.save("가상한빛", {"ceo_rrn": "000101-3000000"})                          # 합성 값
-    r = a.merge_clients(ctx, "가상한빛", "가상푸른")
+    r = a.merge_clients(ctx, "가상한빛", "가상푸른", same_ok=True)
     assert ci.get("가상푸른").get("ceo_rrn") and "대표자 주민등록번호" in r["filled"]
     group = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
     rec_text = "".join(p.read_text(encoding="utf-8") for p in (base).rglob("*.yaml") if "휴지통" in str(p))
@@ -306,7 +306,7 @@ def test_merge_undo_keeps_keeps_own_rrn(tmp_path):
     a.client_save(ctx, "가상한빛", {"client_type": "individual"}, new=True)
     ci.save("가상푸른", {"ceo_rrn": "000101-4000000"})
     ci.save("가상한빛", {"ceo_rrn": "000101-3000000"})
-    a.merge_clients(ctx, "가상한빛", "가상푸른")
+    a.merge_clients(ctx, "가상한빛", "가상푸른", same_ok=True)
     group = next(x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음")
     a.trash_restore(ctx, group["id"])
     assert ci.get("가상푸른").get("ceo_rrn", "").endswith("4000000")
@@ -325,10 +325,10 @@ def test_merge_folder_failure_leaves_no_undo_group(tmp_path, monkeypatch):
     monkeypatch.setattr(a, "_merge_tree", boom)
     for _ in range(2):
         with pytest.raises(a.ActionError, match="열려 있어"):
-            a.merge_clients(ctx, "가상한빛", "가상푸른")
+            a.merge_clients(ctx, "가상한빛", "가상푸른", same_ok=True)
     assert not [x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음"]
     monkeypatch.setattr(a, "_merge_tree", real)
-    assert a.merge_clients(ctx, "가상한빛", "가상푸른")["undo"] is True
+    assert a.merge_clients(ctx, "가상한빛", "가상푸른", same_ok=True)["undo"] is True
     assert len([x for x in a.trash_list(ctx)["items"] if x["sub"] == "수임처묶음"]) == 1
 
 
