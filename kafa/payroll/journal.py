@@ -42,7 +42,7 @@ def parse(text: str) -> dict:
     except ValueError as e:
         raise JournalError("일반전표 결과를 읽지 못했습니다 — 한 줄을 통째로 복사해 붙여 넣어 주세요.") from e
     if not isinstance(data, dict) or data.get("kafa") != "payroll-journal" or not isinstance(data.get("lines"), list):
-        raise JournalError("kafa 일반전표 읽기 결과가 아닙니다 — 급여 맞추기의 '위하고 일반전표에서 읽기'로 복사한 스크립트를 쓰세요.")
+        raise JournalError("kafa 일반전표 읽기 결과가 아닙니다 — 급여 맞추기의 '위하고 일반전표 읽기(복사해 붙여넣기)'로 복사한 글을 쓰세요.")
     return data
 
 

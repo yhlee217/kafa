@@ -111,7 +111,8 @@ def test_read_answers_takes_only_filled_rows(tmp_path):
     name, _ = _answered_file(b, ctx, fill={"네이버페이": ("합성마트", "사무용품")})          # 요청서의 결제수단은 앱 이름
     client, got = read_answers(b / "5_대행사조회" / "자료요청" / name)
     assert client == "고객A"
-    assert got == [{"date": "2026-03-03", "amount": 32000, "site": "네이버페이", "merchant": "합성마트", "product": "사무용품"}]
+    assert [{k: v for k, v in g.items() if k != "tx"} for g in got] == [{"date": "2026-03-03", "amount": 32000, "site": "네이버페이", "merchant": "합성마트", "product": "사무용품"}]
+    assert all(g.get("tx") for g in got)                                     # 숨은 칸의 거래열쇠도(아홉 번째 써 보기 중간)
 
 
 def test_answers_land_on_the_review_row_and_leave_the_request_list(tmp_path):

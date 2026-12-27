@@ -145,11 +145,20 @@ def sheet_state(ctx: Ctx) -> dict:
         aliases = {str(k): str(v) for k, v in (load_rules(ctx.config_dir).get("account_aliases") or {}).items() if k and v}
         exempt_hint = load_rules(ctx.config_dir).get("exempt_store_hint") or {}   # 면세 가게로 보이는 세액 없는 건 — 안내만
         taxed_exempt = {k: str(v) for k, v in (load_rules(ctx.config_dir).get("taxed_exempt") or {}).items()}   # 세액 있는 카면 — 묻는 말
+        # 공제 계정으로 다시 고를 때 돌릴 유형을 화면도 같은 셈으로(deductibility.restore_type — 세액 없는 카과 DED-008 · 직원 없는 곳의 복리후생비 DED-009)
+        _nv = _ded.get("no_vat") or {}
+        _cpc = load_rules(ctx.config_dir).get("client_profile_checks") or {}
+        type_restore = {"no_vat": [str(t) for t in (_nv.get("from_types") or [])] if _nv.get("non_deductible") else [],
+                        "deduct_types": [str(k) for k, v in (_ded.get("by_type") or {}).items() if str(v) == "공제"],
+                        "welfare_codes": [str(c) for c in (_cpc.get("welfare_account_codes") or [])]
+                        if (_cpc.get("no_employee_welfare") or {}).get("non_deductible") else [], "no_staff": []}
     except Exception:  # noqa: BLE001
         nondeduct, aliases, exempt_hint, taxed_exempt = [], {}, {}, {}
+        type_restore = {"no_vat": [], "deduct_types": [], "welfare_codes": [], "no_staff": []}
+    from kafa.desk import TYPE_MINE
     out = {"sheet": None, "rows": [], "accounts": [], "types": list(TYPE_CHOICES), "nondeduct_accounts": nondeduct, "account_aliases": aliases,
            "exempt_hint": {"keywords": [str(x) for x in (exempt_hint.get("keywords") or [])], "note": str(exempt_hint.get("note") or "")},
-           "taxed_exempt": taxed_exempt,
+           "taxed_exempt": taxed_exempt, "type_restore": type_restore, "type_mine": TYPE_MINE,
            "clients": [], "has_type": False, "has_amounts": False, "legacy": False, "reference": _reference_rows(paths)}
     from kafa.screen import reviewed_store
     try:   # '확정' 표시 — 이 PC 파일에(여섯 번째 써 보기 중간: 브라우저 저장소에만 있었다). 판은 화면이 늦게 온 옛 표시를 버리게(검토 뒤 고침)
@@ -198,7 +207,8 @@ def sheet_state(ctx: Ctx) -> dict:
             "memo": get(row, "메모"),
             "gen_vat": _gen(get(row, "만든 세액"), basis),   # 개인카드 건 — 세액은 kafa 가 나눈 값(카면이면 0 으로 — 여덟 번째 써 보기 높음)
             # [세액 0으로 올리기]를 누른 카면 건의 원래 세액(아홉 번째 써 보기 높음) · 불공제 계정이 '일반'으로 바꾸기 전 유형
-            "zero_vat": (_zero(get(row, ZERO_COL)) or ("", ""))[1], "type_prev": get(row, PREV_COL)})
+            "zero_vat": (_zero(get(row, ZERO_COL)) or ("", ""))[1], "type_prev": get(row, PREV_COL),
+            "tx": get(row, "거래열쇠")})   # 거래열쇠(해시) — 자료요청서 숨은 칸으로 되받은 답을 그 건에 잇는다(아홉 번째 써 보기 중간)
     # 오픈마켓 · 배달처럼 이력이 참고로만 쓰이는 갈래(config payment_agents.groups 의 history_reference) — 업로드본 확인 창이
     # '다음 달부터 자동으로 쓰입니다'에서 따로 말한다(일곱 번째 써 보기 중간)
     try:
@@ -263,6 +273,8 @@ def sheet_state(ctx: Ctx) -> dict:
         emp = ("직원 있음" if prof.get("has_employees", True) else "직원 없음") if prof.get("has_employees_by") != "default" else f"직원 모름 — {'있는' if prof.get('has_employees', True) else '없는'} 것으로 처리"
         out["clients"].append({"name": name, "rows": counts[name], "left": left[name],
                                "profile": f"{kind} · {emp}"})
+        if not prof.get("has_employees", True):
+            type_restore["no_staff"].append(name)
     out["accounts"] = _accounts(ctx)
     return out
 
@@ -339,7 +351,7 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
 
     from kafa.clients import resolve_account_text
     from kafa.config_loader import using_client
-    from kafa.desk import EXCLUDE_MARK, PREV_COL, SHEET, _txt, _type_labels, find_sheet
+    from kafa.desk import EXCLUDE_MARK, PREV_COL, SHEET, TYPE_MINE, ZERO_COL, _txt, _type_labels, find_sheet
     paths = _paths(ctx)
     sheet = find_sheet(paths)
     if sheet is None:
@@ -380,9 +392,9 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
             item["올리지 않음"] = EXCLUDE_MARK if ch.get("exclude") else ""
         if "memo" in ch:
             item["메모"] = str(ch.get("memo") or "")[:500]
-        if "type_prev" in ch:                                # 불공제 계정이 '일반'으로 바꾸기 전 유형(화면이 적고 지운다)
+        if "type_prev" in ch:                                # 불공제 계정이 '일반'으로 바꾸기 전 유형(화면이 적고 지운다) · 담당자가 직접 고른 유형(TYPE_MINE)
             prev = str(ch.get("type_prev") or "").strip()
-            item[PREV_COL] = prev if prev in labels else ""
+            item[PREV_COL] = prev if prev in labels or prev == TYPE_MINE else ""
         if "zero_vat" in ch:                                 # [세액 0으로 올리기] · 되돌리기(아래에서 금액과 함께)
             item["_zero"] = bool(ch.get("zero_vat"))
         if item:
@@ -396,6 +408,16 @@ def save_changes(ctx: Ctx, changes: list[dict]) -> dict:
     if "파일" not in head or "행" not in head:
         _WB_CACHE.clear()
         raise ScreenError("전표 검토의 칸 이름이 바뀌었습니다. '처리하기'를 다시 눌러 주세요.")
+    # 이번 고침에 필요한 숨김 칸이 없는 예전 전표 검토(아홉 번째 써 보기 전에 만든 것) — 맨 뒤에 그 칸을 더한다. 다른 칸은 그대로.
+    # 칸이 없으면 [세액 0으로 올리기] · 일반 전 유형이 말없이 버려져, 화면은 세액 0 인데 업로드본은 세액째 나갔다(반박 검토)
+    for col, need in ((PREV_COL, any(it.get(PREV_COL) for it in clean.values())),
+                      (ZERO_COL, any(it.get("_zero") for it in clean.values()) and all(n in head for n in ("공급가액", "세액", "합계")))):
+        if need and col not in head:
+            from openpyxl.utils import get_column_letter
+            c = max(ws.max_column, max(head.values())) + 1
+            ws.cell(1, c).value = col
+            ws.column_dimensions[get_column_letter(c)].hidden = True
+            head[col] = c
     saved = 0
     amounts: dict = {}
     from kafa.desk import generated_row
@@ -459,6 +481,12 @@ def _settle_zero(ws, r: int, head: dict, cell, item: dict, config_dir=None) -> d
         ws.cell(r, head["공급가액"]).value, ws.cell(r, head["세액"]).value = _amount(total), 0
         return {"supply": int(total), "vat": 0, "free": True, "changed": True, "zero": True,
                 "note": str(words.get("zero_note") or "세액을 0원으로 했습니다")}
+    if want and mark and no_vat_type(vtype, config_dir):            # 이미 세액 0 — 화면이 늦게 안 것(두 번 누름)도 받아들였다고 돌려준다
+        try:
+            return {"supply": int(Decimal(cell("공급가액").replace(",", "") or 0)), "vat": 0, "free": True, "changed": False, "zero": True,
+                    "note": str(words.get("zero_note") or "세액을 0원으로 했습니다")}
+        except InvalidOperation:
+            return None
     if mark and (want is False or ("확정 유형" in item and not no_vat_type(vtype, config_dir))):
         ws.cell(r, head[ZERO_COL]).value = None
         ws.cell(r, head["공급가액"]).value, ws.cell(r, head["세액"]).value = _amount(mark[0]), _amount(mark[1])
@@ -675,6 +703,31 @@ def _rows_by_client(ctx: Ctx, only, held=()) -> list[dict]:
     return sorted(by.values(), key=lambda d: (not d["held"], -d["pick"], d["client"]))   # 못 한 곳을 먼저(잘려 안 보이지 않게)
 
 
+def _hold_finished_marks(ctx: Ctx, before: dict) -> int:
+    """업로드본으로 빠져 전표 검토에서 없어진 건의 '확정' 표시를 그때 값과 묶어 둔다('?날짜|합계|계정|제외|유형' — 전표 검토 삭제와 같은 모양).
+    화면은 전표 검토에 없는 건의 그대로 표시를 지운다 — 그래서 업로드본을 되돌린 뒤 다시 처리하면 확정한 건이 '확정 전'으로 풀렸다
+    (아홉 번째 써 보기 중간). 묶어 두면 되돌려 다시 온 건이 같은 계정 · 유형일 때만 '확정'으로 돌아온다. 묶은 수."""
+    from kafa.screen import actions as a
+    from kafa.screen import reviewed_store
+    if not before:
+        return 0
+    try:
+        now = {r["key"] for r in sheet_state(ctx)["rows"]}
+        marks = reviewed_store.load(a._paths(ctx).internal)
+    except Exception:  # noqa: BLE001 — 못 읽으면 그대로 둔다(업로드본은 이미 만들었다)
+        return 0
+    # 계정을 비운 채 확정한 건은 묶지 않는다 — 되돌리는 까닭이 그 계정을 kafa에서 고르려는 것이라 '계정 없음'으로 돌아와야 한다
+    put = {k: a._held_fp(r) for k, r in before.items()
+           if k not in now and (r.get("chosen") or r.get("exclude"))
+           and marks.get(k) == f"{r.get('date') or ''}|{r.get('total') or ''}"}
+    if put:
+        try:
+            reviewed_store.update(a._paths(ctx).internal, put=put)
+        except (reviewed_store.StoreError, OSError):
+            return 0
+    return len(put)
+
+
 def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> dict:
     """업로드본 만들기. client 가 있으면 그 수임처만(다른 수임처의 고칠 곳 · 빈 계정에 막히지 않는다).
     period(YYYY-MM)가 있으면 그 달 파일만 — 다른 달 파일 · 전표 검토 행은 그대로 둔다(2026-12-21 사용자: 10월 · 11월이 섞였다).
@@ -707,6 +760,10 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
             raise a.ActionError(f"{period[:4]}년 {int(period[5:])}월분 받은 자료가 없습니다"
                                 + (f" — 다른 달 파일 {len(other)}개는 그대로 두었습니다. 처리할 달을 확인해 주세요" if other else ""))
     try:
+        before = {r["key"]: r for r in sheet_state(ctx)["rows"]}   # 업로드본으로 빠질 건의 '확정' 표시를 묶어 두려고(아래)
+    except Exception:  # noqa: BLE001
+        before = {}
+    try:
         rep = finish(ctx.base, config_dir=ctx.config_dir, clients=only, reviewed=seen, files=files)
     except DeskError as e:
         if not e.problems:
@@ -716,6 +773,7 @@ def run_finish(ctx: Ctx, client: str = "", reviewed=None, period: str = "") -> d
                 "errors": [{"key": f"{p['file']}#{p['row']}", "field": p["field"], "message": p["message"]}
                            for p in e.problems]}
     res = rep.result
+    _hold_finished_marks(ctx, before)
     # 같은 달에 이미 '올렸음' 표시한 업로드본 — 결과 창이 '이미 올린 N개는 다시 올리지 마세요'로(일곱 번째 써 보기 높음)
     made = {(p.parent.parent.name, p.parent.name) for p in rep.copied if p.suffix.lower() == ".xls"}
     already, month_done = [], []
@@ -1009,6 +1067,13 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
                                                                + (f"({', '.join(data.get('removed_names') or [])})" if data.get("removed_names") else "")
                                                                if data.get("removed") else "")
                                   if data.get("ok") else "")),
+            # 올림 표시 · 이름 바꾸기 · 새 수임처도 같은 꼴로(아홉 번째 써 보기 낮음: 남지 않았다)
+            "/api/progress-mark": ((f"담당자가 {client} {_ym(str(body.get('period') or ''))}{_josa(_ym(str(body.get('period') or '')), '을')} 위하고에 올림으로 표시했습니다"
+                                    if body.get("on") else f"담당자가 {client} {_ym(str(body.get('period') or ''))}의 '위하고에 올림' 표시를 풀었습니다")
+                                   if data.get("ok") and client and not body.get("names") and not body.get("all") else ""),
+            "/api/client-rename": (f"담당자가 '{client}'{_josa(client, '을')} '{body.get('new')}'{_josa(str(body.get('new') or ''), '으로')} 바꿨습니다"
+                                   if data.get("ok") and body.get("new") else ""),
+            "/api/client-add": (f"담당자가 새 수임처 {client}{_josa(client, '을')} 넣었습니다" if data.get("ok") and client else ""),
             "/api/undo-upload": (f"담당자가 {client} {_ym(str(body.get('period') or ''))} 업로드본을 되돌렸습니다(휴지통 — 전표 검토에서 다시 고릅니다)"
                                  if data.get("ok") else ""),
             "/api/finish": (f"담당자가 {client or '모든 수임처'} 업로드본을 만들었습니다{_finish_what(data)}" if data.get("ok")
@@ -1017,7 +1082,7 @@ def _screen_note(ctx: Ctx, path: str, body: dict, data: dict) -> None:
         try:
             # 줄에 들어간 수임처 이름(지운 것 · 휴지통에서 되살린 곳 포함)에 이 대화의 번호를 매겨 둔다 — 번호표에 있으면 목록에서
             # 빠진 뒤에도 옛 이름으로 가린다. 대화에는 이름 그대로 두고 보낼 때마다 가리는 틀은 그대로(여섯 번째 써 보기 검토 뒤)
-            for who in [client, str(data.get("client") or ""), str(body.get("drop") or ""), str(body.get("keep") or "")] \
+            for who in [client, str(data.get("client") or ""), str(body.get("drop") or ""), str(body.get("keep") or ""), str(body.get("new") or "")] \
                     + [str(x) for x in (data.get("added") or [])] + [str(x) for x in (body.get("clients") or [])] + [str(x) for x in (data.get("removed") if isinstance(data.get("removed"), list) else [])]:
                 if who.strip():
                     conv.hold(who)

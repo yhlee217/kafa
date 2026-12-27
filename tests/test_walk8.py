@@ -758,7 +758,7 @@ def test_rename_records_cleaned_on_delete_recreate_and_merge_undo(tmp_path):
     a.rename_client(ctx, "가상다", "가상마")
     a.merge_clients(ctx, "가상마", "가상라", type_ok=True)
     got = a._renamed_to(ctx, ["가상마", "가상다"])
-    assert got["가상마"] == {"to": "가상라", "why": "이름을 바꾼 곳"} and got["가상다"]["to"] == "가상라"
+    assert got["가상마"] == {"to": "가상라", "why": "예전 이름이 같은 곳"} and got["가상다"]["to"] == "가상라"
     grp = next(i for i in a.trash_list(ctx)["items"] if i.get("kind") == "수임처" and i.get("kind_label", "").startswith("합침"))
     a.trash_restore(ctx, grp["id"])                                    # 합치기 되돌리기
     data = load_json(a._paths(ctx).internal / a.RENAMED_FILE, {}) or {}

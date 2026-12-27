@@ -59,8 +59,10 @@ GEN_MARK = "예"
 # 칸이 차 있으면 공급가액 = 합계 - 비과세 · 세액 0 으로 적고 업로드본에도 그렇게(아홉 번째 써 보기 높음). 카면이 아니게 되면 원래 금액으로 되돌리고 비운다
 ZERO_COL = "세액 0 전 금액"
 # 일반 전 유형 — 불공제 계정(접대비 …)을 골라 프로그램이 유형을 '일반'으로 바꾼 건의 바꾸기 전 유형(숨김 칸). 공제 계정으로 다시 고르면
-# 이 유형으로 돌린다(아홉 번째 써 보기 높음). 담당자가 유형을 직접 고르면 비운다
+# 이 유형으로 돌린다(아홉 번째 써 보기 높음). 담당자가 유형을 직접 고르면 TYPE_MINE — 돌릴 유형이 없고, 다시 처리해도 고른 유형이 남는다
+# (반박 검토: 추천과 같은 유형을 직접 고르면 흔적이 없어, 다시 처리하면 새로 셈한 '일반 전 유형'이 담당자가 고른 일반을 카과로 돌렸다)
 PREV_COL = "일반 전 유형"
+TYPE_MINE = "담당자"
 MINE = ("확정 계정", "확정 유형", "올리지 않음", "메모")   # 아버님이 고치는 칸
 AMOUNTS = ("공급가액", "세액", "비과세", "합계")              # 숫자 칸(보이기만 — 금액은 원본 그대로 올라간다)
 TYPE_CHOICES = ("카과", "일반", "카면")                     # 전표 검토 목록(그 밖의 유형 이름도 받는다)
@@ -368,8 +370,13 @@ def sheet_row(client: str, file_rel: str, c, names: dict[int, str]) -> SheetRow 
     conf = f"{c.신뢰도:.0%}" if c.신뢰도 is not None and c.판정유형 == Verdict.RECOMMENDED else ""
     vat = _type_labels().get(c.유형코드, r.유형 or "") if c.유형코드 is not None else (r.유형 or "")
     # 불공제 계정(접대비 …)이 유형을 '일반'으로 바꾼 건 — 바꾸기 전 유형을 남겨 공제 계정으로 다시 고르면 돌린다(아홉 번째 써 보기 높음)
-    from kafa.rules.deductibility import RULE_BY_ACCOUNT
+    # 남기는 것은 계정 규칙이 없었으면 프로그램이 정했을 유형 — 세액 없는 카과는 DED-008 로 원래 '일반'이다(반박 검토: 위하고 유형을 그대로 두어
+    # 공제 계정으로 돌리면 세액 없는 건이 카과 · 공제로 나갔다). 담당자가 위하고에서 정한 행(as_shown)은 그 규칙을 받지 않는다
+    from kafa.config_loader import as_shown_statuses
+    from kafa.rules.deductibility import RULE_BY_ACCOUNT, restore_type
     before = (r.유형 or "").strip()
+    if before and (getattr(r, "전표상태", "") or "").strip() not in as_shown_statuses() and hasattr(r, "세액"):
+        before = restore_type(before, amounts=(getattr(r, "공급가액", 0), r.세액, getattr(r, "비과세", 0), getattr(r, "합계", 0)))
     prev = before if (RULE_BY_ACCOUNT in c.판정근거 and vat == "일반" and before and before != "일반"
                       and before in set(_type_labels().values())) else ""
     # 거래처 이름이 없는 행(위하고에 등록 안 된 가맹점 등) — 사업자번호로 알아보게(이 PC 화면 · 엑셀에만, AI로는 가지 않는다)
@@ -555,7 +562,10 @@ def read_sheet(path: Path) -> list[dict]:
                     "memo": get(row, "메모"),
                     # 예전 전표 검토에는 이 두 칸이 없다 — 비어 있으면 유형은 손대지 않는다
                     "type_suggested": get(row, "추천 유형"), "type_chosen": get(row, "확정 유형"), "tx": get(row, "거래열쇠"),
-                    "gen": get(row, "만든 세액"), "zero": get(row, ZERO_COL), "type_prev": get(row, PREV_COL)})
+                    "gen": get(row, "만든 세액"), "zero": get(row, ZERO_COL),
+                    # 일반 전 유형 — 그 칸이 없는 예전 전표 검토면 None(다시 처리할 때 새로 셈한 값을 쓴다 — _carry_type)
+                    "type_prev": get(row, PREV_COL) if PREV_COL in head else None,
+                    "supply": get(row, "공급가액"), "vat": get(row, "세액"), "service": get(row, "비과세")})
     return out
 
 
@@ -608,7 +618,8 @@ def read_sheet_rows(path: Path) -> list[SheetRow]:
                             conf=get(row, "확신"), chosen=get(row, "확정 계정"), exclude=get(row, "올리지 않음"),
                             memo=get(row, "메모"), file=f, row=ri, type_chosen=get(row, "확정 유형"),
                             supply=get(row, "공급가액"), vat=get(row, "세액"), service=get(row, "비과세"), tx=get(row, "거래열쇠"),
-                            gen=get(row, "만든 세액"), zero=get(row, ZERO_COL), type_prev=get(row, PREV_COL)))
+                            gen=get(row, "만든 세액"), zero=get(row, ZERO_COL),
+                            type_prev=get(row, PREV_COL) if PREV_COL in head else None))   # None — 그 칸이 없는 예전 전표 검토(_carry_type)
     return out
 
 
@@ -653,6 +664,27 @@ def sheet_accounts(config_dir=None, usage: dict | None = None, clients=()) -> li
     return out
 
 
+def _carry_type(r: SheetRow, chosen: str, suggested: str, prev) -> bool:
+    """옛 건(또는 거래로 기억한 결정)의 확정 유형 · 일반 전 유형을 새로 만든 건에 잇는다. 담당자가 고친 유형을 이었으면 True.
+    prev None = 그 칸이 없던 예전 전표 검토(새로 셈한 값을 쓴다). 담당자가 직접 고른 유형(TYPE_MINE)은 추천과 같아도 그대로 잇고,
+    옛 건도 '일반'이었으면 그때의 일반 전 유형(빈 값도)이 새로 셈한 값을 이긴다(반박 검토 — 직접 고른 일반이 다시 처리하면 카과로 돌아갔다)."""
+    if prev == TYPE_MINE:
+        if chosen:
+            r.type_chosen = chosen
+        r.type_prev = TYPE_MINE
+        return True
+    changed = False
+    if chosen and chosen != suggested:
+        r.type_chosen = chosen
+        changed = True
+    if (r.type_chosen or r.유형) == "일반":
+        if prev:
+            r.type_prev = prev
+        elif prev is not None and (chosen or suggested) == "일반":
+            r.type_prev = ""
+    return changed
+
+
 def _keep_father_edits(new: list[SheetRow], existing: list[dict], used: set | None = None) -> int:
     """다시 만들 때 아버님이 이미 고친 칸은 살린다. 고치지 않은 추천은 새 추천으로 바꾼다."""
     old = {(e["file"], e["row"]): e for e in existing}
@@ -685,13 +717,9 @@ def _keep_father_edits(new: list[SheetRow], existing: list[dict], used: set | No
         if e["chosen"] != e["suggested"]:          # 아버님이 바꿨거나 지웠다
             r.chosen = e["chosen"]
             changed = True
-        if e.get("type_chosen") and e["type_chosen"] != e.get("type_suggested"):
-            r.type_chosen = e["type_chosen"]
-            changed = True
+        changed |= _carry_type(r, e.get("type_chosen") or "", e.get("type_suggested") or "", e.get("type_prev"))
         if e.get("zero"):                          # [세액 0으로 올리기] — 유형이 그대로 카면일 때만 살아남는다(settle_zero)
             r.zero = e["zero"]
-        if e.get("type_prev") and (r.type_chosen or r.유형) == "일반":
-            r.type_prev = e["type_prev"]
         if e["exclude"] or e["memo"]:
             r.exclude, r.memo = e["exclude"], e["memo"]
             changed = True
@@ -860,12 +888,16 @@ def remember_decisions(paths, rows) -> dict:
         typ_sug = str((get("유형") if isinstance(r, SheetRow) else get("type_suggested")) or "")
         memo = str(get("memo") or "")
         zero = str(get("zero") or "")
+        prev = getattr(r, "type_prev") if isinstance(r, SheetRow) else r.get("type_prev")   # None = 그 칸이 없는 예전 전표 검토
+        mine = prev == TYPE_MINE                       # 담당자가 직접 고른 유형 — 추천과 같아도 기억한다(반박 검토)
         folder = _decision_folder(r)
         box = mem.setdefault(folder, {})
-        if excl or memo or chosen != sug or (typ and typ != typ_sug) or zero:
+        if excl or memo or chosen != sug or (typ and typ != typ_sug) or zero or mine:
             box[tx] = {"exclude": "예" if excl else "", "chosen": chosen if chosen != sug else "", "blank": chosen == "" and sug != "",
-                       "type": typ if typ and typ != typ_sug else "", "memo": memo, "at": now.strftime("%Y-%m-%d"),
-                       **({"zero": zero} if zero else {})}
+                       "type": typ if typ and (typ != typ_sug or mine) else "", "memo": memo, "at": now.strftime("%Y-%m-%d"),
+                       **({"zero": zero} if zero else {}),
+                       # 일반 전 유형 — 다시 처리할 때 새로 셈한 값이 담당자 쪽 일반을 뒤집지 않게(_carry_type 과 같은 뜻)
+                       **({"prev": str(prev or "")} if prev is not None and (mine or (typ or typ_sug) == "일반") else {})}
         else:
             box.pop(tx, None)                          # 되돌렸다
     cut = (now - timedelta(days=400)).strftime("%Y-%m-%d")
@@ -971,7 +1003,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
             if r.key in have or r.key in used_old or (only and not _of(r, only)):
                 continue
             gone = not (paths.inbox / r.file).exists()
-            edited = r.exclude or r.memo or (r.chosen != r.suggested) or (r.type_chosen and r.type_chosen != r.유형)
+            edited = r.exclude or r.memo or (r.chosen != r.suggested) or (r.type_chosen and r.type_chosen != r.유형) or r.type_prev == TYPE_MINE
             if gone and not (edited and by_tx.get(same(r))):
                 continue                           # 지운 · 보관한 파일의 건 — 같은 거래가 다른 파일로 들어온 때만 고친 칸을 옮긴다(아래)
             if edited and (not only or _of(r, only)):
@@ -981,8 +1013,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
                              and not n.exclude and not n.memo), None)
                 if twin is not None:
                     twin.chosen, twin.exclude, twin.memo = r.chosen, r.exclude, r.memo
-                    if r.type_chosen and r.type_chosen != r.유형:
-                        twin.type_chosen = r.type_chosen
+                    _carry_type(twin, r.type_chosen, r.유형, r.type_prev)
                     if r.zero:
                         twin.zero = r.zero
                     for lst in by_tx.values():
@@ -1046,7 +1077,9 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
             r.chosen = d["chosen"]
         elif d.get("blank"):
             r.chosen = ""
-        if d.get("type"):
+        if "prev" in d:
+            _carry_type(r, d.get("type") or "", "" if d.get("type") else (r.type_chosen or r.유형), d["prev"])
+        elif d.get("type"):
             r.type_chosen = d["type"]
         if d.get("zero") and not r.zero:
             r.zero = d["zero"]
@@ -1130,8 +1163,10 @@ def _found_hook(paths: Paths, config_dir):
 
     def hook(file_rel: str, rows) -> None:
         client = file_rel.split("/")[0]
+        # 거래열쇠도 — 요청서 숨은 칸으로 되받은 답이 같은 날 같은 금액 다른 건에 붙지 않게(아홉 번째 써 보기 중간 반박 검토)
         pseudo = [{"key": f"{file_rel}#{r.raw_index}", "client": client, "date": f"{r.연도}-{r.일자}",
-                   "total": str(r.합계), "vendor": r.거래처 or ""} for r in rows if r.raw_index is not None]
+                   "total": str(r.합계), "vendor": r.거래처 or "", "tx": tk}
+                  for r, tk in zip(rows, tx_keys(rows)) if r.raw_index is not None]
         from kafa.lookup.pg_auto import _norm_date
         day = {p["key"]: _norm_date(p["date"]) for p in pseudo}
         found = {k: rec for k, rec in results.items() if k in day and rec.get("status") == FOUND and rec.get("date") == day[k]}
@@ -1155,7 +1190,7 @@ def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
     labels = set(_type_labels(config_dir).values())
     for r in rows:
         exclude = r["exclude"].lower() in _EXCLUDE_WORDS
-        name = ""
+        name, code = "", None
         if r["chosen"] and not exclude:
             with using_client(r.get("client")):                 # 그 수임처 계정표로 본다
                 code, got = resolve_account_text(r["chosen"], config_dir)
@@ -1173,10 +1208,17 @@ def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
                              "message": f"'{vat}': {'·'.join(TYPE_CHOICES)} 중에서 고르세요"})
             continue
         # 불공제 계정(접대비 …) 때문에 프로그램이 '일반'으로 바꾼 유형이 계정을 공제 계정으로 바꾼 뒤에도 남았으면 바꾸기 전 유형으로
-        # (아홉 번째 써 보기 높음 — 화면을 거치지 않은 옛 전표 검토 · 엑셀에서 고친 계정). 담당자가 일반을 직접 고르면 그 칸은 비어 있다
+        # (아홉 번째 써 보기 높음 — 화면을 거치지 않은 옛 전표 검토 · 엑셀에서 고친 계정). 담당자가 일반을 직접 고르면 그 칸은 TYPE_MINE(또는 빈칸).
+        # 계정을 비운 건은 돌리지 않는다 — 화면도 일반 그대로다(반박 검토: 화면 일반 · 업로드본 카과). 돌릴 때도 세액 없는 카과(DED-008) ·
+        # 직원 없는 곳의 복리후생비(DED-009)면 '일반' 그대로(deductibility.restore_type — 화면 restoreType 과 같은 셈)
         prev = (r.get("type_prev") or "").strip()
-        if vat == "일반" and prev and prev in labels and not exclude and not nondeduct_account(name or r["chosen"], config_dir):
-            vat = prev
+        if vat == "일반" and prev and prev in labels and not exclude and name and not nondeduct_account(name, config_dir):
+            from kafa.config_loader import client_profile
+            from kafa.rules.deductibility import restore_type
+            amounts = tuple(str(x or "").replace(",", "") for x in (r.get("supply"), r.get("vat"), r.get("service"), r["total"])) \
+                if str(r.get("vat") or "").strip() else None      # 세액 칸이 없는 옛 전표 검토 — 세액으로 가르지 않는다
+            vat = restore_type(prev, account_code=code, amounts=amounts, profile=client_profile(r.get("client"), config_dir),
+                               config_dir=config_dir)
         # 손대지 않았나 — 처리하기가 미리 채운 계정 · 유형 그대로(화면의 '확정' 표시는 finish 의 reviewed 로 따로 본다)
         untouched = (r["chosen"] == r.get("suggested", "")
                      and (not vat or vat == (r.get("type_suggested") or "").strip()))

@@ -372,3 +372,196 @@ def test_added_client_with_uploads_is_asked_with_what_was_done(tmp_path):
     assert pre["clients"][0]["ask"] and pre["clients"][0]["line"] == "새곳 — 업로드본 3개"
     r = a.import_undo(ctx)
     assert r["kept"] == ["새곳"] and "새곳" in _kinds(ctx)
+
+
+# ── 반박 검토 뒤 고침 ──
+
+def _history_entertainment(ctx, base, client, vendor, bizno):
+    """그 거래처를 접대비로 처리한 이력을 남기고, 같은 달 새 파일을 넣어 처리한다 — 새 건은 이력으로 접대비 추천 · 유형 일반(바꾸기 전 카과)."""
+    inbox = base / "1_받은자료" / client
+    _xlsx(inbox / "11월_1.xlsx", [_row(vendor, bizno, "11-02", 44000, 업태="음식점", 종목="한식")])
+    run_prepare(ctx)
+    r = _rows(ctx)[vendor]
+    save_changes(ctx, [{"file": r["file"], "row": r["row"], "chosen": "접대비", "type_chosen": "일반", "type_prev": "카과"}])
+    assert run_finish(ctx, client=client, reviewed=[r["key"]], period="2026-11")["ok"]
+    _xlsx(inbox / "11월_2.xlsx", [_row(vendor, bizno, "11-20", 55000, 업태="음식점", 종목="한식")])
+    run_prepare(ctx)
+    now = _rows(ctx)[vendor]
+    assert "접대비" in now["chosen"] and now["type_chosen"] == "일반" and now["type_prev"] == "카과"
+    return now
+
+
+@pytest.mark.parametrize("cleared", ["담당자", ""])
+def test_staff_chosen_general_survives_reprocessing(tmp_path, nov, cleared):
+    """① 담당자가 일반을 직접 고른 뒤(추천과 같은 일반) 계정을 공제 계정으로 — 다시 처리해도 업로드본은 일반 · 불공제.
+    cleared '' 는 이번 고침 전 화면이 바꾸기 전 유형을 비우기만 하던 전표 검토."""
+    from kafa.desk import TYPE_MINE
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    r = _history_entertainment(ctx, base, "가상상사", "가상한정식", "121-21-21214")
+    save_changes(ctx, [{"file": r["file"], "row": r["row"], "type_chosen": "일반", "type_prev": cleared}])
+    save_changes(ctx, [{"file": r["file"], "row": r["row"], "chosen": "복리후생비"}])
+    run_prepare(ctx)
+    again = _rows(ctx)["가상한정식"]
+    assert again["type_chosen"] == "일반" and "복리후생비" in again["chosen"]
+    assert again["type_prev"] == (TYPE_MINE if cleared else "")
+    # 같은 거래가 다른 이름 파일로 다시 들어와도(옛 파일은 지움) 그대로
+    inbox = base / "1_받은자료" / "가상상사"
+    (inbox / "11월_2.xlsx").rename(inbox / "11월_다시.xlsx")
+    run_prepare(ctx)
+    moved = _rows(ctx)["가상한정식"]
+    assert moved["file"].endswith("11월_다시.xlsx") and moved["type_chosen"] == "일반"
+    assert run_finish(ctx, client="가상상사", reviewed=[moved["key"]], period="2026-11")["ok"]
+    up = _uploaded(ctx, "가상상사")["가상한정식"]
+    assert int(up["유형"]) == 3 and up["공제여부"] == "불공제"
+
+
+def test_cleared_account_keeps_forced_general(tmp_path, nov):
+    """② 프로그램이 '일반'으로 바꾼 건의 계정을 비우고 확정 — 화면처럼 업로드본도 일반(바꾸기 전 유형으로 돌리지 않는다)."""
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    _xlsx(base / "1_받은자료" / "가상상사" / "11월.xlsx", [_row("가상식당", "666-66-66663", "11-07", 48000, 업태="음식점", 종목="한식")])
+    run_prepare(ctx)
+    food = _rows(ctx)["가상식당"]
+    save_changes(ctx, [{"file": food["file"], "row": food["row"], "chosen": "접대비", "type_chosen": "일반", "type_prev": "카과"}])
+    save_changes(ctx, [{"file": food["file"], "row": food["row"], "chosen": ""}])
+    assert run_finish(ctx, client="가상상사", reviewed=[food["key"]], period="2026-11")["ok"]
+    assert int(_uploaded(ctx, "가상상사")["가상식당"]["유형"]) == 3
+
+
+def _drop_cols(path, names):
+    wb = openpyxl.load_workbook(path)
+    ws = wb.active
+    for name in names:
+        col = next(c.column for c in ws[1] if c.value == name)
+        ws.delete_cols(col)
+    wb.save(path)
+
+
+def test_old_sheet_gets_hidden_columns_on_save(tmp_path, nov):
+    """③ 이번 고침 전에 만든 전표 검토(숨김 칸 없음) — [세액 0으로 올리기] · 일반 전 유형이 말없이 버려지지 않는다."""
+    from kafa.desk import PREV_COL, ZERO_COL, find_sheet
+    from kafa.screen import server
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상회")
+    _xlsx(base / "1_받은자료" / "가상상회" / "11월.xlsx",
+          [_row("가상마트", "444-44-44445", "11-05", 20000, 세액=1818), _row("가상식당", "666-66-66663", "11-07", 48000)])
+    run_prepare(ctx)
+    sheet = find_sheet(a._paths(ctx))
+    _drop_cols(sheet, [ZERO_COL, PREV_COL])
+    server._WB_CACHE.clear()
+    rows = _rows(ctx)
+    mart, food = rows["가상마트"], rows["가상식당"]
+    res = save_changes(ctx, [{"file": mart["file"], "row": mart["row"], "type_chosen": "카면", "zero_vat": True},
+                             {"file": food["file"], "row": food["row"], "chosen": "접대비", "type_chosen": "일반", "type_prev": "카과"}])
+    am = res["amounts"][mart["key"]]
+    assert (am["supply"], am["vat"], am["zero"]) == (20000, 0, True)
+    now = _rows(ctx)
+    assert now["가상마트"]["vat"] == "0" and now["가상마트"]["zero_vat"] == "1818"
+    assert now["가상식당"]["type_prev"] == "카과"
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.active
+    head = {c.value: c.column_letter for c in ws[1]}
+    assert ws.column_dimensions[head[ZERO_COL]].hidden and ws.column_dimensions[head[PREV_COL]].hidden
+    save_changes(ctx, [{"file": food["file"], "row": food["row"], "chosen": "소모품비"}])
+    assert run_finish(ctx, client="가상상회", reviewed=[mart["key"], food["key"]], period="2026-11")["ok"]
+    up = _uploaded(ctx, "가상상회")
+    assert int(up["가상마트"]["유형"]) == 58 and int(up["가상마트"]["세액"]) == 0
+
+
+def test_zero_then_keep_taxed_in_one_save(tmp_path, nov):
+    """③ [세액 0으로 올리기] 뒤 [카과로 두기]가 한 번에 저장돼도 — 카과 · 세액 그대로(화면에 세액 0 을 알리지 않는다)."""
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상회")
+    _xlsx(base / "1_받은자료" / "가상상회" / "11월.xlsx", [_row("가상마트", "444-44-44445", "11-05", 20000, 세액=1818)])
+    run_prepare(ctx)
+    mart = _rows(ctx)["가상마트"]
+    save_changes(ctx, [{"file": mart["file"], "row": mart["row"], "type_chosen": "카면"}])
+    res = save_changes(ctx, [{"file": mart["file"], "row": mart["row"], "zero_vat": True, "type_chosen": "카과"}])
+    assert mart["key"] not in (res.get("amounts") or {})
+    now = _rows(ctx)["가상마트"]
+    assert now["type_chosen"] == "카과" and now["vat"] == "1818" and now["zero_vat"] == ""
+    # 이미 세액 0 인데 한 번 더(화면이 늦게 안 것) — 받아들였다고 돌려준다
+    save_changes(ctx, [{"file": mart["file"], "row": mart["row"], "type_chosen": "카면", "zero_vat": True}])
+    twice = save_changes(ctx, [{"file": mart["file"], "row": mart["row"], "zero_vat": True}])["amounts"][mart["key"]]
+    assert twice["zero"] is True and twice["vat"] == 0 and twice["changed"] is False
+
+
+def test_undo_asks_before_dropping_cards_basics_and_approvals(tmp_path):
+    """④ 새로 더한 곳의 카드번호 · 위하고 기초정보 · 적어 둔 승인번호는 휴지통에 남지 않는다 — 가져온 뒤 한 일로 세어 묻는다(번호는 보이지 않는다)."""
+    from kafa import client_basics
+    from kafa.lookup import approvals
+    from kafa.lookup.cards import load_cards, save_cards
+    ctx, base = _ctx(tmp_path)
+    a.import_survey(ctx, *_survey(tmp_path, [["새곳", "법인", "있음", "", ""], ["빈곳", "법인", "있음", "", ""]]))
+    save_cards({"새곳": [{"number": "9410123456781234"}, {"number": "9410876543214321"}]})
+    client_basics._save_all({"새곳": {"일반": [{"이름": "가상거래처"}]}})
+    approvals.put(a._paths(ctx).internal, {"새곳/11월.xlsx#2": ("12345678", "2026-11-02|39000")})
+    pre = {c["name"]: c for c in a.import_undo(ctx, preview=True)["clients"]}
+    item = pre["새곳"]
+    assert item["ask"] and "카드번호 2장" in item["line"] and "위하고 기초정보" in item["line"] and "적어 둔 승인번호 1건" in item["line"]
+    assert item["lost"] == ["카드번호 2장", "위하고 기초정보", "적어 둔 승인번호 1건"]
+    assert "1234" not in item["line"] and "4321" not in item["line"]
+    assert pre["빈곳"]["ask"] is False and pre["빈곳"]["lost"] == []
+    r = a.import_undo(ctx)                                  # 고르지 않으면 그대로
+    assert r["kept"] == ["새곳"] and len(load_cards()["새곳"]) == 2 and client_basics.get("새곳")
+
+
+def test_restore_keeps_general_for_no_vat_and_no_staff_welfare(tmp_path, nov):
+    """⑤ 바꾸기 전 유형으로 돌릴 때도 다른 '일반' 규칙 — 직원 없는 곳의 복리후생비(DED-009)면 일반 그대로, 소모품비면 카과."""
+    from kafa.rules.deductibility import restore_type
+    assert restore_type("카과", amounts=("30000", "0", "0", "30000")) == "일반"           # 세액 없는 카과(DED-008)
+    assert restore_type("카과", amounts=("27273", "2727", "0", "30000")) == "카과"
+    assert restore_type("카과", account_code=811, profile={"has_employees": False}) == "일반"
+    assert restore_type("카과", account_code=811, profile={"has_employees": True}) == "카과"
+    assert restore_type("카과", account_code=830, profile={"has_employees": False}) == "카과"
+    assert restore_type("카면", account_code=811, profile={"has_employees": False}) == "카면"
+    ctx, base = _ctx(tmp_path)
+    a.client_save(ctx, "가상상사", {"client_type": "corporate", "has_employees": False}, new=True)
+    a.add_client_folder(ctx, "가상상사")
+    _xlsx(base / "1_받은자료" / "가상상사" / "11월.xlsx",
+          [_row("가상식당", "666-66-66663", "11-07", 48000, 업태="음식점", 종목="한식"),
+           _row("가상국밥", "888-88-88881", "11-09", 33000, 업태="음식점", 종목="한식")])
+    run_prepare(ctx)
+    rows = _rows(ctx)
+    food, soup = rows["가상식당"], rows["가상국밥"]
+    for r, acct in ((food, "복리후생비"), (soup, "소모품비")):
+        save_changes(ctx, [{"file": r["file"], "row": r["row"], "chosen": "접대비", "type_chosen": "일반", "type_prev": "카과"}])
+        save_changes(ctx, [{"file": r["file"], "row": r["row"], "chosen": acct}])
+    st = sheet_state(ctx)
+    assert st["type_restore"]["no_staff"] == ["가상상사"] and "811" in st["type_restore"]["welfare_codes"]
+    assert run_finish(ctx, client="가상상사", reviewed=[food["key"], soup["key"]], period="2026-11")["ok"]
+    up = _uploaded(ctx, "가상상사")
+    assert int(up["가상식당"]["유형"]) == 3 and up["가상식당"]["공제여부"] == "불공제"
+    assert int(up["가상국밥"]["유형"]) == 57
+
+
+def test_no_vat_row_does_not_remember_raw_type_before_general():
+    """⑤ 세액 없는 카과 건에 접대비가 추천돼 '일반' — 계정 규칙이 없었어도 DED-008 로 일반이라 돌릴 유형을 남기지 않는다."""
+    from decimal import Decimal
+
+    from kafa.desk import sheet_row
+    from kafa.rules.engine import classify_row
+    from kafa.rules.models import InputRow
+    src = InputRow(연도="2026", 일자="11-07", 거래처="가상포차", 공급가액=Decimal(30000), 세액=Decimal(0), 합계=Decimal(30000),
+                   국세청="공제", 유형="카과", 차변계정="(판)접대비(기업업무추진비)", 전표상태="확정가능", raw_index=2)
+    c = classify_row(src)
+    c.needs_review = True
+    r = sheet_row("가상상사", "가상상사/11월.xlsx", c, {813: "(판)접대비"})
+    assert r.type_chosen == "일반" and r.type_prev == ""
+
+
+def test_staff_picked_checks_mark_fingerprint(tmp_path, nov):
+    """⑥ 확정 표시는 지금 거래(날짜 | 합계)와 맞을 때만 — 다른 거래의 옛 표시로 확인 요청에서 빠지지 않는다. 묶어 둔 '?…' 표시도 같은 셈."""
+    from kafa.screen import reviewed_store
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    _xlsx(base / "1_받은자료" / "가상상사" / "11월.xlsx",
+          [_pg("네이버파이낸셜(주)", "999-99-99990", "11-02", 39000)[:14] + ["(판)소모품비", "", "", "확정가능", "999-99-99990"]])
+    run_prepare(ctx)
+    naver = _rows(ctx)["네이버파이낸셜(주)"]
+    reviewed_store.update(a._paths(ctx).internal, {naver["key"]: "2026-10-30|12000"})        # 다른 거래의 표시
+    assert sum(c["count"] for c in a.pg_requests(ctx)["clients"]) == 1
+    held = f"?2026-11-02|39000|{naver['chosen']}|0|{naver['type_chosen']}"
+    reviewed_store.update(a._paths(ctx).internal, {naver["key"]: held})                       # 휴지통에서 되살린 같은 값
+    assert sum(c["count"] for c in a.pg_requests(ctx)["clients"]) == 0

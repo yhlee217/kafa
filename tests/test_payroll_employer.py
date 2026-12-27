@@ -140,4 +140,4 @@ def test_partial_journal_takes_each_insurance_from_a_source_that_has_all_its_ite
     rc.save_month(client, "2026-07", {"bill": BILL, "journal": {"pension": "600,000", "health": "500,000"}})
     r = em.build(client, "2026-07")                                   # 급여자료도 없으면 그 보험은 만들지 않는다
     why = {x["kind"]: x["why"] for x in r["skipped"]}
-    assert "장기요양 둘 다" in why["health"] and "employ" in why and [x["kind"] for x in r["vouchers"]] == ["pension", "accident"]
+    assert "장기요양 둘 다" in next(x for x in r["skipped"] if x["kind"] == "health")["hint"] and "employ" in why and [x["kind"] for x in r["vouchers"]] == ["pension", "accident"]

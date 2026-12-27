@@ -225,7 +225,7 @@ def into_review(ctx, folder: str, g: dict, month: str) -> tuple[str, str, bool]:
         return "bad", f"{folder} — 위하고 표를 처리 자료로 바꾸지 못했습니다({type(e).__name__}) — 엑셀로 받아 넣어 주세요.", False
     ym = f"{month[:4]}년 {int(month[5:])}월" if len(month or "") == 7 else month
     if r.get("skip"):
-        return "cards", f"{folder} {ym} — 처리 자료로는 넣지 않았습니다: {r['skip']}(결제 카드 · 고칠 목록에만 씁니다).", False
+        return "cards", f"{folder} {ym} — 처리 자료로는 넣지 않았습니다: {r['skip']}(결제 카드 · 바로잡을 건에만 씁니다).", False
     if not r.get("new"):
         return "cards", f"{folder} {ym} — 새 건이 없습니다" + (f"(이미 있는 {r['dup']}건)" if r.get("dup") else "") + ".", False
     head = f"{folder} {ym} — 위하고 표에서 새 건 {r['new']}건을 받은자료에 넣었습니다"

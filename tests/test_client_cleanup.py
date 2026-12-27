@@ -75,7 +75,7 @@ def test_undecided_employees_show_as_unknown_until_picked(tmp_path):
 
 
 def test_terminated_at_month_end_stays_on_that_months_board(tmp_path):
-    """해지 일자가 그 달 말일이면 그 달 보드에 남고 '해지 예정 — 마지막 달' 꼬리표, 다음 달부터는 빠진다(네 번째 써 보기 중간)."""
+    """해지 일자가 그 달 말일이면 그 달 보드에 남고 '해지(11월 30일) — 마지막 달' 꼬리표, 다음 달부터는 빠진다(네 번째 써 보기 중간)."""
     base = tmp_path / "kafa"
     Paths(base).ensure()
     ctx = Ctx(base=base)
@@ -83,9 +83,9 @@ def test_terminated_at_month_end_stays_on_that_months_board(tmp_path):
         a.client_save(ctx, n, {"client_type": "corporate"}, new=True)
     ci.save("하늘상사", {"engaged": "해지", "terminated_on": "2026-11-30"})
     nov = {c["client"]: c for c in a.progress(ctx, "2026-11")["clients"]}
-    assert "하늘상사" in nov and "해지 예정 — 마지막 달" in nov["하늘상사"]["label"] and nov["하늘상사"]["ending"] == "2026-11"
+    assert "하늘상사" in nov and "해지(11월 30일) — 마지막 달" in nov["하늘상사"]["label"] and nov["하늘상사"]["ending"] == "2026-11"
     oct_ = {c["client"]: c for c in a.progress(ctx, "2026-10")["clients"]}
-    assert "해지 예정(11월까지)" in oct_["하늘상사"]["label"]
+    assert "해지(11월 30일) — 11월분까지 처리" in oct_["하늘상사"]["label"]   # 이미 지난 해지 일자는 '예정'이라 하지 않는다(아홉 번째 써 보기 중간)
     dec = {c["client"] for c in a.progress(ctx, "2026-12")["clients"]}
     assert "하늘상사" not in dec and "다른상사" in dec
     ci.save("하늘상사", {"engaged": "해지", "terminated_on": ""})                 # 해지 일자를 모르면 예전처럼 뺀다

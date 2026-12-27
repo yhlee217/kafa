@@ -284,6 +284,7 @@ def clean_note_report(text: str, client: str = "", *, names=(), people=None, con
             t = _replace_word(t, w, role, g)
         else:
             t = t.replace(w, role)                          # 찾은 낱말은 어디에 있든 통째로(자리 말이 붙어도 — '홍길동대표' 가 그대로 갔다, 검토 후속)
+    t = re.sub(r"\(([^()\s]{1,8})\) ?\1", r"(\1)", t)    # '김가나 대표가' → '(대표) 대표가' 로 겹쳤다 — 자리 말 하나만(아홉 번째 써 보기 낮음)
     return mask_numbers(t)[:500], [w for w, _ in found]
 
 

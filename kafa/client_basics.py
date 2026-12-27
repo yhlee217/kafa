@@ -563,6 +563,9 @@ def import_files(client: str, files: list[tuple[str, Path]], *, config_dir: str 
             report.append({"file": fname, "sheet": "", "kind": "", "error": f"파일을 읽지 못했습니다({type(e).__name__})."})
             continue
         chart_done = False
+        # 수임처 조사표를 넣었으면 시트마다 '모름' 두 줄 대신 어디로 넣을지 한 줄(아홉 번째 써 보기 낮음)
+        survey = any(str(x).strip().startswith("직원 있나요") for _n, rs in sheets for r in rs[:3] for x in r)
+        survey_said = False
         for sname, rows in sheets:
             s = classify(fname, sname, rows, config_dir=config_dir, company_alias=company_alias)
             line = {"file": fname, "sheet": sname, "kind": s.kind, "unknown": s.unknown[:20]}
@@ -633,6 +636,11 @@ def import_files(client: str, files: list[tuple[str, Path]], *, config_dir: str 
                             pass
             elif s.kind == "계정과목":
                 continue
+            elif survey:
+                if survey_said:
+                    continue
+                survey_said = True
+                line["error"] = "이 파일은 수임처 조사표 같습니다 — 관리 › 수임처 › [조사표 가져오기]로 넣으세요."
             else:
                 line["error"] = "무엇인지 알아보지 못했습니다(거래처등록 일반 · 금융 · 카드, 회사등록, 계정과목 중 아님)."
             report.append(line)

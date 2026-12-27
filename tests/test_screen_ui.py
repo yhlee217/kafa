@@ -224,10 +224,14 @@ def test_finish_makes_the_upload(screen):
     _prepare(screen)
     _open(screen, "dapji")
     p = screen.page
+    c0 = p.evaluate("S.client")
     p.get_by_role("button", name="업로드본 만들기").first.click()
     p.locator(".veil [data-make]").click()                                    # '그대로 만들기' 또는 '만들기'
     expect(p.locator(".veil")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
-    assert p.evaluate("S.route") == "dapji"                                  # 보던 전표 검토 그대로(여덟 번째 써 보기 낮음)
+    # 그 수임처 건이 다 빠졌으면 뒤 화면은 그 수임처 작업 화면(④) — 말없이 다른 수임처 전표 검토로 바뀌었다(아홉 번째 써 보기 중간).
+    # 남은 건이 있으면 보던 전표 검토 그대로(여덟 번째 써 보기 낮음)
+    route, sel = p.evaluate("[S.route, S.cSel]")
+    assert route == "dapji" or (route == "work" and sel == c0)
     p.locator(".veil").get_by_role("button", name="업로드본 목록 보기").click()
     _settled(screen)
     assert p.evaluate("S.route") == "uploads"
@@ -818,7 +822,7 @@ def test_client_answers_are_put_back_into_the_review(screen, tmp_path):
     p.get_by_role("button", name="수임처에 확인 요청").first.click()
     _settled(screen)
     p.locator("#vh input[type=file]").set_input_files(str(answered))
-    expect(p.locator("#banner-wrap")).to_contain_text("수임처 답을 그 건 메모에 적었습니다.")
+    expect(p.locator("#banner-wrap")).to_contain_text(re.compile(r"1건\(\d+월 \d+일\(.\) .*원\)에 수임처 답을 적었습니다"))   # 어느 건인지(아홉 번째 써 보기 낮음)
     _settled(screen)
     expect(p.locator("#view")).to_contain_text("답을 받은 1건은 목록에서 뺐습니다")
     _go(screen, "dapji")
@@ -931,7 +935,7 @@ def test_found_merchant_offers_the_account_from_history(screen, monkeypatch):
     p = screen.page
     p.locator("tbody tr", has_text="토스페이먼츠").click()
     box = p.locator("#pg-box")
-    expect(box).to_contain_text("이력: 이 수임처는 이 가게(사업자번호로 찾음)를 '(판)소모품비'로 처리했습니다(3건 중 3건)")
+    expect(box).to_contain_text("지난번 이 가게 3건을 모두 '(판)소모품비'로 처리했습니다")
     box.get_by_role("button", name="이 계정으로 확정").click()                # 누르면 바로 확정(여덟 번째 써 보기 낮음 — 넣기만 하고 옮기면 사라졌다)
     p.wait_for_timeout(1500)
     assert p.evaluate(f"S.reviewed.has({toss['key']!r})")
@@ -983,7 +987,7 @@ def test_update_state_shows_only_on_the_button(screen):
     assert "최신 버전" not in _banner(screen)
     fake.state = "failed"
     btn.click()
-    expect(btn).to_have_text("확인 못 함 — 다시 확인")
+    expect(btn).to_have_text("확인 못 함 — 업데이트 확인")
     assert "네트워크 없음" in btn.get_attribute("title") and not _banner(screen).strip()
     assert not screen.errors, screen.errors
 
@@ -1077,7 +1081,7 @@ def test_wehago_import_dialog(screen, tmp_path):
     f = tmp_path / "위하고_수임처정보_20261212.json"
     f.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     _open(screen, "clients")
-    p.get_by_role("button", name="위하고에서 가져오기").click()
+    p.get_by_role("button", name="위하고 수임처 목록 가져오기").click()
     expect(p.locator(".veil")).to_contain_text("콘솔에 붙여넣을 글 복사")
     p.locator(".veil input[type=file]").set_input_files(str(f))
     expect(p.locator(".veil")).to_contain_text("kafa에 있는 수임처 1곳")
@@ -1102,7 +1106,7 @@ def test_clients_bulk_delete_and_import_undo(screen, tmp_path):
     f = tmp_path / "위하고_수임처정보_20261212.json"
     f.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     _open(screen, "clients")
-    p.get_by_role("button", name="위하고에서 가져오기").click()
+    p.get_by_role("button", name="위하고 수임처 목록 가져오기").click()
     p.locator(".veil input[type=file]").set_input_files(str(f))
     expect(p.locator(".veil")).to_contain_text("kafa에 없는 수임처 3곳")
     p.locator(".veil").get_by_role("button", name="가져오기").click()
@@ -1113,7 +1117,7 @@ def test_clients_bulk_delete_and_import_undo(screen, tmp_path):
     p.get_by_role("button", name="고른 2곳 삭제").click()
     expect(p.locator(".veil")).to_contain_text("2곳")
     p.locator(".veil").get_by_role("button", name="삭제").click()
-    expect(p.locator("#banner-wrap")).to_contain_text("수임처 2곳을 삭제했습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("수임처 2곳을 휴지통으로 옮겼습니다")
     expect(p.locator("#view")).not_to_contain_text("새가게1")
     expect(p.locator("#view")).to_contain_text("새가게3")
     # 가져오기 되돌리기 — 남은 새가게3 도 빠진다
@@ -1622,7 +1626,7 @@ def test_home_assistant_panel_asks_confirms_and_lists(screen):
     p.locator(".veil").get_by_role("button", name="자동 실행 예약").click()
     p.locator(".veil").get_by_label("며칠").select_option("16")                  # 며칠은 오늘 날짜로 미리 골라 있다(다섯 번째 써 보기) — '16일' 고르기(전체 써 보기 낮음)
     p.locator(".veil").get_by_role("button", name="넣기", exact=True).click()
-    expect(panel.locator(".asst-list")).to_contain_text("처리하기(모든 수임처) · 매달 16일")
+    expect(panel.locator(".asst-list")).to_contain_text("처리하기 · 모든 수임처(매달 16일)")
     # 예약 줄을 누르면 [고치기] — 같은 창이 값을 채워 열리고 고친 대로 바뀐다(네 번째 써 보기 낮음: 지우고 다시 넣어야 했다)
     panel.locator(".asst-list .asst-it", has_text="매달 16일").first.click()
     p.locator(".veil").get_by_role("button", name="고치기").click()
@@ -1689,7 +1693,7 @@ def test_review_empty_chip_points_to_what_is_left(screen):
     p = screen.page
     p.evaluate("() => { S.one = false; S.chip = 'pick'; S.rows.filter((r) => r.client === S.client).forEach((r) => { if (!r.chosen) r.chosen = r.suggested || '복리후생비'; }); renderDapji(); }")
     grid = p.locator(".grid")
-    expect(grid).to_contain_text("이 칸에는 남은 건이 없습니다")
+    expect(grid).to_contain_text("에 남은 건이 없습니다")
     grid.get_by_role("button", name="모두 보기").click()
     expect(p.locator(".grid tbody tr").first).to_be_visible()
     p.evaluate("() => { S.chip = 'pick'; S.rows.filter((r) => r.client === S.client).forEach((r) => S.reviewed.add(r.key)); renderDapji(); }")
@@ -1896,7 +1900,7 @@ def test_assistant_home_job_notice_goes_into_its_card(screen):
     expect(done.get_by_role("button")).to_have_count(0)
     expect(p.locator("#banner-wrap .banner")).to_have_count(0)
     done.locator("details summary").click()
-    expect(done.locator("details")).to_contain_text("자료")
+    expect(done.locator("details")).to_contain_text("파일")   # '새 파일 N개를 처리했습니다'(아홉 번째 써 보기 중간 — 자료/파일이 섞였다)
     p.evaluate("() => banner('info', '다른 단추 알림')")                           # 다른 알림은 띠에
     expect(p.locator("#banner-wrap")).to_contain_text("다른 단추 알림")
     assert not screen.errors, screen.errors
@@ -1943,7 +1947,7 @@ def test_assistant_remembered_name_delete_can_be_undone(screen):
     box.get_by_role("button", name="지우기").click()
     expect(box).to_contain_text("'가나상'을 지웠습니다")
     box.get_by_role("button", name="되돌리기").click()
-    expect(box).to_contain_text("'가나상' → 수임처 아님")
+    expect(box).to_contain_text("'가나상' — 수임처 아님")
     assert "가나상" in assistant.load_not_clients()
     assert not screen.errors, screen.errors
 
@@ -2174,7 +2178,7 @@ def test_payroll_people_and_reconcile_in_client_detail(screen):
     expect(dlg.locator(".recon-f[data-month='2026-11']")).to_have_count(1)
     p.wait_for_function("() => document.querySelector('.recon-f').dataset.month === '2026-11' && !window.__reconLoading")
     vals = {"급여자료(그달 합계) 지급총액": "3000000", "급여자료(그달 합계) 국민연금": "135000", "급여자료(그달 합계) 차인지급액": "2865000",
-            "4대보험 고지(근로자분) 국민연금": "135000", "통장(급여 이체) 급여 이체 합계": "2,860,000"}
+            "4대보험 고지(근로자분만) 국민연금": "135000", "통장(급여 이체) 급여 이체 합계": "2,860,000"}
     for label, v in vals.items():
         dlg.get_by_label(label, exact=True).fill(v)
     dlg.get_by_role("button", name="저장하고 맞춰 보기").click()
@@ -2423,7 +2427,7 @@ def test_one_by_one_opens_with_cursor_in_account_and_type_keys_need_alt(screen):
     p.keyboard.press("Alt+3")
     p.wait_for_function(f"() => S.rows.find(r => r.key === {key!r}).type_chosen === {want!r}")
     if want != t0:
-        expect(p.locator("#banner-wrap")).to_contain_text(f"'{want}'")
+        expect(p.locator("#float-note")).to_contain_text(f"'{want}'")   # 떠 있는 알림(아홉 번째 써 보기 중간 — 띠가 화면을 밀었다)
     expect(p.locator(".detail .keys")).to_contain_text("Alt")
     assert not screen.errors, screen.errors
 
@@ -2574,6 +2578,7 @@ def test_schedule_edit_keeps_a_client_list_it_cannot_show(screen):
     p.locator(".veil").get_by_role("button", name="고치기").click()
     who = p.locator(".veil").get_by_label("어느 수임처")
     expect(who.locator("option:checked")).to_have_text("(그대로: 가나상사, 없는상회)")
+    expect(p.locator(".veil .warnbox")).to_contain_text("목록에 없는 수임처: 없는상회")   # 그날 처리할 파일이 없다(아홉 번째 써 보기 중간)
     p.locator(".veil").get_by_label("며칠").select_option("20")
     p.locator(".veil").get_by_role("button", name="고치기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("예약을 고쳤습니다")
@@ -2595,7 +2600,7 @@ def test_dialogs_escape_enter_focus_and_errors_inside(screen):
     expect(name).to_be_focused()                                            # 열면 커서가 창 안으로
     name.fill("가나상사")                                                    # 이미 있는 이름 — 오류
     name.press("Enter")                                                      # Enter = 기본 단추(추가)
-    expect(dlg.locator(".warnbox[role=alert]")).to_contain_text("이미 있는 수임처")   # 오류가 창 안에만 한 번(전체 써 보기 낮음)
+    expect(dlg.locator(".warnbox[role=alert]")).to_contain_text("수임처가 이미 있습니다")   # 오류가 창 안에만 한 번(전체 써 보기 낮음)
     expect(p.locator("#banner-wrap .banner")).to_have_count(0)
     for _ in range(12):                                                      # Tab 은 창 안에서만 돈다
         p.keyboard.press("Tab")
@@ -2636,7 +2641,7 @@ def test_escape_on_duplicate_question_keeps_putting_the_rest(screen, tmp_path):
         p.keyboard.press("Escape")
         asked += 1
         p.wait_for_timeout(300)
-    expect(p.locator("#banner-wrap")).to_contain_text("겹치거나 새 건이 없는 파일 2개는 넣지 않았습니다")   # 멈추지 않고 끝까지
+    expect(p.locator("#banner-wrap")).to_contain_text("파일 2개는 넣지 않았습니다")   # 멈추지 않고 끝까지
     expect(p.locator(".veil")).to_have_count(1)                              # 수임처 상세 창만 남는다
     assert not screen.errors, screen.errors
 
@@ -2806,16 +2811,18 @@ def test_round4_finish_from_work_returns_to_work(screen):
     dlg.locator(".btn-pri").click()
     expect(p.locator(".veil h2")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
     assert p.evaluate("S.route") == "work"
-    expect(p.locator(".veil")).to_contain_text("④의 '위하고에 올렸어요'")
+    expect(p.locator(".veil")).to_contain_text("④의 [위하고에 올렸음 표시]")
     expect(p.locator(".veil")).to_contain_text("직접 고르거나 확정")              # 결과는 셈 기준 하나로 나눠(두 번째 써 보기) · 확인 창과 같은 말(여섯 번째)
     expect(p.locator(".veil")).not_to_contain_text("고친 계정")
     p.keyboard.press("Escape")
-    # ④ 체크 칸도 업로드본 목록 · 보드와 같은 확인 창을 거친다(두 번째 써 보기: 이 칸만 바로 마감했다)
-    mark = p.locator(".steps-w li[data-step='4'] input[type=checkbox]")
-    mark.click()                                                          # 바로 체크되지 않고 확인 창이 뜬다
+    # ④ 올림 표시도 업로드본 목록 · 보드와 같은 확인 창을 거친다(두 번째 써 보기: 이 칸만 바로 마감했다).
+    # 업로드 대기면 주 단추(아홉 번째 써 보기 낮음 — 진한 단추가 [대조표]였다)
+    mark = p.locator(".steps-w li[data-step='4']").get_by_role("button", name="위하고에 올렸음 표시")
+    expect(mark).to_have_class(re.compile("btn-pri"))
+    expect(p.locator(".steps-w li[data-step='4']").get_by_role("button", name="대조표")).to_have_class(re.compile("btn-sec"))
+    mark.click()                                                          # 바로 표시하지 않고 확인 창이 뜬다
     expect(p.locator(".veil h2")).to_contain_text("위하고에 올렸음 표시")
     p.locator(".veil").last.get_by_role("button", name="취소").click()
-    expect(mark).not_to_be_checked()
     assert not p.evaluate("(async () => (await api('/api/progress')).clients.find(c => c.client === '가나상사').marked)()")
     # 업로드본을 지우면 ④에 '휴지통 열기'(여섯 번째 써 보기 낮음 — 이름대로)(두 번째 써 보기: 누를 것이 없었다)
     up = p.evaluate("(async () => (await api('/api/uploads')).uploads.find(u => (u.display || u.client) === '가나상사'))()")
@@ -2902,7 +2909,7 @@ def test_round6_uploads_list_and_mark(screen):
     expect(ask).to_contain_text("전송까지 하셨나요")                          # 한 곳이면 고르기 없이 확인만
     assert ask.locator("input[type=checkbox]").count() == 0
     ask.get_by_role("button", name="올렸음 표시").click()
-    expect(p.locator("#banner-wrap")).to_contain_text("위하고 올림으로 표시했습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("'위하고에 올림'으로 표시했습니다")
     expect(p.locator("tbody tr").first.locator(".badge.b-ok")).to_have_text("올렸음")
     assert p.evaluate("S.route") == "uploads"
     p.locator('.rail-b[data-rail="m"]').click()
@@ -3077,9 +3084,9 @@ def test_compare_screen_before_after_tables(screen, tmp_path):
     assert "kafa-wehago-grid" in p.evaluate("window.copied") and "가나상사" not in p.evaluate("window.copied")
     assert screen.ctx.grid_intent["가나상사"]["purpose"] == "compare"            # 즐겨찾기 단추로 읽은 파일을 이 대조표로
     with p.expect_popup() as pop:                                                # S2 — 고칠 목록(새 창, 인쇄)
-        p.locator("#vh").get_by_role("button", name="고칠 목록").click()
+        p.locator("#vh").get_by_role("button", name="바로잡을 건").click()
     fix = pop.value
-    expect(fix.locator("h1").first).to_contain_text("고칠 목록 — 가나상사")
+    expect(fix.locator("h1").first).to_contain_text("바로잡을 건 — 가나상사")
     expect(fix.locator("body")).to_contain_text("지금 위하고: 처음 받은 자료")
     expect(fix.get_by_role("button", name="인쇄")).to_be_visible()
     fix.close()
@@ -3306,7 +3313,7 @@ def test_automation_window_off_by_default(screen, monkeypatch):
     _prepare(screen)
     _open(screen, "home")
     p = screen.page
-    expect(p.locator("#view")).to_contain_text("kafa 도우미를 Edge 브라우저에 넣어 주세요(한 번)")   # 먼저 할 것 › 설정
+    expect(p.locator("#view")).to_contain_text("kafa 도우미를 Edge에 한 번 설치해 주세요")   # 먼저 할 것 › 설정
     p.locator('.rail-b[data-rail="w"]').click()
     expect(p.locator(".rail-pop")).to_contain_text("평소 브라우저로 위하고를 엽니다")
     p.locator(".rail-pop").get_by_role("button", name="위하고 열기").click()
@@ -3389,7 +3396,7 @@ def test_read_grid_without_helper_shows_the_button_way(screen):
     expect(card).to_contain_text("② 즐겨찾기 단추 'kafa 표 읽기' — 도우미를 쓸 수 없을 때")
     expect(card).to_contain_text("압축을 푼 항목 로드")
     card.get_by_role("button", name="단추 만들기(Edge에서 열기)").click()
-    expect(p.locator("#float-note.corner")).to_contain_text("'단추 만들기' 쪽을 열었습니다")   # 설정은 오른쪽 아래 떠 있는 알림(여덟 번째 써 보기 낮음)
+    expect(p.locator("#float-note.corner")).to_contain_text("'단추 만들기' 화면을 열었습니다")   # 설정은 오른쪽 아래 떠 있는 알림(여덟 번째 써 보기 낮음)
     assert not screen.errors, screen.errors
 
 
@@ -3402,12 +3409,12 @@ def test_update_button_tells_a_pause_from_a_failure(screen):
     screen.ctx.update_latest = screen.ctx.updater.check()
     _open(screen, "home")
     p.locator('.rail-b[data-rail="u"]').click()
-    expect(p.locator(".upd button")).to_have_text("다시 확인")                  # 쉬는 까닭은 작은 창에 한 줄로(2026-12-23)
+    expect(p.locator(".upd button")).to_have_text("업데이트 확인")                  # 쉬는 까닭은 작은 창에 한 줄로(2026-12-23)
     expect(p.locator(".rail-pop .upd-why")).to_contain_text("지금은 업데이트를 쉬고 있습니다")
     assert "개발 브랜치" in p.locator(".upd button").get_attribute("title")
     screen.ctx.updater.check = lambda root=None, **kw: up.UpdateInfo(state="skip", reason="인터넷이 느려 업데이트를 확인하지 못했습니다", offline=True)
     p.locator(".upd button").click()
-    expect(p.locator(".upd button")).to_have_text("확인 못 함 — 다시 확인")
+    expect(p.locator(".upd button")).to_have_text("확인 못 함 — 업데이트 확인")
     assert fake.applied == 0
 
 
@@ -3486,7 +3493,7 @@ def test_payroll_employer_vouchers_from_recon_dialog(screen):
     dlg = p.locator(".veil").last
     _pick_month(dlg, "귀속월", "2026-11")                                     # 해 · 달 두 칸(다섯 번째 써 보기 낮음)
     p.wait_for_function("() => document.querySelector('.recon-f').dataset.month === '2026-11' && !window.__reconLoading")
-    bill = "4대보험 고지(전체 — 근로자분 + 회사분)"
+    bill = "4대보험 고지(전체 — 회사분 포함)"
     for label, v in [("국민연금", "1200000"), ("건강보험", "1000000"), ("장기요양보험", "130000"), ("고용보험", "250000"), ("산재보험", "90000")]:
         dlg.get_by_label(f"{bill} {label}", exact=True).fill(v)
     for label, v in [("국민연금 예수", "600000"), ("의료(건강)보험 예수", "500000"), ("장기요양보험 예수", "65000"), ("고용보험 예수", "110000")]:
@@ -3518,7 +3525,7 @@ def test_progress_month_can_be_marked_done_in_wehago(screen):
     who, per = hit
     p.get_by_role("button", name="수임처별로 보기").first.click()
     table = p.locator(".veil .prog-t")
-    expect(p.locator(".veil").first).to_contain_text("위하고에서 처리(kafa를 쓰기 전 달")
+    expect(p.locator(".veil").first).to_contain_text("위하고에서 처리(kafa 쓰기 전 달")
     row = table.locator("tr", has=p.locator("button.link", has_text=who))
     row.locator(f"button.mo[title^='{int(per[:4])}년 {int(per[5:])}월분']").click()
     dlg = p.locator(".veil").last
@@ -3977,7 +3984,7 @@ def test_walk7_mid_merge_with_different_types_asks_first(screen):
     expect(ask).to_contain_text("법인")
     ask.get_by_role("button", name="같은 사업자 — 계속").click()
     sure = p.locator(".veil").last
-    expect(sure.locator("h2")).to_have_text("같은 수임처 합치기")
+    expect(sure.locator("h2")).to_have_text("수임처 합치기 — 가상한빛을 가상푸른으로")
     expect(sure).to_contain_text("휴지통")
     sure.get_by_role("button", name="합치기").click()
     expect(p.locator("#banner-wrap")).to_contain_text("합쳤습니다")
@@ -4048,7 +4055,7 @@ def test_walk9_merge_of_different_places_asks_first(screen):
     expect(pick.get_by_role("button", name="취소")).to_be_focused()
     pick.locator(".btn-pri").click()
     sure = p.locator(".veil").last
-    expect(sure.locator("h2")).to_have_text("같은 수임처 합치기")
+    expect(sure.locator("h2")).to_contain_text("수임처 합치기 — ")
     expect(sure).not_to_contain_text("정말 같은 사업자입니까?")                  # 이미 답했다 — 두 번 묻지 않는다
     bold = sure.locator("p").first
     expect(bold).to_have_text("합치면 넣은 파일 · 처리 이력은 되살려도 돌아오지 않습니다.")
@@ -4077,6 +4084,387 @@ def test_walk9_work_step1_says_not_yet_for_a_future_month(screen):
     step1 = p.locator('.steps-w li[data-step="1"]')
     expect(step1).to_contain_text("3월분은 이미 신고한 기간의 달입니다")
     expect(step1).not_to_contain_text("아직 차례")
+    assert not screen.errors, screen.errors
+
+
+# ── 아홉 번째 써 보기 중간(기능 · 숫자, 화면) ──
+
+def test_walk9_mid_board_counts_unchecked_in_total(screen):
+    """보드 머리 · 막대 · 칸 숫자 — 확인 안 함도 전체 수에 넣고 따로 밝힌다('1 / 1곳 끝'에 막대가 꽉 찼는데 칸에 카드가 남았다)."""
+    from kafa.screen import actions as a
+    a.progress_mark(screen.ctx, "가나상사", "2026-10", True)                 # 10월: 가나상사는 끝, 다온인쇄는 kafa 를 쓰기 전 달(확인 안 함)
+    _open(screen, "home")
+    p = screen.page
+    p.locator("#vh select.pick-sel").select_option("2026-10")
+    _settled(screen)
+    expect(p.locator("#view")).to_contain_text("/ 2곳 끝 · 그중 1곳은 확인 안 함")
+    width = p.evaluate("(() => { const i = document.querySelector('.mk-bar i'); return i ? i.style.width : ''; })()")
+    assert width == "50%", width
+    col = p.locator(".bcol", has=p.locator(".bcard[data-client='다온인쇄']"))
+    expect(col.locator("h3 .n")).to_have_text("1")                           # 칸 안 카드 수 그대로
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_other_month_file_keeps_card_and_groups_in_step1(screen):
+    """업로드본까지 만든 11월분에 12월 거래 파일 — 카드는 '업로드 대기' · [위하고에 올렸어요] 그대로 배지만, 작업 화면 ①은 '다른 달'로 묶는다."""
+    import openpyxl
+    from kafa.desk import finish
+    _prepare(screen)
+    finish(screen.base)
+    path = screen.base / "1_받은자료" / "가나상사" / "12월.xlsx"
+    wb = openpyxl.Workbook()
+    wb.active.append(MAKE_DEMO.__globals__["COLUMNS"])
+    wb.active.append(MAKE_DEMO.__globals__["_row"]("새벽정육점", "111-11-11111", "도소매", "식육", "12-03", 22000))
+    wb.save(path)
+    _open(screen, "home")
+    p = screen.page
+    p.locator("#vh select.pick-sel").select_option("2026-11")
+    _settled(screen)
+    card = p.locator(".bcol[data-col=ready] .bcard[data-client='가나상사']")
+    expect(card).to_contain_text("12월분 새 파일 1개 — 처리 전")
+    expect(card.get_by_role("button", name="위하고에 올렸어요")).to_be_visible()
+    _go(screen, "work", "S.cSel = '가나상사'; S.progPeriod = '2026-11'")
+    step1 = p.locator('.steps-w li[data-step="1"]')
+    other = step1.locator(".other-month")
+    expect(other).to_contain_text("다른 달 파일 1개")
+    expect(other.locator(".filerow")).to_contain_text("12월.xlsx")
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_client_chart_shows_differences_first(screen):
+    """계정 몇 개짜리 수임처 표를 가져오면 — '기본과 다른 것만'이 켜진 채로, 볼 줄(이름이 다름)이 맨 위에."""
+    from kafa import client_accounts
+    client_accounts.save("가나상사", {"source": "가상계정표.xlsx", "kind": "simple",
+                                     "accounts": {811: "복리후생비", 830: "사무용품비", 826: "도서인쇄비"}})
+    _open(screen, "home")
+    _go(screen, "client", "S.cSel = '가나상사'")
+    p = screen.page
+    p.locator(".cl-veil .cl-tabs [data-tab=accounts]").click()
+    sec = p.locator(".cl-veil [data-panel=accounts]")
+    box = sec.locator(".acc-legend").get_by_label("기본과 다른 것만")
+    expect(box).to_be_checked()
+    rows = sec.locator("table.wgrid tbody tr")
+    expect(rows.filter(has_text="사무용품비")).to_have_count(1)
+    assert rows.count() < 20                                                  # '수임처 표에 없음' 줄은 빠진다
+    expect(rows.filter(has_text="수임처 표에 없음")).to_have_count(0)
+    box.uncheck()
+    expect(rows.first).not_to_contain_text("수임처 표에 없음")                   # 다 보여도 볼 줄이 맨 위
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_merge_window_says_pending_review_first(screen):
+    """전표 검토 건이 남은 쪽은 합치기 첫 창에서 바로 알리고 그쪽을 없애는 단추는 막는다(합치기를 누른 뒤에야 막혔다)."""
+    _prepare(screen)
+    _open(screen, "clients")
+    p = screen.page
+    p.evaluate("setTimeout(() => mergePickDialog('가나상사', '다온인쇄', '고른 2곳 합치기'), 0)")
+    p.locator(".veil").last.get_by_role("button", name="같은 사업자 — 계속").click()
+    pick = p.locator(".veil").last
+    expect(pick.locator(".warnbox")).to_have_count(2)
+    expect(pick).to_contain_text("'다온인쇄'를 남기면 '가나상사'의 전표 검토")
+    expect(pick).to_contain_text("남아 있어 합칠 수 없습니다")
+    for name in ("가나상사", "다온인쇄"):
+        expect(pick.get_by_role("button", name=f"'{name}' 남기기")).to_be_disabled()
+    pick.get_by_role("button", name="가나상사 업로드본 만들기").click()
+    _settled(screen)
+    assert p.evaluate("S.route") == "work" and p.evaluate("S.cSel") == "가나상사"
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_rebuttal_merge_mark_schedule_words(screen):
+    """반박 검토 뒤 — 합치기 첫 창은 없어질 쪽만 알리고 다른 [남기기]는 눌린다 · 한 파일 올렸음 창의 경고 단추는 '이 파일만' 그대로 ·
+    해지한 수임처는 '목록에 없는 수임처'가 아니다."""
+    _open(screen, "clients")
+    p = screen.page
+    p.evaluate("""window._realApi = api; window.api = async (path, body, opts) => {
+        if (String(path).startsWith('/api/client-merge-preview')) return { sizes: {}, pending: { '가나상사': { rows: 3, done: 1 } } };
+        if (String(path).startsWith('/api/uploads')) return { uploads: [], gaps: [{ client: '가나상사', period: '2026-11', rows: 2, total: 1000 }] };
+        return window._realApi(path, body, opts); }; null""")
+    p.evaluate("setTimeout(() => mergePickDialog('가나상사', '다온인쇄', '고른 2곳 합치기'), 0)")
+    pick = p.locator(".veil").last
+    expect(pick.locator(".warnbox")).to_have_count(1)
+    expect(pick.locator(".warnbox")).to_contain_text("'다온인쇄'를 남기면 '가나상사'의 전표 검토 3건(확정 1)이 남아 있어 합칠 수 없습니다")
+    expect(pick.get_by_role("button", name="'다온인쇄' 남기기")).to_be_disabled()
+    expect(pick.get_by_role("button", name="'가나상사' 남기기")).to_be_enabled()
+    pick.get_by_role("button", name="취소").click()
+    p.evaluate("markAsk('2026-11', { client: '가나상사', file: '가나상사_11월_upload.xls', uploads: 2, uploads_done: 0 }, () => {})")
+    one = p.locator(".veil").last
+    expect(one.get_by_role("button", name="그래도 이 파일만 표시")).to_be_visible()
+    one.get_by_role("button", name="취소").click()
+    p.evaluate("window.api = window._realApi; null")
+    p.evaluate("""S.prog = { clients: [{ client: '가나상사', engaged: '해지' }, { client: '다온인쇄' }] };
+        scheduleDialog(null, { run: { id: 'r1', kind: 'prepare', when: { repeat: 'monthly', day: 3, time: '09:00' }, clients: ['가나상사', '다온인쇄'], missing: [] } })""")
+    box = p.locator(".veil").last
+    expect(box).to_contain_text("해지한 수임처: 가나상사")
+    expect(box).not_to_contain_text("목록에 없는 수임처")
+    assert not screen.errors, screen.errors
+
+
+# ── 아홉 번째 써 보기 낮음 — 화면 전환 · 기능 ──
+
+def test_walk9_low_home_moves_stay_put(screen):
+    """홈 — K 를 다시 눌러도 하얗게 깜박이지 않고, [이번 차례로]는 늘 그 자리, 처리 전 카드는 [처리하고 검토하기], 진행표 찾기 Enter."""
+    _open(screen, "home")
+    p = screen.page
+    expect(p.locator(".bcard").get_by_role("button", name="처리하고 검토하기").first).to_be_visible()
+    now = p.get_by_role("button", name=re.compile(r"^이번 차례\("))
+    expect(now).to_be_disabled()                                         # 이번 차례를 보는 중이면 꺼 둔 채 자리에 남는다
+    p.evaluate("window._ld = 0; new MutationObserver(() => { if (document.querySelector('#view > .loading')) window._ld++; })"
+               ".observe(document.getElementById('view'), { childList: true })")
+    p.locator(".rail-b.brand").click()
+    p.wait_for_timeout(700)
+    assert p.evaluate("window._ld") == 0 and p.evaluate("S.route") == "home"
+    expect(p.locator(".home-wrap")).to_be_visible()
+    p.evaluate("progressDialog(S.progPeriod || '')")
+    q = p.locator(".veil .mg-q")
+    q.fill("다온")
+    q.press("Enter")
+    _settled(screen)
+    assert p.evaluate("[S.route, S.cSel]") == ["work", "다온인쇄"]
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_low_review_all_done_and_pg_heads(screen):
+    """전표 검토를 다 확정하면 오른쪽 가운데에 큰 [업로드본 만들기]. 대행사 조회는 탭마다 머리에 [카드 등록]."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='다온인쇄'; S.one=true; S.chip='all'")
+    p = screen.page
+    p.evaluate("(() => { for (const r of S.rows) if (r.client === '다온인쇄') S.reviewed.add(r.key); S.sel = null; S.chip = 'reco'; renderDapji(); })()")   # 마지막 건을 확정하면 고른 칩이 빈다
+    box = p.locator(".detail.all-done")
+    expect(box).to_contain_text("모두 확정했습니다")
+    expect(box.get_by_role("button", name="업로드본 만들기")).to_be_visible()
+    for tab in ("sheet", "ask", "file", "one"):
+        _go(screen, "pg", f"S.pgTab = {tab!r}")
+        expect(p.get_by_role("button", name="카드 등록").first).to_be_visible()
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_low_settings_update_note_and_chip_memory(screen):
+    """설정 — [업데이트 확인] 결과는 단추 아래 한 줄(설명은 그대로), 기본 계정과목 칩은 다시 그려도 그대로 · 칸 너비 고정."""
+    _open(screen, "settings")
+    p = screen.page
+    why = p.locator("#set-ver-card p.note").first.inner_text()
+    acct = p.locator("#set-accts")
+    acct.get_by_role("button", name=re.compile("판관비")).first.click()
+    w1 = acct.locator("table.acct-t th").nth(1).bounding_box()["width"]
+    acct.get_by_role("button", name="전체").first.click()
+    w2 = acct.locator("table.acct-t th").nth(1).bounding_box()["width"]
+    assert abs(w1 - w2) < 1                                              # 칩을 바꿔도 칸 너비가 같다
+    acct.get_by_role("button", name=re.compile("판관비")).first.click()
+    _go(screen, "settings")
+    expect(p.locator("#set-accts .chip[aria-pressed=true]")).to_contain_text("판관비")
+    assert p.locator("#set-ver-card p.note").first.inner_text() == why
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_low_calendar_note_floats_over_the_window(screen):
+    """창이 떠 있을 때의 일정 · 예약 알림은 창 위 떠 있는 알림으로 — 홈 띠에 나와 창 뒤에 가렸다."""
+    _open(screen, "home")
+    p = screen.page
+    p.evaluate("veil(el('h2', { text: '시험 창' }))")
+    p.evaluate("minorBanner('12월 5일(토) 시험 일정을 고쳤습니다.', [])")
+    expect(p.locator("#float-note")).to_contain_text("시험 일정을 고쳤습니다")
+    expect(p.locator("#banner-wrap")).not_to_contain_text("시험 일정을 고쳤습니다")
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_low_account_add_shows_the_row_and_wehago_way_back(screen):
+    """수임처 계정 추가 뒤 넣은 줄로 굴려 밝힌다. 위하고에서 가져오기 › [설치 순서 보기]에서 돌아갈 단추."""
+    _open(screen, "home")
+    p = screen.page
+    p.evaluate("S.clOpenTab = { client: '가나상사', tab: 'accounts' }; openClient('가나상사')")
+    _settled(screen)
+    p.get_by_role("button", name="계정 추가").first.click()
+    p.locator(".veil").last.get_by_label("계정 이름").fill("가짜촬영비")
+    free = p.evaluate("api('/api/account-chart?client=' + encodeURIComponent('가나상사')).then((d) => {"
+                      " const has = new Set(d.rows.map((r) => Number(r.code))); for (let n = 899; n > 800; n--) if (!has.has(n)) return String(n); })")
+    p.locator(".veil").last.get_by_label("계정 코드").fill(free)
+    p.locator(".veil").last.get_by_role("button", name="추가", exact=True).click()
+    row = p.locator(".wgrid tr.just-added", has_text="가짜촬영비")
+    expect(row).to_be_in_viewport()
+    _go(screen, "settings", "S.toExt = 'wehago'")
+    back = p.get_by_role("button", name="← 수임처 정보 가져오기로 돌아가기")
+    expect(back).to_be_visible()
+
+def test_walk9_low_bulk_type_with_nothing_changed_says_why(screen):
+    """여러 건 유형 바꾸기 — 바뀐 건이 없으면 '바꿨습니다'가 아니라 건마다 까닭(아홉 번째 써 보기 낮음). 표 위에는 테두리 뜻을 한 번."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=false; S.chip='all'")
+    p = screen.page
+    if p.evaluate("S.hasType"):
+        expect(p.locator(".grid-h")).to_contain_text("테두리 칸 = 위하고와 다르게 고친 칸")
+    name = p.evaluate("S.accounts.map((a) => a.name || a).find((n) => String(n).includes('접대비') && String(n).startsWith('(판)'))")
+    k1, k2 = p.evaluate("visible().filter((r) => !r.exclude).slice(0, 2).map((r) => r.key)")
+    p.evaluate(f"""(() => {{ S.bulkApplying = true; const a = S.rows.find((x) => x.key === {k1!r}), b = S.rows.find((x) => x.key === {k2!r});
+      setField(a, 'chosen', {name!r}); setField(a, 'type_chosen', '일반'); setField(b, 'chosen', '(판)소모품비'); setField(b, 'type_chosen', '카과');
+      S.bulkApplying = false; banner(); S.checked = new Set([a.key, b.key]); renderDapji(); }})()""")
+    p.evaluate("bulkSet(checkedRows(), 'type_chosen')")
+    veil = p.locator(".veil").last
+    veil.locator('.seg button[data-t="카과"]').click()
+    veil.get_by_role("button", name="2건 바꾸기").click()
+    wrap = p.locator("#banner-wrap")
+    expect(wrap).to_contain_text("바꾼 건 없음 — ")
+    expect(wrap).to_contain_text("이미 카과")
+    expect(wrap).to_contain_text("일반으로 둠")
+    expect(wrap).not_to_contain_text("바꿨습니다")
+    _open(screen, "intake")
+    expect(p.locator("#view")).to_contain_text("이미 넣었거나 업로드본을 만든 거래는 넣을 때 알려 드리고 빼 둡니다")
+
+# ── 아홉 번째 써 보기 중간(화면 전환 · 메시지) ──
+
+def test_walk9_mid_type_revert_says_reverted_in_a_floating_note(screen):
+    """유형을 바꿨다 되돌리면 '되돌렸습니다'(앞 알림 '바꿨습니다'가 남지 않는다) — 띠가 아니라 떠 있는 알림."""
+    _prepare(screen)
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='all'")
+    p = screen.page
+    key = p.evaluate("S.sel")
+    t0 = p.evaluate(f"S.rows.find(r => r.key === {key!r}).type_chosen || S.rows.find(r => r.key === {key!r}).type_suggested")
+    other = p.evaluate(f"S.types.find((t) => t !== {t0!r})")
+    p.locator(f'.detail .seg button[data-t="{other}"]').click()
+    expect(p.locator("#float-note")).to_contain_text(f"'{other}'")
+    p.locator(f'.detail .seg button[data-t="{t0}"]').click()
+    expect(p.locator("#float-note")).to_contain_text("되돌렸습니다")
+    expect(p.locator("#banner-wrap")).not_to_contain_text("바꿨습니다")
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_plain_korean_for_clipboard_and_excel_errors(screen):
+    """영어 개발 오류(클립보드 · 엑셀 형식)는 한국어로 — 무엇을 하면 되는지까지."""
+    _open(screen, "home")
+    p = screen.page
+    got = p.evaluate("plain(\"Failed to execute 'writeText' on 'Clipboard': Write permission denied.\")")
+    assert got.startswith("복사하지 못했습니다") and "Clipboard" not in got
+    got = p.evaluate("plain('Excel file format cannot be determined, you must specify an engine manually.')")
+    assert "엑셀 파일이 아니거나" in got
+    assert p.evaluate("pcardWhy({ gen_vat: true, type_chosen: '카면', basis: '' })") == "대표자 개인카드 건입니다 — 카면으로 두어 세액은 넣지 않습니다(세액 0)."
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_reprocessed_uploaded_file_says_nothing_to_upload(screen):
+    """이미 업로드본을 만든 거래뿐인 파일을 다시 처리 — '위하고가 모두 정했다 · 업로드본 만들기를 누르라'가 아니라 올릴 것이 없다고, [이 파일 지우기]."""
+    import json as _json
+    _prepare(screen)
+    _open(screen, "home")
+    p = screen.page
+    fake = {"ok": True, "client": "가나상사", "files": 1, "new_files": 1, "rows": 0, "unresolved": 0, "by_month": [], "dup_skipped": 5,
+            "settled": 0, "read_files": ["다시넣음.xlsx"], "failures": []}
+    p.route("**/api/prepare", lambda route: route.fulfill(status=200, content_type="application/json", body=_json.dumps(fake)))
+    p.evaluate("doPrepare(null, '가나상사')")
+    head = p.locator("#banner-wrap .banner").first
+    expect(head).to_contain_text("5건 모두 이미 업로드본을 만든 거래라 뺐습니다 — 올릴 것이 없습니다")
+    expect(head).not_to_contain_text("위하고가 모두 정했습니다")
+    expect(head.get_by_role("button", name="이 파일 지우기")).to_be_visible()
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_process_head_is_plain_and_unmark_is_its_own_line(screen):
+    """처리 결과 머리 줄 — '새 파일 N개를 처리했습니다. 앞서 처리한 파일은 그대로 두었습니다(고른 계정 유지).' 끝 표시는 둘째 줄."""
+    import json as _json
+    _prepare(screen)
+    _open(screen, "home")
+    p = screen.page
+    fake = {"ok": True, "client": "가나상사", "files": 2, "new_files": 1, "rows": 1, "unresolved": 0, "by_month": [], "kept": 3,
+            "unmarked": [{"client": "가나상사", "period": "2026-10", "rows": 1}], "failures": []}
+    p.route("**/api/prepare", lambda route: route.fulfill(status=200, content_type="application/json", body=_json.dumps(fake)))
+    p.evaluate("doPrepare(null, '가나상사')")
+    head = p.locator("#banner-wrap .banner strong").first
+    expect(head).to_contain_text("가나상사 — 새 파일 1개를 처리했습니다. 앞서 처리한 파일은 그대로 두었습니다(고른 계정 유지).")
+    text = head.inner_text()
+    assert "\n가나상사 10월분의 끝 표시를 풀었습니다 — 새 거래를 위하고에 올려 주세요." in text and "다시 읽" not in text
+    assert "이미 고친 3건은 그대로 두었습니다" in p.evaluate("S.bannerNow.textContent")
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_survey_result_matches_preview_words(screen):
+    """조사표 가져오기 결과 — 미리보기와 같은 '새로 · 바뀐 곳 · 그대로'(파일 줄 합계는 아래 줄)."""
+    _open(screen, "clients")
+    p = screen.page
+    r = {"clients": 4, "new_names": ["새봄식당"], "changed_names": ["다온인쇄"], "same_count": 2, "individual": 3, "corporate": 1, "employees": 3, "no_employees": 1}
+    assert p.evaluate("(r) => surveyDone(r)", r) == "조사표를 가져왔습니다 — 새로 1곳(새봄식당) · 바뀐 곳 1곳(다온인쇄) · 그대로 2곳."
+    assert "개인 3 / 법인 1" in p.evaluate("(r) => surveyFileLine(r)[0]", r)
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_clients_route_focuses_search(screen):
+    """관리 › 수임처에 들어오면 찾기 칸에 커서(아무 데도 없었다)."""
+    _open(screen, "home")
+    p = screen.page
+    _go(screen, "clients")
+    expect(p.get_by_role("searchbox", name="수임처 찾기")).to_be_focused()
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_calendar_close_button_stays_put_at_1280(screen):
+    """달력 — 1280×720 · 아주 크게에서도 [닫기]가 화면 안에, 달을 넘겨도 같은 자리."""
+    p = screen.page
+    p.set_viewport_size({"width": 1280, "height": 720})
+    _open(screen, "home")
+    p.evaluate("calendarDialog('', S.vat)")
+    box = p.locator(".veil.cal-veil .box")
+    expect(box).to_be_visible()
+    close = box.get_by_role("button", name="닫기")
+    y1 = close.bounding_box()["y"]
+    assert y1 + close.bounding_box()["height"] <= 720
+    box.get_by_role("button", name="다음 달").click()
+    p.wait_for_timeout(300)
+    close = p.locator(".veil.cal-veil .box").last.get_by_role("button", name="닫기")
+    assert abs(close.bounding_box()["y"] - y1) < 2
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_back_reopens_client_detail_and_home_scroll(screen):
+    """상세(계정과목 칸)에서 [전표 검토에서 보기] 뒤 뒤로 — 그 상세 · 칸이 다시 열린다. 홈 보드 칸 굴림은 돌아오면 그대로, 들어간 카드는 밝힌다."""
+    from kafa.screen import actions as a
+    from kafa.screen.server import Ctx
+    _prepare(screen)
+    p = screen.page
+    _open(screen, "clients")
+    p.locator("tbody tr", has_text="가나상사").locator("td.vend").click()
+    p.locator(".cl-veil .cl-tabs [data-tab=accounts]").click()
+    p.locator(".cl-veil").get_by_role("button", name="전표 검토에서 보기").first.click()
+    _settled(screen)
+    assert p.evaluate("S.route") == "dapji"
+    p.go_back()
+    _settled(screen)
+    expect(p.locator(".cl-veil .cl-tabs [data-tab=accounts]")).to_have_attribute("aria-pressed", "true")
+    p.keyboard.press("Escape")
+    ctx = Ctx(base=screen.base)
+    for i in range(8):
+        a.client_save(ctx, f"가상상회{i}", {}, new=True)
+    p.set_viewport_size({"width": 1280, "height": 720})
+    _open(screen, "home")
+    col = p.evaluate("[...document.querySelectorAll('.board .bcol')].find(c => c.scrollHeight > c.clientHeight + 5)?.dataset.col")
+    assert col
+    p.evaluate(f"document.querySelector('.board .bcol[data-col={col}]').scrollTop = 9999")
+    p.wait_for_timeout(300)                                                   # '더 ↓' 줄이 걷힌 뒤의 끝 자리
+    top = p.evaluate(f"document.querySelector('.board .bcol[data-col={col}]').scrollTop")
+    name = p.evaluate(f"[...document.querySelectorAll('.board .bcol[data-col={col}] .bcard')].pop().dataset.client")
+    p.evaluate(f"openWork({name!r})")
+    _settled(screen)
+    p.go_back()
+    _settled(screen)
+    back = p.evaluate(f"(() => {{ const c = document.querySelector('.board .bcol[data-col={col}]'); return [c.scrollTop, c.scrollHeight - c.clientHeight]; }})()")
+    assert back[0] > 0 and abs(back[0] - top) <= 2                          # 맨 위로 돌아가지 않는다
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_mid_rename_puts_cursor_on_the_new_title(screen):
+    """이름 바꾸기 뒤 커서는 새 이름 제목에 — '파일 넣기'에 놓여 Enter 한 번에 파일 고르기 창이 열렸다."""
+    p = screen.page
+    _open(screen, "clients")
+    p.locator("tbody tr", has_text="가나상사").locator("td.vend").click()
+    p.locator(".cl-veil").get_by_role("button", name="이름 바꾸기").click()
+    p.locator(".veil").last.locator("input").first.fill("가나상회")
+    p.keyboard.press("Enter")
+    for _ in range(3):
+        p.wait_for_timeout(400)
+        if p.evaluate("document.querySelectorAll('.veil').length") > 1:
+            p.keyboard.press("Enter")
+    p.wait_for_function("() => document.activeElement && document.activeElement.tagName === 'H2'")
+    assert p.evaluate("document.activeElement.textContent") == "가나상회"
     assert not screen.errors, screen.errors
 
 
@@ -4252,7 +4640,7 @@ def test_walk8_fix_restoring_undone_upload_asks_and_keeps_it_out_of_the_list(scr
     expect(veil).to_contain_text("3건 중 3건이 지금 있는 업로드본")
     expect(veil.get_by_role("button", name="그래도 올릴 목록으로 되살리기")).to_have_count(0)   # 되돌린 업로드본은 참고용만
     veil.get_by_role("button", name="참고용으로 되살리기").click()
-    expect(p.locator("#banner-wrap")).to_contain_text("참고용으로 되살렸습니다")
+    expect(p.locator("#banner-wrap")).to_contain_text("참고용 폴더에 되살렸습니다")
     expect(p.locator("#banner-wrap")).to_contain_text("올리지 마세요")
     assert len([u for u in a.list_uploads(ctx) if u["display"] == "가상상사"]) == 1
     assert (up / a.REF_UPLOAD_DIR).is_dir()
@@ -4359,7 +4747,7 @@ def test_walk8_mid_unmarked_month_is_in_the_banner_head(screen):
     p.route("**/api/prepare", lambda route: route.fulfill(status=200, content_type="application/json", body=_json.dumps(fake)))
     p.evaluate("doPrepare(null, '가나상사')")
     head = p.locator("#banner-wrap .banner strong").first
-    expect(head).to_contain_text("가나상사 10월분 끝 표시를 풀었습니다")
+    expect(head).to_contain_text("가나상사 10월분의 끝 표시를 풀었습니다")
     assert p.evaluate("S.bannerNow && S.bannerNow._kind") == "warn"
     assert not screen.errors, screen.errors
 
@@ -4498,7 +4886,7 @@ def test_walk8_mid_survey_old_name_asks_three_ways(screen):
     veil = p.locator(".veil").last
     expect(veil).to_contain_text("'가상인쇄'는 지금 '가상프린트'입니다")
     expect(veil).to_contain_text("법인→개인")
-    veil.get_by_role("button", name="넣지 않기").click()
+    veil.get_by_role("button", name="이 줄만 빼기").click()
     p.wait_for_function("() => window._got === 'skip'")
     assert not screen.errors, screen.errors
 
@@ -4537,7 +4925,8 @@ def test_walk8_low_calendar_deadline_chip_lights_its_row(screen):
 def test_walk8_low_manage_tabs_follow_the_small_window(screen):
     """관리 탭 줄은 수임처 · 설정 · 대행사 조회 · 업로드본 · 휴지통 — 업로드본에서도 지금 탭이 밝혀진다."""
     p = screen.page
-    _open(screen, "uploads")
+    _open(screen, "home")
+    _go(screen, "uploads", "S.viaManageNext = true")                         # 관리 메뉴에서 연 것(홈 머리 단추로 오면 홈 화면 — 아홉 번째 써 보기 낮음)
     names = [x.strip() for x in p.locator("#subnav button").all_inner_texts()]
     assert names == ["수임처", "설정", "대행사 조회", "업로드본", "휴지통"], names
     expect(p.locator("#subnav button[aria-current=page]")).to_have_text("업로드본")
@@ -4586,15 +4975,18 @@ def test_walk8_low_ai_key_permission_error_does_not_say_delete_key(screen):
 
 
 def test_walk8_low_upload_result_close_stays_and_client_name_opens_work(screen):
-    """업로드본 결과 창 [닫기]는 제자리(전표 검토), [업로드본 목록 보기]가 따로. 목록의 수임처 이름을 누르면 작업 화면."""
+    """업로드본 결과 창 [닫기]는 그 수임처 자리(건이 다 빠졌으면 작업 화면 ④ — 아홉 번째 써 보기 중간), [업로드본 목록 보기]가 따로.
+    목록의 수임처 이름을 누르면 작업 화면."""
     _prepare(screen)
     _open(screen, "dapji")
     p = screen.page
+    c0 = p.evaluate("S.client")
     p.get_by_role("button", name="업로드본 만들기").first.click()
     p.locator(".veil [data-make]").click()
     expect(p.locator(".veil")).to_contain_text("업로드본을 만들었습니다", timeout=20000)
     p.locator(".veil").get_by_role("button", name="닫기").click()
-    assert p.evaluate("S.route") == "dapji"
+    route, sel = p.evaluate("[S.route, S.cSel]")
+    assert route == "dapji" or (route == "work" and sel == c0)
     _go(screen, "uploads")
     p.locator("tbody tr").first.locator("td").first.get_by_role("button").click()
     _settled(screen)
@@ -4728,9 +5120,9 @@ def test_walk8_low_fix_key_register_uses_server_why(screen, tmp_path, monkeypatc
         p.evaluate("store.set('kafa-ai-key-test', null)")
         p.evaluate("S.toAI = true; viewSettings()")
         _settled(screen)
-        if p.get_by_role("button", name="키 삭제").count():
-            p.get_by_role("button", name="키 삭제").click()
-            p.locator(".veil").last.get_by_role("button", name="삭제").click()
+        if p.get_by_role("button", name="키 지우기").count():
+            p.get_by_role("button", name="키 지우기").click()
+            p.locator(".veil").last.get_by_role("button", name="지우기").click()
             _settled(screen)
         p.get_by_label("AI 키", exact=True).fill("sk-ant-" + "a" * 60)
         p.get_by_role("button", name="키 등록").click()
@@ -4792,18 +5184,27 @@ def test_walk9_high_entertainment_then_welfare_restores_type(screen):
     p = screen.page
     names = p.evaluate("""(() => { const all = S.accounts.map((a) => a.name || a);
       return [all.find((n) => String(n).includes('접대비') && String(n).startsWith('(판)')), all.find((n) => String(n).includes('복리후생비') && String(n).startsWith('(판)'))]; })()""")
-    k = p.evaluate("visible().find((r) => !r.exclude).key")
+    # 세액 있는 건 — 세액 없는 카과는 계정 규칙이 없어도 일반(DED-008)이라 돌리지 않는다(아래, 반박 검토 뒤 고침)
+    k = p.evaluate("visible().find((r) => !r.exclude && amountNum(r.vat) > 0).key")
     p.evaluate(f"""(() => {{ S.sel = {k!r}; const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'type_chosen', '카과');
       setField(r, 'chosen', {names[0]!r}); renderDapji(); }})()""")
     p.wait_for_function("(k) => S.rows.find((r) => r.key === k).type_chosen === '일반'", arg=k)
     p.evaluate(f"(() => {{ const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'chosen', {names[1]!r}); }})()")
     p.wait_for_function("(k) => S.rows.find((r) => r.key === k).type_chosen === '카과'", arg=k)
-    expect(p.locator("#banner-wrap")).to_contain_text("공제 계정이라 유형을 카과로 되돌렸습니다")
+    expect(p.locator("#float-note")).to_contain_text("공제 계정이라 유형을 카과로 되돌렸습니다")
     expect(p.locator('.detail .seg button[data-t="카과"]')).to_have_attribute("aria-pressed", "true")
     # 담당자가 직접 일반을 고른 건은 그대로
     p.evaluate(f"""(() => {{ const r = S.rows.find((x) => x.key === {k!r}); setField(r, 'chosen', {names[0]!r});
       setField(r, 'type_chosen', '일반'); setField(r, 'chosen', {names[1]!r}); }})()""")
     assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", k) == "일반"
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_prev", k) == p.evaluate("S.typeMine")
+    # 세액 없는 건 — 공제 계정으로 다시 골라도 일반 그대로, 까닭을 말한다
+    z = p.evaluate("(S.rows.find((r) => r.client === '가나상사' && !r.exclude && !amountBlank(r) && amountNum(r.vat) === 0 && amountNum(r.total) > 0) || {}).key")
+    assert z
+    p.evaluate(f"""(() => {{ S.sel = {z!r}; const r = S.rows.find((x) => x.key === {z!r}); r.type_prev = '카과'; r.type_chosen = '일반';
+      setField(r, 'chosen', {names[1]!r}); }})()""")
+    assert p.evaluate("(k) => S.rows.find((r) => r.key === k).type_chosen", z) == "일반"
+    expect(p.locator("#float-note")).to_contain_text("세액이 없어 유형은 '일반' 그대로 둡니다")
     p.evaluate("saveNow()")
     p.wait_for_function("() => !S.dirty.size && !S.saving")
     assert not screen.errors, screen.errors
@@ -4833,4 +5234,49 @@ def test_walk9_high_exempt_with_tax_asks_and_zeroes_only_on_click(screen):
     expect(p.locator("#banner-wrap")).to_contain_text("세액을 0원으로 했습니다")
     p.locator("#d-zero").get_by_role("button", name="세액 되돌리기").click()
     p.wait_for_function("([k, v]) => S.rows.find((r) => r.key === k).vat === v", arg=[k, vat])
+    assert not screen.errors, screen.errors
+
+
+def test_walk9_review_fix_zero_vat_waits_for_server_and_old_sheet_keeps_it(screen):
+    """[세액 0으로 올리기] — 서버가 받아 금액을 돌려준 뒤에만 '세액 0원으로 올립니다'. 받지 않으면 그 전 그대로 두고 알린다.
+    이번 고침 전에 만든 전표 검토(숨김 칸 없음)도 저장하며 칸을 더해 그대로 된다(반박 검토)."""
+    import json as _json
+
+    import openpyxl
+    from kafa.desk import PREV_COL, ZERO_COL, find_sheet
+    from kafa.screen import server
+    _prepare(screen)
+    sheet = find_sheet(server._paths(screen.ctx))
+    wb = openpyxl.load_workbook(sheet)
+    ws = wb.active
+    for name in (ZERO_COL, PREV_COL):
+        ws.delete_cols(next(c.column for c in ws[1] if c.value == name))
+    wb.save(sheet)
+    server._WB_CACHE.clear()
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='가나상사'; S.one=true; S.chip='all'")
+    p = screen.page
+    k = p.evaluate("(S.rows.find((r) => r.client === '가나상사' && !r.exclude && !r.gen_vat && amountNum(r.vat) > 0) || {}).key")
+    assert k
+    vat = p.evaluate("(k) => S.rows.find((r) => r.key === k).vat", k)
+    p.evaluate(f"(() => {{ S.sel = {k!r}; renderDapji(); }})()")
+    p.locator('.detail .seg button[data-t="카면"]').click()
+    p.evaluate("saveNow()")
+    p.wait_for_function("() => !S.dirty.size && !S.saving")
+    # 서버가 금액을 돌려주지 않은 저장 — 화면은 세액 그대로 · 다시 묻고 · 알린다
+    p.route("**/api/save", lambda route: route.fulfill(status=200, content_type="application/json",
+                                                     body=_json.dumps({"ok": True, "errors": [], "saved": 1, "names": {}, "amounts": {}})))
+    p.locator("#d-zero").get_by_role("button", name="세액 0으로 올리기").click()
+    expect(p.locator("#d-zero")).not_to_contain_text("세액 0원으로 올립니다")
+    p.evaluate("saveNow()")
+    p.wait_for_function("() => !S.dirty.size && !S.saving")
+    expect(p.locator("#banner-wrap")).to_contain_text("세액을 0원으로 바꾸지 못했습니다")
+    expect(p.locator("#d-zero").get_by_role("button", name="세액 0으로 올리기")).to_be_visible()
+    assert p.evaluate("(k) => { const r = S.rows.find((x) => x.key === k); return [r.vat, !!r.zero_vat, r.zeroPending]; }", k) == [vat, False, 0]
+    p.unroute("**/api/save")
+    # 예전 전표 검토라도 서버가 칸을 더해 받아들인다
+    p.locator("#d-zero").get_by_role("button", name="세액 0으로 올리기").click()
+    p.wait_for_function("(k) => S.rows.find((r) => r.key === k).vat === '0'", arg=k)
+    expect(p.locator("#d-zero")).to_contain_text("세액 0원으로 올립니다")
+    assert next(r for r in server.sheet_state(screen.ctx)["rows"] if r["key"] == k)["zero_vat"] == vat
     assert not screen.errors, screen.errors

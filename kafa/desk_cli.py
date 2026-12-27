@@ -25,7 +25,7 @@ def _prepare(args) -> int:
     print(f"\n전표 검토: {rep.sheet}")
     print(f"  확인할 건 {rep.rows}건 · 그중 계정이 비어 있는 건 {rep.unresolved}건"
           + (f" · AI 답으로 채운 건 {rep.ai_filled}건" if rep.ai_filled else "")
-          + (f" · 이미 고치신 칸 {rep.kept}건은 그대로 두었습니다" if rep.kept else ""))
+          + (f" · 이미 고친 {rep.kept}건은 그대로 두었습니다" if rep.kept else ""))
     if rep.questions:
         print(f"\nAI에게 물을 것이 {rep.questions}가지 있습니다.")
         print(f"  {CLAUDE} 폴더의 '{QUESTION_FILE}' 을 AI에 올리고 '{PROMPT_FILE}' 의 말을 붙여넣으세요.")
