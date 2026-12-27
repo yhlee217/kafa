@@ -3783,7 +3783,8 @@ def test_walk7_upload_marks_stay_per_file(screen):
     row_new = p.locator("tbody tr", has_text=newer.name)
     expect(row_old.locator(".badge.b-ok")).to_have_text("올렸음")
     expect(row_new.get_by_role("button", name="올렸음 표시")).to_be_visible()
-    expect(row_new).to_contain_text(f"{n}개 중 {n - (n - 1)}개 남음 — 새 파일만 올리세요")
+    expect(row_new).to_contain_text(f"{n}개 중 {n - (n - 1)}개 남음 — 이 파일을 올리세요")
+    expect(row_old).to_contain_text("올렸음 — 다시 올리지 마세요")              # 올린 줄에는 '남음 — 새 파일만'을 붙이지 않는다(여덟 번째 써 보기 중간)
     row_new.get_by_role("button", name="올렸음 표시").click()
     ask = p.locator(".veil").last
     expect(ask).to_contain_text(f"이미 올린 {n - 1}개는 그대로")
@@ -4220,4 +4221,155 @@ def test_walk8_review_show_amounts_with_same_type_resent(screen, tmp_path):
       showAmounts({{ [{k!r}]: {{ supply: 1, vat: 1, free: true, changed: true, note: '' }} }}, sending);
       S.dirty.delete({k!r}); }})()""")
     assert p.evaluate("(k) => S.rows.find((r) => r.key === k).vat", k) == "0"
+    assert not screen.errors, screen.errors
+
+
+# ── 여덟 번째 써 보기 — 중간 ──
+
+def test_walk8_mid_calendar_list_visible_on_short_window_and_opens_at_top(screen):
+    """1280x720 · 아주 크게에서도 달력 아래 목록 높이가 0이 아니고, 창은 맨 위(제목 · 달 넘기기)부터 열린다."""
+    p = screen.page
+    _open(screen, "home")
+    for w, h, lv in ((1280, 720, 0), (1280, 720, 2), (1440, 900, 2)):
+        p.set_viewport_size({"width": w, "height": h})
+        p.evaluate(f"document.documentElement.classList.toggle('big', {lv} >= 1); document.documentElement.classList.toggle('huge', {lv} >= 2)")
+        p.evaluate("calendarDialog('2027-01', [])")
+        p.wait_for_function("() => document.querySelector('.cal-veil .cal-list')")
+        p.wait_for_timeout(150)
+        got = p.evaluate("""() => { const l = document.querySelector('.cal-veil .cal-list'), b = document.querySelector('.cal-veil .box');
+          return { h: l.getBoundingClientRect().height, top: b.scrollTop, more: document.querySelector('.cal-veil .cal-more').hidden || l.clientHeight > 24 } }""")
+        assert got["h"] > 60 and got["top"] == 0 and got["more"], (w, h, lv, got)
+        p.get_by_role("button", name="다음 달").click()                          # 달을 넘겨도 맨 위
+        p.wait_for_timeout(300)
+        assert p.evaluate("document.querySelector('.cal-veil .box').scrollTop") == 0
+        p.evaluate("document.querySelectorAll('.veil').forEach((v) => v.remove())")
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_mid_unmarked_month_is_in_the_banner_head(screen):
+    """끝 표시를 푼 일은 처리 결과 알림 머리 줄에(노랑) — '자세히'를 펼치지 않아도."""
+    import json as _json
+    _prepare(screen)
+    p = screen.page
+    _open(screen, "home")
+    fake = {"ok": True, "client": "가나상사", "files": 1, "new_files": 1, "rows": 1, "unresolved": 0, "by_month": [],
+            "unmarked": [{"client": "가나상사", "period": "2026-10", "rows": 1}], "failures": []}
+    p.route("**/api/prepare", lambda route: route.fulfill(status=200, content_type="application/json", body=_json.dumps(fake)))
+    p.evaluate("doPrepare(null, '가나상사')")
+    head = p.locator("#banner-wrap .banner strong").first
+    expect(head).to_contain_text("가나상사 10월분 끝 표시를 풀었습니다")
+    assert p.evaluate("S.bannerNow && S.bannerNow._kind") == "warn"
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_mid_deleted_event_leaves_home_upcoming_line(screen):
+    """달력에서 일정을 지우면 홈 '다가오는 일정' 줄에서도 바로 빠진다(비서 칸이 접혀 있을 때)."""
+    import datetime as _dt
+    from kafa.screen import assistant_actions as asst
+    day = (_dt.date.today() + _dt.timedelta(days=3)).isoformat()
+    asst.add_event(screen.ctx, {"date": day, "title": "가상세무서방문"})
+    p = screen.page
+    p.goto(screen.url + "#home")
+    p.evaluate("localStorage.setItem('kafa-asst-shut', 'true')")
+    _open(screen, "home")
+    expect(p.locator(".near-soon")).to_contain_text("가상세무서방문")
+    p.evaluate(f"calendarDialog('{day[:7]}', [])")
+    p.locator(".cal-veil .cal-i", has_text="가상세무서방문").click()
+    p.get_by_role("button", name="이 일정 지우기").click()
+    p.locator(".veil").last.get_by_role("button", name="지우기").click()
+    expect(p.locator(".near-soon")).not_to_contain_text("가상세무서방문")
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_mid_other_month_file_banner_matches_step_one(screen):
+    """다른 달 파일만 넣은 알림 — '지금 처리해 두면 … 고를 수 있습니다'(그 달에 해도 됨), '다 넣었으면 처리하세요'라고 하지 않는다."""
+    p = screen.page
+    _open(screen, "home")
+    p.evaluate("S.progPeriod = ''; S.prog = Object.assign({}, S.prog || {}, { current: '2026-11' })")
+    p.evaluate("putBanner('가나상사', { ok: 1, skip: 0, cancel: 0, grid: 0, months: ['2026-12'] }, [], '가나상사')")
+    head = p.locator("#banner-wrap .banner strong").first
+    expect(head).to_contain_text("지금 처리해 두면 전표 검토에서 12월을 고를 수 있습니다(11월분은 그대로)")
+    assert "다 넣었으면" not in head.inner_text()
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_mid_detail_pin_and_type_line_above_confirm(screen):
+    """상세가 굴러가도 위에 거래처 · 날짜 · 금액 한 줄. 1280x720 대행사 건은 계정 칸과 유형 줄이 함께 [확정] 줄 위에."""
+    _prepare(screen)
+    p = screen.page
+    p.set_viewport_size({"width": 1280, "height": 720})
+    _open(screen, "home")
+    _go(screen, "dapji", "S.client='다온인쇄'; S.one=true; S.chip='all'")
+    k = p.evaluate("(S.rows.find((r) => r.client === '다온인쇄' && /이니시스/.test(r.vendor)) || {}).key")
+    assert k
+    p.evaluate(f"S.sel = {k!r}; renderDapji(); document.getElementById('d-acct').focus()")
+    p.wait_for_timeout(400)
+    got = p.evaluate("""() => { const d = document.querySelector('.detail'), seg = d.querySelector('.seg'), bar = d.querySelector('.d-acts');
+      return { pair: d.dataset.pair, seg: seg.getBoundingClientRect().bottom, bar: bar.getBoundingClientRect().top, st: d.scrollTop,
+               pin: d.querySelector('.d-pin').classList.contains('on'), acct: document.getElementById('d-acct').getBoundingClientRect().top,
+               top: d.getBoundingClientRect().top } }""")
+    assert got["pair"] == "1" and got["seg"] <= got["bar"] + 1, got
+    assert got["acct"] >= got["top"], got                                     # 계정 칸 위는 숨지 않는다
+    if got["st"] > 0:
+        assert got["pin"], got                                                # 굴러 있으면 거래처 한 줄이 보인다
+        expect(p.locator(".detail .d-pin")).to_contain_text("132,000원")
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_mid_same_vendor_nondeduct_names_changed_types(screen):
+    """같은 거래처 모두 적용 + 불공제 계정 — '모두 일반으로 했습니다(… 카과 → 일반)', '건마다 그대로'를 함께 말하지 않는다."""
+    _prepare(screen)
+    _review(screen, "가나상사")
+    p = screen.page
+    p.evaluate("""() => {
+      const rows = S.rows.filter((x) => x.client === '가나상사' && inMonth(x) && !x.exclude).slice(0, 2);
+      rows[1].vendor = rows[0].vendor; rows[1].type_chosen = '카과'; rows[0].type_chosen = '카과';
+      S.sel = rows[0].key; renderDapji();
+      const nd = (S.nondeduct || ['접대비'])[0];
+      const acct = acctEntries('가나상사').find((a) => a.name.includes(nd)).name;
+      window._done = false;
+      confirmRow(rows[0], { chosen: acct, type: '카과', memo: rows[0].memo || '', exclude: false, all: true, blank: false }).then(() => { window._done = true; });
+    }""")
+    p.wait_for_function("() => window._done", timeout=8000)
+    b = p.locator("#banner-wrap")
+    expect(b).to_contain_text("모두 유형을 '일반'으로 했습니다(")
+    expect(b).to_contain_text("카과 → 일반")
+    assert "건마다 그대로" not in _banner(screen)
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_mid_uploads_list_fits_1280_and_marked_row_says_do_not_reupload(screen):
+    """같은 달 업로드본 둘(하나 올림) — 1280 에서 표가 옆으로 굴러가지 않고, 아래 안내는 '아직 안 올린 것만'."""
+    from kafa import progress as pg
+    from kafa.desk import finish
+    from kafa.screen.actions import _paths
+    _prepare(screen)
+    finish(screen.base)
+    paths = _paths(screen.ctx)
+    first = sorted((paths.uploads / "가나상사").rglob("*.xls"))[0]
+    period = first.parent.name
+    import time
+    old = time.time() - 300
+    os.utime(first, (old, old))
+    pg.mark_files(paths.internal, paths.uploads, "가나상사", period, True)
+    shutil.copy(first, first.with_name(first.stem + "_추가.xls"))                # 새 업로드본(아직 안 올림)
+    p = screen.page
+    p.set_viewport_size({"width": 1280, "height": 720})
+    _open(screen, "uploads")
+    assert p.evaluate("(() => { const s = document.querySelector('.card.list .scroll'); return s.scrollWidth <= s.clientWidth + 1; })()")
+    expect(p.locator("#view")).to_contain_text("같은 달에 여럿이면 아직 안 올린 것만 올리세요")
+    assert "모두 올려야 합니다" not in p.locator("#view").inner_text()
+    assert not screen.errors, screen.errors
+
+
+def test_walk8_mid_survey_old_name_asks_three_ways(screen):
+    """조사표의 예전 이름 — 그쪽에 넣기 · 넣지 않기 · 따로 새로 더하기를 묻는다."""
+    p = screen.page
+    _open(screen, "clients")
+    p.evaluate("() => { window._got = null; surveyRenamedAsk({ name: '가상인쇄', to: '가상프린트', why: '이름을 바꾼 곳', diff: '법인→개인' }).then((x) => { window._got = x; }); }")
+    veil = p.locator(".veil").last
+    expect(veil).to_contain_text("'가상인쇄'는 지금 '가상프린트'입니다")
+    expect(veil).to_contain_text("법인→개인")
+    veil.get_by_role("button", name="넣지 않기").click()
+    p.wait_for_function("() => window._got === 'skip'")
     assert not screen.errors, screen.errors

@@ -567,6 +567,23 @@ class VoucherStore:
                 (client_id, period, *extra, *part))}
         return out
 
+    def blank_account_in(self, client_id: str, period: str, keys: list[str], *, source_file: str = "") -> set:
+        """그 키들 중 그 달 업로드본에 계정(차변계정코드) 없이 들어간 건 — 업로드본 되돌리기가 '계정 비움' 확정을 풀 때."""
+        out: set = set()
+        keys = list(dict.fromkeys(keys))
+        cond = "skipped=0 AND (차변계정코드 IS NULL OR 차변계정코드=0)"
+        extra: tuple = ()
+        if source_file:
+            cond += " AND source_file=?"
+            extra = (source_file,)
+        for i in range(0, len(keys), 500):
+            part = keys[i:i + 500]
+            q = ",".join("?" * len(part))
+            out |= {r[0] for r in self._conn.execute(
+                f"SELECT voucher_key FROM vouchers WHERE client_id=? AND period=? AND {cond} AND voucher_key IN ({q})",
+                (client_id, period, *extra, *part))}
+        return out
+
     def relabel_periods(self, client_id: str, *, keys: list[str], period: str) -> int:
         """처리 이력의 기간을 거래한 달로 고친다 — 여러 달 파일을 한 달로 처리했던 건(2026-12-19 8월분 사고).
         그 키들 중 지금 period 로 적힌 건만, 거래일자가 YYYY-MM… 인 건만. 바뀐 건수를 돌려준다."""

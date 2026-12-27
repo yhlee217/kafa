@@ -455,3 +455,137 @@ def test_rename_and_delete_restore_keep_undone_upload_record(tmp_path, nov):
     assert item.get("undone")
     r = a.trash_restore(ctx, item["id"])
     assert r["ok"] and r["reference"]
+
+
+# ── 중간(2026-12-26 여덟 번째 써 보기 — 중간 고침) ──
+
+def test_undo_upload_reopens_rows_confirmed_with_blank_account(tmp_path, nov):
+    """[중간] '계정 빈 건' 배지에서 되돌려 다시 처리하면 — 계정을 비운 채 확정한 건만 다시 고를 건으로, 계정을 정해 확정한 건은 그대로."""
+    from kafa.screen import reviewed_store
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상상사")
+    _xlsx(base / "1_받은자료" / "가상상사" / "11월.xlsx", [_todo(*x) for x in _SEVEN[:3]])
+    run_prepare(ctx)
+    got = [r for r in sheet_state(ctx)["rows"] if r["client"] == "가상상사"]
+    save_changes(ctx, [{"file": r["file"], "row": r["row"], "chosen": "" if i == 0 else "소모품비"} for i, r in enumerate(got)])
+    got = [r for r in sheet_state(ctx)["rows"] if r["client"] == "가상상사"]
+    internal = a._paths(ctx).internal
+    reviewed_store.update(internal, put={r["key"]: f"{r['date']}|{r['total']}" for r in got})
+    res = run_finish(ctx, client="가상상사", reviewed=[r["key"] for r in got], period="2026-11")
+    assert res["ok"], res
+    up = a._paths(ctx).uploads / "가상상사" / "2026-11"
+    r = a.undo_upload(ctx, "가상상사", "2026-11", next(up.glob("*.xls")).name)
+    assert r["reopened"] == 1
+    marks = reviewed_store.load(internal)
+    assert got[0]["key"] not in marks                                 # 계정 빈 채 확정한 건 — 다시 고를 건
+    assert all(x["key"] in marks for x in got[1:])                    # 계정을 정해 확정한 건은 그대로 돌아온다
+
+
+def _chart_case(tmp_path):
+    from kafa.screen import reviewed_store
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "다온인쇄")
+    _xlsx(base / "1_받은자료" / "다온인쇄" / "11월.xlsx",
+          [_todo("가상문구", "222-22-22227", "11-05", 22000), _todo("가상종이", "333-33-33336", "11-08", 5500),
+           _todo("가상약국", "333-33-33336", "11-09", 3300)])
+    run_prepare(ctx)
+    rows = sheet_state(ctx)["rows"]
+    save_changes(ctx, [{"file": r["file"], "row": r["row"], "chosen": "(판)소모품비" if i < 2 else "(판)복리후생비"} for i, r in enumerate(rows)])
+    rows = sheet_state(ctx)["rows"]
+    internal = a._paths(ctx).internal
+    reviewed_store.update(internal, put={r["key"]: f"{r['date']}|{r['total']}" for r in rows})
+    done = a.client_accounts_add(ctx, "다온인쇄", "인쇄재료비", "830", force=True)
+    assert done["unconfirmed"] == 2
+    return ctx, internal, [r for r in rows if r["chosen"] == "(판)소모품비"], done
+
+
+def test_removing_the_added_account_restores_only_unchanged_confirms(tmp_path, nov):
+    """[중간] 계정을 추가했다가 바로 지워 계정표가 되돌아오면 — 그 추가로 풀린 확정 2건을 다시 확정(값이 그대로일 때만)."""
+    from kafa.screen import reviewed_store
+    ctx, internal, moved, done = _chart_case(tmp_path)
+    assert not any(r["key"] in reviewed_store.load(internal) for r in moved)
+    back = a.client_accounts_remove_custom(ctx, "다온인쇄", done["name"])
+    assert back["restored"] == 2 and set(back["reviewed_back"]) == {r["key"] for r in moved}
+    assert not set(back.get("changed_keys") or []) & {r["key"] for r in moved}   # 화면이 다시 거두지 않게
+    marks = reviewed_store.load(internal)
+    assert all(marks.get(r["key"]) == f"{r['date']}|{r['total']}" for r in moved)
+    assert not (json.loads((internal / a.CHART_UNCONFIRMED).read_text(encoding="utf-8")) or {})   # 기록은 다 썼다
+
+
+def test_removing_the_added_account_does_not_restore_changed_rows(tmp_path, nov):
+    """그 사이 담당자가 고른 계정을 바꾼 건은 되살리지 않는다(짐작하지 않는다) — 바뀌지 않은 건만."""
+    from kafa.screen import reviewed_store
+    ctx, internal, moved, done = _chart_case(tmp_path)
+    save_changes(ctx, [{"file": moved[0]["file"], "row": moved[0]["row"], "chosen": "(판)복리후생비"}])
+    back = a.client_accounts_remove_custom(ctx, "다온인쇄", done["name"])
+    assert back["restored"] == 1 and list(back["reviewed_back"]) == [moved[1]["key"]]
+    marks = reviewed_store.load(internal)
+    assert moved[0]["key"] not in marks and moved[1]["key"] in marks
+
+
+def test_adding_an_unrelated_account_does_not_restore(tmp_path, nov):
+    """다른 계정을 더해도 소모품비 830 은 아직 고를 수 없다 — 되살리지 않고 기록은 남긴다."""
+    from kafa.screen import reviewed_store
+    ctx, internal, moved, done = _chart_case(tmp_path)
+    other = a.client_accounts_add(ctx, "다온인쇄", "가상촬영비", "959")
+    assert not other.get("restored")
+    assert not any(r["key"] in reviewed_store.load(internal) for r in moved)
+    assert len(json.loads((internal / a.CHART_UNCONFIRMED).read_text(encoding="utf-8"))) == 2
+
+
+def _survey_b64(rows):
+    import io
+
+    from kafa.clients import COLUMNS, SHEET
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = SHEET
+    ws.append(COLUMNS)
+    for r in rows:
+        ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def test_old_survey_after_rename_asks_instead_of_splitting(tmp_path):
+    """[중간] 이름을 바꾼 뒤 예전 조사표를 넣으면 — 새로 더할 곳이 아니라 '예전 이름'으로 알리고, 고른 대로만(묻지 않고 갈라지지 않게)."""
+    from kafa import client_info
+    from kafa.config_loader import load_clients
+    ctx, base = _ctx(tmp_path)
+    a.import_survey(ctx, "s.xlsx", _survey_b64([["가상인쇄", "법인", "예", "", ""]]))
+    client_info.save("가상인쇄", {"bizno": "222-22-22227"})
+    a.rename_client(ctx, "가상인쇄", "가상프린트")
+    old = _survey_b64([["가상인쇄", "개인", "아니오", "", ""], ["가상식당", "개인", "예", "", ""]])
+    pv = a.import_survey(ctx, "old.xlsx", old, preview=True)
+    assert pv["new"] == ["가상식당"] and pv["new_count"] == 1
+    assert pv["renamed"][0]["name"] == "가상인쇄" and pv["renamed"][0]["to"] == "가상프린트"
+    assert "개인" in pv["renamed"][0]["diff"]
+    r = a.import_survey(ctx, "old.xlsx", old)                         # 고르지 않으면 넣지 않는다
+    assert r["held_renamed"] == ["가상인쇄(지금 가상프린트)"]
+    names = {c["name"] for c in a.clients_overview(ctx)}
+    assert "가상인쇄" not in names and {"가상프린트", "가상식당"} <= names
+    assert not (base / "1_받은자료" / "가상인쇄").exists()
+    load_clients.cache_clear()
+    assert load_clients()["clients"]["가상프린트"]["client_type"] == "corporate"
+    r = a.import_survey(ctx, "old.xlsx", old, into={"가상인쇄": "가상프린트"})   # 그쪽에 넣기
+    assert r["into"] == ["가상인쇄 → 가상프린트"]
+    load_clients.cache_clear()
+    assert load_clients()["clients"]["가상프린트"]["client_type"] == "individual"
+    assert "가상인쇄" not in {c["name"] for c in a.clients_overview(ctx)}
+
+
+def test_rename_history_follows_chain_and_bizno(tmp_path):
+    """두 번 바꿔도 맨 처음 이름이 지금 곳을 가리킨다 — 사업자번호가 맞는 곳이 하나면 그곳. 새 수임처 창도 같은 길(/api/client-renamed)."""
+    from kafa import client_info
+    ctx, base = _ctx(tmp_path)
+    a.add_client_folder(ctx, "가상가")
+    client_info.save("가상가", {"bizno": "333-33-33336"})
+    a.rename_client(ctx, "가상가", "가상나")
+    a.rename_client(ctx, "가상나", "가상다")
+    got = a._renamed_to(ctx, ["가상가", "가상나", "가상다", "모르는곳"])
+    assert got["가상가"]["to"] == "가상다" and got["가상나"]["to"] == "가상다"
+    assert "가상다" not in got and "모르는곳" not in got
+    a.rename_client(ctx, "가상다", "가상가")                              # 처음 이름으로 되돌리면 그 이름은 예전 이름이 아니다
+    got = a._renamed_to(ctx, ["가상가", "가상나"])
+    assert "가상가" not in got and got["가상나"]["to"] == "가상가"
