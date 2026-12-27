@@ -80,6 +80,32 @@ def month_end(month: str) -> int:
     return calendar.monthrange(y, m)[1]
 
 
+def skip_groups(skipped: list[dict]) -> list[dict]:
+    """못 만든 보험 → 까닭이 같은 것끼리 [{labels, why, hint, need_people}] (차례 그대로)."""
+    out: list[dict] = []
+    for x in skipped or []:
+        g = next((o for o in out if o["why"] == x.get("why")), None)
+        if g is None:
+            g = {"labels": [], "why": x.get("why", ""), "hint": "", "need_people": bool(x.get("need_people"))}
+            out.append(g)
+        g["labels"].append(str(x.get("label") or x.get("kind") or ""))
+        if x.get("hint") and x["hint"] not in g["hint"]:
+            g["hint"] = x["hint"]
+    return out
+
+
+def skipped_text(skipped: list[dict]) -> str:
+    """'① 근로자분이 없습니다(건강보험 · 국민연금 · 고용보험) — … / ② …' — 한 덩어리 글로 세 번 되풀이되던 것(아홉 번째 써 보기 중간)."""
+    marks = "①②③④⑤⑥⑦⑧⑨"
+    gs = skip_groups(skipped)
+    parts = []
+    for i, g in enumerate(gs):
+        head, _, tail = g["why"].partition(" — ")
+        who = " · ".join(g["labels"]) + (f" — {g['hint']}" if g["hint"] else "")
+        parts.append((marks[i] + " " if len(gs) > 1 and i < len(marks) else "") + f"{head}({who})" + (f" — {tail}" if tail else ""))
+    return " / ".join(parts)
+
+
 def build(client: str, month, config_dir: str | None = None, trades=None) -> dict:
     """그달 전표들 → {month, day, vouchers: [{kind, label, lines: [{side, code, account, trade_code, trade, memo, amount}]}],
     skipped: [{kind, label, why}], notes, employee_from}. 그달 전체를 못 만들 사정이면 PayrollError."""
@@ -107,8 +133,10 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
         emp_items = list(spec.get("employee") or [])
         worker, emp_src = _employee(vals, cfg, emp_items) if emp_items else (0, "")
         if emp_items and not emp_src:
-            skipped.append({"kind": kind, "label": label, "why": "근로자분이 일반전표(급여 전표 예수금) · 급여자료 어디에도 다 있지 않습니다"
-                            + (" — 건강은 건강 · 장기요양 둘 다 필요" if len(emp_items) > 1 else "")})
+            # 보험마다 같은 말 — 화면이 한 줄로 묶는다(아홉 번째 써 보기 중간: 같은 문장이 세 번). 건강의 덧말은 따로(hint)
+            skipped.append({"kind": kind, "label": label, "need_employee": True,
+                            "why": "근로자분이 없습니다 — 위 급여자료의 공제 칸이나 일반전표 예수금 칸을 넣어 주세요",
+                            **({"hint": "건강보험은 건강 · 장기요양 둘 다 필요"} if len(emp_items) > 1 else {})})
             continue
         if emp_src == "payroll":
             used_payroll.append(label)
@@ -123,7 +151,7 @@ def build(client: str, month, config_dir: str | None = None, trades=None) -> dic
         if company - off and not site:
             # 메뉴 이름은 '사원'(여덟 번째 써 보기 낮음) — 화면은 같은 까닭을 한 줄로 묶고 [사원 넣기]를 붙인다(need_people)
             skipped.append({"kind": kind, "label": label, "need_people": True,
-                            "why": "사원이 없어 회사분을 넣을 계정(판관 · 현장)을 정하지 못했습니다 — 수임처 상세 › 사원에서 넣어 주세요"})
+                            "why": "사원이 없어 회사분 계정(판관 · 현장)을 정하지 못했습니다 — 수임처 상세 › 사원에서 넣어 주세요"})
             continue
         if site == "(판)":                             # 모두 판관 — 판관 몫 칸과 상관없이 회사분 전체를 (판) 한 줄로
             off = 0

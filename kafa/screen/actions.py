@@ -404,6 +404,9 @@ def clients_overview(ctx) -> list[dict]:
         # 법인이 둘 이상 묶이면 한 사람의 지점 이야기가 아니다 — 안내를 낮춘다(여덟 번째 써 보기 낮음)
         kinds = {x["name"]: x["kind"] for x in out}
         c["group_corp"] = sum(1 for n in [c["name"], *c["group"]] if kinds.get(n) == "법인") >= 2
+        # 같은 사업자의 지점(사업자번호 앞 10자리가 모두 같음)일 때만 '사업장 N곳' — 사업자번호가 다른 두 법인도 '사업장 2곳'이었다(아홉 번째 써 보기 중간)
+        biz = [re.sub(r"\D", "", str((infos.get(n) or {}).get("bizno") or ""))[:10] for n in [c["name"], *c["group"]]]
+        c["group_same_biz"] = bool(c["group"]) and all(len(b) == 10 for b in biz) and len(set(biz)) == 1
         c["similar"] = alike.get(c["name"], [])
     return out
 
@@ -2438,14 +2441,14 @@ def _renamed_to(ctx, names: list[str]) -> dict:
         if rec:
             hit = by_biz.get(str(rec.get("bizno") or ""), []) if rec.get("bizno") else []
             if len(hit) == 1:
-                out[name] = {"to": hit[0], "why": "사업자번호가 같은 곳"}
+                out[name] = {"to": hit[0], "why": "예전 이름이 같은 곳"}   # 예전 이름 기록으로 찾았다 — 조사표 줄의 사업자번호로 맞춘 것이 아니다(아홉 번째 써 보기 중간)
                 continue
             to, seen = rec.get("to"), {name}
             while to and to not in now and isinstance(data.get(to), dict) and to not in seen:
                 seen.add(to)
                 to = data[to].get("to")
             if to in now:
-                out[name] = {"to": to, "why": "이름을 바꾼 곳"}
+                out[name] = {"to": to, "why": "예전 이름이 같은 곳"}
                 continue
         hit = by_wehago.get(name) or []
         if len(hit) == 1:
@@ -2642,6 +2645,9 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
     for n in restaurant:                                   # 미리보기에서 [켜기]를 누른 곳만
         if n in eatery:
             profiles[n] = {**profiles[n], "restaurant": True}
+    # 결과도 미리보기와 같은 셈 — '새로 1곳 · 바뀐 곳 1곳 · 그대로 2곳'(아홉 번째 써 보기 중간: 결과는 '4곳을 가져왔습니다'였다)
+    made = list(dict.fromkeys([*new, *(n for n in separate if n in profiles)]))
+    moved = [n for n in profiles if n not in made and (n in fill or any((existing.get(n) or {}).get(k) != v for k, v in profiles[n].items()))]
     undo = _undo_start("조사표")                            # '가져오기 되돌리기'로 돌릴 수 있게
     _save(dest, merge_profiles(existing, profiles), defaults)
     from kafa.client_info import fill_blank
@@ -2658,7 +2664,8 @@ def import_survey(ctx, filename: str, data_b64: str, preview: bool = False, rest
     def n(key, val):
         return sum(1 for p in profiles.values() if p.get(key) == val)
 
-    return {"ok": True, "clients": len(profiles),
+    return {"ok": True, "clients": len(profiles), "new_names": made, "changed_names": moved,
+            "same_count": max(0, len(profiles) - len(made) - len(moved)),
             "individual": n("client_type", "individual"), "corporate": n("client_type", "corporate"),
             "employees": n("has_employees", True), "no_employees": n("has_employees", False),
             "issues": len(issues), "skipped_removed": skipped, "name_only": len(name_only),
@@ -4132,7 +4139,7 @@ def _mark_restored(paths, rels, saved: dict | None, stamp: str = "") -> list[str
     return left
 
 
-def remove_client(ctx, name: str, reviewed=None) -> dict:
+def remove_client(ctx, name: str, reviewed=None, why: str = "") -> dict:
     """수임처를 삭제한다 — 그 수임처의 것은 모두 휴지통의 한 묶음으로(_내부/휴지통/수임처묶음/<시각>_<폴더>/ — 받은자료 폴더 ·
     업로드본 · 처리 중간 파일 · 자료요청서 · 받은 답, 기록.yaml 에 조사표 속성 · 기본 정보 · 계정과목 · 받은 답 기록 ·
     대행사 조회 기록 · 위하고 올림 표시), 지금 전표 검토의 그 수임처 건은 묶음에 한 벌(전표검토.xlsx) 두고 뺀다.
@@ -4154,6 +4161,8 @@ def remove_client(ctx, name: str, reviewed=None) -> dict:
     # 지금 전표 검토의 그 수임처 건 — 묶음에 한 벌 두고 뺀다(되살리면 함께 — 네 번째 써 보기 중간: 창은 '아주 지움'이라 했다).
     # 엑셀에서 열려 있으면 여기서 멈춘다(아무것도 지우기 전에)
     group = _ClientTrash(ctx, name, dirname)
+    if why:                                                    # 지운 까닭('import_undo' — 조사표 · 위하고 가져오기 되돌리기) — 되살릴 때 알림을 나눈다(아홉 번째 써 보기 중간)
+        group.record["why"] = why
     mine = lambda cl, f: cl == name or f.startswith(dirname + "/")   # noqa: E731
     kept = _copy_sheet_rows(ctx, mine, lambda: group._ensure() / GROUP_SHEET)
     if kept:
@@ -4281,7 +4290,13 @@ def remove_preview(ctx, names) -> dict:
         appr_keys = []
     cards_all = load_cards()
     marks = load_marks(paths.internal)
-    files = uploads = 0
+    try:
+        from kafa.assistant import load_aliases
+        aliases_all = load_aliases() or {}
+    except Exception:  # noqa: BLE001
+        aliases_all = {}
+    files = uploads = history = 0
+    folders = 0
     keys: list[str] = []
     keep: list[str] = []
     lost: list[str] = []
@@ -4296,18 +4311,26 @@ def remove_preview(ctx, names) -> dict:
             cur["more"].append(word)        # 그 곳에만 있는 것(이름만 있는 곳은 '빈 곳'으로 묶게 — 속성 · 기본 정보는 세지 않는다)
     for name in names:
         dirname = _client_dir_name(name)
-        cur = {"name": name, "files": 0, "uploads": 0, "sheet": [], "cards": 0, "more": []}
+        cur = {"name": name, "files": 0, "uploads": 0, "sheet": [], "cards": 0, "more": [], "history": 0}
         per.append(cur)
         folder = paths.inbox / dirname
+        # 휴지통 줄(_group_parts)과 같은 셈 — 창은 '넣은 파일 1개' · 휴지통은 '받은자료 1개'였고, 빈 폴더 · 기억한 이름은 창에 없었다(아홉 번째 써 보기 중간)
         if folder.is_dir():
-            cur["files"] = len(_waiting(folder))
+            cur["files"] = sum(1 for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in (".xlsx", ".xls", ".csv", ".pdf", ".png", ".jpg", ".jpeg"))
+            cur["folder"] = True
             files += cur["files"]
+            folders += 1
         cur["sheet"] = [r["key"] for r in sheet_rows if r.get("client") == name or str(r.get("key", "")).startswith(dirname + "/")]
         keys += cur["sheet"]
         up = paths.uploads / dirname
         if up.is_dir():
-            cur["uploads"] = sum(1 for f in up.iterdir() if f.is_file() and f.suffix.lower() == ".xls")
+            cur["uploads"] = sum(1 for f in up.rglob("*") if f.is_file() and f.suffix.lower() == ".xls")   # 달 폴더 안까지(휴지통 셈과 같게)
             uploads += cur["uploads"]
+        try:
+            cur["history"] = int((_client_history(paths, name) or {}).get("vouchers") or 0)
+        except Exception:  # noqa: BLE001
+            cur["history"] = 0
+        history += cur["history"]
         if (paths.internal / dirname).is_dir() and not dirname.startswith("_"):
             add(keep, "처리 중간 파일")
         if (paths.internal / SNAP_DIR / dirname).is_dir() or _snap_path(paths.internal, name).is_file():
@@ -4339,7 +4362,12 @@ def remove_preview(ctx, names) -> dict:
             add(lost, "적어 둔 승인번호")
         if client_basics.get(name):
             add(lost, "위하고 기초정보(위하고에서 다시 가져올 수 있습니다)")
-    head = ([f"받은자료 폴더(넣은 파일 {files}개)"] if files else []) + ([f"업로드본 {uploads}개"] if uploads else [])
+        nal = sum(1 for v in aliases_all.values() if v == name)
+        if nal:
+            add(keep, "업무 비서가 기억한 이름")
+            cur["aliases"] = nal
+    # 업로드본이 맨 앞 — 요약에 보이지 않고 '자세히'를 펼쳐야 낱말로만 보였다(아홉 번째 써 보기 중간)
+    head = ([f"업로드본 {uploads}개"] if uploads else []) + ([f"받은자료 {files}개"] if files else ["받은자료 폴더"] if folders else [])
     if cards:
         lost.insert(0, f"카드번호 {cards}장")
     try:                                     # 그 수임처를 쓰는 예약 · 일정 — 지워도 남아 그날 없는 수임처로 돈다(아홉 번째 써 보기 중간)
@@ -4347,7 +4375,7 @@ def remove_preview(ctx, names) -> dict:
         sched = schedule.uses_client(paths.internal, names)
     except Exception:  # noqa: BLE001
         sched = {"runs": 0, "events": 0}
-    return {"keep": head + keep, "lost": lost, "sheet": keys, "per": per, "schedule": sched}
+    return {"keep": head + keep, "lost": lost, "sheet": keys, "per": per, "schedule": sched, "history": history}
 
 
 PERSONAL_CARD_RAW = "개인카드원본"       # _내부/개인카드원본/<수임처>/ — 개인카드 넣기의 원본
@@ -4811,7 +4839,7 @@ def import_undo(ctx, preview: bool = False, include=None) -> dict:
         if not it["added"] or it["gone"] or (it["ask"] and name not in chosen):
             continue
         try:
-            remove_client(ctx, name)                              # 조사표 속성 · 기본 정보 · 받은자료 폴더 → 휴지통 묶음
+            remove_client(ctx, name, why="import_undo")           # 조사표 속성 · 기본 정보 · 받은자료 폴더 → 휴지통 묶음
         except ActionError as e:
             kept.append(name)
             skipped.append(f"{name}({e})")
@@ -5632,6 +5660,7 @@ def client_detail(ctx, name: str) -> dict:
     return {"name": name, "registered": name in registered, "surveyed": bool(mine.get("surveyed")), "info": mask_info(get_info(name)),
             "final": final_filing(get_info(name), (prof.get("client_type") or "corporate") == "corporate", config_dir=ctx.config_dir),
             "group": mine.get("group", []), "group_ceo": bool(mine.get("group_ceo")), "group_corp": bool(mine.get("group_corp")), "similar": mine.get("similar", []),
+            "group_same_biz": bool(mine.get("group_same_biz")),
             "info_fields": [[k, label, g] for k, label, g, _ in INFO_FIELDS],
             "prompt": str(prof.get("prompt") or ""), **_prompt_view(ctx, name, prof),
             "files": files, "sheet": _client_sheet_stats(ctx, name),
@@ -5794,7 +5823,8 @@ def payroll_employer(ctx, client: str, start, end="") -> dict:
             failed.append({"month": m, "why": str(e)})
             continue
         (results if r["vouchers"] else failed).append(r if r["vouchers"] else
-                                                      {"month": m, "why": " · ".join(f"{x['label']}: {x['why']}" for x in r["skipped"]) or "만들 전표가 없습니다"})
+                                                      {"month": m, "why": employer.skipped_text(r["skipped"]) or "만들 전표가 없습니다",
+                                                       "skipped": r["skipped"]})
     path = None
     if results:
         a, b = results[0]["month"], results[-1]["month"]
@@ -6148,7 +6178,12 @@ def progress(ctx, period: str = "") -> dict:
         elif stage == "upload" and upload_blank.get(folder):     # 올리기 전에도 계정 빈 건을 보인다(네 번째 써 보기 중간 — 마감 카드에만 있었다)
             label = f"{label} · 계정 빈 {upload_blank[folder]}건"
         if end:
-            label = f"{label} · 해지 예정 — 마지막 달" if end == period else f"{label} · 해지 예정({int(end[5:])}월까지)"
+            # 해지 일자를 날로 — 이미 지난 날인데 '해지 예정(12월까지)'이라 했다(아홉 번째 써 보기 중간)
+            on = str(c.get("terminated_on") or "")[:10]
+            past = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", on)) and on <= datetime.now().date().isoformat()
+            day = f"{int(on[5:7])}월 {int(on[8:10])}일" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", on) else f"{int(end[5:])}월"
+            word = f"해지({day})" if past else f"해지 예정({day})"
+            label = f"{label} · {word} — 마지막 달" if end == period else f"{label} · {word} — {int(end[5:])}월분까지 처리"
         cycle, auto = pg.vat_cycle(client_profile(name, ctx.config_dir), ctx.config_dir)
         vat = pg.next_vat(cycle, config_dir=ctx.config_dir)
         if vat:
@@ -6640,6 +6675,9 @@ def pg_orders_preview(ctx, client: str, filename: str = "", data_b64: str = "", 
             "ambiguous": [{"order": order(a["order"]), "candidates": [card(c) for c in a["candidates"]], "why": a.get("why", "several")}
                           for a in res["ambiguous"]],
             "unmatched": len(res["unmatched"]), "unmatched_orders": [order(o) for o in res["unmatched"][:ORDERS_SHOW]],
+            # 맞지 않은 까닭을 앱으로 — '다른 카드 · 다른 달이거나 금액이 다릅니다'라고만 했다(아홉 번째 써 보기 중간: 날짜 · 금액이 같은데 앱만 달랐다)
+            "unmatched_apps": dict(Counter(a for a in res["unmatched_apps"] if a)), "unmatched_other_app": sum(1 for x in res["other_app"] if x),
+            "card_apps": res["card_apps"],
             "missing": len(res["missing"]), "missing_cards": [card(i) for i in res["missing"][:ORDERS_SHOW]]}
 
 
@@ -6814,6 +6852,9 @@ def rematch_after_chart(ctx, name: str, *, locked: bool = False) -> dict:
     return {"rematched": rep.rows, "kept": rep.kept, "changed_keys": changed}
 
 
+NOT_CHART_MSG = "이 파일은 엑셀 계정과목 표가 아닙니다 — 위하고 SmartA 계정과목 추출 엑셀이나 업로드 양식을 넣어 주세요."
+
+
 def client_accounts_import(ctx, name: str, filename: str, data_b64: str) -> dict:
     """그 수임처의 계정표 파일(SmartA '계정과목 및 적요 추출' · 업로드 양식)을 가져온다."""
     from kafa import client_accounts
@@ -6836,10 +6877,11 @@ def client_accounts_import(ctx, name: str, filename: str, data_b64: str) -> dict
         data = client_accounts.import_file(name, Path(tmp), fname)
         _backup_chart(ctx, name, before)                 # 바꾼 뒤에만 앞 표를 휴지통에(읽지 못한 파일은 남기지 않는다 — 검토 후속)
     except ValueError as e:
-        raise ActionError(str(e)) from e
+        if re.search(r"[가-힣]", str(e)):                 # 우리가 쓴 까닭(한국어)은 그대로
+            raise ActionError(str(e)) from e
+        raise ActionError(NOT_CHART_MSG) from e          # 영어 개발 오류('Excel file format cannot be determined …')가 그대로 떴다(아홉 번째 써 보기 중간)
     except Exception as e:  # noqa: BLE001 — 엑셀이 아니거나 깨진 파일
-        raise ActionError(f"계정과목 표를 읽지 못했습니다({type(e).__name__}). SmartA '계정과목 및 적요 추출' 엑셀이나 "
-                          "위하고 업로드 양식인지 확인해 주세요.") from e
+        raise ActionError(NOT_CHART_MSG) from e
     finally:
         try:
             Path(tmp).unlink(missing_ok=True)
@@ -8541,6 +8583,9 @@ def _restore_group(ctx, g: Path, merge: bool = False) -> dict:
     shutil.rmtree(g, ignore_errors=True)
     load_clients.cache_clear()
     lost = [str(x) for x in rec.get("lost") or []] if "lost" in rec else ["카드번호", "대표자 주민등록번호", "적어 둔 승인번호", "위하고 기초정보"]
+    if rec.get("why") == "import_undo":                       # 가져오기 되돌리기로 지운 곳 — 아래 안내('전표 검토 건 · 올림 표시도 돌아옴')와 다르다(아홉 번째 써 보기 중간)
+        notes.insert(0, "가져오기 되돌리기로 지운 곳이라 " + ("받은자료 폴더만 돌아옵니다 — 기본 정보는 다시 적어 주세요."
+                                                    if not any(str(x).startswith("기본 정보") for x in done) else "가져올 때 넣은 것만 돌아옵니다."))
     if lost:                                                   # 실제로 있던 것만(예전 묶음은 기록이 없어 넷 다) — 다섯 번째 써 보기 낮음
         when = "합칠 때" if rec.get("merged_into") else "지울 때"
         notes.append(f"{' · '.join(lost)}{'은' if _has_jong(lost[-1]) else '는'} {when} 남기지 않아 되살아나지 않습니다 — 다시 넣어 주세요.")
@@ -8689,7 +8734,7 @@ def _restore_client(ctx, src: Path, when: str) -> dict:
         raise ActionError("되살릴 것을 찾지 못했습니다.")
     return {"ok": True, "what": f"수임처 {dirname} ({' · '.join(dict.fromkeys(done)) or '목록'})", "where": "수임처 목록", "client": dirname,
             "parts": " · ".join(dict.fromkeys(done)) or "수임처 목록",
-            "note": "카드번호 · 주민등록번호 · 지금 전표 검토의 건 · 위하고 올림 표시는 지울 때 남기지 않아 되살아나지 않습니다 — 다시 넣어 주세요."}
+            "note": "예전 방식으로 지운 곳이라 카드번호 · 주민등록번호 · 그때 전표 검토의 건 · 위하고 올림 표시는 돌아오지 않습니다 — 다시 넣어 주세요."}
 
 
 # ── 위하고 자동 받기(2026-12-14 사용자 — 사람이 로그인하고 프로그램은 받기만, kafa/collect.py) ──

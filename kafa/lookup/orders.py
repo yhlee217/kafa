@@ -600,7 +600,9 @@ def match_orders(orders: list[dict], items: list[dict], *, max_days: int | None 
     확실히 이은 것만 빼므로 짐작이 되지 않는다. 카드 결제 한 건에는 주문 하나.
     잇지 않고 '고를 것'으로 두는 주문: unsure(group_orders) · 앱을 모르는데 수임처의 간편결제가 여러 앱. 앱을 모르고 결제가 한 앱뿐이면
     잇되 app_unknown(화면이 미리 체크하지 않는다).
-    → {matched: [{order, item, app_unknown}], ambiguous: [{order, candidates, why}], unmatched: [order], missing: [item]}.
+    → {matched: [{order, item, app_unknown}], ambiguous: [{order, candidates, why}], unmatched: [order], missing: [item],
+       unmatched_apps: [앱 이름(설정 이름, 모르면 '')] — unmatched 와 같은 차례, other_app: [날짜 · 금액이 맞는 결제가 다른 앱이라 잇지 않았나],
+       card_apps: 간편결제 건의 앱 이름들(모르는 것은 빼고)}.
     why: 'several'(후보가 여럿) · 'app'(앱을 모름) · 'unsure'(금액 · 취소를 확실히 모름)."""
     spec = _spec(config_dir)
     if max_days is None:
@@ -610,14 +612,20 @@ def match_orders(orders: list[dict], items: list[dict], *, max_days: int | None 
     cand: dict[int, list[tuple[int, int]]] = {}
     unknown: dict[int, set[int]] = {}                   # 주문 i 의 후보 가운데 앱을 모르는 짝
     hold: dict[int, str] = {}
+    apps: list[str] = []
+    other: set[int] = set()                             # 날짜 · 금액은 맞는데 앱만 달라 잇지 않은 주문 — 화면이 까닭을 바로 말하게
     for i, o in enumerate(orders):
         amount = int(o.get("amount") or 0)
         app = _canon(o.get("app", ""), spec)
+        apps.append(app)
         found, blind = [], set()
         for j, it in enumerate(items):
             if amount == 0 or int(it.get("amount") or 0) != amount:
                 continue
             if app and sites[j] and app != sites[j]:
+                gap = _gap(o, it.get("date", ""))
+                if gap is not None and gap <= max_days:
+                    other.add(i)
                 continue                                # 다른 앱(쿠팡 주문 ↔ 쿠팡이츠 결제)
             gap = _gap(o, it.get("date", ""))
             if gap is not None and gap <= max_days:
@@ -651,7 +659,8 @@ def match_orders(orders: list[dict], items: list[dict], *, max_days: int | None 
                 continue
             matched[i], changed = j, True
             taken.add(j)
-    out: dict = {"matched": [], "ambiguous": [], "unmatched": [], "missing": []}
+    out: dict = {"matched": [], "ambiguous": [], "unmatched": [], "missing": [], "unmatched_apps": [], "other_app": [],
+                 "card_apps": sorted({x for x in sites if x})}
     near: set[int] = set()
     for i, o in enumerate(orders):
         if i in matched:
@@ -663,5 +672,7 @@ def match_orders(orders: list[dict], items: list[dict], *, max_days: int | None 
             out["ambiguous"].append({"order": o, "candidates": [items[j] for _, j in live], "why": hold.get(i, "several")})
         else:
             out["unmatched"].append(o)
+            out["unmatched_apps"].append(apps[i])
+            out["other_app"].append(i in other)
     out["missing"] = [it for j, it in enumerate(items) if j not in taken and j not in near]
     return out

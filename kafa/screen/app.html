@@ -171,9 +171,10 @@ body:has(#banner-wrap .banner ul) .home-top .todo-card { max-height: 30vh; }
 .board-find { width: 200px; }   /* 테두리는 .big-in 과 같게 — 누르기 전에는 보통 칸(세 번째 써 보기 낮음) */   /* 누르기 전에는 보통 칸(두 번째 써 보기 낮음) */
 .todo-card.shut > :not(h3) { display: none; }
 .bcol { background: #e9eeeb; border-radius: 16px; padding: 10px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.bcol > h3 { margin: 2px 4px; font-size: 1.02em; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
-.bcol > h3 > .t { white-space: nowrap; }
-.bcol > .bmore { position: sticky; bottom: -10px; margin: auto -10px -10px; padding: 6px 14px 10px; background: #e9eeeb; text-align: left; font-size: .82em; z-index: 1; white-space: nowrap; box-shadow: 0 -6px 6px -6px rgba(0,0,0,.15); }   /* 'N곳 더 ↓'는 칸 바닥에(여덟 번째 써 보기 낮음) */
+.bcol > h3 { margin: 2px 4px; font-size: 1.02em; display: flex; flex-wrap: nowrap; align-items: center; gap: 2px 8px; }   /* 칸 머리 숫자가 다음 줄로 밀렸다(아홉 번째 써 보기 중간) */
+.bcol > h3 > .t { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bcol > h3 .n { flex: none; }
+.bcol > .bmore { position: sticky; bottom: -10px; margin: auto -10px -10px; padding: 6px 14px 10px; background: #e9eeeb; text-align: left; font-size: .82em; z-index: 1; white-space: normal; box-shadow: 0 -6px 6px -6px rgba(0,0,0,.15); }   /* 'N곳 더 ↓'는 칸 바닥에(여덟 번째 써 보기 낮음) */
 .bcol > h3 .n { margin-left: auto; background: var(--white); border-radius: 999px; padding: 1px 10px; font-size: .9em; }
 .bcol > .hint { margin: -4px 4px 0; font-size: .85em; color: var(--fg3); }
 .bcard { background: var(--white); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -333,6 +334,7 @@ textarea { padding: 8px 10px; border: 1px solid var(--input); border-radius: 8px
 .banner.info { border-color: var(--ok-line); background: var(--ok-bg); color: #134a2c; }
 .banner.warn { border-color: #e8c36a; background: #fff7e0; color: #5c4300; }   /* 일부만 못 끝남 — 빨강(전부 실패)과 나눈다 */
 .banner { position: relative; padding-right: 44px; }
+.banner > strong { white-space: pre-line; }   /* 머리 줄의 둘째 줄(끝 표시를 푼 일 — 아홉 번째 써 보기 중간) */
 .banner-x { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent;
   color: inherit; font-size: 15px; cursor: pointer; opacity: .7; }
 .banner-x:hover, .banner-x:focus-visible { opacity: 1; background: rgba(0, 0, 0, .06); }
@@ -465,7 +467,9 @@ html, body { overflow: hidden; }
 .asst { width: 350px; flex-shrink: 0; min-height: 0; display: flex; flex-direction: column; background: var(--white);
   border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 .asst { position: relative; }
-.asst.shut { width: 60px; position: sticky; top: 0; align-self: flex-start; }   /* 접힌 '‹ 비서' 막대는 굴려도 그 자리에(세 번째 써 보기 낮음) */
+.asst.shut { width: 60px; position: sticky; top: 0; align-self: flex-start; }
+/* 좁은 창 · 아주 큰 글자 — 비서 칸은 보드 위에 떠 있는 창으로(보드 칸 머리 숫자 · 단추 글자가 잘렸다 — 아홉 번째 써 보기 중간) */
+.asst.float { position: fixed; right: 16px; top: 84px; bottom: 16px; z-index: 40; box-shadow: 0 12px 32px rgba(0,0,0,.22); }   /* 접힌 '‹ 비서' 막대는 굴려도 그 자리에(세 번째 써 보기 낮음) */
 /* 너비 조절(2026-12-16 사용자) — 왼쪽 가장자리를 끌거나, 잡고 ←/→ · 두 번 누르면 처음 너비 */
 .asst-grip { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 2; touch-action: none; }
 .asst-grip::after { content: "⋮"; position: absolute; left: -3px; top: 50%; width: 14px; height: 40px; margin-top: -20px; border-radius: 3px; background: var(--line2);
@@ -584,7 +588,16 @@ body { word-break: keep-all; overflow-wrap: break-word; }   /* 칸에 안 들어
 .cal-w { text-align: center; font-size: .88em; font-weight: 600; color: var(--fg3); padding: 4px 0; }
 .cal-w.sun, .cal-d.sun .n { color: var(--bad); }
 .cal-w.sat, .cal-d.sat .n { color: #1f4fa8; }
-.cal-veil .box { max-height: 94vh; overflow: auto; }
+/* 달력 창 — 높이는 늘 같고(6주 기준) [닫기] 줄은 창 아래에 붙는다. 남는 · 모자라는 높이는 달력 칸이 나눠 가진다(아홉 번째 써 보기 중간:
+   6주 달에 [닫기]가 잘리거나 화면 밖, 5주 · 6주 달을 넘길 때마다 [닫기] 자리가 바뀌었다). 아래 목록은 줄 단위(calFit) */
+.cal-veil .box { height: min(94vh, 980px); max-height: 94vh; overflow: hidden; }
+.cal-veil .box > * { flex: none; }
+.cal-veil .box > .cal { flex: 1 1 0; min-height: 0; grid-template-rows: auto repeat(6, minmax(0, 1fr)); }
+.cal-veil .cal-d, :root.huge .cal-veil .cal-d { min-height: 0; }
+.cal-veil .cal-d.spare { height: auto; padding: 6px; }
+.cal-veil .box > .cal-list { height: auto; max-height: 20vh; min-height: 0; }
+.cal-veil .box > .row { margin-top: auto; }
+@media (max-height: 820px) { .cal-veil .box { padding: 16px 22px; gap: 8px; } .cal-veil .cal-d { padding: 2px 6px; } .cal-veil .cal-w { padding: 0; } }
 .home-top .dl-card { grid-column: span 2; }
 @media (max-width: 900px) { .home-top .dl-card { grid-column: auto; } }
 .cal-d { min-height: 4.4em; overflow-y: auto; border: 1px solid var(--line2); border-radius: 10px; background: var(--white); padding: 6px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -597,7 +610,7 @@ body { word-break: keep-all; overflow-wrap: break-word; }   /* 칸에 안 들어
 .cal-i.b-warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-line); }
 .cal-i.b-ai { background: var(--ai-bg); color: var(--ai); border-color: var(--ai-line); }
 .cal-i.past { background: var(--panel); color: var(--fg3); }
-.cal-list { display: flex; flex-direction: column; gap: 6px; height: 20vh; min-height: 7.4em; flex: 0 1 auto; overflow: auto; position: relative; scroll-snap-type: y proximity; }
+.cal-list { display: flex; flex-direction: column; gap: 6px; height: 20vh; min-height: 2.2em; flex: 0 1 auto; overflow: auto; position: relative; scroll-snap-type: y proximity; }
 /* 목록은 세 줄쯤(min-height) 아래로는 줄지 않게 — 상자(.box)가 넘치면 창 전체가 굴러간다. 낮은 창 · 아주 크게에서는 달력 칸을 낮추고
    비어 있는 6째 줄을 접는다(여덟 번째 써 보기 중간: 1280x720 · 아주 크게에서 목록 높이가 0이었다) */
 @media (max-height: 820px) { .cal-d { min-height: 3.2em; } .cal-d.spare { min-height: 0; height: 4px; padding: 0; } }
@@ -608,13 +621,17 @@ body { word-break: keep-all; overflow-wrap: break-word; }   /* 칸에 안 들어
 .up-badges > .badge + .badge, .up-badges > .badge + button.badge { margin-left: 6px; }
 .up-badges .badge { white-space: normal; text-align: left; }   /* 긴 배지는 줄을 바꿔 감싼다 — 1280 에서 표가 옆으로 굴러 [삭제]가 잘렸다(여덟 번째 써 보기 중간) */
 .up-badges { min-width: 12em; }
+.up-acts { text-align: right; }
+.up-acts-in { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.up-acts-in .btn { white-space: nowrap; }
 .float-note { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60; background: var(--fg); color: var(--white);
   padding: 10px 18px; border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.2); opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 80vw; }
 .float-note.on { opacity: 1; }
 .float-note.corner { left: auto; right: 24px; transform: none; }
+.float-note.top { top: 76px; bottom: auto; }   /* 전표 검토 — 아래 [확정] 줄을 덮지 않게 위에(아홉 번째 써 보기 중간) */
 .near-mark { color: var(--ok, #1d7a4a); font-size: .85em; font-weight: 600; white-space: nowrap; margin-left: 4px; }
 fieldset.look-here { outline: 2px solid var(--warn); outline-offset: 2px; border-radius: 8px; }
-.cal-more-row { display: flex; gap: 14px; margin-top: -6px; }
+.cal-more-row { display: flex; gap: 14px; }
 .cal-more-row[hidden] { display: none; }
 .cal-more, .cal-up { font-size: .9em; }
 .cal-list > .dl-row.lit { background: var(--warn-bg); border-radius: 6px; }   /* 달력의 기한 꼬리표를 누르면 그 줄(여덟 번째 써 보기 낮음) */
@@ -1052,6 +1069,11 @@ function krPhone(t) {
   if (rest.length < 7 || rest.length > 8) return s;
   return `${s.slice(0, a)}-${rest.slice(0, rest.length - 4)}-${rest.slice(-4)}`;
 }
+function krDayY(iso) {
+  // 해까지 늘 — 개업일 · 해지일 · 예약 · 일정 미리보기(아홉 번째 써 보기 중간: '3월 1일(일)'은 해가 빠지고 일정 미리보기만 해가 있었다)
+  const s = krDay(iso);
+  return /^\d{4}-\d{2}-\d{2}/.test(String(iso || "")) && !/^\d{4}년 /.test(s) ? `${String(iso).slice(0, 4)}년 ${s}` : s;
+}
 function krWhen(t) {
   // '2026-12-22 20:34' → '12월 22일(화) 20:34'(해가 다르면 해까지) — 넣은 파일 · 휴지통 · 업로드본 같은 때 표시를 한 모양으로(전체 써 보기 낮음)
   const s = String(t || "");
@@ -1159,7 +1181,9 @@ function plain(text) {
   return String(text == null ? "" : text)
     .replace(/\s*\((?:[A-Za-z_.]+\.)?[A-Z][A-Za-z]*(?:Error|Exception|Exit|Interrupt)\b[^)]*\)/g, "")
     .replace(/\b(?:[A-Za-z_.]+\.)?[A-Z][A-Za-z]*(?:Error|Exception):\s*/g, "")
-    .replace(/Failed to fetch|NetworkError when attempting to fetch resource\.?/g, "프로그램에 연결하지 못했습니다");
+    .replace(/Failed to fetch|NetworkError when attempting to fetch resource\.?/g, "프로그램에 연결하지 못했습니다")
+    .replace(/Failed to execute '\w+' on 'Clipboard'.*$|Write permission denied\.?|Document is not focused\.?/g, "복사하지 못했습니다 — 한 번 더 누르거나 값을 직접 넣어 주세요")
+    .replace(/Excel file format cannot be determined.*$/g, "엑셀 파일이 아니거나 깨졌습니다 — 맞는 엑셀 파일을 넣어 주세요");
 }
 function bannerAdd(text) {
   // 지금 알림에 한 줄 더한다(없으면 새 알림) — 앞 알림(특히 오류)을 지우지 않게
@@ -1269,7 +1293,7 @@ function foldBanner(keep) {
       const acts = [...b.querySelectorAll(":scope > div > button")].filter((x) => !x.classList.contains("banner-x"));
       const w = veil(el("h2", { text: title }), el("ul", { style: "margin:0;padding-left:1.2em" }, lis.map((li) => el("li", { text: li.textContent.replace("아래 [AI 설정]", "[AI 설정]") }))),
         el("div", { class: "row" }, ...acts.map((x) => el("button", { class: "btn btn-sec", type: "button", text: x.textContent, onclick: () => { w.remove(); x.click(); } })),
-          el("button", { class: "btn btn-pri", type: "button", text: "닫기", onclick: () => w.remove() })));
+          el("button", { class: "btn btn-pri", type: "button", text: "닫기", onclick: () => { w.remove(); const a = $("d-acct"); if (a && !a.disabled) a.focus({ preventScroll: true }); } })));   // 닫으면 지금 건의 계정 칸으로 — 알림의 '자세히' 글씨로 갔다(아홉 번째 써 보기 중간)
       return;
     }
     const open = extra[0].hidden;
@@ -1343,7 +1367,7 @@ function perClientLines(per, rv) {
   const empty = [], lines = [];
   for (const c of per) {
     const done = (c.sheet || []).filter((k) => rv[k]).length;
-    const bits = [c.files ? `넣은 파일 ${c.files}개` : "", c.uploads ? `업로드본 ${c.uploads}개` : "",
+    const bits = [c.uploads ? `업로드본 ${c.uploads}개` : "", c.files ? `받은자료 ${c.files}개` : "",
       (c.sheet || []).length ? `전표 검토 ${c.sheet.length}건${done ? `(확정 ${done})` : ""}` : "", ...(c.more || []),
       c.cards ? `카드 ${c.cards}장 아주 지움` : ""].filter(Boolean);
     if (bits.length) lines.push(`  - ${c.name} — ${bits.join(" · ")}`); else empty.push(c.name);
@@ -1359,11 +1383,12 @@ async function removeClientText(names, who) {
   const rv = store.get(REVIEWED_KEY, {}) || {};
   const sheetN = (p.sheet || []).length, doneN = (p.sheet || []).filter((k) => rv[k]).length;
   const keep = [...p.keep];
-  if (sheetN) keep.splice(Math.min(1, keep.length), 0, `전표 검토 ${sheetN}건${doneN ? `(확정 ${doneN})` : ""}`);
+  // 휴지통 줄과 같은 차례 · 같은 이름 — 업로드본 · 전표 검토 · 받은자료 … (아홉 번째 써 보기 중간)
+  if (sheetN) keep.splice(keep.length && /^업로드본 /.test(keep[0]) ? 1 : 0, 0, `전표 검토 ${sheetN}건${doneN ? `(확정 ${doneN})` : ""}`);
   const text = `${who} 삭제합니다.`
     + `\n· 휴지통으로(되살릴 수 있음): ${keep.length ? keep.join(" · ") : "수임처 목록의 이름"}`
     + (p.lost.length ? `\n· 아주 지움(되살릴 수 없음): ${p.lost.join(" · ")}` : "")
-    + "\n· 남김: 처리 이력(추천의 재료)"
+    + `\n· 남김: 처리 이력${p.history ? ` ${p.history}건` : ""}(추천의 재료)`
     + (p.schedule && (p.schedule.runs || p.schedule.events) ? `\n· 이 수임처를 쓰는 ${[p.schedule.runs ? `예약 ${p.schedule.runs}개` : "", p.schedule.events ? `일정 ${p.schedule.events}개` : ""].filter(Boolean).join(" · ")}는 지우지 않고 남습니다 — 예약은 홈 달력에서 고치거나 지워 주세요` : "")
     + perClientLines(p.per, rv);
   const more = el("details", { class: "note", style: "margin:0 0 8px" }, el("summary", { text: "자세히 — 삭제하면 휴지통으로 가는 것 모두" }),
@@ -1762,12 +1787,18 @@ function wehagoBtn(cls) {
   const size = /btn-sm/.test(cls || "") ? " btn-sm" : "";
   return el("button", { class: "btn btn-wehago" + size, type: "button", title: autoOff() ? "위하고를 평소 브라우저로 엽니다(로그인은 직접)" : "위하고 창을 엽니다(로그인은 직접 — 자동 받기도 이 창에서)", onclick: openWehago }, "Wehago");
 }
+function copyFailText(got, err) {
+  // 카드번호 복사 실패 — 브라우저가 클립보드를 막으면 영어 개발 오류('Failed to execute writeText …')가 그대로 떴다(아홉 번째 써 보기 중간)
+  if (!got && err && err.message && /[가-힣]/.test(err.message)) return err.message;   // 번호를 받지 못한 까닭(서버 — 한국어)
+  return "복사하지 못했습니다 — 한 번 더 누르거나, 카드 등록 창에서 번호를 보고 직접 넣어 주세요.";
+}
 function floatNote(text, corner) {
   // 화면 아래 가운데에 잠깐 떠 있는 알림(내용을 밀지 않는다) — 같은 것이 있으면 글만 바꾼다.
   // corner: 오른쪽 아래 — 설정처럼 가운데 아래에 단추가 있는 화면(여덟 번째 써 보기 낮음: '주소 복사'를 몇 초 덮었다)
   let n = document.getElementById("float-note");
   if (!n) { n = el("div", { id: "float-note", class: "float-note", role: "status" }); document.body.append(n); }
-  n.classList.toggle("corner", !!corner);
+  n.classList.toggle("corner", !!corner && corner !== "top");
+  n.classList.toggle("top", corner === "top");
   n.textContent = text;
   n.classList.add("on");
   clearTimeout(n._t);
@@ -2240,7 +2271,13 @@ async function go(route) {
   if (route === "dapji" && S.route !== "dapji") { S.revMonth = S.revMonthOpen || ""; S.revMonthOpen = ""; }   // 새로 들어오면 홈의 처리할 달부터(비서 카드가 달을 말했으면 그 달)
   if (route !== "pg" && S.route === "pg") S.pgClient = "";       // 대행사 조회를 떠나면 수임처 거르기를 푼다
   if (route === "work" || route === "dapji") S.boardQ = "";       // 어떤 길로든 수임처 화면에 들어가면 홈 찾기 칸을 비운다(여섯 번째 써 보기 낮음: 카드 단추로 들어갔다 오면 한 곳만 보였다)
-  if (document.querySelector(".veil.cl-veil")) sess.set("kafa-cl-open", null);   // 직접 닫은 것 — 새로 고쳐도 다시 열지 않는다
+  // 수임처 상세에서 다른 화면으로 간다([전표 검토에서 보기] 등) — 뒤로(Alt+←) 오면 그 상세 · 칸을 다시 연다(아홉 번째 써 보기 중간: 목록만 보였다)
+  const clOpen = document.querySelector(".veil.cl-veil");
+  const clBack = clOpen && route !== "clients" && route !== "client" ? (sess.get("kafa-cl-open", null) || { client: clOpen.dataset.client, tab: "home" }) : null;
+  const hashNav = !!S.hashNav; S.hashNav = false;
+  S.clReopenNow = route === "clients" && hashNav && S.clBackNext ? S.clBackNext : null;
+  S.clBackNext = clBack;
+  if (clOpen) sess.set("kafa-cl-open", null);   // 직접 닫은 것 — 새로 고쳐도 다시 열지 않는다
   document.querySelectorAll(".veil.cl-veil").forEach((x) => x.remove()); S.clWant = 0;   // 다른 화면으로 가면 수임처 상세 모달은 닫는다
   if (route === "client") {                                          // 예전 '수임처 상세' 화면 — 이제 수임처 목록 위의 모달
     await go("clients");
@@ -2260,6 +2297,8 @@ async function go(route) {
   clearTimeout(S.colTimer); S.colTimer = null;
   // 다른 화면으로 가면 지난 일의 성공 알림을 걷는다(오류는 남김) — 방금 띄운 것(화면을 옮기며 알리는 것)은 둔다(네 번째 써 보기 낮음)
   { const nb = S.bannerNow; if (nb && nb.isConnected && nb._kind === "info" && route !== S.route && Date.now() - (nb._at || 0) > 4000) banner(); }
+  if (S.route === "home" && route !== "home" && document.querySelector("#view .home-wrap")) S.homeScroll = Object.assign(homeScrollNow(), { came: route === "work" ? S.cSel : route === "dapji" ? S.client : "" });   // 홈을 떠날 때 굴린 자리 · 들어간 수임처
+  else if (route !== "home" && S.route !== "home") S.homeScroll = S.homeScroll && ["work", "dapji"].includes(route) ? S.homeScroll : null;   // 수임처 화면 사이를 오가는 동안은 기억, 다른 곳으로 가면 버린다
   if (location.hash.slice(1) !== route) { S.skipHash = true; location.hash = route; }   // 주소만 맞춘다
   const seq = S.navSeq = (S.navSeq || 0) + 1;
   S.loadingSeq = seq;
@@ -2302,7 +2341,7 @@ async function screenError(e) {
 }
 // 단추를 눌러 생긴 오류(어느 화면이든)도 영어 문구가 그냥 묻히지 않게
 window.addEventListener("unhandledrejection", (ev) => { const e = ev.reason; if (e instanceof Error) { ev.preventDefault(); if (!e.stale) screenError(e); } });
-window.addEventListener("hashchange", () => { if (S.skipHash) { S.skipHash = false; return; } go(location.hash.slice(1) || "home");
+window.addEventListener("hashchange", () => { if (S.skipHash) { S.skipHash = false; return; } S.hashNav = true; go(location.hash.slice(1) || "home");
 loadApp(); });
 
 // ── 공통 작업: 처리하기 · 업로드본 만들기 ──
@@ -2359,6 +2398,7 @@ function closeVeil(v) {
 function veil(...kids) {
   if (S.railOpen) { S.railOpen = ""; document.querySelectorAll(".rail-pop").forEach((x) => x.remove()); renderNav(); }   // 막대 작은 창은 닫고
   const from = document.activeElement;
+  const fromSig = focusSig(from);                            // 연 단추가 다시 그려져 없어지면 같은 이름의 단추로(아홉 번째 써 보기 중간)
   const v = veilBox(...kids);
   const rm = v.remove.bind(v);
   v.remove = () => {
@@ -2371,6 +2411,7 @@ function veil(...kids) {
       return;
     }
     if (from && from !== document.body && document.contains(from)) { try { from.focus({ preventScroll: true }); } catch (e) { /* 그냥 둔다 */ } }
+    else if (fromSig && !focusBack(fromSig)) { S.focusEl = from; S.focusSigNow = fromSig; }   // 화면을 다시 그리는 중이면 그린 뒤에(MutationObserver)
   };
   setTimeout(() => {                                         // 부른 쪽이 커서를 따로 두지 않았으면 창의 첫 칸으로
     if (!document.contains(v) || v.contains(document.activeElement)) return;
@@ -2452,11 +2493,12 @@ async function doPrepare(btn, client, say) {
       // '끝'으로 표시한 달에 새 건이 들어와 서버가 표시를 풀었다 — 할 일로 다시 잡힌다(여섯 번째 써 보기 높음)
       for (const u of r.unmarked || []) items.push(`${u.client} ${ym(u.period).replace(/^\d{4}년 /, "")}${josa("분", "은/는")} '끝'으로 표시한 달인데 새 건 ${u.rows}건이 들어와 끝 표시를 풀었습니다 — 검토하고 올린 뒤 다시 표시하세요.`);
       // 끝 표시를 푼 일은 알림 머리 줄에도(여덟 번째 써 보기 중간: '자세히'를 펼쳐야 세 번째 줄에서 보였다) — 노랑으로
-      const unmHead = (r.unmarked || []).length ? ` — ${r.unmarked.map((u) => `${u.client} ${Number(String(u.period).slice(5))}월분`).join(" · ")} 끝 표시를 풀었습니다(위하고에 다시 올려야 합니다)` : "";
+      // 머리 줄은 한 문장씩 — 줄표 둘 · 괄호 둘이 한 문장에 있었다(아홉 번째 써 보기 중간). 끝 표시는 둘째 줄로 따로
+      const unmHead = (r.unmarked || []).length ? `\n${r.unmarked.map((u) => `${u.client} ${Number(String(u.period).slice(5))}월분`).join(" · ")}의 끝 표시를 풀었습니다 — 새 거래를 위하고에 올려 주세요.` : "";
       items.unshift(...splitLines);
       if (r.unsupported) items.push(`옛 엑셀 형식(.xls) 파일 ${r.unsupported}개는 처리하지 못했습니다 — 위하고에서 엑셀(.xlsx)로 다시 받아 넣어 주세요.`);
       if (r.ai_filled) items.push(`AI 답으로 채운 건 ${r.ai_filled}건`);
-      if (r.kept) items.push(`이미 고치신 칸 ${r.kept}건은 그대로 두었습니다`);
+      if (r.kept) items.push(`이미 고친 ${r.kept}건은 그대로 두었습니다`);
       if (r.dup_skipped) items.push(`이미 업로드본을 만들었거나 다른 파일과 겹치는 거래 ${r.dup_skipped}건은 한 번만 두고 뺐습니다`);
       if (r.reference) items.push(`위하고에서 이미 전표확정한 ${r.reference}건은 참고로만 읽었습니다(전표 검토 · 업로드본에서 빼고, 계정 · 유형 추천에는 씁니다)`);
       // 위하고가 이미 계정을 정한 건 — 받은 거래보다 전표 검토가 적은 까닭(다섯 번째 써 보기 중간: 10건 받았는데 9건이고 설명이 없었다)
@@ -2475,7 +2517,7 @@ async function doPrepare(btn, client, say) {
       const where = client ? "아래 [AI 설정]" : "홈 '여러 수임처 한꺼번에' 줄의 [AI 설정]";
       if (qn) items.push((r.auto && !r.auto.error
         ? `${who}아직 물을 것이 ${qn}가지입니다${allM} — ${where}의 '지금 묻기'로 다시 물을 수 있습니다`
-        : `${who}AI에게 물을 것이 ${qn}가지입니다${allM} — ${where}에서 AI 키를 넣으면 처리하기 때 저절로 묻습니다(안 넣어도 됩니다)`));
+        : `${who}AI에게 물을 것 ${qn}가지${allM} — 관리 › 설정 › AI에서 연결하면 처리할 때 저절로 묻습니다(안 해도 됩니다)`));
       const aiAct = qn && client ? [{ label: "AI 설정", run: () => go("claude") }] : [];
       for (const f of r.failures || []) items.push(`읽지 못함: ${f.file} — ${f.why}`);
       const failed = (r.failures || []).length;
@@ -2484,6 +2526,15 @@ async function doPrepare(btn, client, say) {
         banner("bad", `${client ? client + " — " : ""}받은 파일을 읽지 못했습니다. ` + (r.held_rows ? `전표 검토 ${r.held_rows}건은 그대로 두었습니다.` : "전표 검토는 바꾸지 않았습니다."),
           (r.failures || []).map((f) => `${f.file} — ${f.why}`).concat(client ? ["아래 ① 자료 넣기의 빨간 줄에서 그 파일을 지우고, 위하고에서 다시 받아 넣어 주세요."] : []),
           client ? [] : [{ label: "자료 넣기", run: () => go("intake") }]);   // 한 곳이면 이미 그 작업 화면 — ①에 깨진 파일이 빨갛게 있다
+        return;
+      }
+      if (client && !r.rows && r.dup_skipped && !r.settled) {   // 모두 이미 업로드본을 만든 거래 — '위하고가 모두 정했다 · 업로드본 만들기를 누르라'고 했다(아홉 번째 써 보기 중간)
+        S.cSel = client; S.noReview = null;
+        await go("work");
+        const one = (r.read_files || []).length === 1 ? r.read_files[0] : "";
+        banner("info", `${client} — ${r.dup_skipped}건 모두 이미 업로드본을 만든 거래라 뺐습니다 — 올릴 것이 없습니다. ${one ? `이 파일(${one})은` : "다시 넣은 파일은"} 지워도 됩니다.`,
+          (r.failures || []).map((f) => `읽지 못함: ${f.file} — ${f.why}`),
+          one ? [{ label: "이 파일 지우기", run: async () => { if (await removeFileAsk(client, one)) { refreshOverview(); if (S.route === "work") sameView(viewWork); } } }] : []);
         return;
       }
       if (client && !r.rows) {                          // 이 수임처는 검토할 건이 없다(위하고가 모두 정함) — 작업 화면에서 바로 업로드본으로
@@ -2545,8 +2596,8 @@ async function doPrepare(btn, client, say) {
         const nf = (r.failures || []).length;           // 읽은 것만 '처리했습니다'로 세고 못 읽은 것은 따로(네 번째 써 보기: 1개 실패인데 '2개 처리')
         const freshRead = Math.min(r.new_files || 0, Math.max(0, r.files - nf));
         const again = Math.max(0, r.files - nf - freshRead);
-        banner(nf || unmHead ? "warn" : "info", (freshRead ? `새 자료 ${freshRead}개를 처리했습니다` + (again ? `(이미 처리한 ${again}개도 다시 읽었습니다 — 이미 고른 계정은 그대로)` : "") : `받은 자료 ${r.files - nf}개를 다시 읽었습니다(이미 고른 계정은 그대로)`)
-          + unmHead + "." + (nf ? ` 읽지 못한 파일 ${nf}개는 못 했습니다(그 파일의 전표 검토 건은 그대로).` : ""), items, aiAct);   // 일부만 실패는 노랑(세 번째 확인 — 전부 실패처럼 보였다)
+        banner(nf || unmHead ? "warn" : "info", (freshRead ? `새 파일 ${freshRead}개를 처리했습니다.` + (again ? " 앞서 처리한 파일은 그대로 두었습니다(고른 계정 유지)." : "") : `받은 파일 ${r.files - nf}개를 다시 맞췄습니다(고른 계정 유지).`)
+          + (nf ? ` 읽지 못한 파일 ${nf}개는 못 했습니다(그 파일의 전표 검토 건은 그대로).` : "") + unmHead, items, aiAct);   // 일부만 실패는 노랑(세 번째 확인 — 전부 실패처럼 보였다)
         if (banner === window.banner) { foldBanner(0); S.prepBannerEl = S.bannerNow; if (S.route === "home" && document.querySelector(".home-top .todo-card:not(.shut)")) viewHome(); }   // 처리 결과 알림 동안 '먼저 할 것'은 접는다(아홉 번째 써 보기 낮음) · 첫 줄 요약만 — 나머지는 항목 수와 상관없이 '자세히'로(세 번째 써 보기 중간: 3줄이면 접히지 않고 화면을 가렸다)
         return;
       }
@@ -2572,7 +2623,13 @@ async function doPrepare(btn, client, say) {
       if (pgSmall) items.push(`결제대행사 건 ${pgSmall}건(3만원 미만 — 조회 목록에 없습니다) — 전표 검토에서 그 건을 골라 '조회 화면 열기 ↗'로 찾아 주세요`);
       if (pgBig && pg.automation === false) items.push(`결제대행사 건 ${pgBig}건 — 대행사 조회 화면에서 건마다 '조회 화면 열기 ↗'로 찾아 주세요`);
       else if (pgBig > autoKeys.length) items.push(`결제대행사 건 ${pgBig - autoKeys.length}건은 카드 등록 · 보안문자가 필요합니다(그 건을 열면 단추가 있습니다)`);
-      if (asks) items.push(`네이버페이 · 카카오페이 · 쿠팡 등 ${asks}건은 카드번호로 조회할 수 없어 '대행사 조회 › 수임처에 확인 요청'에서 수임처에 물어봅니다`);
+      // 승인번호가 있어야 하는 곳(KCP 등)도 결제대행사 건으로 센다 — 처리 결과는 1건인데 목록에는 두 건에 '주의'가 있었다(아홉 번째 써 보기 중간)
+      const apMine = Object.entries(pg.manual || {}).filter(([k, m]) => m.approval && !(pg.rows || {})[k] && mineKey(k) && !(pg.answers || {})[k]);
+      if (apMine.length) items.push(`결제대행사 건 ${apMine.length}건(${[...new Set(apMine.map(([, m]) => m.site))].join(" · ")})은 승인번호가 있어야 조회됩니다 — 그 건 상세에서 조회해 주세요`);
+      // 이름은 '결제대행사(카드번호로 조회)' · '간편결제(수임처에 묻기)' 둘로만 — 실제 건을 말한다('쿠팡 등 1건'이 아니라, 아홉 번째 써 보기 중간)
+      const askKeys = (pg.asks || []).filter(mineKey);
+      const askWho = askKeys.slice(0, 2).map((k) => { const x = rowOf(k); return `${x.vendor || ""} ${krDay(x.date || "").replace(/\(.\)$/, "")}`.trim(); }).join(" · ") + (askKeys.length > 2 ? ` 외 ${askKeys.length - 2}건` : "");
+      if (asks) items.push(`간편결제 ${asks}건(${askWho})은 카드번호로 조회할 수 없어 수임처에 물어봅니다 — '대행사 조회 › 수임처에 확인 요청'에서`);
       const nf1 = (r.failures || []).length;
       if (S.revMonthNow && (pgTodo || asks)) items.push(`대행사 · 간편결제 건수는 ${ym(S.revMonthNow)} 것입니다(다른 달은 전표 검토 위 '볼 달'에서)`);
       // 첫 줄의 '계정 고를 것'도 홈 · 작업 화면 · 수임처별 줄과 같은 셈 — '계정 비워 두고 확정'한 건은 따로(다섯 번째 써 보기 중간: 9 ↔ 5 + 3)
@@ -2585,8 +2642,8 @@ async function doPrepare(btn, client, say) {
         items[firstIdx] = `전표 검토 ${r.rows}건 중 계정 고를 것 ${pick0}건 · 계정 비운 확정 ${bdAll}건` + (pick0 + bdAll < r.rows ? "(나머지는 위하고 · 추천 · 이미 고른 계정이 있음)" : "");
       }
       const fresh1 = Math.min(r.new_files || 0, Math.max(0, r.files - nf1)), again1 = Math.max(0, r.files - nf1 - fresh1);   // 새 파일과 다시 맞춘 파일을 나눠(전체 써 보기 낮음)
-      banner(nf1 || unmHead ? "warn" : "info", `${client} — ` + (fresh1 ? `새 파일 ${fresh1}개를 처리했습니다` + (again1 ? `(이미 처리한 ${again1}개도 다시 읽음 — 이미 고른 계정은 그대로)` : "")
-        : `받은 자료 ${r.files - nf1}개를 다시 읽었습니다(이미 고른 계정은 그대로)`) + unmHead + "." + (nf1 ? ` 읽지 못한 파일 ${nf1}개는 못 했습니다.` : ""), items, aiAct);   // 일부만 실패는 노랑
+      banner(nf1 || unmHead ? "warn" : "info", `${client} — ` + (fresh1 ? `새 파일 ${fresh1}개를 처리했습니다.` + (again1 ? " 앞서 처리한 파일은 그대로 두었습니다(고른 계정 유지)." : "")
+        : `받은 파일 ${r.files - nf1}개를 다시 맞췄습니다(고른 계정 유지).`) + (nf1 ? ` 읽지 못한 파일 ${nf1}개는 못 했습니다.` : "") + unmHead, items, aiAct);   // 일부만 실패는 노랑
       if (banner === window.banner) { S.prepBannerEl = S.bannerNow; S.homeShown = null; if (window.innerHeight < 1000 || S.route === "dapji") foldBanner(0); }   // 띠가 [확정]을 밀지 않게 — 제목 + [자세히] 한 줄로(세 번째 써 보기 낮음 · 여섯 번째 중간: 첫 줄까지 150px가 계정 칸을 가렸다)
     } catch (e) { banner("bad", e.message); }
   });
@@ -2664,13 +2721,21 @@ async function viewHome() {
   const today = `${now.getMonth() + 1}월 ${now.getDate()}일(${WEEK[now.getDay()]})`;
   // kafa 를 쓰기 전 달(모든 수임처 '확인 안 함')은 '더 앞 달…' 하나로 묶었다가, 고르면 펼친다(여덟 번째 써 보기 낮음)
   const older = (d.older || []).filter((p) => !d.periods.includes(p) && p !== d.period);
-  const pList = [...new Set([...d.periods, d.period, ...(S.homeOlder ? older : [])])].sort().reverse();   // 기억한 옛 달이 목록 밖이어도 고른 칸이 맞게(검토 후속)
+  const pList = [...new Set([...d.periods, d.period, ...(S.homeOlder ? older : [])])].sort().reverse();
+  // 무슨 달인지 — '(3달 — kafa 쓰기 전)'으로는 알 수 없었다(아홉 번째 써 보기 중간): '7~10월'
+  const oSort = [...older].sort();
+  const olderSpan = !oSort.length ? "" : oSort.length === 1 ? ym(oSort[0]).replace(/분$/, "")
+    : oSort[0].slice(0, 4) === oSort[oSort.length - 1].slice(0, 4) ? `${Number(oSort[0].slice(5))}~${Number(oSort[oSort.length - 1].slice(5))}월`
+    : `${ym(oSort[0]).replace(/분$/, "")}~${ym(oSort[oSort.length - 1]).replace(/분$/, "")}`;   // 기억한 옛 달이 목록 밖이어도 고른 칸이 맞게(검토 후속)
   const sel = el("select", { class: "pick-sel", "aria-label": "처리할 달", onchange: (e) => { const t = e.target;
-      if (t.value === "__older") { S.homeOlder = true; sameView(viewHome).then(() => { const n = document.querySelector('select[aria-label="처리할 달"]'); if (n) n.focus(); }); return; }
+      // 고르면 아무 일이 없는 것처럼 보였다(아홉 번째 써 보기 중간) — 더한 달을 알리고 목록을 다시 펼친다
+      if (t.value === "__older") { S.homeOlder = true; sameView(viewHome).then(() => { const n = document.querySelector('select[aria-label="처리할 달"]'); if (!n) return; n.focus();
+        floatNote(`앞 달 ${older.length}개(${olderSpan})를 목록에 더했습니다 — 처리할 달을 다시 눌러 고르세요.`);
+        try { if (n.showPicker) n.showPicker(); } catch (x) { /* 브라우저가 막으면 알림만 */ } }); return; }
       S.progPeriod = t.value; sess.set("kafa-prog-period", t.value === d.current ? "" : t.value); t.disabled = true;   // 이번 차례를 고르면 차례를 따라간다(검토 후속)
       sameView(viewHome, `${ym(t.value)} 불러오는 중…`).catch((x) => banner("bad", x.message)).finally(() => { if (t.isConnected) t.disabled = false; }); } },
     pList.map((p) => el("option", { value: p, text: ym(p) + (p === d.current ? " (이번 차례)" : ""), selected: p === d.period })),
-    older.length && !S.homeOlder ? el("option", { value: "__older", text: `더 앞 달…(${older.length}달 — kafa 쓰기 전)` }) : null);
+    older.length && !S.homeOlder ? el("option", { value: "__older", text: `앞 달 더 보기(${olderSpan} — kafa 쓰기 전)` }) : null);
   const perShort = d.period.slice(0, 4) === String(now.getFullYear()) ? ym(d.period).replace(/^\d{4}년 /, "") : ym(d.period);
   header("오늘 할 일", `${today} · ${perShort} ${d.period === d.current ? "처리 중" : "보는 중"}`,   // 짧게 — 잘리지 않게(전체 써 보기 낮음). 지난 달은 '보는 중'(두 번째 써 보기 낮음)
     el("label", { style: "display:flex;align-items:center;gap:8px" }, el("span", { class: "note", text: "처리할 달" }), sel),
@@ -2784,10 +2849,31 @@ async function viewHome() {
         el("div", { class: "mk-bar" }, el("i", { style: `width:${counted + boardQuiet(d, true).length ? Math.round((done / (counted + boardQuiet(d, true).length)) * 100) : 100}%` }))]),
     noneYet(el("button", { class: "btn btn-sec btn-sm", type: "button", text: "수임처별로 보기", title: "표로 보기 — 다음 부가세 신고에 들어가는 달 · 위하고 올림 표시", onclick: () => progressDialog(d.period) }), !d.clients.length),
     d.clients.length > 6 ? el("span", { style: "position:relative;display:inline-flex" }, find, findMsg) : null);
+  const keepScroll = document.querySelector("#view .home-wrap") ? homeScrollNow() : S.homeScroll;   // 같은 홈을 다시 그림 — 지금 자리, 다른 화면에서 돌아옴 — 떠날 때 자리
+  S.homeScroll = null;
   $("view").replaceChildren(el("div", { class: "home-wrap" },
     el("div", { class: "home-main" }, el("div", { class: "home-top" }, firstCard, ...cards), boardHead, homeBoard(d)),
     assistantPanel(asst)));
   filterBoard();
+  homeScrollBack(keepScroll);
+}
+function homeScrollNow() {
+  // 홈의 굴린 자리 — 화면 · 보드 칸마다(아홉 번째 써 보기 중간: 하늘여행에 들어갔다 돌아오면 칸 굴림과 화면 굴림이 맨 위로 돌아갔다)
+  const v = $("view"), main = document.querySelector("#view .home-main");
+  return { view: v ? v.scrollTop : 0, main: main ? main.scrollTop : 0, cols: Object.fromEntries([...document.querySelectorAll("#view .board .bcol")].map((c) => [c.dataset.col, c.scrollTop])) };
+}
+function homeScrollBack(at) {
+  if (!at) return;
+  const v = $("view"), main = document.querySelector("#view .home-main");
+  const put = () => {
+    for (const c of document.querySelectorAll("#view .board .bcol")) if (at.cols && at.cols[c.dataset.col] && c.scrollTop < at.cols[c.dataset.col]) { c.scrollTop = at.cols[c.dataset.col]; boardMore(c); }
+    if (main && at.main && main.scrollTop < at.main) main.scrollTop = at.main;
+    if (v && at.view && v.scrollTop < at.view) v.scrollTop = at.view;
+  };
+  put();
+  requestAnimationFrame(put); setTimeout(put, 250);   // 칸 높이가 다 그려진 뒤 한 번 더(처음엔 덜 굴러 멈췄다)
+  const who = at.came && [...document.querySelectorAll("#view .board .bcard")].find((c) => c.dataset.client === at.came);   // 돌아온 수임처 카드는 잠깐 밝힌다
+  if (who) { who.scrollIntoView({ block: "nearest" }); who.classList.add("flash"); setTimeout(() => who.classList.remove("flash"), 1600); }
 }
 function otherMonths(d) {
   // 넣고 처리한 다른 달 일 — 홈(11월분)에 12월분 검토 3건이 어디에도 없었다(여덟 번째 써 보기 낮음). 작게 한 줄, 누르면 그 달 보드
@@ -2897,6 +2983,8 @@ function boardMore(col) {
 }
 // ── 업무 비서(홈 오른쪽 칸) — 위: 다가오는 일정 · 신고 · 예약 한 목록, 아래: 대화. 바꾸는 일은 제안 카드의 단추로만 적용 ──
 function asstTooNarrow() { return window.innerWidth - 78 - 760 < 280; }
+// 글자가 커서 칸 자리에 두면 보드가 좁아지는 때 — 펼친 비서 칸을 떠 있는 창으로(아홉 번째 써 보기 중간: 1280 · 아주 크게)
+function asstFloats() { return fontLevel() === 2 && window.innerWidth < 1500; }
 function asstShut() {
   // 업무 비서 칸이 접혀 있는지 — 좁은 창은 처음에 접는다(홈이 접힌 칸 대신 가까운 일정을 보이는 데도)
   return (asstTooNarrow() && !S.asstOpenNarrow) || store.get("kafa-asst-shut", window.innerWidth < 1300 || fontLevel() === 2);   // '아주 크게'면 처음엔 접는다(두 번째 써 보기 낮음)
@@ -2905,7 +2993,7 @@ function assistantPanel(a) {
   // 좁은 창(노트북)은 처음에 접어 둔다 — 보드 칸이 잘리지 않게. 보드 자리(760px)를 남기고 280px 도 안 되면 펼쳐 둔 것도 접어 보인다(펴면 이번만)
   const tooNarrow = asstTooNarrow();
   const shut = asstShut();
-  const box = el("aside", { class: "asst" + (shut ? " shut" : ""), "aria-label": "업무 비서" });
+  const box = el("aside", { class: "asst" + (shut ? " shut" : !tooNarrow && asstFloats() ? " float" : ""), "aria-label": "업무 비서" });
   if (shut) {                                          // 접혀 있으면 새 답 · 결과 표시(●)를 단추에 — 점은 펼쳐 볼 때 지운다(검토 후속)
     box.append(el("button", { class: "btn btn-sec", type: "button", style: "margin:10px 4px;padding:12px 4px;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:4px;line-height:1.2",
       title: S.asstUnseen ? "업무 비서 칸 펼치기 — 새 답 · 결과가 있습니다" : "업무 비서 칸 펼치기", "aria-label": "업무 비서 열기",
@@ -3719,9 +3807,9 @@ async function runFileTarget(t, f, client, r) {
   }
   if (t.id === "survey") {
     const x = await api("/api/import-survey", { filename: f.name, data: await data() });
-    banner("info", `조사표에서 수임처 ${x.clients}곳을 가져왔습니다.`, [surveyKinds(x), `직원 있음 ${x.employees} / 없음 ${x.no_employees}`]);
+    banner("info", surveyDone(x), surveyFileLine(x));
     refreshOverview();
-    return `수임처 ${x.clients}곳을 가져왔습니다.`;
+    return surveyDone(x);
   }
   if (t.id === "basics") {
     const x = await api("/api/basics-import", { client, files: [{ filename: f.name, data: await data() }] });
@@ -3805,12 +3893,12 @@ function scheduleDialog(done, opt) {
   for (const x of [date, time, rdate, rtime]) x.setAttribute("lang", "ko");
   const evWhen = el("p", { class: "note", style: "margin:0" }), runWhen = el("p", { class: "note", style: "margin:0" });
   const showWhen = () => {
-    evWhen.textContent = date.value ? `${krDay(date.value)}${time.value ? " " + time.value : ""}` : "";
+    evWhen.textContent = date.value ? `${krDayY(date.value)}${time.value ? " " + time.value : ""}` : "";
     // 넣기 전에 다음 실행을 미리 — 넣은 뒤 알림에만 나왔다(여덟 번째 써 보기 낮음). 셈은 서버 schedule.next_due 와 같다
     const past = repeat.value === "once" && rdate.value && rtime.value && new Date(`${rdate.value}T${rtime.value}`) <= new Date();
     const nx = repeat.value === "monthly" && rtime.value ? nextMonthly(Number(day.value), rtime.value, fromBox && fromOn.checked ? fromDay : "") : null;
-    runWhen.textContent = repeat.value === "once" && rdate.value ? `${krDay(rdate.value)}${rtime.value ? " " + rtime.value : ""}` + (past ? " — 이미 지난 때입니다. 날짜 · 시간을 고쳐 주세요" : "")
-      : repeat.value === "monthly" && rtime.value ? `매달 ${day.value}일 ${rtime.value}` + (nx ? ` — 다음 실행 ${krDay(nx)} ${rtime.value}` : "") : "";
+    runWhen.textContent = repeat.value === "once" && rdate.value ? `${krDayY(rdate.value)}${rtime.value ? " " + rtime.value : ""}` + (past ? " — 이미 지난 때입니다. 날짜 · 시간을 고쳐 주세요" : "")
+      : repeat.value === "monthly" && rtime.value ? `매달 ${day.value}일 ${rtime.value}` + (nx ? ` — 다음 실행 ${krDayY(nx)} ${rtime.value}` : "") : "";
     runWhen.style.color = past ? "var(--bad)" : "";
   };
   for (const x of [date, time, rdate, rtime]) x.addEventListener("input", showWhen);
@@ -4035,6 +4123,7 @@ function homeBoard(d) {
     const more = c.stage === "review" && ownN > 0 ? `새 파일 ${c.waiting}개` + (lateN ? `(${lateW} 포함)` : "") : "";
     const otherBadge = !more && lateN && c.stage !== "received" ? lateM.map(([m, k]) => `${Number(m.slice(5))}월분 새 파일 ${k}개`).join(" · ") : "";
     if (more) act = ["처리하고 검토하기", (e) => doPrepare(e.currentTarget, c.client), true];
+    const extra = null;   // 다른 달 파일만이면 칸 · 단추는 그대로 두고 배지(otherBadge)가 처리하기 — 따로 작은 단추는 두지 않는다
     // 업로드본을 만든 뒤 지운 곳 — 할 일이 보이지 않았다(네 번째 써 보기 중간). 휴지통에서 되살리게
     const gone = c.processed && !c.sheet_rows && !c.uploads && !c.marked && !c.waiting && !unchecked.has(c.client);
     if (gone || c.upload_gap) act = ["휴지통 열기", () => openTrash({ client: c.client, sub: "업로드본" }), true];
@@ -4049,7 +4138,8 @@ function homeBoard(d) {
       gone && !c.upload_gap ? el("span", { class: "note", style: "font-size:.85em", text: "업로드본이 없습니다 — 지웠으면 휴지통에서 되살리세요" }) : null,
       c.upload_gap ? el("span", { class: "badge b-warn", style: "align-self:flex-start;white-space:normal", title: "지운 업로드본의 건입니다 — 위하고에 올리려면 휴지통에서 되살리세요",
         text: `업로드본에서 ${c.upload_gap.rows}건 빠짐 — 휴지통에서 되살리세요` }) : null,   // 진행 막대는 뺐다 — 전표 검토의 '확정한 수'와 다른 기준으로 보여 헷갈렸다(전체 써 보기)
-      act ? el("button", { class: "btn btn-sm " + (act[2] ? "btn-pri" : "btn-sec"), type: "button", text: act[0], onclick: act[1] }) : null);
+      act ? el("button", { class: "btn btn-sm " + (act[2] ? "btn-pri" : "btn-sec"), type: "button", text: act[0], onclick: act[1] }) : null,
+      extra ? el("button", { class: "btn btn-sm btn-sec", type: "button", text: extra[0], onclick: extra[1] }) : null);
   };
   // 지난 달 보기 — 그 달 kafa 기록(자료 · 검토 · 업로드본 · 처리 · 끝)이 없는 수임처는 칸에서 빼고 한 줄로(전체 써 보기:
   // 홈은 1곳이 덜 끝났다는데 보드는 8곳 모두 '자료 넣기'였다)
@@ -4249,14 +4339,30 @@ async function calendarDialog(month, vat) {
     onclick: () => { const r = calRows().find((x) => x.offsetTop + x.offsetHeight > calBox.scrollTop + calBox.clientHeight + 1); if (r) calShow(calBox, r, true); } });
   const calUp = el("button", { class: "link cal-up", type: "button", hidden: true,
     onclick: () => { const r = calRows().filter((x) => x.offsetTop < calBox.scrollTop - 1).pop(); if (r) calBox.scrollTo({ top: r.offsetTop, behavior: "smooth" }); } });
-  const calMoreRow = el("div", { class: "cal-more-row" }, calUp, calMore);
+  // '위로 N줄 더 ▴'는 목록 위에, '아래로 N줄 더 ▾'는 목록 밖 아래에(아홉 번째 써 보기 중간: '위로'가 목록 아래에 붙고 '아래로'가 줄에 겹쳤다)
+  const calUpRow = el("div", { class: "cal-more-row" }, calUp);
+  const calMoreRow = el("div", { class: "cal-more-row" }, calMore);
+  const calFit = () => {
+    // 목록 높이를 줄 높이의 배수로(창 높이의 1/5 안에서, 적어도 한 줄) — 셋째 줄이 가운데서 잘렸다. 남는 높이는 달력 칸이 가진다
+    calBox.style.maxHeight = "";
+    const rows = calRows();
+    if (!rows.length) return;
+    const h = Math.max(calBox.clientHeight, window.innerHeight * 0.22), top0 = rows[0].offsetTop;
+    const ends = rows.map((x) => x.offsetTop + x.offsetHeight - top0);
+    const fit = ends.filter((b) => b <= h + 1).pop() || ends[0];
+    calBox.style.maxHeight = Math.ceil(fit + (calBox.offsetHeight - calBox.clientHeight)) + "px";
+  };
   const calMoreSync = () => {
     const seen = calBox.clientHeight >= 24;   // 목록이 실제로 보일 때만
     const below = calRows().filter((x) => x.offsetTop + x.offsetHeight > calBox.scrollTop + calBox.clientHeight + 1).length;
     const above = calRows().filter((x) => x.offsetTop < calBox.scrollTop - 1).length;
-    calMore.hidden = !below || !seen; calMore.textContent = `아래로 ${below}줄 더 ▾`;
-    calUp.hidden = !above || !seen; calUp.textContent = `위로 ${above}줄 더 ▴`;
-    calMoreRow.hidden = calMore.hidden && calUp.hidden;
+    // 줄은 목록이 넘칠 때만 두고(굴려도 높이가 그대로), 단추는 숨은 줄이 있을 때만 보인다
+    const pad = calBox.querySelector(":scope > .cal-pad");
+    const over = calBox.scrollHeight - (pad ? pad.offsetHeight : 0) > calBox.clientHeight + 1;
+    calMore.hidden = false; calUp.hidden = false;
+    calMore.style.visibility = below && seen ? "" : "hidden"; calMore.textContent = `아래로 ${below || 1}줄 더 ▾`;
+    calUp.style.visibility = above && seen ? "" : "hidden"; calUp.textContent = `위로 ${above || 1}줄 더 ▴`;
+    calMoreRow.hidden = calUpRow.hidden = !over || !seen;
   };
   calBox.addEventListener("scroll", calMoreSync);
   const v = veil(
@@ -4267,6 +4373,7 @@ async function calendarDialog(month, vat) {
       el("button", { class: "btn btn-sec btn-sm", type: "button", text: "이번 달", onclick: () => calendarDialog("", vat) })),
     el("div", { class: "cal", role: "grid", "aria-label": `${y}년 ${m}월` },
       ...WEEK.map((w, i) => el("div", { class: "cal-w" + (i === 0 ? " sun" : i === 6 ? " sat" : ""), text: w })), ...cells),
+    calUpRow,
     calBox,
     calMoreRow,
     c.holidays_known ? null : el("p", { class: "warnbox", style: "margin:0", text: `${y}년 공휴일이 설정에 없습니다 — 이 해 기한은 주말만 미뤘습니다. 아드님께 config/calendar.yaml 에 ${y}년 공휴일을 넣어 달라고 해 주세요.` }),
@@ -4282,7 +4389,7 @@ async function calendarDialog(month, vat) {
     S.calJust = "";
     if (hit) { hit.style.background = "var(--ok-bg, #e8f5ee)"; calShow(calBox, hit); }   // 그 줄이 통째로 보이게 — 앞 줄 제목이 잘려 설명만 남았다(여덟 번째 써 보기 낮음)
   }
-  requestAnimationFrame(calMoreSync);
+  requestAnimationFrame(() => { calMoreSync(); calFit(); calMoreSync(); });
 }
 function calShow(box, row, smooth) {
   // 달력 아래 목록에서 row 가 통째로 보이게 — 그 위 줄도 줄 머리부터(반쯤 잘린 줄을 남기지 않는다). 끝 줄이라 더 굴릴 수 없으면 아래에 빈 자리를 붙인다
@@ -4645,7 +4752,8 @@ async function viewWork() {
   // 업로드본을 만든 뒤 지운 곳 — 처리는 했고 전표 검토 건은 업로드본에 반영돼 없다(두 번째 써 보기: ③ '처리한 뒤에' · 누를 것 없음)
   const upGone = processed && !has.rows && !has.ups && !has.marked && !has.files && S.noReview !== d.name;
   const upBlank = ups.reduce((n, u) => n + (u.blank || 0), 0);         // 업로드본에 계정 없이 들어간 건(위하고에서 채움)
-  const s3 = s2 && !pick && !problems && (has.rows || has.ups || has.marked || upGone);
+  const recoNow = me && has.rows ? recoLeft(me) : 0;   // 추천 검토가 남았으면 ③에 ✓(끝)를 붙이지 않는다 — '✓ · 1건 남음'이 함께 나왔다(아홉 번째 써 보기 중간)
+  const s3 = s2 && !pick && !problems && !recoNow && (has.rows || has.ups || has.marked || upGone);
   const s4 = has.marked;
   const doneFlags = [s1, s2, s3, s4];
   const now = doneFlags.indexOf(false);
@@ -4727,11 +4835,16 @@ async function viewWork() {
         el("span", { class: "note", text: `${rows}건을 전표 검토에 올렸습니다 — 위하고가 채운 계정은 그대로입니다.` + (pick ? ` 계정이 빈 ${pick}건은 3번 칸(전표 검토)에서 고르세요(추천이 있으면 함께 보입니다).` : "")
           + (settledHere ? ` 위하고가 이미 계정을 정한 ${settledHere}건은 검토할 것이 없어 전표 검토에서 뺐습니다(업로드본에는 그대로 들어갑니다).` : "") }),
         has.files ? el("span", { class: "note", style: "color:var(--warn);font-weight:600", text: `새로 넣은 파일 ${pfiles.length}개를 아직 처리하지 않았습니다 — [처리하기]를 누르면 전표 검토에 더해집니다(이미 고른 계정은 그대로). 처리하기 전에는 업로드본을 만들 수 없습니다.` }) : null,
-        has.files ? prepBtn("처리하기", d.name) : null) : null);   // 알림 · 보드와 같은 이름(여섯 번째 써 보기 낮음: [다시 처리하기]와 [○○ 처리하기]가 같은 일)
+        has.files ? prepBtn("처리하기", d.name) : null) : null,   // 알림 · 보드와 같은 이름(여섯 번째 써 보기 낮음: [다시 처리하기]와 [○○ 처리하기]가 같은 일)
+    // 다른 달 새 파일 — ①은 '지금 처리해도 됩니다'인데 ②에 처리 단추가 없었다(아홉 번째 써 보기 중간). 늘 그 달 이름으로 단추를
+    laterFiles.length && !fresh && !(newAfter && has.rows) ? el("div", { class: "acts later-prep" },
+      el("span", { class: "note", text: [...new Set(laterFiles.map((f) => f.month))].sort().map((m) => `${ym(m).replace(/^\d{4}년 /, "")} 파일 ${laterFiles.filter((f) => f.month === m).length}개`).join(" · ") + " — 아직 처리하지 않았습니다." }),
+      prepBtn(`${ym([...new Set(laterFiles.map((f) => f.month))].sort()[0]).replace(/^\d{4}년 /, "")} 처리하기`, d.name)) : null);
   // ③ 전표 검토
   const left = pick + problems;
   const reco3 = me && has.rows ? recoLeft(me) : 0;      // 보드 카드와 같은 셈 — '6건 남음(계정 없음 5 · 추천 검토 1)'(세 번째 써 보기 중간: 보드 6 · 작업 화면 5)
-  const left3 = pick || reco3 ? `${pick + reco3}건 남음(${[pick ? `계정 없음 ${pick}` : "", reco3 ? `추천 검토 ${reco3}` : ""].filter(Boolean).join(" · ")})` + (problems ? ` · 고칠 곳 ${problems}건` : "")
+  const left3 = !pick && reco3 && !problems ? `확인할 것 ${reco3}건 — 추천대로 두어도 업로드본에 들어갑니다`
+    : pick || reco3 ? `${pick + reco3}건 남음(${[pick ? `계정 없음 ${pick}` : "", reco3 ? `추천 검토 ${reco3}` : ""].filter(Boolean).join(" · ")})` + (problems ? ` · 고칠 곳 ${problems}건` : "")
     : problems ? `고칠 곳 ${problems}건` : "다 골랐습니다";
   const left3b = left3 + (bdone ? ` · 계정 비운 확정 ${bdone}건` : "");
   const st3 = step(2, "③ 전표 검토", !has.rows ? (upGone ? "다 했어요 — 업로드본 만들 때 반영함" : s3 ? (upBlank ? `다 했어요(계정 빈 ${upBlank}건은 위하고에서)` : "다 했어요") : "처리한 뒤에") : left3b,
@@ -4774,8 +4887,10 @@ async function viewWork() {
   const st4 = step(3, "④ 업로드본 · 위하고 올림", has.marked ? `위하고에 올림(${krDay(me.marked)})` : has.ups ? (upDone && upDone < ups.length ? `업로드본 ${ups.length}개 중 ${ups.length - upDone}개 남음 — 새 파일만 위하고에 올리세요`
       : upDone ? `업로드본 ${ups.length}개 모두 올림 — '위하고에 올렸음 표시'만 남음` : ups.length > 1 ? `업로드본 ${ups.length}개 — 모두 위하고에 올리세요` : "업로드본 있음 — 위하고에 올리세요")
       // 차례 표시와 맞게 — 검토가 남았으면 '검토를 마치면', 처리 전이면 '처리한 뒤에'(여덟 번째 써 보기 낮음: ③ 차례인데 ④가 '만들 차례')
-      : canFinish && has.rows && (pick || reco3) ? "검토를 마치면 만듭니다" : canFinish ? "업로드본을 만들 차례" : upGone ? "업로드본이 없습니다"
-      : !has.rows && has.files ? "처리한 뒤에 만듭니다" : !has.rows ? "자료를 넣고 처리한 뒤에" : "검토를 마치면",
+      // 추천 검토만 남았으면 지금 만들 수 있다고 — '검토를 마치면 만듭니다'인데 차례 테두리가 ④에 있었다(아홉 번째 써 보기 중간)
+      : canFinish && has.rows && pick ? "검토를 마치면 만듭니다" : canFinish && has.rows && reco3 ? `지금 만들 수 있습니다(추천 검토 ${reco3}건은 추천대로 들어갑니다)`
+      : canFinish ? "업로드본을 만들 차례" : !has.rows && has.files ? "처리하고 검토를 마치면 만듭니다" : upGone ? "업로드본이 없습니다"
+      : !has.rows ? "자료를 넣고 처리한 뒤에" : "검토를 마치면",
     ...ups.map((u) => el("div", { class: "filerow" }, el("span", { text: `${ym(u.period)} · ${u.name}` + (u.old_name ? " (예전 이름으로 만든 파일)" : "") + (u.blank ? ` · 계정 빈 ${u.blank}건` : "") + (u.marked ? ` · 올렸음(${krDay(u.marked)})` : upDone ? " · 새 파일 — 올리세요" : "") }), small("폴더 열기", () => openFolder("uploads")))),
     ...(d.upload_gaps || []).filter((g) => !period || g.period === period).map((g) => gapNote(g)),
     upGone && !(d.upload_gaps || []).some((g) => !period || g.period === period) ? el("div", { class: "acts" }, el("span", { class: "note", text: "업로드본을 만들었다가 지운 것 같습니다 — 휴지통에서 되살리면 다시 보입니다." }),
@@ -4788,12 +4903,13 @@ async function viewWork() {
       el("button", { class: "btn btn-sec", type: "button", text: "대조표", disabled: !canCompare, title: canCompare ? "위하고 고치기 전 / 고친 뒤를 kafa 값과 맞춰 봅니다" : "처리한 뒤에 봅니다",
         onclick: () => openCompare(d.name, period) }),
       el("button", { class: "btn " + (canFinish && !pick ? "btn-pri" : "btn-sec"), type: "button", text: "업로드본 만들기", disabled: !canFinish,
-        title: canFinish ? "" : has.rows ? "③ 전표 검토를 먼저 마쳐 주세요" : processed ? "이미 업로드본을 만들어 자료를 보관함으로 옮겼습니다 — 업로드본을 지웠다면 휴지통에서 되살리세요" : has.files ? "② 처리하기를 한 뒤에 만듭니다" : "자료를 넣고 처리한 뒤에 만듭니다",   // 실제 까닭(전체 써 보기)
+        title: canFinish ? "" : has.rows ? "③ 전표 검토를 먼저 마쳐 주세요" : has.files ? "② 처리하기를 한 뒤에 만듭니다" : processed ? "이미 업로드본을 만들어 자료를 보관함으로 옮겼습니다 — 업로드본을 지웠다면 휴지통에서 되살리세요" : "자료를 넣고 처리한 뒤에 만듭니다",   // 실제 까닭(전체 써 보기) — 새로 넣은 파일이 먼저(아홉 번째 써 보기 중간)
         onclick: (e) => has.rows ? finishFrom(d.name, e.currentTarget, "work") : finishDirect(d.name, e.currentTarget) }),
       el("span", { class: "note", text: canFinish && has.rows && pick ? `계정을 고를 건이 ${pick}건 남았습니다 — 먼저 채우는 것이 좋습니다(지금 만들면 빈 ${pick}건을 한 번 더 묻습니다).`
         : canFinish ? `${d.name} 업로드본만 만듭니다 — 다른 수임처는 그대로 둡니다.`
         : newAfter && has.rows ? `새로 넣은 파일 ${pfiles.length}개를 먼저 처리해 주세요(② 처리하기) — 그 건도 전표 검토를 거쳐 올라갑니다.`
-        : !has.rows ? (upGone || has.ups || has.marked ? "이미 업로드본을 만들어 자료를 보관함으로 옮겼습니다 — 새로 만들 것이 없습니다." : has.files ? "넣은 자료를 ② 처리하기로 처리한 뒤에 만듭니다." : "자료를 넣고 처리한 뒤에 만듭니다.")   // 꺼진 까닭을 글로(두 번째 써 보기)
+        // 받은자료에 새 파일이 있으면 그것부터 — 되돌린 직후 ②는 '처리하지 않았습니다'인데 ④는 '새로 만들 것이 없습니다'였다(아홉 번째 써 보기 중간)
+        : !has.rows ? (has.files ? "넣은 자료를 ② 처리하기로 처리하고 검토를 마치면 만듭니다." : upGone || has.ups || has.marked ? "이미 업로드본을 만들어 자료를 보관함으로 옮겼습니다 — 새로 만들 것이 없습니다." : "자료를 넣고 처리한 뒤에 만듭니다.")   // 꺼진 까닭을 글로(두 번째 써 보기)
         : problems ? `아직 만들 수 없습니다 — 고칠 곳 ${problems}건이 남았습니다(③ 검토 계속).`
         : `계정 고를 것 ${pick}건이 남았습니다 — 채우고 만들기를 권합니다(③ 전표 검토의 '업로드본 만들기'에서는 빈 채로도 만들 수 있습니다).` })),   // 두 곳의 말을 맞춘다(전체 써 보기)
     markNow ? el("p", { class: "note", style: "margin:0", text: markWait ? markWait : "위하고 '신용카드 매입 엑셀 업로드'에서 올리고 전송한 뒤 [위하고에 올렸음 표시]를 누르세요." })
@@ -4840,6 +4956,8 @@ function archNames(d, month) {
 }
 function sameCeoSay(c) {
   // 같은 대표 안내 — 법인끼리면 대표만 같은 것(한꺼번에 신고는 확인할 일). 아니면 '내년에도 계속 사업하면'(여덟 번째 써 보기 낮음)
+  // 해지 · 폐업한 곳에는 '내년에도 한꺼번에 신고' 안내를 하지 않는다(아홉 번째 써 보기 중간) — 빈 글이면 부르는 쪽이 안내를 뺀다
+  if (c.final || c.engaged === "해지") return "";
   return c.group_corp ? "대표만 같습니다 — 한꺼번에 신고할 수 있는지는 확인해 주세요"
     : "내년에도 계속 사업하면 주사업자로 한꺼번에 부가세 신고할 수 있습니다";
 }
@@ -4956,7 +5074,7 @@ async function viewTrash() {
     el("section", { class: "card list" }, el("table", {},
       el("thead", {}, el("tr", {}, ["지운 때", "종류", "이름", "수임처", "담긴 것 · 달", ""].map((h) => el("th", { text: h })))),
       el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: 6, class: "note", style: "padding:24px;text-align:center", text: "휴지통이 비어 있습니다." }))))),
-    el("p", { class: "note", text: "같은 이름의 파일이 이미 있으면 '(되살림)'을 붙여 되살리고, 같은 이름의 수임처가 있으면 합칠지 먼저 묻습니다. 수임처를 되살리면 그때 전표 검토의 건 · 위하고 올림 표시도 돌아오지만, 카드번호 · 주민등록번호 · 승인번호는 돌아오지 않습니다(지울 때 남기지 않았습니다)." }));
+    el("p", { class: "note", text: "같은 이름의 파일이 이미 있으면 '(되살림)'을 붙여 되살리고, 같은 이름의 수임처가 있으면 합칠지 먼저 묻습니다. 수임처를 되살리면 그때 전표 검토의 건 · 위하고 올림 표시도 돌아오지만(가져오기 되돌리기로 지운 곳은 빼고), 카드번호 · 주민등록번호 · 승인번호는 돌아오지 않습니다(지울 때 남기지 않았습니다)." }));
   const hi = S.trashHi; S.trashHi = "";
   if (hi) {                                              // '휴지통 열기'로 왔으면 그 줄을 밝힌다(여섯 번째 써 보기 낮음)
     const ok = (tr) => (!hi.client || tr.dataset.whose === hi.client) && (!hi.kind || tr.dataset.kind === hi.kind) && (!hi.sub || tr.dataset.sub === hi.sub);
@@ -5101,7 +5219,8 @@ async function viewSettings() {
     $("view").querySelectorAll(".flash").forEach((x) => { if (x !== target) x.classList.remove("flash"); });
     target.scrollIntoView({ block: "start", behavior: "smooth" });
     target.classList.add("flash"); clearTimeout(target._flash); target._flash = setTimeout(() => target.classList.remove("flash"), 1800);
-    const shown = (x) => x && !x.disabled && x.offsetParent !== null;
+    // 접힌 묶음(설치 순서) 안은 건너뛴다 — 거기에 커서를 넣으려다 실패해 바로 가기 단추에 남았다(아홉 번째 써 보기 중간)
+    const shown = (x) => x && !x.disabled && x.offsetParent !== null && !(x.closest("details:not([open])") && !x.matches("summary"));
     const f = shown(field) ? field : [...target.querySelectorAll("input:not([type=checkbox]):not([type=file]), textarea, button, a[href]:not([href^='javascript:'])")].find(shown);
     if (!f) target.setAttribute("tabindex", "-1");
     setTimeout(() => (f || target).focus({ preventScroll: true }), 350);
@@ -5112,7 +5231,7 @@ async function viewSettings() {
   // 내용 칸의 위 여백(18px)만큼 위로 붙인다 — 그 틈으로 굴린 글자가 비쳤다(일곱 번째 써 보기 낮음). 처음 자리는 그대로(여백을 바탕으로 채움)
   const jumps = el("p", { class: "note set-jumps", style: "margin:-18px 0 12px;display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;position:sticky;top:-18px;z-index:15;background:var(--bg);padding:24px 0 6px" }, "바로 가기:",
     jump("업데이트", ver, ver.querySelector("button")), jump("글자 크기", font, font.querySelector("button")), jump("사무실 이름", off, inp), jump("폴더", folders, folders.querySelector("button")),
-    jump("위하고 표 읽기", grid, grid.querySelector("button")), jump("업무 비서", asstBox), jump("AI", aiBox), jump("기본 계정과목", acctBox));
+    jump("위하고 표 읽기", grid, [...grid.querySelectorAll("button")].find((b) => /^단추 만들기/.test(b.textContent)) || null), jump("업무 비서", asstBox), jump("AI", aiBox), jump("기본 계정과목", acctBox));
   $("view").replaceChildren(jumps, el("div", { class: "cl-grid" }, el("div", { class: "cl-col" }, ver, font, off, asstBox),
     el("div", { class: "cl-col" }, folders, grid, bm && bm.automation && !bm.forced ? auto : null)), aiBox, acctBox);
   // 두 칸이 나란히일 때 왼쪽이 '기억한 이름' 칸보다 더 길면 그 칸을 오른쪽 아래로 — 1440 큰 글자에서 오른쪽 아래가 크게 비었다(여덟 번째 써 보기 낮음)
@@ -5563,7 +5682,7 @@ function skipGroups(list) {
   const out = [];
   for (const x of list || []) {
     const g = out.find((o) => o.why === x.why);
-    if (g) g.labels.push(x.label); else out.push({ labels: [x.label], why: x.why, people: !!x.need_people });
+    if (g) { g.labels.push(x.label); if (x.hint) g.hint = x.hint; } else out.push({ labels: [x.label], why: x.why, people: !!x.need_people, hint: x.hint || "" });
   }
   return out;
 }
@@ -5832,7 +5951,7 @@ async function viewPgSheet() {
         onclick: () => pgOpenSite(t.site) }),
         el("button", { class: "btn btn-sec btn-sm", type: "button", text: "찾은 가게 적기", title: "조회 화면에서 찾은 가게 · 상품을 이 건에 적습니다",   // 전표 검토로 돌아가지 않고 이 줄에서(전체 써 보기 낮음)
           onclick: () => pgFoundDialog({ client: t.client, key: t.key, date: t.date, total: t.amount, vendor: t.vendor || "" }, { site: t.site }, null, () => viewPg()) }),
-        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "전표 검토에서 보기", onclick: () => { S.pgClient = ""; openReview(t.client).then(() => jumpTo(t.key)); } }))
+        el("button", { class: "btn btn-sec btn-sm", type: "button", text: "전표 검토에서 보기", onclick: () => { S.pgClient = ""; openReview(t.client).then(() => jumpTo(t.key, "pg")); } }))
       : el("button", { class: "btn btn-sec btn-sm", type: "button", text: "이 건만", disabled: st.running || !t.cards || !st.ready,
       title: st.running ? "지금 조회하는 중입니다 — 끝나면 누를 수 있습니다" : !st.ready ? (st.automation === false ? "프로그램이 대신 조회하지 않습니다 — '조회 화면 열기 ↗'로 찾아 주세요" : "조회 기능이 설치되지 않아 누를 수 없습니다(위 안내)") : !t.cards ? `${t.client} 사업용 카드를 먼저 등록하세요 — 같은 줄의 '등록'` : "이 건만 지금 조회합니다",
       onclick: async () => { try { await api("/api/pg-start", { keys: [t.key] }); viewPg(); } catch (e) { banner("bad", e.message); } } }))));
@@ -5989,9 +6108,9 @@ async function viewPgOne() {
     if (card) bits.push(el("button", { class: "btn btn-sec btn-sm", type: "button", style: "white-space:nowrap", title: `${card.masked} — 16자리를 이 PC 클립보드에만 넣습니다(화면에는 가린 번호만)`,
       text: `카드번호 복사(끝 ${String(card.masked || "").replace(/\D/g, "").slice(-4) || "?"})`, onclick: async (e) => {
         const b = e.currentTarget;
-        try { const x = await api("/api/card-copy", { client: cl, index: card.index }); await navigator.clipboard.writeText(x.number); flash(b);
-          banner("info", `카드번호(${x.masked})를 복사했습니다 — 조회 화면의 카드번호 칸에 붙여넣으세요(Ctrl+V).`, ["다 쓰셨으면 Windows 클립보드 기록(Win+V)에서 지워 주세요."]); }
-        catch (err) { banner("bad", err && err.message ? err.message : "카드번호를 복사하지 못했습니다."); } } }));
+        let x = null;
+        try { x = await api("/api/card-copy", { client: cl, index: card.index }); await navigator.clipboard.writeText(x.number); flash(b); }
+        catch (err) { banner("bad", copyFailText(x, err)); } } }));
     else if (cl && src.sel.value !== "direct") bits.push(el("span", { class: "note", text: "카드 한 장을 고르면 카드번호 복사 단추가 생깁니다" }));
     if (f.date) bits.push(el("button", { class: "btn btn-sec btn-sm", type: "button", text: `결제일 ${krDay(f.date, true)} 복사`, title: `${f.date.replace(/-/g, "")}(숫자 8자리)를 복사합니다`, onclick: async (e) => {
       try { await navigator.clipboard.writeText(f.date.replace(/-/g, "")); flash(e.currentTarget); } catch (err) { banner("bad", "복사하지 못했습니다 — 칸의 값을 직접 적어 주세요."); } } }));
@@ -6799,8 +6918,9 @@ async function viewUploads() {
           catch (x) { banner("bad", x.message); }
         } }))
       : /^\d{4}-\d{2}$/.test(u.period || "") ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "올렸음 표시", onclick: () => markDialog(u.period, [{ client: u.display || u.client, file: u.name, uploads: same[`${u.client}|${u.period}`] || 1, uploads_done: sameDone[`${u.client}|${u.period}`] || 0 }], viewUploads) }) : null),
-    el("td", { style: "text-align:right;white-space:nowrap" }, /^\d{4}-\d{2}$/.test(u.period || "") ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "대조표",
-      onclick: () => openCompare(u.display || u.client, u.period) }) : null, " ", el("button", { class: "btn btn-sec btn-sm", type: "button", text: "폴더 열기", title: "이 업로드본이 든 폴더", onclick: () => openFolder("upload_dir", u.client, u.period) }), " ",
+    // 좁으면 단추를 다음 줄로 — 1280 · 아주 크게에서 표가 옆으로 굴러 [폴더 열기] [삭제]가 잘렸다(아홉 번째 써 보기 중간)
+    el("td", { class: "up-acts" }, el("div", { class: "up-acts-in" }, /^\d{4}-\d{2}$/.test(u.period || "") ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "대조표",
+      onclick: () => openCompare(u.display || u.client, u.period) }) : null, el("button", { class: "btn btn-sec btn-sm", type: "button", text: "폴더 열기", title: "이 업로드본이 든 폴더", onclick: () => openFolder("upload_dir", u.client, u.period) }),
       el("button", { class: "btn btn-sec btn-sm", type: "button", style: "color:var(--bad)", text: "삭제", onclick: async () => {
         // 지우면 그 건들은 어느 업로드본에도 없다 — 전표 검토에서도 이미 빠져 있다(다섯 번째 써 보기 높음: 말없이 빠진 채 '끝'으로 넘어갔다)
         // 올렸음 표시한 파일은 '되살려 올리라'고 하지 않는다 — 두 번 올릴 빌미(아홉 번째 써 보기 낮음)
@@ -6814,7 +6934,7 @@ async function viewUploads() {
               : r.rows ? ["위하고에 올리려면 휴지통에서 되살리세요. 되살리기 전까지 홈 · 수임처 화면에 빠진 건으로 보입니다."] : [], TRASH_ACT);
           if (r.rows) S.gapJust = `${u.client}|${u.period}`;   // 방금 알린 빠진 건은 이번 한 번 고정 띠로 또 말하지 않는다(여섯 번째 써 보기 낮음: 같은 말이 두 번)
           refreshOverview(); viewUploads(); }
-        catch (e) { banner("bad", e.message); } } }))));
+        catch (e) { banner("bad", e.message); } } })))));
   // 비었을 때 — 지운 업로드본이 휴지통에 있으면 되살리기 길을(세 번째 써 보기 낮음: 이미 보관함으로 간 전표 검토로 '다시 만들라'고 했다)
   const emptyUp = el("td", { colspan: 8, class: "note", style: "padding:24px;text-align:center", text: "아직 만든 업로드본이 없습니다. 전표 검토 화면의 '업로드본 만들기'를 누르세요." });
   if (!rows.length) api("/api/trash", undefined, { bg: true }).then((t) => {
@@ -6893,7 +7013,7 @@ async function viewClients() {
           if (!how) return;
           if (how === "into") into[x.name] = x.to; else if (how === "separate") separate.push(x.name);
         }
-        const wasLine = (pv.renamed || []).length ? `\n예전 이름: ${pv.renamed.map((x) => `${x.name} → ${into[x.name] ? `${x.to}에 넣음` : separate.includes(x.name) ? "따로 새로 더함" : "넣지 않음"}`).join(", ")}` : "";
+        const wasLine = (pv.renamed || []).length ? `\n예전 이름: ${pv.renamed.map((x) => `${x.name} → ${into[x.name] ? `${x.to}에 넣음` : separate.includes(x.name) ? "따로 새로 더함" : "이 줄은 뺌"}`).join(", ")}` : "";
         // 셈은 실제로 일어나는 대로 — 지금 이름 줄로 이미 센 곳 · 넣어도 바뀌는 값이 없는 곳은 다시 세지 않는다(검토 뒤 고침)
         const intoMore = (pv.renamed || []).filter((x) => into[x.name] && !x.counted && x.diff).length;
         const ok = await askOk("조사표 가져오기", `새로 더할 곳 ${pv.new_count + separate.length}곳 · 바뀔 곳 ${pv.changed_count + intoMore}곳`
@@ -6911,7 +7031,7 @@ async function viewClients() {
         let r;
         await busy(pick, "가져오는 중…", async () => { r = await api("/api/import-survey", { filename: f.name, data, restaurant, into, separate }); });
         if (!r) return;
-        banner("info", `조사표에서 수임처 ${r.clients}곳을 가져왔습니다.`, [surveyKinds(r), `직원 있음 ${r.employees} / 없음 ${r.no_employees}`]
+        banner("info", surveyDone(r), surveyFileLine(r)
           .concat(r.issues ? [`알아듣지 못한 표기 ${r.issues}건은 빈칸으로 봤습니다`] : [])
           .concat(r.name_only ? [`이름만 있는 줄 ${r.name_only}개는 건너뛰었습니다(값을 적은 줄만 가져옵니다)`] : [])
           .concat(r.skipped_removed && r.skipped_removed.length ? [`kafa에서 지운 수임처 ${r.skipped_removed.length}곳은 다시 더하지 않았습니다: ${r.skipped_removed.join(", ")}`] : [])
@@ -6964,9 +7084,9 @@ async function viewClients() {
     text: c.final.past ? `${c.final.why} · 정리 가능` : `${c.final.why} · ${c.final.what} ${krDay(c.final.until)}까지` });   // 날짜 모양(세 번째 써 보기 낮음)
   // 대표자가 같다는 근거가 있을 때만 '같은 대표' — 이름(호점 · 지점)만 비슷하면 확인을 부탁하고, 법인 표기 · 띄어쓰기만 다르면 같은 곳인지 묻는다(두 번째 써 보기)
   const groupBadge = (c) => [!(c.group && c.group.length) ? null : el("span", { class: "badge b-ai", style: "margin-left:8px",
-    title: c.group_ceo ? "대표자가 같은 곳: " + c.group.join(", ") + " — " + sameCeoSay(c)
+    title: c.group_ceo ? "대표자가 같은 곳: " + c.group.join(", ") + (sameCeoSay(c) ? " — " + sameCeoSay(c) : "")
       : "이름이 같은 줄기(호점 · 지점)인 곳: " + c.group.join(", ") + " — 대표자가 같은지 기본 정보에서 확인해 주세요",
-    text: c.group_ceo ? `사업장 ${c.group.length + 1}곳` : `지점 이름 ${c.group.length + 1}곳(확인)` }),
+    text: c.group_ceo ? (c.group_same_biz ? `사업장 ${c.group.length + 1}곳` : "대표 같음") : `지점 이름 ${c.group.length + 1}곳(확인)` }),
     !(c.similar && c.similar.length) ? null : el("span", { class: "badge b-warn", style: "margin-left:8px",
       title: "이름이 법인 표기 · 띄어쓰기만 다른 곳: " + c.similar.join(", ") + " — 같은 곳이면 두 곳을 골라 '고른 2곳 합치기'",
       text: "같은 곳인지 확인" })];
@@ -7045,9 +7165,12 @@ async function viewClients() {
       el("thead", {}, head), tbody))));
   const reopen = !S.clReopened && S.bootRoute === "clients" && sess.get("kafa-cl-open", null);   // 새로 고침이 수임처 화면에서였을 때만(검토 후속 — 다른 화면에서 F5 뒤 나중에 저절로 떴다)
   S.clReopened = true;
-  if (reopen && reopen.client && clients.some((c) => c.name === reopen.client) && !S.clAct) {
+  const back = S.clReopenNow; S.clReopenNow = null;   // 뒤로 왔다 — 떠날 때 보던 상세 · 칸
+  if (back && back.client && clients.some((c) => c.name === back.client) && !S.clAct) { S.clOpenTab = { client: back.client, tab: back.tab || "home" }; openClient(back.client); }
+  else if (reopen && reopen.client && clients.some((c) => c.name === reopen.client) && !S.clAct) {
     S.clOpenTab = { client: reopen.client, tab: reopen.tab || "home" }; openClient(reopen.client);
   }
+  else if (!S.clAct && !document.querySelector(".veil")) q.focus({ preventScroll: true });   // 관리 › 수임처에 들어오면 찾기 칸에(아홉 번째 써 보기 중간)
   if (S.clAct) {                                     // 홈 '처음 시작' · 할 일의 단추 — 목록으로 와서 그 창을 바로 연다(전체 써 보기 낮음)
     const a = S.clAct; S.clAct = "";
     if (a === "survey") input.click(); else if (a === "wehago") wehagoClientsDialog(); else if (a === "new") newClientDialog();
@@ -7302,18 +7425,31 @@ function wehagoClientsDialog() {
     result,
     el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "닫기", onclick: () => v.remove() })));
 }
+function surveyDone(r) {
+  // 조사표 가져오기 결과 — 미리보기와 같은 셈(아홉 번째 써 보기 중간: 미리보기 '새로 1곳 · 바뀔 곳 1곳', 결과 '4곳을 가져왔습니다')
+  if (!r.new_names) return `조사표에서 수임처 ${r.clients}곳을 가져왔습니다.`;   // 예전 서버
+  const names = (xs) => xs.length ? `(${xs.slice(0, 4).join(", ")}${xs.length > 4 ? " 외" : ""})` : "";
+  const bits = [r.new_names.length ? `새로 ${r.new_names.length}곳${names(r.new_names)}` : "", r.changed_names.length ? `바뀐 곳 ${r.changed_names.length}곳${names(r.changed_names)}` : "",
+    r.same_count ? `그대로 ${r.same_count}곳` : ""].filter(Boolean);
+  return `조사표를 가져왔습니다 — ${bits.join(" · ") || "바뀐 곳 없음"}.`;
+}
+function surveyFileLine(r) {
+  // 파일 줄 합계는 '자세히' 안에(첫 줄은 무엇이 바뀌었나)
+  return [`조사표의 수임처 ${r.clients}곳 — ${surveyKinds(r)} · 직원 있음 ${r.employees} / 없음 ${r.no_employees}`];
+}
 function surveyRenamedAsk(x) {
   // 조사표의 예전 이름 — '다온인쇄'는 지금 '다온프린트'입니다. 그쪽에 넣기 · 넣지 않기 · 따로 새로 더하기(묻지 않고 합치지 않는다). 창을 닫으면 가져오기를 멈춘다
   return new Promise((done) => {
     const w = veil(el("h2", { text: "예전 이름이 있습니다" }),
       el("p", { text: `조사표의 '${x.name}'${josa(x.name, "은/는")} 지금 '${x.to}'입니다(${x.why}). 같은 곳이면 새로 만들지 말고 '${x.to}'에 넣으세요.` }),
-      x.diff ? el("p", { class: "note", text: `'${x.to}'에 넣으면 바뀌는 값: ${x.diff} — 예전 조사표라 지금 값이 맞으면 '넣지 않기'를 누르세요.` }) : el("p", { class: "note", text: `'${x.to}'에 넣어도 바뀌는 값은 없습니다.` }),
+      x.diff ? el("p", { class: "note", text: `'${x.to}'에 넣으면 바뀌는 값: ${x.diff} — 예전 조사표라 지금 값이 맞으면 '이 줄만 빼기'를 누르세요.` }) : el("p", { class: "note", text: `'${x.to}'에 넣어도 바뀌는 값은 없습니다.` }),
       // 같은 조사표에 지금 이름 줄도 있으면 그 줄이 이긴다 — 이 줄은 빈 칸만 채운다(검토 뒤 고침: 예전 줄이 지금 줄을 덮었다)
       x.conflict ? el("p", { class: "warnbox", text: `조사표에 '${x.to}' 줄도 있어 그 줄 값을 씁니다 — 이 줄과 다른 칸: ${x.conflict}. 이 줄은 그 줄에 없는 칸만 채웁니다.` }) : null,
       x.gone ? el("p", { class: "note", text: `'따로 새로 더하기'를 누르면 '${x.name}'${josa(x.name, "을/를")} 새 수임처로 다시 만듭니다(합치며 없앤 이름입니다).` }) : null,
-      el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "취소", onclick: () => { w.remove(); done(""); } }),
+      // 단추 이름이 하는 일을 말하게 — [취소]와 [넣지 않기]의 차이를 알 수 없었다(아홉 번째 써 보기 중간)
+      el("div", { class: "row" }, el("button", { class: "btn btn-sec", type: "button", text: "가져오기 멈추기", title: "조사표를 가져오지 않습니다(아무것도 바뀌지 않음)", onclick: () => { w.remove(); done(""); } }),
+        el("button", { class: "btn btn-sec", type: "button", text: "이 줄만 빼기", title: `조사표의 '${x.name}' 줄만 빼고 나머지는 가져옵니다`, onclick: () => { w.remove(); done("skip"); } }),
         el("button", { class: "btn btn-sec", type: "button", text: "따로 새로 더하기", onclick: () => { w.remove(); done("separate"); } }),
-        el("button", { class: "btn btn-sec", type: "button", text: "넣지 않기", onclick: () => { w.remove(); done("skip"); } }),
         el("button", { class: "btn btn-pri", type: "button", text: `'${x.to}'에 넣기`, onclick: () => { w.remove(); done("into"); } })));
     w._close = () => { w.remove(); done(""); };
     w.querySelector(".btn-pri").focus();
@@ -7460,7 +7596,7 @@ async function viewClient() {
           : `${d.final.why}한 곳 — ${d.final.until.slice(0, 4) - 1}년 것까지는 신고해 줘야 합니다(${d.final.what} ${krDay(d.final.until)}까지).` + (d.final.guessed ? " 해지 일자가 없어 올해 해지로 봤습니다 — 기본 정보에 넣으면 맞춥니다." : "") }) : null,
       d.group && d.group.length ? el("p", { class: "note", style: "margin:4px 0 0" }, d.group_ceo ? "대표자가 같은 곳: " : "이름이 같은 줄기(호점 · 지점)인 곳: ",
         ...d.group.flatMap((n, i) => [i ? " · " : "", el("button", { class: "link", type: "button", text: n, onclick: () => openClient(n) })]),
-        d.group_ceo ? ` — ${sameCeoSay(d)}.` : " — 이름만 비슷합니다. 대표자가 같은지 기본 정보에서 확인해 주세요.") : null,
+        d.group_ceo ? (sameCeoSay(d) ? ` — ${sameCeoSay(d)}.` : ".") : " — 이름만 비슷합니다. 대표자가 같은지 기본 정보에서 확인해 주세요.") : null,
       d.similar && d.similar.length ? el("p", { class: "note", style: "margin:4px 0 0" }, "이름이 법인 표기 · 띄어쓰기만 다른 곳: ",
         ...d.similar.flatMap((n, i) => [i ? " · " : "", el("button", { class: "link", type: "button", text: n, onclick: () => openClient(n) })]),
         " — 같은 곳인지 확인해 주세요. 같은 곳이면 ",
@@ -7489,7 +7625,7 @@ async function viewClient() {
   const basic = card("기본 정보", el("span", { style: "display:flex;gap:6px" }, small("이름 바꾸기", () => renameDialog(d)), small("수정", () => basicInfoDialog(d, refresh))),
     kv([["회사구분", (d.client_type === "corporate" ? "법인사업자" : "개인사업자") + (d.type_by_name ? " (이름으로 짐작)" : "")]]
       .concat(filled.map(([k, label]) => [label, k === "engaged" ? el("span", { class: d.info[k] === "해지" ? "badge b-mute" : "badge b-ok", text: d.info[k] })
-        : INFO_DATES.includes(k) && /^\d{4}-\d{2}-\d{2}$/.test(d.info[k] || "") ? krDay(d.info[k]) : INFO_PHONES.includes(k) ? krPhone(d.info[k]) : d.info[k]]))),   // 날짜 · 전화번호는 화면 모양으로(네 번째 써 보기 낮음)
+        : INFO_DATES.includes(k) && /^\d{4}-\d{2}-\d{2}$/.test(d.info[k] || "") ? krDayY(d.info[k]) : INFO_PHONES.includes(k) ? krPhone(d.info[k]) : d.info[k]]))),   // 날짜 · 전화번호는 화면 모양으로(네 번째 써 보기 낮음)
     filled.length ? null : el("p", { class: "note", style: "margin:0", text: "사업자등록번호 · 대표자 · 주소 · 연락처 · 세무서 · 수임 여부 같은 기본 정보는 '수정'에서 넣습니다(모두 선택)." }));
   const info = card("처리 기준", small("수정", () => editInfoDialog(d, refresh)),
     kv([["직원", empText(d)], ["부가세 신고", d.vat_cycle_now || "—"],
@@ -7749,7 +7885,7 @@ function clientPanel(tab, d, card, small, refresh) {
         cols: [{ h: "달", text: (m) => ym(m.period), w: "140px" }, { h: "건수", text: (m) => num(m.vouchers), cls: "num" },
           { h: "담당자가 정함", text: (m) => num(m.father), cls: "num" }, { h: "공제", text: (m) => num(m.deduct), cls: "num" },
           { h: "불공제", text: (m) => num(m.nondeduct), cls: "num" }, { h: "추천", text: (m) => num(m.recommended), cls: "num" },
-          { h: "못 정함", text: (m) => num(m.unresolved), cls: "num" }, { h: "쌓은 때", text: (m) => String(m.ingested || "").slice(0, 16), w: "140px" }] }),
+          { h: "못 정함", text: (m) => num(m.unresolved), cls: "num" }, { h: "쌓은 때", text: (m) => krWhen(String(m.ingested || "").slice(0, 16)), w: "170px" }] }),
       note("업로드본을 만들 때 쌓인 수치입니다(최근 36달). 수임처를 삭제해도 처리 이력은 남습니다.")));
   }
   return panel();
@@ -8157,7 +8293,15 @@ async function reconDialog(d, after, month) {
             onclick: () => api("/api/open", { what: "payroll_dir", client: d.name }).catch((e) => banner("bad", e.message)) })) : null,
         ...blocks,
         r.missing.length ? el("p", { class: "note", text: `고지(전체)를 아직 넣지 않은 달: ${r.missing.map(ym).join(", ")}` }) : null,
-        ...r.failed.map((f) => el("p", { class: "warnbox", style: "margin:4px 0", text: `${ym(f.month)}: ${f.why}` })),
+        // 까닭마다 한 줄(①②) — 한 덩어리 글로 같은 문장이 세 번 나왔다(아홉 번째 써 보기 중간)
+        ...r.failed.map((f) => { const gs = skipGroups(f.skipped || []);
+          if (!gs.length) return el("p", { class: "warnbox", style: "margin:4px 0", text: `${ym(f.month)}: ${f.why}` });
+          const mk = "①②③④⑤⑥⑦⑧⑨";
+          return el("div", { class: "warnbox", style: "margin:4px 0" }, el("b", { text: `${ym(f.month)} — 회사분 전표를 만들지 못했습니다` }),
+            ...gs.map((g, i) => { const [head, ...tail] = String(g.why).split(" — ");
+              return el("div", { style: "margin-top:4px" }, `${gs.length > 1 ? mk[i] + " " : ""}${head}(${g.labels.join(" · ")}${g.hint ? " — " + g.hint : ""})${tail.length ? " — " + tail.join(" — ") : ""} `,
+                g.people ? el("button", { class: "btn btn-sec btn-sm", type: "button", text: "사원 넣기",
+                  onclick: async () => { if (!await close()) return; S.clOpenTab = { client: d.name, tab: "people" }; openClient(d.name); } }) : null); })); }),
         !r.results.length && !r.failed.length ? el("p", { class: "note", text: "만들 달이 없습니다 — 위 '4대보험 고지(전체)' 칸을 넣고 저장해 주세요." }) : null);
     } catch (e) { eOut.replaceChildren(el("p", { class: "warnbox", style: "margin:0", text: e.message })); }
     finally { stop(); empBusy = false; empBtn.disabled = false; }
@@ -8192,6 +8336,7 @@ function accountsActions(d, small, refresh) {
   const a = d.accounts;
   const pickFile = el("input", { type: "file", accept: ".xlsx,.xls,.csv", style: "display:none", onchange: async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    if (S.bannerNow && S.bannerNow._kind !== "info") banner();   // 새 파일을 넣으면 앞 파일의 오류 띠는 걷는다(아홉 번째 써 보기 중간: 바른 파일 미리보기 뒤에도 남았다)
     const had = (d.accounts && (d.accounts.count || (d.accounts.accounts || []).length)) || 0;
     // 가져오기 전에 무엇이 바뀌는지 먼저(두 번째 써 보기 — 처음 가져올 때 미리보기 없이 기본표 386개가 '수임처 표에 없음'이 됐다)
     let pv = { chart: false };
@@ -8442,6 +8587,9 @@ function renameDialog(d) {
       v.remove();
       refreshOverview(); await openClient(r.name);
       banner(r.type_note ? "warn" : "info", `'${d.name}' → '${r.name}'${josa(r.name, "으로/로")} 바꿨습니다.`, [r.type_note || "", [r.history ? `처리 이력 ${r.history}건` : "", r.folders ? "넣은 파일 폴더" : "", r.sheet_rows ? `전표 검토 ${r.sheet_rows}건` : ""].filter(Boolean).join(" · ") + (r.history || r.folders || r.sheet_rows ? "도 함께 옮겼습니다." : "")].filter(Boolean));   // 구분 짐작이 바뀌면 먼저(다섯 번째 써 보기 높음)   // 새 상세를 연 뒤에(전에는 알림이 보이지 않았다)
+      // 커서는 새 이름 제목에 — '파일 넣기'에 놓여 Enter 를 한 번 더 누르면 파일 고르기 창이 열렸다(아홉 번째 써 보기 중간)
+      const h = document.querySelector(".veil.cl-veil .cl-title h2");
+      if (h) { h.tabIndex = -1; setTimeout(() => h.focus({ preventScroll: true }), 0); }
     } catch (e) {
       renMsg.replaceChildren(e.message);
       const target = nm.value.trim();
@@ -8727,7 +8875,7 @@ async function viewDapji() {
   S.errs = new Map([...S.errs].filter(([k]) => S.dirty.has(k) || S.stuck.has(k)));   // 아직 못 보낸 고침의 오류만 남기고
   for (const r of S.rows) if (r.problem && !S.errs.has(r.key)) S.errs.set(r.key, Object.assign({ key: r.key }, r.problem));
   // 전표 검토는 늘 수임처 하나씩(2026-12-14 사용자: '모든 수임처 보기'는 없앤다) — 안 골랐으면 고칠 곳 · 남은 건이 있는 곳부터
-  if (!S.client || !S.clients.some((c) => c.name === S.client)) S.client = defaultClient();
+  if (!S.client || !S.clients.some((c) => c.name === S.client)) { S.client = defaultClient(); S.chip = ""; S.blankOnly = false; S.flagOnly = false; }   // 다른 수임처로 옮기면 칸 거르기도 푼다(아홉 번째 써 보기 중간)
   $("acctlist").replaceChildren(...S.accounts.map((a) => el("option", { value: a })));
   S.acctLists = {};
   for (const [client, names] of Object.entries(d.client_accounts || {})) S.acctLists[client] = { names };
@@ -8892,7 +9040,7 @@ function acctFind(input, client) {
       if (e.key === "ArrowDown" && e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); acOpen(input, client); }
       if (e.key === "Enter" && S.hasType && /^[1-3]$/.test(input.value.trim())) {   // 계정 칸에 숫자 하나 — 유형 바꾸기로 받는다(전체 써 보기)
         const b = document.querySelectorAll(".detail .seg button")[Number(input.value.trim()) - 1];
-        if (b) { e.preventDefault(); e.stopImmediatePropagation(); input.value = ""; b.click(); rowNote(`확정 유형을 '${b.dataset.t}'${josa(b.dataset.t, "으로/로")} 바꿨습니다(계정 칸의 숫자 한 자리는 유형으로 받습니다).`); }
+        if (b) { e.preventDefault(); e.stopImmediatePropagation(); input.value = ""; b.click(); }   // 알림은 유형 단추가(typeNote)
       }
       return;
     }
@@ -8903,7 +9051,7 @@ function acctFind(input, client) {
     } else if (e.key === "Enter") {
       if (pop._active < 0 && S.hasType && /^[1-3]$/.test(input.value.trim())) {   // 계정 칸에 숫자 하나 + Enter = 유형 바꾸기(목록이 열려 있어도 — 검토 후속)
         const b = document.querySelectorAll(".detail .seg button")[Number(input.value.trim()) - 1];
-        if (b) { e.preventDefault(); e.stopImmediatePropagation(); acClose(); input.value = ""; b.click(); rowNote(`확정 유형을 '${b.dataset.t}'${josa(b.dataset.t, "으로/로")} 바꿨습니다(계정 칸의 숫자 한 자리는 유형으로 받습니다).`); return; }
+        if (b) { e.preventDefault(); e.stopImmediatePropagation(); acClose(); input.value = ""; b.click(); return; }
       }
       // 미리 밝힌 첫 줄(_auto)이어도 적은 글이 그 계정 이름 그대로면 예전처럼 한 번에 확정(아래)
       const typedExact = pop._auto && (() => { const t0 = pop._hits[0]; return !!nameOfCode(client, input.value) || !!(t0 && (bare(t0.name) === bare(input.value) || unprefixed(t0.name) === bare(input.value))); })();
@@ -9125,7 +9273,8 @@ function found(r) {
 function filtering() { return !!(S.find || S.src || S.flagOnly || S.blankOnly); }
 // 고칠 곳(업로드본을 만들 수 없는 값) — 표 순서대로, 지금 고른 건 다음 것으로
 function problemRows() { return sortRows(S.rows.filter((r) => S.errs.has(r.key))); }
-function jumpTo(key) {
+function jumpTo(key, show) {
+  // show: "pg" — 대행사 조회에서 넘어왔다. 대행사 칸([조회 화면 열기 ↗] · [찾은 가게 적기] · 카드번호 복사)이 보이게 굴린다(아홉 번째 써 보기 중간)
   const r = S.rows.find((x) => x.key === key);
   if (!r) return;
   if (r.client !== S.client) S.client = r.client;   // 그 건의 수임처로 옮겨 간다(수임처 하나씩 본다)
@@ -9138,7 +9287,13 @@ function jumpTo(key) {
   if (tr) tr.scrollIntoView({ block: "center" });
   const e = S.errs.get(key);
   const target = e && e.field === "type_chosen" ? document.querySelector(".detail .seg button") : ($("d-reg") || $("d-acct"));
-  if (target && !target.disabled) { target.focus(); if (target.select) target.select(); }
+  if (target && !target.disabled) { if (show) S.skipShow = Date.now(); target.focus({ preventScroll: !!show }); if (target.select) target.select(); }
+  if (show === "pg") requestAnimationFrame(() => {
+    const pb = $("pg-box"), det = pb && pb.closest(".detail");
+    if (!det) return;
+    const pin = det.querySelector(".d-pin > div");
+    det.scrollTop += pb.getBoundingClientRect().top - det.getBoundingClientRect().top - 8 - (pin ? pin.offsetHeight : 0);
+  });
 }
 function rowsInMessage(text) {
   // "30행 확정 계정 '400': …" 줄마다 엑셀 행 번호 → 그 건(sheet_row). 확정 유형 줄이면 유형 칸으로
@@ -9348,7 +9503,9 @@ function renderDapji() {
   const mode = S.client ? el("button", { class: "btn btn-sec", type: "button", text: one ? "표로 보기" : "한 건씩 보기",
     title: one ? "이 수임처 건을 표로 한꺼번에" : "한 건씩 크게 보며 고르기", onclick: () => { S.one = !one; store.set("kafa-review-one", S.one);
       if (S.bannerNow && S.bannerNow.isConnected && S.bannerNow !== S.prepBannerEl) banner();   // 앞 보기의 알림(표의 '면세' 오류 등)은 걷는다(다섯 번째 써 보기 중간)
-      redrawDapji(one ? "표로 바꾸는 중…" : "한 건씩 보기로 바꾸는 중…"); } }) : null;
+      // 바꾼 뒤 커서는 같은 자리 단추(이름이 바뀐 보기 단추)로 — 아무 데도 없었다(아홉 번째 써 보기 중간)
+      redrawDapji(one ? "표로 바꾸는 중…" : "한 건씩 보기로 바꾸는 중…").then(() => { const b = [...document.querySelectorAll("#vh .tools button")].find((x) => /^(표로 보기|한 건씩 보기)$/.test(x.textContent));
+        const a = $("d-acct"); if (S.one && a && !a.disabled) a.focus({ preventScroll: true }); else if (b) b.focus({ preventScroll: true }); }); } }) : null;
   const others = S.revMonthNow ? Object.entries(months).filter(([k]) => k !== S.revMonthNow).reduce((n, [, c]) => n + c, 0) : 0;
   // 머리 글의 달은 지금 보이는 건의 달 — 한 달만 남았으면 그 달(다른 수임처 건이 가장 많은 달이 아니라, 세 번째 써 보기)
   const shownMonth = S.revMonthNow || (Object.keys(months).length === 1 ? Object.keys(months)[0] : "");
@@ -9531,7 +9688,7 @@ function clientPane() {
     oninput: (e) => { S.q = e.target.value; document.querySelector(".clients").replaceWith(clientPane()); $("q").focus(); } });
   return el("aside", { class: "clients card", "aria-label": "수임처" }, el("label", { for: "q", text: "수임처 찾기" }), search, list);
 }
-function pickClient(name) { S.client = name; S.sel = null; S.one = false; redrawDapji(`${name} 여는 중…`); }   // 표의 수임처 고르기 — 표 그대로
+function pickClient(name) { S.client = name; S.sel = null; S.one = false; if (S.chip !== "all") S.chip = ""; S.blankOnly = false; S.flagOnly = false; redrawDapji(`${name} 여는 중…`); }   // 표의 수임처 고르기 — 표 그대로. 앞 수임처에서 고른 칸 거르기는 푼다(아홉 번째 써 보기 중간)
 function gridPane() {
   const rows = visible();
   const c = S.clients.find((x) => x.name === S.client);
@@ -9670,10 +9827,13 @@ function detailPane() {
   // 머리(.d-metas)의 거래처 줄이 위로 숨었을 때만 보인다
   const pin = el("div", { class: "d-pin", "aria-hidden": "true" }, el("div", {}, el("b", { text: r.vendor }), ` · ${krDay(r.date)} · ${won(r.total)}원`));
   box.append(pin);
-  box.addEventListener("scroll", () => {
+  // 거래처 줄 위가 조금만 가려져도 보인다 · 그린 직후에도 한 번(아홉 번째 써 보기 중간: 처리한 직후 굴러 있는데 고정 줄이 없었다)
+  const pinNow = () => {
     const v = box.querySelector(".d-metas .v");
-    pin.classList.toggle("on", !!v && v.getBoundingClientRect().bottom < box.getBoundingClientRect().top + 6);
-  }, { passive: true });
+    pin.classList.toggle("on", !!v && box.scrollTop > 0 && v.getBoundingClientRect().top < box.getBoundingClientRect().top + 4);
+  };
+  box.addEventListener("scroll", pinNow, { passive: true });
+  requestAnimationFrame(pinNow); setTimeout(pinNow, 300);
   box.append(el("div", { class: "note", style: "margin:0 0 4px", text: `수임처: ${r.client}` }));   // 어느 수임처 건인지 늘 보이게
   const sameDone = S.rows.find((x) => x.client === r.client && x.vendor === r.vendor && x.key !== r.key && x.chosen && !x.exclude && S.reviewed.has(x.key));   // 이번 전표 검토에서 확정한 같은 거래처
   // 확정은 안 했지만 방금 직접 고른 같은 거래처 건 — '이력도 AI 답도 없다'고 했다(다섯 번째 써 보기 낮음)
@@ -9699,7 +9859,7 @@ function detailPane() {
   const seg = S.hasType ? el("div", { class: "seg", role: "group", "aria-label": "확정 유형" },
     S.types.map((t) => el("button", { type: "button", "aria-pressed": String(r.type_chosen === t), "data-t": t,
       onclick: () => { for (const b of seg.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.t === t));
-        const now = cur(); if (now && t !== (now.type_chosen || "")) setField(now, "type_chosen", t); } }, t))) : null;
+        const now = cur(); if (now && t !== (now.type_chosen || "")) { const prev = now.type_chosen || ""; setField(now, "type_chosen", t); if (now.type_chosen === t) typeNote(now, t, prev); } } }, t))) : null;
   // 간편결제 · 대행사 건은 건마다 산 것이 달라 '같은 거래처 모두 적용'을 두지 않는다(전체 써 보기)
   const middle = ((S.pgInfo || {}).asks || []).includes(r.key) || !!((S.pgInfo || {}).manual || {})[r.key] || !!((S.pgInfo || {}).rows || {})[r.key];
   const all = same.length && !middle ? el("input", { id: "d-all", type: "checkbox", checked: false }) : null;   // 같은 거래처 모두 적용은 직접 체크할 때만(2026-12-14 사용자)
@@ -9719,16 +9879,24 @@ function detailPane() {
   const typeFirst = !!segField && (!!exemptNote(r) || /유형(\([^)]*\))?을/.test(r.basis || ""));
   // 확인 표시가 붙은 건(개인카드 · 대행사 · 간편결제 · '확인:' 근거) — 계정 칸과 유형 줄을 함께 [확정] 줄 위로(showInDetail).
   // 1280x720 에서 유형 줄이 통째로 [확정] 줄 밑에 숨었다(여덟 번째 써 보기 중간)
-  if (segField && (typeFirst || middle || r.gen_vat || /확인:/.test(r.basis || ""))) box.dataset.pair = "1";
+  // 추천 유형이 기본(카과)이 아닌 건 · 근거가 유형을 말하는 건도 — 이력이 추천한 '일반' 줄이 [확정] 밑에 숨어 못 본 채 확정했다(아홉 번째 써 보기 중간)
+  const typeNews = !!r.type_suggested && r.type_suggested !== (S.types || [])[0] || /유형/.test(r.basis || "");
+  if (segField && (typeFirst || middle || r.gen_vat || typeNews || /확인:/.test(r.basis || ""))) box.dataset.pair = "1";
   // blank('계정 비워 두고 확정') — 칸에 남은 고르지 않은 글자는 보내지 않는다(검토 후속: '소모'가 저장 · 확정됐다)
   const values = (blank) => ({ chosen: blank ? "" : acct.value.trim(), unpicked: !ex.checked && !blank && pickedAcct(acct, r.client) === null, type: r.type_chosen, memo: memo.value, exclude: ex.checked, all: all && all.checked, blank });
-  // 같은 거래처에 고른 계정 — '참고 있음' 표시와 같은 때에만 [이 계정으로]를 보인다
+  const refPickBtn = (name) => smallBtn("이 계정으로 확정", () => {
+    const ok = $("d-ok");
+    acct._picked = name; acct.value = name; acct.dispatchEvent(new Event("change", { bubbles: true }));
+    if (ok && !ok.disabled) ok.click(); else acct.focus();
+  });
+  // 같은 거래처에 고른 계정 — '참고 있음' 표시와 같은 때에만 [이 계정으로 확정]을 보인다
   const refShown = r.source === "없음" && !r.chosen && !r.exclude && !S.reviewed.has(r.key) && !!(sameDone || samePick);
   const refLine = !refShown ? null
-    : sameDone ? el("p", { class: "why" }, `${monthOf(sameDone) ? ym(monthOf(sameDone)).replace(/^\d{4}년 /, "") : "다른 건"}에 같은 거래처를 '${sameDone.chosen}'${josa(sameDone.chosen, "으로/로")} 확정했습니다 — 참고 `,   // 이력은 업로드본을 만든 뒤 쌓인다(네 번째 써 보기 중간: 몇 분 전 확정한 가게인데 '이력이 없다')
-      smallBtn("이 계정으로", () => { acct._picked = sameDone.chosen; acct.value = sameDone.chosen; acct.dispatchEvent(new Event("change", { bubbles: true })); acct.focus(); }))
-    : el("p", { class: "why" }, `${krDay(samePick.date)} 건에 '${withCode(r.client, samePick.chosen)}'${josa(samePick.chosen, "을/를")} 고르셨습니다(확정 전) — `,
-      smallBtn("이 계정으로", () => { acct._picked = samePick.chosen; acct.value = samePick.chosen; acct.dispatchEvent(new Event("change", { bubbles: true })); acct.focus(); }));
+    // [이 계정으로 확정] — 넣고 바로 확정 · 다음 건(대행사 이력의 같은 이름 단추와 같게). 넣기만 하고 '확정 전'으로 남아 끝난 줄 알고 넘어갔다(아홉 번째 써 보기 중간)
+    : sameDone ? el("p", { class: "why" }, `${monthOf(sameDone) ? ym(monthOf(sameDone)).replace(/^\d{4}년 /, "") : "다른 건"}에 같은 거래처를 ${withCode(r.client, sameDone.chosen)}${josa(sameDone.chosen, "으로/로")} 확정했습니다. `,   // 이력은 업로드본을 만든 뒤 쌓인다(네 번째 써 보기 중간: 몇 분 전 확정한 가게인데 '이력이 없다')
+      refPickBtn(sameDone.chosen))
+    : el("p", { class: "why" }, `${krDay(samePick.date)} 건에 ${withCode(r.client, samePick.chosen)}${josa(samePick.chosen, "을/를")} 고르셨습니다(확정 전). `,
+      refPickBtn(samePick.chosen));
   // 수임처 답 · 직접 찾은 가게가 붙은 건은 '알 수 없습니다 — 확인 필요' 대신 그 답으로 확인했다고(전체 써 보기)
   // '찾은 가게: 푸른***'(업로드본에 남긴 가린 근거 — 되돌려 다시 처리하면 돌아온다)도 같은 답 — 답 상자와 겹치면 숨기고, 아니면 실명으로
   // (여덟 번째 써 보기 중간: '확인: 찾은 가게: 푸른*** · …' 상자가 하나 더 생겼다)
@@ -9737,7 +9905,7 @@ function detailPane() {
     ((S.pgInfo || {}).answers || {})[r.key] && ansWhy && pgShowsAnswer(r) ? null   // 답 상자(pgBox)가 이미 말한다 — 조회로 찾은 것을 보일 때는 답 줄을 남긴다(다섯 번째 써 보기 검토)
     : ((S.pgInfo || {}).answers || {})[r.key] && ansWhy ? el("p", { class: "why", text: `${((S.pgInfo.answers[r.key] || {}).self ? "직접 찾은 가게로" : "수임처 답으로")} 확인함 — ${[(S.pgInfo.answers[r.key] || {}).merchant, (S.pgInfo.answers[r.key] || {}).product].filter(Boolean).join(" · ")}` })
     : r.exclude && !S.reviewed.has(r.key) ? el("p", { class: "why", text: "업로드에서 뺀 건입니다 — 계정을 고르지 않아도 됩니다. 올리려면 아래 '업로드 제외'를 푸세요." })
-    : r.basis && r.basis !== "추천 없음" ? el("p", { class: "why" + (r.basis.includes("확인:") ? " warn" : ""), text: basisText(r.basis), title: r.basis })
+    : r.basis && r.basis !== "추천 없음" ? el("p", { class: "why" + (r.basis.includes("확인:") ? " warn" : ""), text: r.gen_vat ? pcardWhy(r) : basisText(r.basis), title: r.basis, "data-pcard": r.gen_vat ? "1" : null })
       : r.source === "없음" ? (refused ? null : r.chosen || r.exclude || S.reviewed.has(r.key) ? (r.chosen ? el("p", { class: "why", text: `직접 고름 — ${withCode(r.client, r.chosen)}` }) : null)   // 계정이 들어 있거나 확정한 건에는 '직접 골라 주세요'를 두지 않는다(세 번째 써 보기 낮음 — 확정 취소 뒤에도 남았다)
         : refLine || el("p", { class: "why warn", text: "이력도 AI 답도 없는 건입니다 — 직접 골라 주세요(업로드본을 만들면 다음부터 추천합니다)." })) : null);
   // 업로드 제외를 체크 · 해제하면 이 칸의 말을 그 자리에서 바꾼다(syncDetail — 여섯 번째 써 보기 낮음)
@@ -9998,14 +10166,20 @@ async function ordersDialog(client, after) {
       })));
     }
     if (res.unmatched) {
-      parts.push(el("details", {}, el("summary", { class: "note", text: `카드 결제와 맞지 않은 주문 ${res.unmatched}건 — 다른 카드 · 다른 달 결제이거나 금액이 다릅니다` }),
+      // 까닭을 앱으로 — 날짜 · 금액이 같은데 앱만 달랐다(아홉 번째 써 보기 중간). 앱을 알면 '쿠팡 주문 2건 — 이 달 간편결제에는 쿠팡 결제가 없습니다(네이버페이만 있음)'
+      const uApps = Object.entries(res.unmatched_apps || {}), cards = res.card_apps || [];
+      const oneApp = uApps.length === 1 && uApps[0][1] === res.unmatched && !cards.includes(uApps[0][0]) ? uApps[0][0] : "";
+      const unWhy = oneApp ? `${oneApp} 주문 ${res.unmatched}건 — 이 수임처의 이 달 간편결제에는 ${oneApp} 결제가 없습니다` + (cards.length ? `(${cards.join(" · ")}만 있음)` : "")
+        : res.unmatched_other_app ? `카드 결제와 맞지 않은 주문 ${res.unmatched}건 — ${res.unmatched_other_app}건은 날짜 · 금액이 같은 결제가 있지만 다른 앱입니다` + (cards.length ? `(이 달 간편결제: ${cards.join(" · ")})` : "")
+        : `카드 결제와 맞지 않은 주문 ${res.unmatched}건 — 같은 금액의 결제가 이 달 간편결제에 없습니다(다른 카드 · 다른 달 결제일 수 있습니다)`;
+      parts.push(el("details", {}, el("summary", { class: "note", text: unWhy }),
         tbl(["주문일", "금액", "산 곳 · 산 것"], res.unmatched_orders.map((o) => el("tr", {}, el("td", { class: "num", text: krDay(o.date) }), el("td", { class: "num r", text: won(o.amount) + (Number(o.amount) < 0 ? " (취소)" : "") }), el("td", { text: what(o) }))))));
     }
     if (res.missing) {
       const answeredN = (res.missing_cards || []).filter((c) => c.prior).length;
-      parts.push(el("details", {}, el("summary", { class: "note", text: `주문내역에서 찾지 못한 결제 ${res.missing}건` + (answeredN ? `(이미 답 있음 ${answeredN}건)` : "") + " — 다른 앱이나 다른 기간의 주문일 수 있습니다" }),
+      parts.push(el("details", {}, el("summary", { class: "note", text: `주문내역에서 찾지 못한 결제 ${res.missing}건 — 다른 앱이나 다른 기간의 주문일 수 있습니다` + (answeredN ? `. 이미 답을 받은 결제 ${answeredN}건은 그대로 둡니다` : "") }),
         tbl(["결제일", "결제수단", "금액", ""], res.missing_cards.map((c) => el("tr", {}, el("td", { class: "num", text: krDay(c.date) }), el("td", { text: c.site }), el("td", { class: "num r", text: won(c.amount) + (Number(c.amount) < 0 ? " (취소)" : "") }),
-          el("td", { class: "note", text: c.prior ? "이미 답 있음" : "" }))))));   // 답이 있는 결제는 따로 적는다(네 번째 써 보기 낮음)
+          el("td", { class: "note", text: c.prior ? "이미 답을 받음 — 그대로 둠" : "" }))))));   // 답이 있는 결제는 따로 적는다(네 번째 써 보기 낮음)
     }
     out.replaceChildren(...parts);
     for (const [c] of checks) c.addEventListener("change", syncPicks);
@@ -10255,16 +10429,17 @@ function cardCopyBits(client) {
     // '카드번호 복사(끝 3456)' — 가린 번호가 단추 안에서 꺾였다(세 번째 써 보기 낮음). 가린 번호 전체는 마우스를 올리면
     box.replaceChildren(...cards.slice(0, 4).map((c) => el("button", { class: "btn btn-sec btn-sm", type: "button", style: "white-space:nowrap",
       text: `카드번호 복사(끝 ${String(c.masked || "").replace(/\D/g, "").slice(-4) || "?"})`,
-      title: `${c.masked} — 16자리를 이 PC 클립보드에만 넣습니다. 조회 화면의 카드번호 칸에 Ctrl+V. 화면에는 가린 번호만 보입니다`, disabled: !c.full,
+      title: `${c.masked} — 16자리를 이 PC 클립보드에만 넣습니다. 조회 화면의 카드번호 칸에 Ctrl+V. 화면에는 가린 번호만 보입니다. 다 쓰셨으면 Windows 클립보드 기록(Win+V)에서 지워 주세요`, disabled: !c.full,
       onclick: async (e) => {
         const b = e.currentTarget;
+        let x = null;
         try {
-          const x = await api("/api/card-copy", { client, index: c.index });
+          x = await api("/api/card-copy", { client, index: c.index });
           await navigator.clipboard.writeText(x.number);
+          // 단추 글자만 바꾼다 — 두 줄짜리 초록 띠가 함께 떠 계정 칸을 [확정] 줄 밑으로 밀었다(아홉 번째 써 보기 중간). Win+V 안내는 단추 풍선에
           const was = b.textContent; b.textContent = "복사했습니다 ✓";
           setTimeout(() => { if (b.isConnected) b.textContent = was; }, 3000);   // 몇 초 뒤 되돌린다 — 계속 남았다(여섯 번째 써 보기 낮음)
-          banner("info", `카드번호(${x.masked})를 복사했습니다 — 조회 화면의 카드번호 칸에 붙여넣으세요(Ctrl+V).`, ["다 쓰셨으면 Windows 클립보드 기록(Win+V)에서 지워 주세요."]);
-        } catch (err) { banner("bad", err && err.message ? err.message : "카드번호를 복사하지 못했습니다."); }
+        } catch (err) { banner("bad", copyFailText(x, err)); }
       } })), cards.length > 4 ? el("span", { class: "note", text: `외 ${cards.length - 4}장(카드 등록 · 보기)` }) : null);
   }).catch(() => box.replaceChildren());
   return box;
@@ -10476,7 +10651,8 @@ function setField(r, field, value, auto) {
       && r.type_chosen && r.type_chosen !== "일반" && (S.types || []).includes("일반")) {
     r.type_prev = r.type_chosen; d.type_prev = r.type_chosen;   // 바꾸기 전 유형 — 공제 계정으로 다시 고르면 돌린다(아홉 번째 써 보기 높음)
     r.type_chosen = "일반"; d.type_chosen = "일반";
-    if (!S.bulkApplying) setTimeout(() => { banner("info", `${r.vendor ? r.vendor + " — " : ""}${String(value).replace(/^\(.\)/, "")}${josa(String(value), "은/는")} 매입세액 불공제라 유형을 '일반'으로 바꿨습니다.`); S.rowBanner = r.key; S.rowBannerEl = S.bannerNow; }, 0);   // 거래처 이름을 넣고, 다른 건으로 가면 걷는다
+    // 거래처 이름을 넣고 떠 있는 알림으로 잠깐 — 띠가 목록 · 상세를 밀었다(아홉 번째 써 보기 중간)
+    if (!S.bulkApplying) setTimeout(() => floatNote(`${r.vendor ? r.vendor + " — " : ""}${String(value).replace(/^\(.\)/, "")}${josa(String(value), "은/는")} 매입세액 불공제라 유형을 '일반'으로 바꿨습니다.`, "top"), 0);
   }
   // 프로그램이 불공제 계정 때문에 '일반'으로 바꾼 건을 공제 계정으로 다시 고르면 바꾸기 전 유형으로(아홉 번째 써 보기 높음: 813 → 811 에도
   // 일반이 남아 불공제로 올라갔다). 담당자가 직접 고른 일반은 type_prev 가 비어 있어 그대로
@@ -10484,10 +10660,10 @@ function setField(r, field, value, auto) {
     const [prev, why] = restoreType(r, value, r.type_prev), acct = String(value).replace(/^\(.\)/, "");
     if (prev === "일반") {
       // 세액 없는 카과 · 직원 없는 곳의 복리후생비 — 그 규칙대로 일반 그대로(바꾸기 전 유형은 남겨 다른 공제 계정을 고르면 그때 돌린다)
-      if (!S.bulkApplying) setTimeout(() => { banner("info", `${r.vendor ? r.vendor + " — " : ""}${acct}${josa(acct, "은/는")} 공제 계정이지만 ${why} 유형은 '일반' 그대로 둡니다.`); S.rowBanner = r.key; S.rowBannerEl = S.bannerNow; }, 0);
+      if (!S.bulkApplying) setTimeout(() => floatNote(`${r.vendor ? r.vendor + " — " : ""}${acct}${josa(acct, "은/는")} 공제 계정이지만 ${why} 유형은 '일반' 그대로 둡니다.`, "top"), 0);
     } else {
       r.type_chosen = prev; d.type_chosen = prev; r.type_prev = ""; d.type_prev = ""; r.typeRestored = prev;   // 확정 때 '유형이 바뀝니다'를 묻지 않게
-      if (!S.bulkApplying) setTimeout(() => { banner("info", `${r.vendor ? r.vendor + " — " : ""}${acct}${josa(acct, "은/는")} 공제 계정이라 유형을 ${prev}${josa(prev, "으로")} 되돌렸습니다.`); S.rowBanner = r.key; S.rowBannerEl = S.bannerNow; }, 0);
+      if (!S.bulkApplying) setTimeout(() => floatNote(`${r.vendor ? r.vendor + " — " : ""}${acct}${josa(acct, "은/는")} 공제 계정이라 유형을 ${prev}${josa(prev, "으로")} 되돌렸습니다.`, "top"), 0);
     }
   }
   // 담당자가 유형을 직접 고르면 '바꾸기 전 유형' 대신 '담당자가 고름'(S.typeMine) — 돌릴 유형이 없고, 다시 처리해도 고른 유형이 남는다
@@ -10520,6 +10696,13 @@ function setField(r, field, value, auto) {
   syncDetail(r);
   refreshBits(r);
   scheduleSave();
+  // 개인카드 건(세액을 kafa 가 나눈 건)의 유형 — 바로 저장해 그 유형에 맞춘 공급가액 · 세액을 받는다(아홉 번째 써 보기 중간: 카면을 골라도 세액이 남아 보였다)
+  if (field === "type_chosen" && r.gen_vat && !S.bulkApplying) setTimeout(saveNow, 0);
+}
+function pcardWhy(r) {
+  // 개인카드 건의 확인 상자 — 고른 유형에 맞게. 카면이면 '10/110으로 나눈 값'이 아니다(아홉 번째 써 보기 중간)
+  if ((r.type_chosen || r.type_suggested || "") === "카면") return "대표자 개인카드 건입니다 — 카면으로 두어 세액은 넣지 않습니다(세액 0).";
+  return basisText(r.basis);
 }
 function syncDetail(r) {
   // 표에서 고친 값을 오른쪽 상세 칸에도(H2: 표에 계정을 넣고 상세의 '확정'을 누르면 빈 값으로 덮였다). 쓰는 중인 칸은 건드리지 않는다
@@ -10534,6 +10717,7 @@ function syncDetail(r) {
   for (const b of det.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.t === r.type_chosen));
   const need = $("d-need"); if (need && (r.chosen || r.exclude)) need.style.display = "none";
   const zb = $("d-zero"); if (zb && zb.dataset.key === r.key) zb.replaceWith(taxedExemptBox(r));
+  const pw = det.querySelector(".why[data-pcard]"); if (pw) pw.textContent = pcardWhy(r);
   const ask = $("d-askin");
   if (ask && r.exclude && ask.textContent !== ASK_EXCL) ask.replaceChildren(el("span", { class: "note", text: ASK_EXCL }));
   else if (ask && !r.exclude && ask.textContent === ASK_EXCL) ask.replaceWith(askInline(r));   // 제외를 풀면 다시 보낼 글
@@ -10617,7 +10801,11 @@ async function confirmRow(r, v) {
   if (byCode) v = Object.assign({}, v, { chosen: byCode });           // 상세 칸에 코드를 치고 Enter(확정)
 
   if (badAcct(r) && !v.exclude && v.chosen === r.chosen) {
-    banner("bad", "이 계정으로는 업로드본을 만들 수 없습니다 — 목록에서 비용 계정을 골라 주세요.", [S.errs.get(r.key).message]);
+    // 무엇을 왜 확정하지 않았는지 · 어떻게 할지 — 그 건의 알림으로 두어 고쳐 저장 · 확정하면 걷는다(아홉 번째 써 보기 중간: 831로 확정한 뒤에도 남았다)
+    const bad = String(r.chosen || "");
+    banner("bad", bad ? `'${bad}'${josa(bad, "은/는")} 계정표에 없어 확정하지 않았습니다 — 목록에서 고르거나 이 수임처 계정으로 등록하세요.`
+      : "이 계정으로는 확정할 수 없습니다 — 목록에서 비용 계정을 골라 주세요.", [S.errs.get(r.key).message]);
+    S.rowBanner = r.key; S.rowBannerEl = S.bannerNow; S.saveErrBanner = S.bannerNow;
     const a = $("d-acct"); if (a) { a.focus(); a.select(); }
     return;
   }
@@ -10737,7 +10925,7 @@ function basisText(t) {
   // 근거 글을 화면 말로(두 번째 써 보기 낮음) — 저장된 글은 그대로(처리 이력이 '실제 가맹점' 말로 건을 가른다)
   // '확인: 네이버파이낸셜 — 결제대행사라 …' → '네이버파이낸셜은 결제대행사라 …'(일곱 번째 써 보기 낮음: 문장이 어색했다)
   // 개인카드 확인 문구 — '확인: 대표자 개인카드 — 세액은 … 값입니다. 유형(…)을 확인하세요'가 어색했다(여덟 번째 써 보기 낮음)
-  return String(t || "").replace(/확인: 대표자 개인카드 — 세액은 (.+?) 값입니다\. 유형(\([^)]*\))?을 확인하세요/g, "대표자 개인카드 건입니다 — 세액은 $1 값이니 유형$2을 확인해 주세요")
+  return String(t || "").replace(/확인: 대표자 개인카드\s*[—,]\s*세액은 (.+?) 값입니다\. 유형(\([^)]*\))?을 확인하세요/g, "대표자 개인카드 건입니다 — 세액은 $1 값이니 유형$2을 확인해 주세요")
     .replace(/결제대행사라 실제 가맹점을 알 수 없습니다\s*[—,-]\s*영수증·명세로 확인 필요/g, "결제대행사라 실제 가게를 알 수 없습니다 — 영수증으로 확인해 주세요")
     .replace(/영수증·명세로 확인 필요/g, "영수증으로 확인해 주세요")
     .replace(/확인: ([^;—,]+?)\s*[—,]\s*결제대행사라/g, (m, who) => `${who}${josa(who, "은/는")} 결제대행사라`)
@@ -10753,10 +10941,18 @@ function basisText(t) {
       (m, who) => `${who}${josa(who, "은/는")} 오픈마켓 · 배달 앱이라 실제 판매자를 알 수 없습니다 — 수임처에 주문내역을 받아 주세요`);
 }
 function rowNote(text) {
-  // 지금 건의 알림 — 거래처 이름을 앞에, 다른 건으로 가면 걷는다(두 번째 써 보기 낮음: 유형 알림이 다른 건에도 남았다)
+  // 지금 건의 짧은 알림 — 거래처 이름을 앞에. 띠로 띄우면 목록 · 상세가 오르내리고 지난 알림이 남았다(아홉 번째 써 보기 중간) —
+  // 내용을 밀지 않는 떠 있는 알림으로 잠깐만. 지금 띠가 이 건의 앞 알림이면 걷는다(방금 한 일과 반대되는 말이 남지 않게)
   const r = S.rows.find((x) => x.key === S.sel);
-  banner("info", (r && r.vendor ? `${r.vendor} — ` : "") + text);
-  if (r) { S.rowBanner = r.key; S.rowBannerEl = S.bannerNow; }
+  if (r && S.rowBanner === r.key) { const mine = S.rowBannerEl; S.rowBanner = ""; if (mine && S.bannerNow === mine && mine.isConnected && mine._kind === "info") banner(); }
+  floatNote((r && r.vendor ? `${r.vendor} — ` : "") + text, "top");
+}
+function typeNote(now, t, prev) {
+  // 확정 유형을 바꾼 알림 — 직전에 바꾼 것을 되돌렸으면 '되돌렸습니다'(아홉 번째 써 보기 중간: Alt+2 뒤 [카과]를 눌러도 '일반으로 바꿨습니다'가 남았다)
+  if (!now || t === prev) return;
+  const back = S.typeNote && S.typeNote.key === now.key && S.typeNote.from === t;
+  rowNote(back ? `유형을 '${t}'${josa(t, "으로/로")} 되돌렸습니다.` : `확정 유형을 '${t}'${josa(t, "으로/로")} 바꿨습니다.`);
+  S.typeNote = back ? null : { key: now.key, from: S.typeNote && S.typeNote.key === now.key ? S.typeNote.from : prev };
 }
 const TYPE_HELP = "카과 = 공제 · 일반 = 불공제 · 카면 = 면세";
 function tip(text) {
@@ -11256,8 +11452,18 @@ async function doFinish(btn, client) {
             // 작업 화면에서 시작했으면 작업 화면으로(다음 할 일 ④가 보이게). 전표 검토에서 만들었으면 보던 전표 검토 그대로 — [닫기]가 업로드본 목록으로 옮겼다(여덟 번째 써 보기 낮음)
             // 만드는 동안 다른 화면 · 다른 수임처 · 다른 달로 옮겼으면 그 화면은 그대로 두고 결과 창만(검토 뒤 고침: 전표 검토 표가 다른 화면 위에 그려졌다)
             const still = S.route === at.route && S.client === at.client && (S.revMonthNow || "") === at.month;
+            // 전표 검토에서 한 수임처를 다 만들었으면 그 수임처 작업 화면(④)에 남는다 — 뒤 화면이 말없이 다음 수임처로 바뀌고 앞에서 고른
+            // 칸 거르기까지 따라왔다(아홉 번째 써 보기 중간). 다음 수임처는 결과 창의 [다음: ○○ 검토 →]로 따로
+            let nextUp = null;
+            if (still && !back && S.route === "dapji" && client) {
+              let st = null; try { st = await api("/api/state", undefined, { bg: true }); } catch (e) { /* 그대로 */ }
+              const cs = (st && st.clients) || [];
+              const mineLeft = cs.some((c) => c.name === client && c.left);
+              nextUp = (cs.find((c) => c.name !== client && c.left) || {}).name || null;
+              if (!mineLeft) { S.cSel = client; S.chip = ""; S.blankOnly = false; S.flagOnly = false; await go("work"); showFinish(r, "work", nextUp); return; }
+            }
             if (still && back) await go(back); else if (still && S.route === "dapji") await sameView(viewDapji);
-            showFinish(r, still ? back : null);
+            showFinish(r, still ? back : null, nextUp);
           } catch (err) {
             const hits = rowsInMessage(err.message);
             if (hits.length) {
@@ -11286,7 +11492,7 @@ async function alreadyUp(clients, months) {
   }
   return { el: lines.length ? el("p", { class: "warnbox", "data-already": "1", text: lines.join(" ") }) : null, marked };
 }
-function showFinish(r, back) {
+function showFinish(r, back, nextUp) {
   // 셈 기준 하나로 — 전표 검토 건을 담당자 확정 · 추천 그대로 · 위하고 계정 그대로 · 계정 빈 건으로 나누고, 전표 검토에 없는 건은 따로(두 번째 써 보기:
   // 확인 창 6건 · 결과 7건 · '고친 계정 4건'이 서로 맞지 않았다)
   const written = (r.outcomes || []).reduce((n, o) => n + (o.written || 0), 0);
@@ -11335,6 +11541,8 @@ function showFinish(r, back) {
     el("div", { class: "row" },
       el("button", { class: "btn btn-sec", type: "button", text: "업로드본 폴더 열기", onclick: () => openFolder("uploads") }),
       S.route !== "uploads" ? el("button", { class: "btn btn-sec", type: "button", text: "업로드본 목록 보기", onclick: () => { v.remove(); go("uploads"); } }) : null,
+      nextUp ? el("button", { class: "btn btn-sec", type: "button", text: `다음: ${nextUp} 검토 →`, onclick: () => {
+        v.remove(); S.client = nextUp; S.chip = ""; S.blankOnly = false; S.flagOnly = false; S.find = ""; S.src = ""; S.sel = null; S.one = reviewOne(); go("dapji"); } }) : null,
       el("button", { class: "btn btn-pri", type: "button", text: "닫기", onclick: () => v.remove() })));
   setTimeout(() => { const b = v.querySelector(".row .btn-pri"); if (b) b.focus(); }, 0);   // 커서는 '닫기'에(찾기 칸 아님 — 네 번째 써 보기)
 }
@@ -11403,9 +11611,7 @@ document.addEventListener("keydown", (e) => {
     const b = document.querySelectorAll(".detail .seg button")[Number(digit) - 1];
     if (b) {
       e.preventDefault();
-      const was = b.getAttribute("aria-pressed") === "true";
-      b.click();
-      if (!was) rowNote(`확정 유형을 '${b.dataset.t}'${josa(b.dataset.t, "으로/로")} 바꿨습니다.`);
+      b.click();                                       // 바꿨으면 유형 단추가 알린다(typeNote)
     }
   }
 });
@@ -11528,8 +11734,57 @@ document.addEventListener("focusin", (e) => {
   const t = e.target;
   if (!t || !t.closest || !t.closest(".detail") || (t.closest(".d-acts"))) return;
   if (!/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(t.tagName)) return;
+  if (S.skipShow && Date.now() - S.skipShow < 400) return;      // 대행사 조회에서 넘어와 대행사 칸을 보이게 굴린 때 — 계정 칸으로 되굴리지 않는다
   requestAnimationFrame(() => showInDetail(t));
 });
+// ── 다시 그린 뒤 커서 — 일을 마치거나 화면을 다시 그려 커서가 있던 단추가 없어지면 커서가 아무 데도 없었다(아홉 번째 써 보기 중간).
+// 같은 일을 하는 단추(같은 이름 · 접기 ↔ 펼치기)로 돌린다. 사람이 바탕을 눌러 커서를 뺀 때는 건드리지 않는다. 전표 검토는 따로(줄을 누르면 바탕이 듣는다)
+// 사라진 단추 → 같은 일을 이어 하는 칸
+var FOCUS_NEXT = [[/^이번 차례/, 'select[aria-label="처리할 달"]'], [/^위하고에서 끝냄 표시/, ".prog-t input[type=checkbox], .prog-t button"]];
+var FOCUS_SWAP = { "접기": "펼치기", "펼치기": "접기", "설정 접기": "설정 펼치기", "올렸음 표시": "풀기", "풀기": "올렸음 표시" };
+function focusSig(x) {
+  if (!x || !x.tagName || x === document.body) return null;
+  const words = (x.getAttribute("aria-label") || (/^(INPUT|SELECT|TEXTAREA)$/.test(x.tagName) ? x.placeholder || x.name || "" : x.textContent) || "").trim().replace(/\s+/g, " ").slice(0, 60);
+  const row = x.closest("[data-key], tr");
+  const sec = x.closest("section, .card, fieldset");
+  const head = sec ? ((sec.querySelector("h2, h3, legend") || {}).textContent || "").trim().slice(0, 40) : "";
+  return { tag: x.tagName, id: x.id || "", words, row: row ? (row.dataset.key || (row.querySelector("td") || {}).textContent || "") : "", veil: !!x.closest(".veil"), head };
+}
+function focusBack(sig) {
+  if (!sig) return false;
+  const host = topVeil() || document;
+  const ok = (x) => x && x.isConnected && !x.disabled && x.offsetParent !== null && (!topVeil() || topVeil().contains(x));
+  if (sig.id) { const x = document.getElementById(sig.id); if (ok(x)) { x.focus({ preventScroll: true }); return true; } }
+  const same = (x, w) => (focusSig(x) || {}).words === w;
+  const all = [...host.querySelectorAll(sig.tag === "INPUT" || sig.tag === "SELECT" || sig.tag === "TEXTAREA" ? sig.tag : "button, a[href], summary, [tabindex]:not([tabindex='-1'])")].filter(ok);
+  const inRow = (x) => { const r = x.closest("[data-key], tr"); return r && (r.dataset.key || (r.querySelector("td") || {}).textContent || "") === sig.row; };
+  for (const w of [sig.words, FOCUS_SWAP[sig.words]].filter(Boolean)) {
+    const hits = all.filter((x) => same(x, w));
+    const x = (sig.row && hits.find(inRow)) || hits[0];
+    if (x) { x.focus({ preventScroll: true }); return true; }
+  }
+  for (const [re, sel] of FOCUS_NEXT) if (re.test(sig.words)) { const x = [...host.querySelectorAll(sel)].find(ok); if (x) { x.focus({ preventScroll: true }); return true; } }
+  if (sig.head) {                                        // 같은 칸(제목이 같은 카드)의 첫 단추 · 입력 칸 — 지운 줄의 단추처럼 같은 이름이 없을 때
+    const sec = [...host.querySelectorAll("section, .card, fieldset")].find((c) => ((c.querySelector("h2, h3, legend") || {}).textContent || "").trim().slice(0, 40) === sig.head);
+    const x = sec && [...sec.querySelectorAll("button, input:not([type=file]), select, textarea, a[href]")].find((y) => ok(y) && !y.closest("details:not([open])"));
+    if (x) { x.focus({ preventScroll: true }); return true; }
+  }
+  return false;
+}
+document.addEventListener("focusin", (e) => { S.focusEl = e.target; S.focusSigNow = focusSig(e.target); });
+document.addEventListener("focusout", (e) => { if (!e.relatedTarget && e.target.isConnected) setTimeout(() => { if (document.activeElement === document.body && e.target.isConnected) S.focusEl = null; }, 0); });
+new MutationObserver(() => {
+  if (S.focusTimer || !S.focusEl || S.focusEl.isConnected || S.route === "dapji") return;
+  S.focusTimer = requestAnimationFrame(() => setTimeout(() => {
+    S.focusTimer = 0;
+    const a = document.activeElement;
+    if (!S.focusEl || S.focusEl.isConnected || (a && a !== document.body && a.isConnected)) return;
+    if (focusBack(S.focusSigNow)) return;
+    if (S.focusSigNow && S.focusSigNow.veil && !topVeil()) return;          // 닫힌 창 안의 단추 — 창을 닫는 쪽(veil)이 연 단추로 돌린다
+    const f = topVeil() ? veilFocusables(topVeil())[0] : null;            // 창 안에서 단추가 사라졌으면 창의 첫 칸으로(창 밖으로 나가지 않게)
+    if (f) f.focus({ preventScroll: true });
+  }, 60));
+}).observe(document.body, { childList: true, subtree: true });
 // 창을 다시 보거나(최소화 · 절전에서 돌아옴) 키보드 · 마우스를 쓰면 바로 신호 — 프로그램이 창이 닫혔다고 오해하지 않게
 document.addEventListener("visibilitychange", () => { if (!document.hidden) ping(); });
 window.addEventListener("focus", ping);
