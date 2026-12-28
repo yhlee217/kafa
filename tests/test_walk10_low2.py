@@ -32,7 +32,7 @@ def test_walk10_low2_run_phrase_is_one_line_everywhere():
     from kafa import schedule
     run = {"kind": "prepare", "when": {"repeat": "once", "date": "2027-01-05", "time": "14:00"}, "clients": ["가상상사"]}
     once = schedule.run_phrase(run)
-    assert once.endswith("14:00 한 번 · 가상상사 처리하기") and "—" not in once
+    assert once.endswith("14:00 · 한 번 · 가상상사 처리하기") and "—" not in once
     monthly = schedule.run_phrase({**run, "when": {"repeat": "monthly", "day": 3, "time": "09:00"}, "clients": []})
     assert monthly == "매달 3일 09:00 · 모든 수임처 처리하기"
 
@@ -91,7 +91,7 @@ def test_walk10_low2_merged_trash_row_says_where_files_went(tmp_path):
         a.client_save(ctx, n, {"client_type": "corporate"}, new=True)
     a.merge_clients(ctx, "가상물산", "가상인쇄", same_ok=True)
     it = next(x for x in a.trash_list(ctx)["items"] if x.get("merged_into") == "가상인쇄")
-    assert it["labels"] and it["labels"][-1].endswith("(옮긴 파일은 가상인쇄에)")
+    assert it["labels"] and it["labels"][-1].endswith("(받은자료 · 카드는 가상인쇄에 남음)")
 
 
 def test_walk10_low2_trash_upload_row_counts_reports_apart(tmp_path):
@@ -179,4 +179,4 @@ def test_walk10_low2_pg_requests_tell_months_already_uploaded(tmp_path):
 def test_walk10_low2_done_label_is_a_whole_sentence():
     import inspect
     src = inspect.getsource(a)
-    assert "계정 빈 {upload_blank[folder]}건은 위하고에서 채우세요" in src
+    assert "계정 빈 {upload_blank[folder] - filled_b}건은 위하고에서 채우세요" in src   # 위하고에서 채운 건은 뺀다(열한 번째 써 보기 중간)

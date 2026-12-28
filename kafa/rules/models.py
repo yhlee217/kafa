@@ -75,6 +75,8 @@ class InputRow:
     # 상품은 클로드 질문의 품명 자리에(가게 이름으로 가린 뒤) 들어가고, 가게 이름은 가리는 데만 쓴다. 업로드본에는 나가지 않는다.
     실제가맹점: str = ""
     실제품목: str = ""
+    # 담당자가 전표 검토에서 유형을 바꾼 건의 위하고 원래 유형 — 검토 리포트 근거에 '위하고 카과 → 담당자가 카면으로'(열한 번째 써 보기 낮음)
+    원래유형: str = ""
 
 
 @dataclass
@@ -94,6 +96,7 @@ class ClassifiedRow:
 
     skipped: bool = False             # 중복전표 등 스킵
     skip_reason: str = ""
+    dup_before: bool = False          # 중복으로 뺀 행 가운데 앞서 업로드본을 만든 거래(아니면 이번에 다른 파일과 겹친 거래)
     reference: bool = False           # 이미 위하고에서 전표확정한 행 — 올리지 않고 참고로만(skipped 와 함께 켜진다)
     is_reversal: bool = False         # 환불/취소(음수)로 방향 반전 대상
     reversal_applied: bool = False    # 실제 차·대변 swap 적용 완료 여부(중복 방지)

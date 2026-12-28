@@ -174,6 +174,7 @@ class Plan:
     unnamed: int = 0
     duplicate: int = 0
     masked: int = 0                                       # 위하고가 *** 로 가려 보여 준 값 — 가져오지 않는다
+    rrn: int = 0                                          # 가리지 않은 주민등록번호가 든 곳 수 — 0 이면 '파일을 지우세요'를 내지 않는다
     missed: int = 0                                       # 콘솔 조각이 눌렀지만 상세를 못 읽은 곳
     ambiguous: list = field(default_factory=list)         # 이름이 같은 위하고 수임처가 여럿이라 맞추지 않은 곳(가져오지 않음)
     removed: list = field(default_factory=list)           # kafa 에서 지운 수임처 — 다시 더하지 않는다
@@ -274,6 +275,8 @@ def plan(data: dict, known: dict[str, str], *, config_dir: str | None = None, re
             parts = [rdata.get(k, "") for k in (spec or {}).get("keys") or []]
             if key not in fields and any(parts):
                 fields[key] = str((spec or {}).get("sep", " ")).join(x for x in parts if x)
+        if "ceo_rrn" in fields:
+            p.rrn += 1
         if rdata.get(dtax) and tax_types.get(rdata[dtax]):
             fields["tax_type"] = tax_types[rdata[dtax]]
         for key in ("tel", "mobile", "fax", "tax_officer_tel"):      # '070 - 1234 - 5678' → '070-1234-5678'
@@ -333,7 +336,7 @@ def summary(p: Plan) -> dict:
         "new": [{"name": e.wehago_name, "closed": e.closed, "fields": len(e.fields)} for e in p.new],
         "filled": dict(sorted(p.filled.items(), key=lambda kv: -kv[1])),
         "unused": dict(sorted(p.unused_labels.items(), key=lambda kv: -kv[1])),
-        "warnings": sum(len(e.warnings) for e in p.entries), "masked": p.masked, "missed": p.missed,
+        "warnings": sum(len(e.warnings) for e in p.entries), "masked": p.masked, "rrn": p.rrn, "missed": p.missed,
         "ambiguous": sorted(set(p.ambiguous)), "removed": sorted(set(p.removed)),
     }
 

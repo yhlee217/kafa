@@ -387,13 +387,14 @@ def aliases(ctx) -> dict:
 def alias_remove(ctx, word: str) -> dict:
     """설정에서 기억을 지움 — 대화 칸의 그 낱말 '기억했습니다' 줄에 '(설정에서 지움)'을 붙인다(세 번째 써 보기: 대화는 '묻지 않습니다'인데 다시 물었다)."""
     from kafa import assistant
+    whose = assistant.load_aliases().get(str(word or ""), "")   # 어느 수임처를 부르던 말인지 — 직접 하신 일 줄에(열한 번째 써 보기 낮음)
     assistant.remove_alias(word)
     # 이 대화의 가림 목록(retired)에서는 빼지 않는다 — 빼면 앞 대화의 그 낱말이 가리지 않은 채 AI 에게 다시 간다(검토 후속: 높음).
     # 그래서 이 대화에서는 계속 그 수임처로 읽고, '새 대화'부터 다시 묻는다 — 화면 글도 그렇게
     for t in _conv(ctx).turns:
         if t.get("memo") and f"'{word}'" in str(t.get("text") or ""):   # 따옴표째 맞춰 다른 낱말 속은 건드리지 않는다
             t["removed"] = True
-    return {"ok": True, **aliases(ctx)}
+    return {"ok": True, "client_of": whose, **aliases(ctx)}
 
 
 def note(ctx, pid: str, text: str) -> dict:

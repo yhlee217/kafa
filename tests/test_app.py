@@ -181,7 +181,7 @@ def test_survey_import_from_the_screen(app, tmp_path):
     assert (base / "1_받은자료" / "다라식당").is_dir()
     code, cl = _call(url + "/api/clients")
     got = {c["name"]: c for c in cl["clients"]}
-    assert got["가나상사"]["registered"] and got["다라식당"]["profile"] == "개인 · 직원 없음"
+    assert got["가나상사"]["registered"] and got["다라식당"]["profile"] == "개인사업자 · 직원 없음"
     code, r = _call(url + "/api/import-survey", {"filename": "a.pdf", "data": ""})
     assert code == 400
 

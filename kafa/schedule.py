@@ -440,22 +440,25 @@ def describe_when(w: dict) -> str:
 
 
 def run_phrase(run: dict) -> str:
-    """'2027년 1월 5일(화) 14:00 한 번 · 가나상사 처리하기' / '매달 31일 09:00 · 가나상사 처리하기' — 지우기 확인 · 알림 · 고치기 창 ·
-    직접 하신 일 기록이 같은 말(열 번째 써 보기 중간 · 낮음: 넣을 때 · 지울 때 · 고치기 창이 서로 다른 꼴이었다)."""
+    """'2027년 1월 5일(화) 14:00 · 한 번 · 가나상사 처리하기' / '매달 31일 09:00 · 가나상사 처리하기' — 지우기 확인 · 알림 · 고치기 창 ·
+    직접 하신 일 기록이 같은 말(열 번째 써 보기 중간 · 낮음: 넣을 때 · 지울 때 · 고치기 창이 서로 다른 꼴이었다).
+    일정과 같은 '날짜 시각 · 수임처 · 내용' 꼴(열한 번째 써 보기 낮음)."""
     from kafa.progress import kr_day
     w = run.get("when") or {}
     who = ", ".join(run.get("clients") or []) or "모든 수임처"
     what = KINDS.get(run.get("kind"), run.get("kind") or "")
     when = (f"매달 {w.get('day')}일 {w.get('time')}" if w.get("repeat") == "monthly"
-            else f"{kr_day(w.get('date'))} {w.get('time') or ''}".strip() + " 한 번")
+            else f"{kr_day(w.get('date'))} {w.get('time') or ''}".strip() + " · 한 번")
     return f"{when} · {who} {what}".strip()
 
 
 def event_phrase(ev: dict) -> str:
-    """'2027년 1월 5일(화) 15:00 세무서 방문' (수임처가 제목에 없으면 ' · 가나상사')."""
+    """'2027년 1월 5일(화) 15:00 · 가나상사 · 세무서 방문' — 예약과 같은 '날짜 시각 · 수임처 · 내용' 꼴(열한 번째 써 보기 낮음:
+    '세무서 방문(서류 지참)(가나상사)'처럼 괄호가 겹쳤다). 수임처가 제목에 들어 있으면 수임처는 빼고."""
     from kafa.progress import kr_day
-    title, client = str(ev.get("title") or ""), str(ev.get("client") or "")
-    return f"{kr_day(ev.get('date'))}{' ' + ev['time'] if ev.get('time') else ''} {title}".strip() + (f" · {client}" if client and client not in title else "")
+    title, client = str(ev.get("title") or "").strip(), str(ev.get("client") or "")
+    when = f"{kr_day(ev.get('date'))}{' ' + ev['time'] if ev.get('time') else ''}"
+    return " · ".join(x for x in (when, client if client and client not in title else "", title) if x)
 
 
 def describe_run(run: dict) -> str:

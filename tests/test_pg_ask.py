@@ -78,7 +78,7 @@ def test_no_sheet_yet(tmp_path):
     b = tmp_path / "kafa"
     Paths(b).ensure()
     assert a.pg_requests(Ctx(base=b)) == {"sheet": False, "uploaded": False, "clients": [], "answered": 0, "answered_by": {}, "office": "",
-                                           "uploaded_by": {}}                  # 업로드본을 만든 달(빈 화면의 까닭 — 열 번째 써 보기 낮음)
+                                           "uploaded_by": {}, "chosen_by": {}}                  # 업로드본을 만든 달(빈 화면의 까닭 — 열 번째 써 보기 낮음)
 
 
 # ── 수임처가 채워 보낸 자료요청서 되받기 ──

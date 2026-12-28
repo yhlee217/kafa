@@ -822,6 +822,7 @@ class PrepareReport:
     claude_notes: list = field(default_factory=list)
     sheet: Path | None = None
     dup_skipped: int = 0       # 이미 업로드본을 만들었거나 다른 파일과 겹쳐서 전표 검토에서 뺀 행
+    dup_before: int = 0        # 그 가운데 이미 업로드본을 만든 거래(나머지는 다른 파일과 겹쳐 한 번만 넣은 거래)
     reference: int = 0         # 이미 위하고에서 전표확정한 행 — 참고로만 읽고 전표 검토 · 업로드본에서 뺐다
     settled: int = 0           # 위하고가 이미 계정을 정해 검토할 것이 없는 행 — 전표 검토에는 없고 업로드본에는 그대로 들어간다(다섯 번째 써 보기 중간)
     settled_by: dict = field(default_factory=dict)   # 수임처마다 그 수
@@ -916,9 +917,11 @@ def decisions(paths) -> dict:
     return load_json(paths.internal / DECISIONS_FILE, {}) or {}
 
 
-def prepare(base=None, *, config_dir: str | None = None, clients=None) -> PrepareReport:
+def prepare(base=None, *, config_dir: str | None = None, clients=None, keep=None) -> PrepareReport:
     """처리하기. clients 가 있으면 그 수임처의 받은 자료만 다시 처리하고, 다른 수임처의 전표 검토 행 · 참고 행은 그대로 둔다
-    (수임처 하나씩 처리 — 2026-12-14). AI 질문 파일은 이번에 물을 것이 있으면 이번 수임처 것으로 바뀐다."""
+    (수임처 하나씩 처리 — 2026-12-14). AI 질문 파일은 이번에 물을 것이 있으면 이번 수임처 것으로 바뀐다.
+    keep: 손대지 않을 건 열쇠 {(파일, 줄)} — 같은 거래(날짜 · 합계)로 다시 오면 앞 전표 검토 줄 그대로 둔다
+    (업로드본 만든 뒤 남은 달 다시 맞추기가 담당자가 확정한 건을 바꾸지 않게 — 열한 번째 중간 반박 검토)."""
     from kafa.pipeline.ask import prepare_questions
     from kafa.recommend.host_picks import is_ai_basis
 
@@ -938,6 +941,7 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     def on_file(file_rel, ctx, classified):
         from kafa.dup_guard import SKIP_REASON
         rep.dup_skipped += sum(1 for c in classified if c.skip_reason == SKIP_REASON)
+        rep.dup_before += sum(1 for c in classified if c.skip_reason == SKIP_REASON and c.dup_before)
         rep.reference += sum(1 for c in classified if c.reference)
         # 계정 이름은 그 수임처 계정표로(처리하기가 그 수임처를 처리 중일 때 불린다)
         names = names_of.setdefault(ctx.client, _names(config_dir))
@@ -1067,8 +1071,18 @@ def prepare(base=None, *, config_dir: str | None = None, clients=None) -> Prepar
     if only and old is not None:                    # 다른 수임처 행은 그대로(고친 칸까지)
         rows += [r for r in read_sheet_rows(old) if not _of(r, only)
                  and (paths.inbox / r.file).exists()]   # 받은 파일이 아직 있는 행만(업로드본을 만들어 보관한 것은 뺀다)
+    held_keys: set = set()
+    if keep and old is not None:
+        olds = {r.key: r for r in read_sheet_rows(old) if r.key in keep}
+        for i, r in enumerate(rows):
+            o = olds.get(r.key)
+            if o is not None and (o.date, o.total) == (r.date, r.total):
+                rows[i] = o
+                held_keys.add(r.key)
     mem = decisions(paths)                          # 기억한 결정 — 아직 손대지 않은 같은 거래에 잇는다(파일이 바뀌었어도)
     for r in rows:
+        if r.key in held_keys:
+            continue
         d = (mem.get(_decision_folder(r)) or {}).get(r.tx) if r.tx else None
         if not d or r.exclude or r.memo or r.chosen != r.suggested:
             continue
@@ -1144,6 +1158,7 @@ class FinishReport:
     result: object = None          # PipelineResult
     copied: list = field(default_factory=list)
     archived: Path | None = None
+    empty: list = field(default_factory=list)   # 거래가 0건이라 업로드본을 쓰지 않은 받은 파일 {client, period, file, skipped, dup, ref}
 
 
 def _found_hook(paths: Paths, config_dir):
@@ -1228,6 +1243,8 @@ def _answers_from_sheet(rows: list[dict], config_dir) -> dict:
             and not generated_row(r.get("gen"), "", config_dir)
         answers[(r["file"], r["row"])] = {"name": name, "exclude": exclude, "blank": not (exclude or name),
                                           "untouched": untouched, "total": r["total"], "type": vat, "zero": zero,
+                                          # 담당자가 추천과 다른 유형을 골랐나 — 검토 리포트 근거에 위하고 유형과 함께 적는다(열한 번째 써 보기 낮음)
+                                          "type_user": bool(vat) and vat != (r.get("type_suggested") or "").strip(),
                                           "key": f"{r['file']}#{r['row']}", "tx": r.get("tx") or ""}
     if errors:
         raise DeskError("전표 검토에서 고칠 곳이 있습니다(업로드본을 만들지 않았습니다):\n  "
@@ -1244,6 +1261,13 @@ def nondeduct_account(name: str, config_dir=None) -> bool:
     words = (load_rules(config_dir).get("non_deductible") or {}).get("by_account") or {}
     text = str(name or "")
     return bool(text) and any(str(w) in text for w, d in words.items() if str(d).strip() in ("불공제", "불공", "0"))
+
+
+def _was_type(a: dict, row) -> str:
+    """담당자가 유형을 바꾼 건이면 위하고 원래 유형(받은 파일 그대로), 아니면 빈칸."""
+    if a.get("type_user") and a.get("type") and (row.유형 or "").strip() and a["type"] != (row.유형 or "").strip():
+        return (row.유형 or "").strip()
+    return ""
 
 
 def _same_amount(a: str, b) -> bool:
@@ -1399,21 +1423,21 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
                 continue
             if a["blank"]:
                 # 담당자가 확정 계정을 비웠다 — 계정 없이 올린다(위하고가 채운 계정도 비운다). 업로드본 만들기 때 다시 추천하지 않는다.
-                rows[i] = replace(row, 차변계정="", 전표상태=blank_status, 유형=a.get("type") or row.유형)
+                rows[i] = replace(row, 차변계정="", 전표상태=blank_status, 유형=a.get("type") or row.유형, 원래유형=_was_type(a, row))
             elif seen is not None and a["untouched"] and a["key"] not in seen:
                 # 손대지도 확정하지도 않았다 — 보인 그대로 올리되(2026-12-06 결정) 담당자 판단으로 치지 않는다.
                 # 위하고가 이미 채운 행은 그대로 둔다(처리 이력 '위하고'). 프로그램이 채운 계정은 '추천'으로 남는다.
                 if (row.차변계정 or "").strip():
-                    rows[i] = replace(row, 차변계정=a["name"], 유형=a.get("type") or row.유형)   # 전표상태 그대로
+                    rows[i] = replace(row, 차변계정=a["name"], 유형=a.get("type") or row.유형, 원래유형=_was_type(a, row))   # 전표상태 그대로
                 else:
                     rows[i] = replace(row, 차변계정=a["name"], 전표상태=kept_status,
-                                      유형=a.get("type") or row.유형)
+                                      유형=a.get("type") or row.유형, 원래유형=_was_type(a, row))
                     rep.kept += 1
             else:
                 # 담당자가 정한 행 표시(전표상태) — 처리 이력의 확정출처 '담당자'가 되어 다음 달
                 # 같은 가맹점의 계정·유형을 정하는 데 쓰인다. 확정 유형이 있으면 그 유형으로.
                 rows[i] = replace(row, 차변계정=a["name"], 전표상태=desk_status,
-                                  유형=a.get("type") or row.유형)
+                                  유형=a.get("type") or row.유형, 원래유형=_was_type(a, row))
             if a.get("zero"):
                 # 담당자가 [세액 0으로 올리기]를 누른 카면 건 — 원본 세액 대신 0(공급가액 = 합계 - 비과세)
                 try:
@@ -1440,6 +1464,14 @@ def finish(base=None, *, config_dir: str | None = None, clients=None, reviewed=N
         outs = [f for f in sorted(src.glob(stem + "*"))
                 if f.suffix.lower() == ".xls" or f.name.endswith(("_review.txt", "_review.csv", "_대사.txt"))]
         if not outs:
+            continue
+        if not o.written:
+            # 거래가 0건(모두 다른 파일 · 앞 업로드본과 같음) — 머리줄만 있는 업로드본을 내놓지 않는다(열한 번째 써 보기 중간:
+            # 빈 파일까지 '11월분 2개 — 모두 올리세요'라 했다). 받은 파일은 예전처럼 보관함으로 옮겨졌다
+            # dup · ref: 뺀 건 중 겹친 건 · 전표확정 참고 건 — 나머지는 올리지 않음(담당자) · 위하고 중복전표(열한 번째 중간 반박 검토:
+            # 모두 '올리지 않음'으로 뺀 파일을 '모두 다른 파일과 같아'라 했다)
+            rep.empty.append({"client": o.client, "period": o.period, "file": Path(str(o.file)).name, "skipped": int(o.skipped or 0),
+                              "dup": int(getattr(o, "dup", 0) or 0), "ref": int(getattr(o, "ref", 0) or 0)})
             continue
         # 업로드본 이름 앞에 수임처 — 위하고 올리기 창에서 파일 이름만 보여도 어느 수임처 것인지(2026-12-16 사용성 점검 6차).
         # 이미 수임처 이름으로 시작하면 다시 붙이지 않고, 다른 원본의 업로드본과 이름이 겹치면 '_2'(덮어쓰지 않는다 — _upload_prefix)

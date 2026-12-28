@@ -88,8 +88,9 @@ def test_terminated_at_month_end_stays_on_that_months_board(tmp_path):
     assert "해지(11월 30일) — 11월분까지 처리" in oct_["하늘상사"]["label"]   # 이미 지난 해지 일자는 '예정'이라 하지 않는다(아홉 번째 써 보기 중간)
     dec = {c["client"] for c in a.progress(ctx, "2026-12")["clients"]}
     assert "하늘상사" not in dec and "다른상사" in dec
-    ci.save("하늘상사", {"engaged": "해지", "terminated_on": ""})                 # 해지 일자를 모르면 예전처럼 뺀다
-    assert "하늘상사" not in {c["client"] for c in a.progress(ctx, "2026-11")["clients"]}
+    ci.save("하늘상사", {"engaged": "해지", "terminated_on": ""})                 # 해지 일자를 모르면 올해 말까지 남긴다(열한 번째 써 보기 높음 — 예전에는 뺐다)
+    got = {c["client"]: c for c in a.progress(ctx, "2026-11")["clients"]}
+    assert "하늘상사" in got and "해지 일자 없음" in got["하늘상사"]["label"]
 
 
 def test_new_client_type_guessed_from_name_stays_a_guess(tmp_path):

@@ -100,6 +100,7 @@ SOURCE_WEHAGO = "위하고"       # 위하고가 채워 둔 그대로(확정가�
 SOURCE_RULE = "규칙"           # kafa 규칙이 정함(예: 교통 대행사 자동 확정)
 SOURCE_RECO = "추천"           # kafa 추천(이력·시드·Claude)
 FATHER_SOURCES = (SOURCE_DESK, SOURCE_CONFIRMED)
+_PARK_COLS = ["voucher_key", *_COLUMNS, "ingested_at"]
 _INSERT_SQL = (
     "INSERT OR IGNORE INTO vouchers(voucher_key," + ",".join(_COLUMNS) + ",ingested_at) "
     "VALUES(?," + ",".join("?" * len(_COLUMNS)) + ",datetime('now'))"
@@ -205,6 +206,9 @@ class VoucherStore:
                 "UPDATE vouchers SET 확정출처=CASE WHEN 판정유형='rule_confirmed' THEN ? "
                 "ELSE ? END WHERE 차변계정코드 IS NOT NULL AND skipped=0",
                 (SOURCE_WEHAGO, SOURCE_RECO))
+        # 합치기로 겹쳐 빠진 줄 — 되살리면 그 주인에게 돌아온다(열한 번째 써 보기 반박 검토 높음). 값은 이 PC DB 안에만
+        self._conn.execute("CREATE TABLE IF NOT EXISTS merge_parked (park_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                           "orig_rowid INTEGER, kind TEXT, displaced_by INTEGER, " + ", ".join(_PARK_COLS) + ")")
 
     def __enter__(self) -> "VoucherStore":
         return self
@@ -501,12 +505,67 @@ class VoucherStore:
             self._conn.execute("UPDATE clients SET client_id=? WHERE client_id=?", (new, old))
         return len(rows)
 
-    def merge_client(self, old: str, new: str) -> int:
+    @staticmethod
+    def row_fp(d, v, b, t, n) -> str:
+        """전표 한 줄의 지문(수임처 이름 없이) — 합치기로 옮긴 줄을 되살릴 때 다시 찾는다(값은 남기지 않고 해시만)."""
+        return hash_id("|".join([d or "", v or "", b or "", t or "", n or ""]), salt="voucher-fp", length=16)
+
+    def _free_key(self, to: str, d, v, b, t, n) -> str:
+        """to 이름으로 다시 계산한 전표 키 — 이미 쓰는 키면 순번을 붙인다."""
+        base = "|".join([to, *(x or "" for x in (d, v, b, t, n))])
+        occ = 0
+        while True:
+            key = hash_id(base + (f"|#{occ}" if occ else ""), salt="voucher", length=20)
+            if not self._conn.execute("SELECT 1 FROM vouchers WHERE voucher_key=?", (key,)).fetchone():
+                return key
+            occ += 1
+
+    def _park(self, rowid: int, kind: str, displaced_by: int | None = None) -> None:
+        """합치기에서 겹쳐 빠지는 줄을 지우지 않고 merge_parked 에 둔다 — kind 'drop' 없어지는 쪽 줄, 'keep' 남기는 쪽 제 줄
+        (없어지는 쪽 줄이 더 나아 그 자리를 내준 것 — displaced_by 가 그 줄)."""
+        cols = ",".join(_PARK_COLS)
+        self._conn.execute(f"INSERT INTO merge_parked(orig_rowid,kind,displaced_by,{cols}) "
+                           f"SELECT rowid,?,?,{cols} FROM vouchers WHERE rowid=?", (kind, displaced_by, rowid))
+        self._conn.execute("DELETE FROM vouchers WHERE rowid=?", (rowid,))
+
+    def _unpark(self, park_id: int, to: str) -> None:
+        """둔 줄을 to 의 처리 이력으로 되돌린다 — 예전 rowid 가 비어 있으면 그대로(앞 합치기 기록이 다시 찾게)."""
+        got = self._conn.execute(f"SELECT orig_rowid,{','.join(_PARK_COLS)} FROM merge_parked WHERE park_id=?", (park_id,)).fetchone()
+        if not got:
+            return
+        vals = dict(zip(_PARK_COLS, got[1:]))
+        if not (vals["client_id"] == to and vals["voucher_key"]
+                and not self._conn.execute("SELECT 1 FROM vouchers WHERE voucher_key=?", (vals["voucher_key"],)).fetchone()):
+            vals["voucher_key"] = self._free_key(to, vals["거래일자"], vals["거래처"], vals["사업자번호"], vals["합계"], vals["품명"])
+        vals["client_id"] = to
+        rid = got[0] if not self._conn.execute("SELECT 1 FROM vouchers WHERE rowid=?", (got[0],)).fetchone() else None
+        self._conn.execute(f"INSERT INTO vouchers(rowid,{','.join(_PARK_COLS)}) VALUES(?{',?' * len(_PARK_COLS)})",
+                           (rid, *(vals[c] for c in _PARK_COLS)))
+        self._conn.execute("DELETE FROM merge_parked WHERE park_id=?", (park_id,))
+        self._conn.execute("INSERT OR IGNORE INTO clients(client_id,name,created_at) VALUES(?,NULL,datetime('now'))", (to,))
+
+    def client_row_fps(self, client_id: str) -> dict[int, str]:
+        """그 수임처 처리 이력 줄 {rowid: 지문} — 합칠 때 앞 합치기로 들어온 줄을 가린다."""
+        return {int(r[0]): self.row_fp(*r[1:]) for r in self._conn.execute(
+            "SELECT rowid, 거래일자, 거래처, 사업자번호, 합계, 품명 FROM vouchers WHERE client_id=?", (client_id,))}
+
+    def merge_client(self, old: str, new: str, moved_rows: dict | None = None) -> int:
         """같은 수임처가 두 이름으로 갈라진 것을 하나로 — old 의 전표를 new 로 옮기고 키를 new 이름으로 다시 계산한다.
-        new 에 이미 같은 전표(같은 키)가 있으면 old 쪽은 지운다(같은 거래가 두 번 쌓이지 않게). 옮긴 전표 수."""
+        new 에 이미 같은 전표(같은 키)가 있으면 더 나은 쪽만 남기고 다른 쪽은 merge_parked 에 둔다(같은 거래가 두 번 쌓이지 않게,
+        되살리면 두 곳 다 합치기 전 그대로 — 열한 번째 써 보기 반박 검토 높음). 옮긴 전표 수.
+        moved_rows: 주면 old 몫을 {rowid: 지문}으로 적는다 — 옮긴 줄 · 둔 줄 · 앞 합치기에서 old 가 자리를 내준 제 줄.
+        합친 곳을 되살릴 때 그 줄만 돌려보낸다(split_client)."""
         rows = self._conn.execute(
             "SELECT rowid, 거래일자, 거래처, 사업자번호, 합계, 품명 FROM vouchers WHERE client_id=? ORDER BY rowid",
             (old,)).fetchall()
+        ids = [int(r[0]) for r in rows]
+        # 앞 합치기에서 old 의 줄에 자리를 내주고 둔 old 제 줄 — old 몫이라 함께 적는다(이번에 둘 줄보다 먼저 센다)
+        lent = []
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            lent += self._conn.execute(
+                "SELECT orig_rowid, 거래일자, 거래처, 사업자번호, 합계, 품명 FROM merge_parked WHERE kind='keep' AND displaced_by IN ("
+                + ",".join("?" * len(part)) + ")", part).fetchall()
         seen: Counter = Counter()
         moved = 0
         with self._conn:
@@ -516,18 +575,71 @@ class VoucherStore:
                 seen[base] += 1
                 key = hash_id(base + (f"|#{occ}" if occ else ""), salt="voucher", length=20)
                 have = self._conn.execute("SELECT rowid, skipped, 확정출처 FROM vouchers WHERE voucher_key=?", (key,)).fetchone()
+                if moved_rows is not None:
+                    moved_rows[int(rowid)] = self.row_fp(d, v, b, t, n)
                 if have:
                     mine = self._conn.execute("SELECT skipped, 확정출처 FROM vouchers WHERE rowid=?", (rowid,)).fetchone()
                     # 같은 거래 — 더 나은 쪽을 남긴다: 담당자가 정한 행 > 그 밖, 정상 행 > 스킵 행(2026-12-16 검토)
                     better = ((mine[1] in FATHER_SOURCES) - (have[2] in FATHER_SOURCES)) or ((not mine[0]) - (not have[1]))
                     if better > 0:
-                        self._conn.execute("DELETE FROM vouchers WHERE rowid=?", (have[0],))
+                        self._park(have[0], "keep", int(rowid))
                     else:
-                        self._conn.execute("DELETE FROM vouchers WHERE rowid=?", (rowid,))
+                        self._park(rowid, "drop")
                         continue
                 self._conn.execute("UPDATE vouchers SET voucher_key=?, client_id=? WHERE rowid=?", (key, new, rowid))
                 moved += 1
+            if moved_rows is not None:
+                for orig, *f in lent:
+                    moved_rows[int(orig)] = self.row_fp(*f)
             self._conn.execute("DELETE FROM clients WHERE client_id=?", (old,))
+        return moved
+
+    def split_client(self, rows: dict, to: str, up: dict | None = None) -> int:
+        """merge_client 로 옮긴(둔) 줄을 되살린 수임처(to)로 돌려보낸다 — rows {rowid: 지문}, 지문이 같은 줄만(그 사이 지웠거나
+        다른 줄이 그 자리를 쓰면 그대로 둔다). 키는 to 이름으로 다시 계산한다. 돌려보낸 전표 수.
+        up {rowid: [앞 주인 …]}: 앞 합치기로 들어온 줄 — 먼저 되살린 앞 주인에게 이미 돌아갔으면 가져오지 않는다(되살리는 차례가 달라도 같게).
+        이 줄이 옮겨 가면, 그 자리를 내주고 둔 남긴 쪽 제 줄은 그 자리로 돌아온다."""
+        up = {int(k): {str(x) for x in (v or [])} for k, v in (up or {}).items()}
+        want = {int(k): str(v) for k, v in (rows or {}).items()}
+        moved = 0
+        later: list = []
+        left: list = []
+        with self._conn:
+            for rowid, fp in sorted(want.items()):
+                got = self._conn.execute("SELECT client_id, 거래일자, 거래처, 사업자번호, 합계, 품명 FROM vouchers WHERE rowid=?",
+                                         (rowid,)).fetchone()
+                if got and self.row_fp(*got[1:]) == fp:
+                    if got[0] == to or got[0] in up.get(rowid, ()):
+                        continue
+                    key = self._free_key(to, *got[1:])
+                    self._conn.execute("UPDATE vouchers SET voucher_key=?, client_id=? WHERE rowid=?", (key, to, rowid))
+                    moved += 1
+                    left.append((rowid, got[0]))
+                    continue
+                for pid, kind, by, *f in self._conn.execute(
+                        "SELECT park_id, kind, displaced_by, 거래일자, 거래처, 사업자번호, 합계, 품명 FROM merge_parked "
+                        "WHERE orig_rowid=? ORDER BY park_id DESC", (rowid,)).fetchall():
+                    if self.row_fp(*f) != fp:
+                        continue
+                    if kind == "keep":
+                        later.append((pid, by))
+                    else:
+                        self._unpark(pid, to)
+                        moved += 1
+                    break
+            for pid, by in later:                              # 자리를 내준 제 줄 — 대신 남은 줄이 함께 돌아왔으면 합치기 전처럼 둔 채로
+                at = self._conn.execute("SELECT client_id FROM vouchers WHERE rowid=?", (by,)).fetchone()
+                if at and at[0] == to:
+                    continue
+                self._unpark(pid, to)
+                moved += 1
+            for rowid, was in left:                            # 옮겨 간 줄에 자리를 내준 남긴 쪽 줄 — 그 자리로(그 곳 제 줄이 먼저 제 키를)
+                for _, pid, orig in sorted((c != was, pid, orig) for pid, orig, c in self._conn.execute(
+                        "SELECT park_id, orig_rowid, client_id FROM merge_parked WHERE kind='keep' AND displaced_by=?", (rowid,)).fetchall()):
+                    if int(orig) not in want:
+                        self._unpark(pid, was)
+            if moved:
+                self._conn.execute("INSERT OR IGNORE INTO clients(client_id,name,created_at) VALUES(?,NULL,datetime('now'))", (to,))
         return moved
 
     def client_summary(self, client_id: str) -> dict:

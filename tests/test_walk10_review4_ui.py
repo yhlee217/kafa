@@ -48,12 +48,13 @@ def test_walk10_review4_bulk_type_does_not_claim_confirm_for_blank_accounts(scre
     p.evaluate("bulkSet(checkedRows(), 'type_chosen')")
     veil = p.locator(".veil").last
     veil.locator('.seg button[data-t="카과"]').click()
+    # 확정하지 않는다는 말은 누르기 전에 창에서(열한 번째 써 보기 낮음: 누른 뒤에야 말했다)
+    expect(veil).to_contain_text("계정이 빈 2건은 유형만 바꾸고 확정하지 않습니다")
     veil.get_by_role("button", name="2건 바꾸기").click()
     _settled(screen)
     said = p.evaluate("(document.getElementById('banner-wrap').innerText || '') + ' ' + ((document.getElementById('float-note') || {}).innerText || '')")
     assert "바꾼 건 없음" in said and "이미 카과" in said, said
     assert "· 확정" not in said and "확정으로 표시했습니다" not in said, said
-    assert "확정하지 않았습니다" in said, said
     assert not p.evaluate(f"S.reviewed.has({k1!r}) || S.reviewed.has({k2!r})")
 
 

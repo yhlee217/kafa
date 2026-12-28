@@ -88,12 +88,12 @@ def test_schedule_phrases_and_remove_says_what(tmp_path):
     from kafa.screen import assistant_actions as AA
     ctx, base = _ctx(tmp_path)
     run = {"kind": "prepare", "when": {"repeat": "once", "date": "2027-01-05", "time": "14:00"}, "clients": ["가상상사"]}
-    assert schedule.run_phrase(run).endswith("1월 5일(화) 14:00 한 번 · 가상상사 처리하기")
+    assert schedule.run_phrase(run).endswith("1월 5일(화) 14:00 · 한 번 · 가상상사 처리하기")
     assert schedule.run_phrase({**run, "when": {"repeat": "monthly", "day": 3, "time": "09:00"}, "clients": []}) == "매달 3일 09:00 · 모든 수임처 처리하기"
     ev = {"date": "2027-01-05", "time": "15:00", "title": "세무서 방문", "client": "가상상사"}
-    assert schedule.event_phrase(ev).endswith("1월 5일(화) 15:00 세무서 방문 · 가상상사")
+    assert schedule.event_phrase(ev).endswith("1월 5일(화) 15:00 · 가상상사 · 세무서 방문")
     added = AA.add_run(ctx, {"kind": "prepare", "date": "2027-01-05", "time": "14:00", "clients": ["가상상사"]})
-    assert added["phrase"].endswith("14:00 한 번 · 가상상사 처리하기")
+    assert added["phrase"].endswith("14:00 · 한 번 · 가상상사 처리하기")
     got = AA.remove(ctx, "run", added["run"]["id"])
     assert got["text"] == added["phrase"]
 
