@@ -54,6 +54,9 @@ def test_extension_carries_the_same_engine_and_no_remote_code():
                      "http://127.0.0.1:8765/*", "http://localhost:8765/*"}   # kafa 주소에서만(다른 로컬 화면 X)
     for f in EXT.glob("*.js"):
         src = f.read_text(encoding="utf-8")
+        if f.name == "wehago_guide.js":                       # 위하고가 보내는 요청을 지켜보기만(감싸서 그대로 넘김) — 스스로 보내지 않는다
+            assert src.count("XMLHttpRequest") == 1 and "w.XMLHttpRequest.prototype" in src and ".send(" not in src
+            src = src.replace("w.XMLHttpRequest.prototype", "")
         for bad in ("fetch(", "XMLHttpRequest", "eval(", "new Function", "WebSocket", "sendBeacon", "importScripts", "localStorage"):
             assert bad not in src, (f.name, bad)
 

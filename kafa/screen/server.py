@@ -1014,6 +1014,7 @@ def _get_routes(ctx: Ctx, query: dict):
             "/api/wehago-accounts-script": lambda: {"script": (Path(a.__file__).resolve().parents[1] / "fetch" / "wehago_accounts.js").read_text(encoding="utf-8")},
             "/api/wehago-probe-script": lambda: {"script": (Path(a.__file__).resolve().parents[1] / "fetch" / "wehago_grid_probe.js").read_text(encoding="utf-8")},
             "/api/helper-info": lambda: a.helper_info(ctx),
+            "/api/wehago-guide-cfg": lambda: a.wehago_guide_cfg(ctx),
             "/api/pg-one": lambda: a.pg_one_state(ctx),
             "/api/cards": lambda: a.cards_of(ctx, q.get("client", "")),
             "/api/collect": lambda: a.collect_state(ctx),
@@ -1057,6 +1058,7 @@ def _post_routes(ctx: Ctx, body: dict):
              "/api/split-file": lambda: a.split_waiting(ctx, body.get("client", ""), body.get("filename", ""),
                                                         months=body.get("months"), period=body.get("period", ""))}
     light = {"/api/grid-intent": lambda: a.grid_intent(ctx, body.get("client", ""), body.get("period", ""), body.get("purpose", "")),
+             "/api/wehago-guide": lambda: a.wehago_guide(ctx, body.get("client", ""), body.get("period", ""), body.get("text", "")),
              "/api/bookmarklet-open": lambda: a.open_bookmarklet_page(ctx),
              "/api/extensions-open": lambda: a.open_extensions_page(ctx),
              "/api/folder": lambda: a.add_client_folder(ctx, body.get("client", "")),

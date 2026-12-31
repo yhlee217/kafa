@@ -43,6 +43,10 @@
       rt({op: 'clients', keys: m.keys}).then((out) => toPage({op: 'reply', id: m.id, out})).catch((e) => fail(m.id, e));
       return;
     }
+    if (m.op === 'guide') {                                   // 위하고 화면 안내 · 손 편집 기록 — 고칠 줄(위하고 번호 · 넣을 코드)을 위하고 탭으로
+      rt({op: 'guide', cmd: m.cmd, data: m.data}).then((out) => toPage({op: 'reply', id: m.id, out})).catch((e) => fail(m.id, e));
+      return;
+    }
     if (m.op === 'read') {                                    // kafa 가 '위하고 표 읽기'를 눌렀다 — 열린 위하고 탭에서 읽어 온다
       rt({op: 'read', cfg: m.cfg, client: m.client || ''}).then((out) => toPage({op: 'reply', id: m.id, out})).catch((e) => fail(m.id, e));
     }

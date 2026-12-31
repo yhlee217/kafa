@@ -68,3 +68,9 @@ grid:
     account_code: cd_acctit                # 계정 코드 5자리(고칠 수 있음, 머리글 'Code') · 이름 nm_acctit(고칠 수 없음)
     debit_amount: mn_bungae1
     credit_amount: mn_bungae2
+
+# 위하고 화면 안내 · 손 편집 기록(kafa/extension/wehago_guide.js) — 위하고 자료를 바꾸지 않는다. 고치는 것은 사람
+guide:
+  save_path: saac0105                      # 칸을 고치면 나가는 저장 요청의 경로에 드는 글자(2026-12-17 실화면: PUT /smarta/saac0105/…)
+  quiet_paths: [lpevent]                   # 되풀이해 나가는 요청 — 기록에서 뺀다(2026-12-19 실화면)
+  statuses: ["1", "5"]                     # 안내할 전표상태 번호(확정가능 · 미추천) — 그 밖은 '바로잡을 건'을 보고 직접

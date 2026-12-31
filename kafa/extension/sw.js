@@ -26,12 +26,17 @@ async function send(key, id, msg) {
   catch (e) { await forget(key, id); return undefined; }      // 닫혔거나 다른 화면으로 갔다
 }
 
+async function recent() {                                      // 위하고 탭 — 사람이 가장 최근에 보던 것부터
+  const at = [];
+  for (const id of await tabs('wehagoTabs')) { try { at.push([id, (await chrome.tabs.get(id)).lastAccessed || 0]); } catch (e) { at.push([id, 0]); } }
+  return at.sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+}
 async function readWehago(cfg, client) {
   const outs = [];
-  for (const id of await tabs('wehagoTabs')) {
+  for (const id of await (cfg && cfg.recent ? recent() : tabs('wehagoTabs'))) {
     const out = await send('wehagoTabs', id, {op: 'read', cfg});
     if (!out) continue;
-    if (out.ok) return out;
+    if (out.ok) { await remember('wehagoTabs', id); return out; }   // 읽은 탭을 맨 앞에 — 안내를 그 탭에서 시작
     outs.push([id, out]);
   }
   if (!outs.length) return {ok: false, reason: 'notab', error: 'Edge 에 열린 위하고 신용카드 화면이 없습니다 — 위하고 › 그 수임처 › 회계 › 신용카드를 열고 조회해 주세요'};
@@ -41,6 +46,17 @@ async function readWehago(cfg, client) {
     for (const [id, out] of outs) if (out.reason === 'nogrid') await send('wehagoTabs', id, {op: 'arm', cfg, client});
   }
   return best;
+}
+// 위하고 화면 안내 · 손 편집 기록 — 표를 읽은 그 회사의 신용카드 탭에서 시작(회사가 맞는지는 화면 쪽이 다시 본다). 고칠 줄은 지나가기만 한다
+async function guide(cmd, data) {
+  let best = null;
+  for (const id of await (cmd === 'record' ? recent() : tabs('wehagoTabs'))) {   // 안내는 표를 읽은 탭이 맨 앞(remember)
+    const out = await send('wehagoTabs', id, {op: 'guide', cmd, data});
+    if (!out) continue;
+    if (out.ok) { if (!out.cleared) await focus(id); return out; }
+    if (!best || best.reason === 'screen') best = out;
+  }
+  return best || {ok: false, reason: 'notab', error: 'Edge 에 열린 위하고 신용카드 화면이 없습니다 — 위하고 › 그 수임처 › 회계 › 신용카드를 열고 조회해 주세요'};
 }
 async function toKafa(msg) {
   for (const id of await tabs('kafaTabs')) {
@@ -66,12 +82,13 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.op === 'nav-same-tab') { navSameTab(tab, m.plan); return; }                        // 누른 지 20초 — 새 탭이 없으면 이 탭에서
   if (m.op === 'nav-ledger-done') { navLedgerDone(m.plan, m.out || {}, tab); return; }
   if (m.op === 'nav-part') { navPart(m.plan, m.sheets || [], m.company || {}); return; }       // 표 하나 읽음 — 바로 kafa 에 넣게         // 회계 탭이 신용카드 화면까지 끝남
+  if (m.op === 'guide') { guide(m.cmd, m.data).then(reply); return true; }                  // kafa 창에서 — 위하고 화면 안내 · 손 편집 기록
   if (m.op === 'read') {                                      // kafa 창에서 — 위하고 탭에서 읽어 결과를 그대로
     readWehago(m.cfg, m.client).then(reply);
     return true;
   }
   if (m.op === 'late') {                                      // kafa 가 부탁한 뒤 사람이 표를 눌러 읽은 것 — kafa 로(다른 탭의 기다림은 멈춤)
-    tabs('wehagoTabs').then((ids) => Promise.all(ids.filter((x) => x !== tab).map((x) => send('wehagoTabs', x, {op: 'disarm'}))))
+    remember('wehagoTabs', tab).then(() => tabs('wehagoTabs')).then((ids) => Promise.all(ids.filter((x) => x !== tab).map((x) => send('wehagoTabs', x, {op: 'disarm'}))))
       .then(() => toKafa({op: 'push', text: m.out && m.out.text, client: m.client || ''}))
       .then((r) => send('wehagoTabs', tab, {op: 'toast', text: say(r), bad: !(r && r.ok)}));
   }
