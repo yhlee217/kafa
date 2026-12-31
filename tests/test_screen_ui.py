@@ -4782,7 +4782,7 @@ def test_walk8_mid_deleted_event_leaves_home_upcoming_line(screen):
     _open(screen, "home")
     expect(p.locator(".near-soon")).to_contain_text("가상세무서방문")
     p.evaluate(f"calendarDialog('{day[:7]}', [])")
-    p.locator(".cal-veil .cal-i", has_text="가상세무서방문").click()
+    p.locator(".cal-veil .cal-list .dl-row", has_text="가상세무서방문").click()   # 6주짜리 달은 낮은 칸의 꼬리표를 'N건'으로 줄인다 — 아래 목록의 줄은 늘 있다
     p.get_by_role("button", name="이 일정 지우기").click()
     p.locator(".veil").last.get_by_role("button", name="지우기").click()
     expect(p.locator(".near-soon")).not_to_contain_text("가상세무서방문")
