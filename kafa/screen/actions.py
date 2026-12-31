@@ -11313,7 +11313,8 @@ def _grid_lines(rows: list, period: str, types: dict, status_labels: dict | None
     return out
 
 
-def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, self_compare: bool = False) -> dict:
+def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, self_compare: bool = False,
+                  ignore: set | None = None) -> dict:
     """대조표 — 고치기 전(처음 수집한 위하고 줄 + 그 줄의 kafa 값)과 고친 뒤(다시 받은 위하고 파일)를 잇고 비교한다.
     kafa 값은 처리하기 · 업로드본 만들기 때 남긴 줄 기록에, 아직 업로드본을 만들지 않았으면 지금 전표 검토의 확정 계정 · 유형 · 올리지 않음을 얹는다."""
     from kafa.config_loader import using_client
@@ -11328,7 +11329,7 @@ def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, 
         raise ActionError("수임처와 달을 골라 주세요.")
     paths = _paths(ctx)
     folder = _client_dir_name(client)
-    snap = load_snapshot(paths.internal, folder)
+    snap = {k: v for k, v in load_snapshot(paths.internal, folder).items() if k not in (ignore or ())}   # ignore: 지운 파일의 남은 기록(위하고 화면 안내)
     sheet_rows = {}
     if any(v.get("stage") == "prepare" for v in snap.values()):
         sh = find_sheet(paths)
@@ -11378,7 +11379,7 @@ def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, 
                 skip = skip or str(sr.get("exclude") or "").strip().lower() in _EXCLUDE_WORDS   # 업로드본 만들기와 같은 뜻만
             before.append(Line(idx=len(before), date=norm_date(x.get("date")), vendor=x.get("vendor") or "", total=int(x.get("total") or 0),
                                acct=x.get("w_acct") or "", vtype=x.get("w_type") or "", bizno=x.get("bizno") or "", item=x.get("item") or "",
-                               supply=x.get("supply") or "", tax=x.get("tax") or "", status=x.get("w_status") or "",
+                               supply=x.get("supply") or "", tax=x.get("tax") or "", status=x.get("w_status") or "", kept=bool(x.get("kept")),
                                kafa_acct=k_acct, kafa_type=k_type, skip=skip))
             files.add(base_name(fname))
             if str(fname).startswith("개인카드_"):
@@ -11420,7 +11421,7 @@ def compare_state(ctx, client: str, period: str, grid_rows: list | None = None, 
     row = lambda x: {"date": x.date, "vendor": x.vendor, "item": x.item, "total": x.total, "acct": x.acct, "type": x.vtype,   # noqa: E731
                      "pos": x.pos, "mpos": x.mpos, "seq": x.seq}
     out_before = [{**row(b), "kafa": None if b.kafa_acct is None else [b.kafa_acct, b.kafa_type or ""], "skip": b.skip,
-                   "personal": id(b) in personal} for b in before]
+                   "personal": id(b) in personal, "kept": b.kept} for b in before]
     out_after = None
     if res is not None:
         for b, info in zip(out_before, res.before):
@@ -11533,6 +11534,122 @@ def fix_list(ctx, client: str, period: str) -> dict:
                        "only_after": count("only_after"),
                        "missing": len(missing)},
             "has_snapshot": first.get("has_snapshot", False), "uploaded": uploaded}
+
+
+def wehago_guide_cfg(ctx) -> dict:
+    """위하고 화면 안내 · 손 편집 기록(도우미 wehago_guide.js)에 넘길 설정 — 칸 이름 · 회사 알아보기 · 요청 경로. 거래 · 수임처는 넣지 않는다."""
+    from kafa.desk import _type_labels
+    cfg = _wehago_fix_cfg(ctx)
+    grid, bridge, g = cfg.get("grid") or {}, cfg.get("bridge") or {}, cfg.get("guide") or {}
+    lst = grid.get("list") or {}
+    fields = {k: str(lst[k]) for k in ("seq", "date", "vendor", "supply", "vat", "service", "total", "type", "debit_name", "debit_code", "status")
+              if isinstance(lst.get(k), str)}
+    if not {"seq", "type", "total", "debit_code"} <= set(fields) or not bridge.get("title_company"):
+        raise ActionError("위하고 표 칸 설정(config/fetch/wehago_fix.yaml)이 비어 있습니다 — 아드님께 알려 주세요.")
+    return {"version": helper_info(ctx)["version"], "list": fields, "journal": {k: str(v) for k, v in (grid.get("journal") or {}).items()},
+            "origins": [str(o) for o in bridge.get("origins") or []], "title_company": str(bridge["title_company"]),
+            "header": bridge.get("header_company") or {}, "scale": int(lst.get("account_code_scale") or 100),
+            "types": {str(k): str(v) for k, v in _type_labels(ctx.config_dir).items()},
+            "save_path": str(g.get("save_path") or ""), "quiet_paths": [str(x) for x in g.get("quiet_paths") or []]}
+
+
+def wehago_guide(ctx, client: str, period: str, text: str) -> dict:
+    """위하고 화면 안내 — 방금 읽은 위하고 표에서 kafa 값과 다른 줄을 골라 도우미에 넘길 것(위하고 번호 · 넣을 유형/계정 코드)만 만든다.
+    위하고 자료는 바꾸지 않는다. 거래처 · 금액은 넘기지 않는다(도우미가 화면의 것을 보인다). 안내하지 않는 줄은 까닭마다 수로."""
+    from collections import Counter
+
+    from kafa.config_loader import using_client
+    from kafa.rules.accounts import map_account_name_to_code
+    from kafa.rules.vat_type import label_to_code
+    from kafa.wehago_compare import base_name, load_snapshot, norm_date, vendor_core
+    folder, period = _client_dir_name(client), str(period or "").strip()
+    cfg = wehago_guide_cfg(ctx)
+    d = _read_grid_json(str(text or "").encode("utf-8"))
+    owners, _ = grid_owners(ctx, d)
+    if folder not in owners:
+        raise ActionError(f"위하고에 열린 회사가 {folder}인지 확인하지 못했습니다 — 위하고에서 {folder}의 신용카드 화면을 열고 다시 눌러 주세요(다른 수임처의 위하고 탭이 함께 열려 있으면 닫으세요).")
+    # 업로드본을 만든 달만 — 그 전에는 담당자가 보지 않은 추천이 섞여 있다(계획 4절)
+    snap = {k: rec for k, rec in load_snapshot(_paths(ctx).internal, folder).items()
+            if any(norm_date(x.get("date"))[:7] == period for x in (rec.get("rows") or {}).values())}
+    # 업로드본 전에 지운 파일의 남은 기록은 세지 않는다(다른 이름으로 다시 넣으면 끝내 막혔다 — 반박 검토)
+    from kafa.pipeline.runner import list_inbox
+    here = {f.name for f in list_inbox(_paths(ctx).inbox, _paths(ctx).internal, {folder})}   # 처리하기가 보는 파일과 같게(하위 폴더도)
+    gone = {k for k, rec in snap.items() if rec.get("stage") != "finish" and base_name(k) not in here}
+    stages = [rec.get("stage") for k, rec in snap.items() if k not in gone]
+    if not stages:
+        raise ActionError("이 달 처리 기록이 없습니다 — kafa에서 이 달 자료를 처리하기부터 하세요.")
+    if any(s != "finish" for s in stages):
+        raise ActionError("이 달은 아직 업로드본을 만들지 않은 자료가 있습니다 — 전표 검토를 끝내고 업로드본 만들기를 한 뒤 눌러 주세요(확인하지 않은 추천을 안내하지 않으려는 것입니다).")
+    st = compare_state(ctx, folder, period, grid_rows=d["rows"], ignore=gone)
+    after, before = st.get("after") or [], st.get("before") or []
+    if not after:
+        raise ActionError(f"위하고 표에 {period} 거래가 없습니다 — 위하고에서 그 달이 든 기간으로 조회한 뒤 다시 눌러 주세요.")
+    ok_status = {str(x) for x in (_wehago_fix_cfg(ctx).get("guide") or {}).get("statuses") or []}
+    status = lambda r: str(r.get("status") if r.get("status") is not None else "").strip()   # noqa: E731
+    items, left = [], Counter()
+    # 같은 건이 kafa 보다 위하고에 많고 그중 확정가능 · 미추천이 아닌 줄(중복전표 등)이 있으면 그 줄을 먼저 떼고 잇는다
+    gkey = lambda day, vendor, total: (day, vendor_core(vendor), int(total))   # noqa: E731
+    mine = Counter(gkey(b["date"], b["vendor"], b["total"]) for b in before)
+    group: dict = {}
+    for i, r in enumerate(d["rows"]):
+        group.setdefault(gkey(_grid_date(r.get("date")), r.get("vendor") or "", _num(r.get("total"))), []).append(i)
+    drop = {i for k, ix in group.items() if mine[k] and len(ix) > mine[k]
+            for i in [i for i in ix if ok_status and status(d["rows"][i]) not in ok_status][:len(ix) - mine[k]]}
+    rows = [r for i, r in enumerate(d["rows"]) if i not in drop]
+    if drop:
+        left["전표상태가 확정가능 · 미추천이 아님"] += len(drop)
+        st = compare_state(ctx, folder, period, grid_rows=rows, ignore=gone)
+        after, before = st.get("after") or [], st.get("before") or []
+    seqs = Counter(str(r.get("seq") or "").strip() for r in d["rows"])
+    raw = {str(r.get("seq") or "").strip(): r for r in d["rows"]}
+    others = {"only_after": "kafa가 모르는 위하고 줄", "no_kafa": "kafa 계정이 없는 줄", "wehago_filled": "위하고에서 채운 줄", "skip": "kafa에서 올리지 않기로 한 줄(전송하지 말 것)"}
+
+    def code_differs(a) -> bool:                           # 이름은 같은데 위하고 숨은 코드가 다름((판)복리후생비 811 ↔ 복리후생비 51100) — 어느 쪽이 맞는지 모르니 수로만
+        cd = re.sub(r"\D", "", str((raw.get(str(a.get("seq") or "").strip()) or {}).get("debit_code") or ""))
+        k = getattr(map_account_name_to_code(str((a.get("kafa") or [""])[0]), config_dir=ctx.config_dir), "value", None) if a.get("kafa") else None
+        return bool(cd and int(cd) and k is not None and int(cd) != int(k) * cfg["scale"])
+
+    with using_client(folder):
+        for a in after:
+            if a.get("state") in ("same", "diff") and "acct" not in (a.get("diff") or []) and code_differs(a):
+                left["계정 이름은 같고 코드가 다름(제조 · 판관)"] += 1
+                if a["state"] == "same":
+                    continue
+            if a.get("state") != "diff":
+                if a.get("state") in others:                # 고칠 값이 없어도 '모두 같다'고 하지 않게 센다
+                    left[others[a["state"]]] += 1
+                continue
+            seq, what, (k_acct, k_type) = str(a.get("seq") or "").strip(), a.get("diff") or [], a["kafa"]
+            if not seq or seqs[seq] != 1:
+                left["위하고 번호로 줄을 가릴 수 없음"] += 1
+                continue
+            if ok_status and status(raw[seq]) not in ok_status:
+                left["전표상태가 확정가능 · 미추천이 아님"] += 1
+                continue
+            if int(a["total"]) < 0:
+                left["환불 · 취소"] += 1
+                continue
+            if before[a["before"]].get("kept"):
+                left["확인하지 않은 추천"] += 1
+                continue
+            if a.get("unsure") or "값 개수로 비교" in (a.get("note") or ""):
+                left["같은 건이 여럿이라 어느 줄인지 모름"] += 1
+                continue
+            t = label_to_code(str(k_type), config_dir=ctx.config_dir) if "type" in what else None
+            c = getattr(map_account_name_to_code(str(k_acct), config_dir=ctx.config_dir), "value", None) if "acct" in what else None
+            if ("type" in what and t is None) or ("acct" in what and c is None):
+                left["kafa 계정 · 유형의 코드를 모름"] += 1
+                continue
+            no_acct = not str(k_acct or "").strip()
+            if no_acct:
+                left["kafa 계정이 없는 줄"] += 1             # 유형만 안내한다 — 계정은 담당자가 정한다
+            items.append({"no_acct": no_acct, "seq": seq, "type": int(t) if t is not None else None, "acct": int(c) if c is not None else None,
+                          "acct_name": str(k_acct) if c is not None else "", "same": a.get("same") or "", "pos": a.get("pos") or 0})
+    items.sort(key=lambda x: x.pop("pos"))
+    missing = sum(1 for b in before if b.get("state") == "only_before" and not b.get("skip") and not b.get("personal"))   # 개인카드는 위하고 표에 없는 것이 맞다
+    return {"client": folder, "period": period, "count": len(items), "left": [{"why": k, "n": n} for k, n in left.items()], "missing": missing,
+            "data": {"cfg": cfg, "period": period, "items": items,
+                     "company": {"name": d.get("company_name") or "", "bizno": d.get("company_bizno") or "", "fiscal": d.get("fiscal") or ""}}}
 
 
 def compare_after(ctx, client: str, period: str, filename: str, data_b64: str) -> dict:

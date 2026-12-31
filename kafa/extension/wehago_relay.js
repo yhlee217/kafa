@@ -5,20 +5,21 @@
   const WAIT = 20000, ARM = 120000;
   let armed = null;                                           // 표를 누르면 다시 읽기(kafa 가 부탁했는데 표를 아직 안 눌렀을 때)
 
-  function run(cfg) {
+  const run = (cfg) => call('kafa-grid-read', 'kafa-grid-result', {cfg});
+  function call(ev, back, data) {                             // 같은 탭의 MAIN world 엔진에 묻고 답을 기다린다
     return new Promise((done) => {
       const id = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
       const on = (e) => {
         let m = null;
         try { m = JSON.parse(String(e.detail || '')); } catch (x) { return; }
         if (!m || m.id !== id) return;
-        window.removeEventListener('kafa-grid-result', on);
+        window.removeEventListener(back, on);
         clearTimeout(t);
         done(m.out || {ok: false, reason: 'error', error: '표를 읽지 못했습니다'});
       };
-      const t = setTimeout(() => { window.removeEventListener('kafa-grid-result', on); done({ok: false, reason: 'error', error: '위하고 화면이 답하지 않습니다 — 위하고 화면을 새로 고친 뒤 다시'}); }, WAIT);
-      window.addEventListener('kafa-grid-result', on);
-      window.dispatchEvent(new CustomEvent('kafa-grid-read', {detail: JSON.stringify({id, cfg})}));
+      const t = setTimeout(() => { window.removeEventListener(back, on); done({ok: false, reason: 'error', error: '위하고 화면이 답하지 않습니다 — 위하고 화면을 새로 고친 뒤 다시'}); }, WAIT);
+      window.addEventListener(back, on);
+      window.dispatchEvent(new CustomEvent(ev, {detail: JSON.stringify(Object.assign({id}, data))}));
     });
   }
 
@@ -63,6 +64,7 @@
   chrome.runtime.onMessage.addListener((m, sender, reply) => {
     if (sender.id !== chrome.runtime.id || !m || typeof m !== 'object') return;
     if (m.op === 'read') { run(m.cfg).then(reply); return true; }
+    if (m.op === 'guide') { call('kafa-guide', 'kafa-guide-result', {cmd: m.cmd, data: m.data}).then(reply); return true; }   // 안내 · 기록(wehago_guide.js — 위하고 자료를 바꾸지 않음)
     if (m.op === 'arm') {                                        // kafa 가 부탁했는데 표를 아직 안 눌렀다 — 누르면 읽는다
       arm(m.cfg, m.client || '');
       toast('kafa: 위쪽 신용카드 목록 표의 줄을 한 번 누르면 바로 읽어 kafa 로 넘깁니다(2분 안)');

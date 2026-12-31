@@ -6019,6 +6019,9 @@ async function viewSettings() {
       el("p", { class: "note", style: "margin:6px 0 0", text: "개발자 모드로 넣은 확장은 Edge를 켤 때 '개발자 모드 확장' 알림이 뜰 수 있습니다 — 끄지 말고 닫기(×)를 누르세요." }))
       : el("p", { class: "warnbox", style: "margin:0", text: "도우미 폴더를 찾지 못했습니다 — 업데이트를 받은 뒤 다시 보세요." }),
     el("p", { class: "note", style: "margin:0", text: "도우미는 위하고 화면과 이 kafa 창에서만 돌고, 읽은 표를 이 PC 밖으로 보내지 않습니다." }),
+    el("details", { style: "margin:0" }, el("summary", { style: "cursor:pointer", text: "손 편집 기록(자동 고치기를 만들 때 쓰는 자료)" }),
+      el("p", { class: "note", style: "margin:6px 0", text: "위하고 신용카드 화면을 열어 둔 채 켜고 평소처럼 고치면, 위하고가 어떤 순서로 저장하는지 적습니다. 거래처 · 금액 · 번호 · 친 글자는 적지 않고, [기록 복사]를 눌러야만 밖으로 나갑니다." }),
+      el("button", { class: "btn btn-sec btn-sm", type: "button", text: "손 편집 기록 켜기", onclick: (e) => startHandRecord(e.currentTarget) })),
     el("h4", { style: "margin:12px 0 0", text: "② 즐겨찾기 단추 'kafa 표 읽기' — 도우미를 쓸 수 없을 때" }),
     bmk ? el("div", { class: "acts" },
       el("button", { class: "btn btn-pri", type: "button", text: "단추 만들기(Edge에서 열기)", onclick: async () => {
@@ -7177,6 +7180,7 @@ const CMP_STATE = {
   no_kafa: ["계정 빈 채로", "var(--fg3)"], skip: ["제외", "var(--fg3)"], wehago_filled: ["위하고에서 채움", "var(--ai)"],
 };
 async function readGrid(client, period, purpose, where) {
+  S.guideWait = null;                                      // 기다리던 '위하고에서 안내'는 멈춘다 — 이 읽기의 표를 가로채지 않게
   // 위하고 표 읽기(읽기만) — kafa 도우미(Edge 확장)가 있으면 열린 위하고 신용카드 화면에서 바로 읽어 온다.
   // 없으면 이 요청을 남기고(즐겨찾기 단추 'kafa 표 읽기'로 읽은 파일을 이 수임처 · 이 일에 넣는다) 단추 · 콘솔 안내
   const word = purpose === "compare" ? `${client} ${ym(period)} 대조표의 '고친 뒤'로` : `${client || "그 수임처"} 결제 카드(대행사 조회)로`;
@@ -7205,6 +7209,64 @@ async function readGrid(client, period, purpose, where) {
     copied ? "단추 대신 콘솔로 하려면: F12 › 콘솔에 붙여 넣고 Enter(스크립트를 복사해 두었습니다)." : "",
     client ? `읽은 표는 ${word} 넣습니다(앞으로 몇 시간 동안 이 수임처를 읽으면). 안 가져가면 ${where}` : `안 가져가면 ${where}`].filter(Boolean));
   return "asked";                                  // 읽기 요청을 남김(즐겨찾기 단추 · 콘솔 안내) — 비서 카드가 결과를 적는다
+}
+// 위하고 화면 안내(고치는 것은 사람) · 손 편집 기록 — kafa 도우미 0.4.0부터(kafa/extension/wehago_guide.js, 2026-12-31 사용자)
+const EXT_GUIDE = "0.4.0";
+function guideHelperOk() {
+  if (EXT.ready && verAtLeast(EXT.version, EXT_GUIDE)) return true;
+  banner("info", EXT.ready ? "kafa 도우미가 옛 판이라 위하고 화면에 안내하지 못합니다" : "위하고 화면에 안내하려면 kafa 도우미(Edge 확장)가 필요합니다",
+    [EXT.ready ? "Edge 주소창에 edge://extensions 를 열고 kafa 도우미의 '다시 로드'(↻)를 누른 뒤 이 kafa 창과 위하고 탭을 새로 고쳐(F5) 주세요."
+      : "관리 › 설정 › '위하고 표 읽기'의 kafa 도우미 설치 안내를 따라 주세요."]);
+  return false;
+}
+async function startGuide(client, period, btn) {
+  if (!guideHelperOk()) return;
+  const run = async () => {
+    let out;
+    try {
+      const cfg = await api(`/api/wehago-read-cfg?client=${encodeURIComponent(client)}&period=${encodeURIComponent(period)}&purpose=compare`);
+      cfg.recent = true;                                   // 위하고 탭이 여럿이면 최근에 보던 탭부터
+      out = await extAsk("read", { cfg, client }, 45000);
+    } catch (x) { banner("bad", x.message); return; }
+    S.guideWait = null;
+    if (out.ok) { await guideFrom(out.text, client, period); return; }
+    if (out.reason === "nogrid") {
+      S.guideWait = { client, period, until: Date.now() + 125000 };   // 표를 누르면 도우미가 읽어 보낸다(push) — 그것으로 안내를 시작
+      banner("info", "위하고 신용카드 화면에서 위쪽 목록 표의 줄을 한 번 눌러 주세요 — 누르면 안내를 시작합니다(2분 안).");
+      return;
+    }
+    banner("bad", out.error || "위하고 표를 읽지 못했습니다.");
+  };
+  return btn ? busy(btn, "표 읽는 중…", run) : run();
+}
+async function guideFrom(text, client, period) {
+  let r;
+  try { r = await api("/api/wehago-guide", { client, period, text }); } catch (x) { banner("bad", x.message, ["위하고 화면에 앞서 띄운 안내가 남아 있으면 옛 값일 수 있습니다 — [끝내기]로 닫으세요."]); return { ok: false, error: x.message }; }
+  const rest = r.left.map((x) => `${x.why} ${x.n}줄`);
+  const lines = [rest.length ? `안내에서 뺀 줄: ${rest.join(" · ")} — 대조표에서 보고 직접 확인하세요.` : "",
+    r.missing ? `위하고 표에서 못 찾은 kafa 줄이 ${r.missing}줄 있습니다 — 그 달이 다 보이게 조회했는지 보세요.` : ""].filter(Boolean);
+  if (!r.count) {
+    await extAsk("guide", { cmd: "guide", data: r.data }, 30000);   // 앞서 띄운 안내(옛 값)를 걷는다
+    banner("info", rest.length || r.missing ? "안내할 줄이 없습니다" : `고칠 줄이 없습니다 — 위하고 ${ym(period)}이 kafa 값과 같습니다.`, lines);
+    return { ok: true, events: [{ text: "안내할 줄이 없습니다" }] };
+  }
+  const out = await extAsk("guide", { cmd: "guide", data: r.data }, 30000);
+  if (!out.ok) { banner("bad", out.error || "위하고 화면에 안내를 띄우지 못했습니다."); return out; }
+  banner("info", `위하고 화면에 고칠 줄 ${r.count}줄을 안내합니다 — Edge의 위하고 탭 오른쪽 아래를 보세요.`,
+    ["고치는 것은 직접 하세요. 도우미는 줄과 넣을 값만 보이고 위하고 자료를 바꾸지 않습니다.", "다 고친 뒤 F5 · 조회 · 줄 한 번 누르기를 하면 저장된 값이 맞는지 확인합니다.", ...lines]);
+  return { ok: true, events: [{ text: `고칠 줄 ${r.count}줄을 안내합니다` }] };
+}
+async function startHandRecord(btn) {
+  if (!guideHelperOk()) return;
+  return busy(btn, "켜는 중…", async () => {
+    try {
+      const cfg = await api("/api/wehago-guide-cfg");
+      const out = await extAsk("guide", { cmd: "record", data: { cfg } }, 30000);
+      if (!out.ok) { banner("bad", out.error || "기록을 켜지 못했습니다."); return; }
+      banner("info", `${out.company ? out.company + " 화면에서 " : ""}손 편집 기록을 켰습니다 — Edge의 위하고 탭 오른쪽 아래를 보세요.`,
+        ["평소처럼 고친 뒤 [기록 복사]를 누르세요. 거래처 · 금액 · 번호 · 친 글자는 적지 않습니다."]);
+    } catch (x) { banner("bad", x.message); }
+  });
 }
 // 위하고에서 그 수임처 열기 — kafa 도우미가 평소 Edge의 위하고 탭에서 목록 › 그 수임처 '회계' › 신용카드 화면까지(2026-12-20 사용자)
 const EXT_OPEN = "0.2.0";                                       // 이 판부터 '위하고에서 열기'를 안다
@@ -7713,6 +7775,8 @@ async function viewCompare() {
     pick, el("button", { class: "btn btn-sec", type: "button", text: "수임처 작업", onclick: () => openWork(client) }), readBtn,
     el("button", { class: "btn btn-sec", type: "button", text: "바로잡을 건", title: "kafa와 다른 위하고 줄만 위하고 화면 줄 차례대로 — 새 창에서 인쇄해 보며 위하고에서 손으로 고칩니다",
       onclick: () => openFixList(client, period) }),
+    el("button", { class: "btn btn-sec", type: "button", text: "위하고에서 안내", title: "kafa 도우미가 위하고 신용카드 화면에 고칠 줄과 넣을 값을 하나씩 보입니다 — 고치는 것은 직접(도우미는 위하고 자료를 바꾸지 않습니다)",
+      onclick: (e) => startGuide(client, period, e.currentTarget) }),
     el("button", { class: "btn " + (d.after ? "btn-sec" : "btn-pri"), type: "button", text: d.after ? "고친 뒤 파일 다시 넣기" : "고친 뒤 위하고 파일 넣기",
       title: "위하고에서 고친 뒤 그 달 신용카드를 다시 받은 엑셀 또는 위하고 표 읽기 파일", onclick: () => pick.click() }),
     // 표시한 뒤에는 '전송함 · 12월 26일 — [풀기]'(여섯 번째 써 보기 낮음: 누른 뒤에도 단추가 그대로였고 되돌릴 길이 없었다)
@@ -13572,6 +13636,10 @@ window.addEventListener("message", async (e) => {
     try { answer({ ok: true, cfg: await api("/api/wehago-read-cfg?purpose=button", undefined, { bg: true }) }); }
     catch (x) { answer({ ok: false, error: x.message }); }
     return;
+  }
+  if (m.op === "push" && S.guideWait && Date.now() < S.guideWait.until && String(m.client || "") === S.guideWait.client) {   // 안내를 기다리던 표
+    const w = S.guideWait; S.guideWait = null;
+    answer(await guideFrom(String(m.text || ""), w.client, w.period)); return;
   }
   if (m.op === "push") { answer(await pushGrid(String(m.text || ""), String(m.client || ""))); }
 });

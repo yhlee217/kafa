@@ -35,6 +35,7 @@ class Line:
     skip: bool = False            # kafa 에서 '올리지 않음'
     pos: int = 0                  # 위하고 표 읽기에서 화면 줄 차례(1부터, 0 = 모름) — 고칠 목록을 화면 순서대로
     mpos: int = 0                 # 그 달 줄 안에서의 차례(위하고에서 그 달만 조회했을 때)
+    kept: bool = False            # 고치기 전 줄 — 확정하지 않은 추천을 그대로 올린 줄('추천그대로')
     seq: str = ""                 # 위하고 줄 번호(sq_sbook — 다시 조회해도 그대로)
 
 
@@ -121,6 +122,7 @@ def compare(before: list[Line], after: list[Line], *, norm_acct=None, norm_type=
     pair: dict[int, int] = {}          # after idx → before idx
     mode: dict[int, str] = {}          # after idx → 어떻게 이었나
     gsize: dict[int, tuple[int, int]] = {}
+    uneven: set[int] = set()           # 같은 건의 줄 수가 양쪽이 달라 어느 줄이 kafa 줄인지 모르는 after idx
     for _, (bs, as_) in groups.items():
         bs = sorted(bs, key=lambda x: x.idx)
         as_ = sorted(as_, key=lambda x: x.idx)
@@ -148,6 +150,8 @@ def compare(before: list[Line], after: list[Line], *, norm_acct=None, norm_type=
             continue
         kafa_vals = {(na(x.kafa_acct), nt(x.kafa_type)) for x in free_b}
         how = "same-value" if len(kafa_vals) == 1 else "count"
+        if len(free_a) != len(free_b):
+            uneven.update(a.idx for a in free_a)
         # D3 · D4 — kafa 값과 지금 위하고 값이 같은 줄끼리 먼저(값 개수 비교), 남는 줄은 차례대로
         for a in list(free_a):
             hit = next((b for b in free_b if _same(b.kafa_acct, a.acct, na) and _same(b.kafa_type, a.vtype, nt)), None)
@@ -178,6 +182,8 @@ def compare(before: list[Line], after: list[Line], *, norm_acct=None, norm_type=
                            else "kafa 처리 뒤 들어온 줄(위하고 중복전표일 수 있음)" if a.status.startswith("#") else "kafa 처리 뒤 들어온 줄")
         else:
             row["before"] = b.idx
+            if a.idx in uneven:
+                row["unsure"] = True
             row["kafa"] = None if b.kafa_acct is None else [b.kafa_acct, b.kafa_type or ""]
             if b.skip:
                 row["state"] = "skip"
@@ -247,6 +253,8 @@ def _snap_path(internal, client: str):
 
 def snapshot_rows(classified) -> dict:
     """처리 결과(ClassifiedRow) → {'행': {위하고 원래 값 · kafa 값}}. 이 PC 에만 — 이름 · 번호가 든다."""
+    from kafa.config_loader import desk_marks
+    kept = desk_marks()[0]
     out = {}
     for c in classified:
         s = c.source
@@ -257,7 +265,8 @@ def snapshot_rows(classified) -> dict:
             "date": f"{s.연도}-{s.일자}".strip("-"), "vendor": s.거래처, "total": int(s.합계), "bizno": s.사업자등록번호,
             "item": s.품명, "supply": str(s.공급가액), "tax": str(s.세액), "w_acct": s.차변계정 or "", "w_type": s.유형 or "",
             "w_status": s.전표상태 or "", "k_acct": k_acct, "k_type": c.유형코드,
-            "skip": bool(c.skipped and not c.reference), "skip_reason": c.skip_reason or "", "ref": bool(c.reference)}
+            "skip": bool(c.skipped and not c.reference), "skip_reason": c.skip_reason or "", "ref": bool(c.reference),
+            "kept": (s.전표상태 or "").strip() == kept}
     return out
 
 

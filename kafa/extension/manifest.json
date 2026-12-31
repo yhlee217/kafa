@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "kafa 도우미",
-  "version": "0.3.4",
-  "description": "kafa 에서 고른 수임처를 위하고에서 열고, 위하고 화면의 표 · 목록(신용카드 · 수임처관리 · 기초정보)을 읽기만 해서 이 PC 의 kafa 프로그램으로 넘깁니다. 저장 · 전송은 누르지 않고, 이 PC 밖으로 보내지 않습니다.",
+  "version": "0.4.0",
+  "description": "kafa 에서 고른 수임처를 위하고에서 열고, 위하고 화면의 표 · 목록(신용카드 · 수임처관리 · 기초정보)을 읽기만 해서 이 PC 의 kafa 프로그램으로 넘기고, 사람이 고칠 줄을 위하고 화면에서 안내합니다(고치는 것은 사람). 저장 · 전송은 누르지 않고, 이 PC 밖으로 보내지 않습니다.",
   "minimum_chrome_version": "111",
   "permissions": [
     "storage"
@@ -27,6 +27,16 @@
       ],
       "js": [
         "wehago_read.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://smarta.wehago.com/*"
+      ],
+      "js": [
+        "wehago_guide.js"
       ],
       "world": "MAIN",
       "run_at": "document_idle"
